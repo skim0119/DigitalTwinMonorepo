@@ -100,7 +100,6 @@ def parse_experiment(content, count, maximum=50):
 
 from dataclasses import dataclass
 from pathlib import Path
-from spirob.geometry import MAX_TENDON_FORCE_N
 
 NEWTONS_PER_KGF = 9.80665
 
@@ -261,7 +260,7 @@ BRANCH_STATE_SCHEMA = CsvSchema(
 )
 
 
-def simulation_schema(tendons=6, links=20):
+def simulation_schema(tendons=6, links=20, *, command_unit="N"):
     return CsvSchema(
         (
             "time_s",
@@ -269,7 +268,7 @@ def simulation_schema(tendons=6, links=20):
             "tip_y_m",
             "tip_z_m",
             *(f"tension_{i + 1}_N" for i in range(tendons)),
-            *(f"command_{i + 1}_N" for i in range(tendons)),
+            *(f"command_{i + 1}_{command_unit}" for i in range(tendons)),
             *(
                 f"link_{i:02d}_{field}"
                 for i in range(links)

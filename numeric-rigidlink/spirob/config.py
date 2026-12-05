@@ -78,11 +78,12 @@ def load_config(path=CONFIGS):
         "mechanics",
         "run",
         "fit",
+        "actuation",
     }
     unknown = config.keys() - allowed
     if unknown:
         raise ValueError(f"Unknown configuration sections: {sorted(unknown)}")
-    for section in allowed - {"schema_version"}:
+    for section in allowed - {"schema_version", "actuation"}:
         config.setdefault(section, {})
         if not isinstance(config[section], dict):
             raise ValueError(f"{section} must be an object")
@@ -216,7 +217,17 @@ def from_legacy_newton(raw):
         for key in ("twist_stiffness", "joint_limit_deg")
         if key in params
     }
+    actuator = deepcopy(raw.get("routed_actuation", {}))
+    if "k_len" in params and "max_pull" in params:
+        # The standalone tendon runner called its normalized shortening a force.
+        actuator = {key: params.pop(key) for key in ("k_len", "c_len", "max_pull", "tip_shape")
+                    if key in params}
+        actuator.update(mode="routed", fixture=raw.get("fixture", "none"),
+                        input_units="legacy_normalized",
+                        legacy_command_scale=params.pop("command_scale", 1.0))
+        params.pop("contact_object", None)
     return dict(
+        **({"actuation": actuator} if actuator else {}),
         schema_version=1,
         solver={
             "name": "newton",
@@ -291,6 +302,31 @@ def validate_runtime(config):
     """Reject misspelled or unsupported settings before constructing a simulation."""
     _finite(config)
     solver = config["solver"]
+    actuator = config.get("actuation", {})
+    if not isinstance(actuator, dict):
+        raise ValueError("actuation must be an object")
+    mode = actuator.get("mode", "force")
+    if mode not in ("force", "routed"):
+        raise ValueError("actuation.mode must be force or routed")
+    if mode == "routed":
+        if solver["name"] != "newton" or solver.get("integration") != "xpbd_legacy":
+            raise ValueError("Routed tendons require the Newton XPBD solver")
+        if config["plasticity"].get("model", "none") != "none":
+            raise ValueError("The routed Warp materials support elastic and viscoelastic response")
+        if actuator.get("fixture", "none") not in ("none", "post"):
+            raise ValueError("fixture must be none or post")
+        if actuator.get("input_units", "mm") not in ("mm", "legacy_normalized"):
+            raise ValueError("input_units must be mm or legacy_normalized")
+        supported = {"mode", "fixture", "tip_shape", "k_len", "c_len", "max_pull", "input_units"}
+        if actuator.get("input_units") == "legacy_normalized":
+            supported.add("legacy_command_scale")
+            scale = actuator.get("legacy_command_scale", 1.0)
+            if not isinstance(scale, (int, float)) or not np.isfinite(scale) or scale <= 0:
+                raise ValueError("legacy_command_scale must be finite and positive")
+    else:
+        supported = {"mode"}
+    if actuator.keys() - supported:
+        raise ValueError(f"Unknown {mode} actuation settings: {sorted(actuator.keys() - supported)}")
     defaults = (
         NEWTON_DAMPING_DEFAULTS
         if solver["name"] == "newton"
@@ -340,6 +376,7 @@ def validate_runtime(config):
         "output",
         "duration",
         "demo_cycles",
+        "usd",
         "peak_force_N",
         "active_tendon",
     }

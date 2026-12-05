@@ -1,0 +1,44 @@
+import csv
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class RunTests(unittest.TestCase):
+    def test_constitutive_selection_and_saved_configuration(self):
+        with tempfile.TemporaryDirectory() as output:
+            for law, flags in (("linear", ["--fixture", "post"]), ("maxwell", ["-C", "maxwell", "--branch-stiffness", "0.3"]),
+                               ("fractional", ["--constitutive", "fractional", "--alpha", "0.4", "--tip-shape", "flat"])):
+                if law == "maxwell":
+                    flags += ["--relaxation-time", "2", "--tip-shape", "round"]
+                # The linear fixture run must survive the full 0.5 s ramp and a hold.
+                duration = "1.0" if law == "linear" else "0.01"
+                subprocess.run([sys.executable, "run.py", "--config", "configs/routed.json", *flags, "--duration", duration, "--output", output],
+                               check=True, stdout=subprocess.DEVNULL)
+                config = json.loads((Path(output) / f"{law}.json").read_text())
+                self.assertEqual(config["constitutive"], law)
+                self.assertEqual(config["routed_actuation"]["fixture"], "post" if law == "linear" else "none")
+                self.assertEqual(config["routed_actuation"]["tip_shape"], {"linear": "procedural", "maxwell": "round", "fractional": "flat"}[law])
+                self.assertEqual(config["model_parameters"]["links"], 20)
+                self.assertEqual(config["model_parameters"]["poisson_ratio"], 0.5)
+                self.assertEqual(config["actuation"]["units"], "mm")
+                self.assertTrue((Path(output) / f"{law}.csv").exists())
+                if law == "linear":
+                    with (Path(output) / "linear.csv").open() as stream:
+                        rows = list(csv.DictReader(stream))
+                    self.assertAlmostEqual(float(rows[-1]["time_s"]), 1.0)
+                    self.assertTrue(all(math.isfinite(float(value)) for row in rows for value in row.values()))
+                    self.assertGreater(max(float(row["tension_1_N"]) for row in rows), 0)
+                    self.assertGreater(max(abs(float(row["tip_x_m"])) for row in rows), 0.001)
+                if law == "maxwell":
+                    self.assertEqual(config["material_parameters"]["branch_stiffness"], [0.3])
+                if law == "fractional":
+                    self.assertEqual(config["material_parameters"]["alpha"], 0.4)
+
+
+if __name__ == "__main__":
+    unittest.main()

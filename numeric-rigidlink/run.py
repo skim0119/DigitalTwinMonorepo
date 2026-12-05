@@ -27,6 +27,9 @@ from simulation import build_simulation, newton_args
     show_default=True,
     help="JSON configuration/legacy fit, or directory containing default.json.",
 )
+@click.option("--fixture", type=click.Choice(["none", "post"]), help="Routed XPBD scene.")
+@click.option("--tip-shape", type=click.Choice(["procedural", "flat", "round"]), help="Routed terminal link visual.")
+@click.option("--usd/--no-usd", default=None, help="Record a Newton batch animation.")
 @click.option("--solver", type=click.Choice(["newton", "overdamped"]))
 @click.option("--integration", type=click.Choice(["implicit", "xpbd_legacy"]))
 @click.option(
@@ -78,6 +81,9 @@ from simulation import build_simulation, newton_args
 )
 def main(
     interactive,
+    fixture,
+    tip_shape,
+    usd,
     port,
     config,
     solver,
@@ -150,6 +156,16 @@ def main(
         ):
             if value is not None:
                 cfg[section][key] = value
+        if fixture is not None or tip_shape is not None:
+            actuator = cfg.setdefault("actuation", {})
+            if fixture is not None:
+                actuator["fixture"] = fixture
+            if tip_shape is not None:
+                actuator["tip_shape"] = tip_shape
+        if usd is not None:
+            cfg["run"]["usd"] = usd
+        if cfg["run"].get("usd") and cfg["solver"]["name"] != "newton":
+            raise ValueError("USD export requires the Newton solver")
         if interactive:
             validate_runtime(cfg)
             if cfg["solver"]["name"] != "newton":
