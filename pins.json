@@ -7,7 +7,7 @@
     "dout": "Pi input from the HX711 DOUT pin",
     "sck": "Pi output to the HX711 PD_SCK pin"
   },
-  "max_force_kgf": 100.0,
+  "max_force_kgf": 1000.0,
   "max_step_rate": 5000,
   "max_tightening_steps": 5000,
   "dashboard_poll_ms": 50,
