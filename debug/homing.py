@@ -73,9 +73,17 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
         now = time.monotonic()
         if now >= deadline:
             break
-        if pose is None or now - pose[0] > POSE_MAX_AGE_S or not controller.ready():
+        if pose is None or now - pose[0] > POSE_MAX_AGE_S:
             if last is not None:
-                return "lost pose or force feedback", first, last
+                return "lost mocap feedback", first, last
+            continue
+        if not controller.ready():
+            if last is not None:
+                if now - last[0] > 0.35:
+                    return "lost force feedback", first, last
+                controller.command([None] * 6, True, min(0.15, deadline - now))
+                previous = previous_stamp = settled = None
+                velocity.fill(0)
             continue
         stamp, xyz = pose
         if stamp == previous_stamp:
