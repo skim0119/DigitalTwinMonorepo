@@ -23,15 +23,15 @@ FORCE_TOL_KGF = 0.02
 SETTLE_S = 1.5
 XY_TOL_MM = 20.0
 TILT_TOL_DEG = 15.0
-# Median peak-minus-baseline response per measured kgf, from six cycles at
-# each of 0.75 and 1.5 kgf (motor-scale-cycles-20261206T040328Z).
-# Native motor order; world XY in mm and upward-facing tip tilt XY in degrees.
+# Relaxed-minus-initial response per kgf of pulse target, in native motor
+# order. Measured on SpiRob with individual 0.10 -> 0.75 -> 0.10 kgf
+# probes (homing_20261207T022920.004089Z). Rows: world XY mm, tilt XY deg.
 POSTURE_GAIN = np.array([
-    [1.58, 7.71, -10.76, -17.92, 12.61, -0.54],
-    [11.78, 5.54, 7.56, -9.99, -6.82, -20.55],
-    [-2.88, -2.19, 3.54, 4.31, -4.75, -0.34],
-    [-5.42, -3.53, -4.01, 5.77, 1.72, 8.90],
-])
+    [9.38, 10.54, -10.63, -9.32, 13.41, -3.06],
+    [18.85, 5.19, 7.65, -9.59, -6.32, -5.43],
+    [-4.41, -3.86, 4.30, 3.78, -5.01, 0.59],
+    [-9.06, -2.70, -5.33, 4.50, 4.63, 3.50],
+]) / 0.65
 SOFT_LIMIT_KGF = 2.5
 BACKOFF_MARGIN_KGF = 0.25
 
@@ -76,8 +76,10 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
     if tilt_tol_deg is None:
         weights = weights[:2]
     gain = weights[:, None] * POSTURE_GAIN[:len(weights)]
-    # Damping limits force demand for weakly controllable combinations of bend and tilt.
-    allocation = np.linalg.solve(gain.T @ gain + 8**2 * np.eye(6), gain.T)
+    # Penalize unmet tilt more strongly once the tip is inside the XY disk.
+    # Commands are unilateral, so fit feasible pulls directly.
+    step = 1 / (np.linalg.norm(gain, 2)**2 + 1)
+    pulse = np.zeros(6)
     cmd = np.full(6, PRELOAD)
     integral = np.zeros(len(weights))
     velocity = np.zeros(len(weights))
@@ -128,11 +130,6 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
             first = xyz
         last = (now, lateral, z, loads, tilt)
         error = -weights * np.array([x, y, *xyz[3:]][:len(weights)])
-        # Spend control authority on whichever constraint is furthest from
-        # acceptance. Keep a margin inside the target during release.
-        error[:2] *= max(0., 1 - 0.6 * xy_tol_mm / max(lateral, 1e-9))
-        if tilt is not None:
-            error[2:] *= max(0., 1 - 0.6 * tilt_tol_deg / max(tilt, 1e-9))
         centered = lateral <= xy_tol_mm and (tilt is None or tilt <= tilt_tol_deg)
         if previous is not None:
             velocity += (1 - math.exp(-dt / 0.20)) * ((error - previous) / dt - velocity)
@@ -152,11 +149,18 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
             desired = np.full(6, PRELOAD)
         else:
             phase = "center"
+            integral = np.clip(integral + dt * error, -20, 20)
             if correction_started is None:
                 correction_started = stamp
-            integral = np.clip(integral + dt * error, -20, 20)
-            correction = allocation @ (0.9 * error + 0.15 * integral + 0.12 * velocity)
-            desired = np.clip(cmd + dt * correction, PRELOAD, CAP)
+                pulse.fill(0)
+                request = error + 0.12 * integral + 0.08 * velocity
+                for _ in range(80):
+                    residual = gain @ pulse - request
+                    residual[:2] *= max(0., 1 - 0.85 * xy_tol_mm / max(np.linalg.norm(residual[:2]), 1e-9))
+                    if tilt is not None:
+                        residual[2:] *= max(0., 1 - 0.70 * weights[2] * tilt_tol_deg / max(np.linalg.norm(residual[2:]), 1e-9))
+                    pulse = np.clip(pulse - step * (gain.T @ residual + pulse), 0, CAP - PRELOAD)
+            desired = PRELOAD + pulse
         cmd += np.clip(desired - cmd, -RATE * dt, RATE * dt)
         controller.command(cmd.tolist(), True, min(0.15, deadline - now))
         write_row((now - start, phase, x, y, z, lateral, tilt, *cmd, *loads))
