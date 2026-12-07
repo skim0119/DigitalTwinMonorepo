@@ -21,6 +21,8 @@ MAX_RUN_S = 100.0
 POSE_MAX_AGE_S = 0.25
 FORCE_TOL_KGF = 0.02
 SETTLE_S = 1.5
+SOFT_LIMIT_KGF = 2.5
+BACKOFF_MARGIN_KGF = 0.25
 
 
 def positive_float(value):
@@ -58,7 +60,7 @@ def relative_pose(msg, tip_axis=None):
     return (*xyz, dx * scale, dy * scale)
 
 
-def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
+def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, soft_limit=SOFT_LIMIT_KGF):
     gain = np.asarray(json.loads((TRACKING / "calibration.json").read_text())["gain_mm_per_kgf"])[:2]
     if gain.shape != (2, 6) or not np.isfinite(gain).all() or np.linalg.matrix_rank(gain) != 2:
         raise ValueError("Invalid horizontal path calibration")
@@ -98,8 +100,8 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
             velocity.fill(0)
             dt = 0.02
         loads = np.asarray([channel[0] for channel in controller.pid_status()])
-        if loads.shape != (6,) or not np.isfinite(loads).all() or max(abs(loads)) >= 2.0:
-            return "invalid or excessive tendon load", first, last
+        if loads.shape != (6,) or not np.isfinite(loads).all():
+            return "invalid tendon load", first, last
 
         x, y, z = xyz[:3]
         lateral = math.hypot(x, y)
@@ -109,15 +111,21 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
         if first is None:
             first = xyz
         last = (now, lateral, z, loads, tilt)
-        error = -np.array([x, y])
+        error = -np.array([x, y], dtype=float)
         centered = lateral <= xy_tol_mm and (tilt is None or tilt <= tilt_tol_deg)
-        if tilt is not None and tilt > tilt_tol_deg and lateral <= xy_tol_mm:
+        if tilt is not None and tilt > tilt_tol_deg:
             # The upward-facing tip axis leans opposite the hanging arm's bend.
-            error = np.array(xyz[3:]) * math.pi / 180 * abs(z) / 2
+            # Limit the orientation contribution while the tip is far off-center.
+            tilt_mm = np.array(xyz[3:]) * math.pi / 180 * abs(z) / 2
+            error += tilt_mm * min(1.0, max(xy_tol_mm, lateral / 2) / np.linalg.norm(tilt_mm))
         if previous is not None:
             velocity += (1 - math.exp(-dt / 0.20)) * ((error - previous) / dt - velocity)
         previous, previous_stamp = error, stamp
-        if centered:
+        if np.max(np.abs(loads)) >= soft_limit - BACKOFF_MARGIN_KGF:
+            phase = "tension_backoff"
+            integral.fill(0)
+            desired = np.full(6, PRELOAD)
+        elif centered:
             phase = "relax"
             integral.fill(0)
             desired = np.full(6, PRELOAD)
@@ -143,7 +151,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "pins.json")
     parser.add_argument("--xy-tol-mm", type=positive_float, default=1.0)
-    parser.add_argument("--max-tension-kg", type=positive_float, default=2.0)
+    parser.add_argument("--max-tension-kg", type=positive_float, default=SOFT_LIMIT_KGF,
+                        help="Soft measured-load ceiling in kgf (default 2.5).")
     orientation = parser.add_mutually_exclusive_group()
     orientation.add_argument("--tip-axis", choices=("x", "y", "z"),
                              help="Calibrated local arm_tip axis for tilt correction (default: z).")
@@ -161,10 +170,12 @@ def main():
 
     settings = json.loads(args.config.read_text())
     force_limit, rate_limit = safety_limits(settings)
-    force_limit = min(force_limit, args.max_tension_kg)
+    soft_limit = min(args.max_tension_kg, SOFT_LIMIT_KGF, force_limit)
+    # Keep a separate native fault limit for excursions beyond software backoff.
+    force_limit = min(force_limit, soft_limit + BACKOFF_MARGIN_KGF)
     step_limit = settings.get("max_tightening_steps", 3000)
     required_force = CAP
-    if force_limit <= required_force or type(step_limit) is not int or step_limit <= 0:
+    if soft_limit - BACKOFF_MARGIN_KGF <= required_force or type(step_limit) is not int or step_limit <= 0:
         parser.error(f"Force limit must exceed {required_force:g} kgf and tightening limit must be positive.")
 
     pose = None
@@ -210,7 +221,7 @@ def main():
                 )
                 try:
                     result, first, last = home(
-                        controller, poll_pose, writer.writerow, args.xy_tol_mm, deadline, tilt_tol_deg,
+                        controller, poll_pose, writer.writerow, args.xy_tol_mm, deadline, tilt_tol_deg, soft_limit,
                     )
                 finally:
                     controller.stop()
