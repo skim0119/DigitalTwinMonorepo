@@ -101,20 +101,22 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
                 if now - last[0] > 0.35:
                     return "lost force feedback", first, last
                 controller.command([None] * 6, True, min(0.15, deadline - now))
-                previous = previous_stamp = settled = None
+                previous = None
                 velocity.fill(0)
             continue
         stamp, xyz = pose
         if stamp == previous_stamp or now - stamp > POSE_MAX_AGE_S:
             controller.command([None] * 6, True, min(0.15, deadline - now))
-            previous = settled = None
+            previous = None
             velocity.fill(0)
             continue
         dt = 0.02 if previous_stamp is None else stamp - previous_stamp
         if not 0 < dt <= 1.0:
             return "feedback gap", first, last
+        if dt > POSE_MAX_AGE_S:
+            settled = None
         if dt >= 0.10:
-            previous = settled = None
+            previous = None
             velocity.fill(0)
             dt = 0.02
         loads = np.asarray([channel[0] for channel in controller.pid_status()])
