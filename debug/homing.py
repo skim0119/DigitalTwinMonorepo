@@ -21,6 +21,17 @@ MAX_RUN_S = 100.0
 POSE_MAX_AGE_S = 0.25
 FORCE_TOL_KGF = 0.02
 SETTLE_S = 1.5
+XY_TOL_MM = 20.0
+TILT_TOL_DEG = 15.0
+# Median peak-minus-baseline response per measured kgf, from six cycles at
+# each of 0.75 and 1.5 kgf (motor-scale-cycles-20261206T040328Z).
+# Native motor order; world XY in mm and upward-facing tip tilt XY in degrees.
+POSTURE_GAIN = np.array([
+    [1.58, 7.71, -10.76, -17.92, 12.61, -0.54],
+    [11.78, 5.54, 7.56, -9.99, -6.82, -20.55],
+    [-2.88, -2.19, 3.54, 4.31, -4.75, -0.34],
+    [-5.42, -3.53, -4.01, 5.77, 1.72, 8.90],
+])
 SOFT_LIMIT_KGF = 2.5
 BACKOFF_MARGIN_KGF = 0.25
 
@@ -61,13 +72,15 @@ def relative_pose(msg, tip_axis=None):
 
 
 def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, soft_limit=SOFT_LIMIT_KGF):
-    gain = np.asarray(json.loads((TRACKING / "calibration.json").read_text())["gain_mm_per_kgf"])[:2]
-    if gain.shape != (2, 6) or not np.isfinite(gain).all() or np.linalg.matrix_rank(gain) != 2:
-        raise ValueError("Invalid horizontal path calibration")
-    allocation = np.linalg.pinv(gain)
+    weights = np.array([1., 1., XY_TOL_MM / TILT_TOL_DEG, XY_TOL_MM / TILT_TOL_DEG])
+    if tilt_tol_deg is None:
+        weights = weights[:2]
+    gain = weights[:, None] * POSTURE_GAIN[:len(weights)]
+    # Damping limits force demand for weakly controllable combinations of bend and tilt.
+    allocation = np.linalg.solve(gain.T @ gain + 8**2 * np.eye(6), gain.T)
     cmd = np.full(6, PRELOAD)
-    integral = np.zeros(2)
-    velocity = np.zeros(2)
+    integral = np.zeros(len(weights))
+    velocity = np.zeros(len(weights))
     previous = previous_stamp = settled = first = last = None
     start = deadline - MAX_RUN_S
     while time.monotonic() < deadline:
@@ -111,13 +124,8 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
         if first is None:
             first = xyz
         last = (now, lateral, z, loads, tilt)
-        error = -np.array([x, y], dtype=float)
+        error = -weights * np.array([x, y, *xyz[3:]][:len(weights)])
         centered = lateral <= xy_tol_mm and (tilt is None or tilt <= tilt_tol_deg)
-        if tilt is not None and tilt > tilt_tol_deg:
-            # The upward-facing tip axis leans opposite the hanging arm's bend.
-            # Limit the orientation contribution while the tip is far off-center.
-            tilt_mm = np.array(xyz[3:]) * math.pi / 180 * abs(z) / 2
-            error += tilt_mm * min(1.0, max(xy_tol_mm, lateral / 2) / np.linalg.norm(tilt_mm))
         if previous is not None:
             velocity += (1 - math.exp(-dt / 0.20)) * ((error - previous) / dt - velocity)
         previous, previous_stamp = error, stamp
@@ -150,7 +158,7 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "pins.json")
-    parser.add_argument("--xy-tol-mm", type=positive_float, default=1.0)
+    parser.add_argument("--xy-tol-mm", type=positive_float, default=XY_TOL_MM)
     parser.add_argument("--max-tension-kg", type=positive_float, default=SOFT_LIMIT_KGF,
                         help="Soft measured-load ceiling in kgf (default 2.5).")
     orientation = parser.add_mutually_exclusive_group()
@@ -159,7 +167,7 @@ def main():
     orientation.add_argument("--position-only", dest="tip_axis", action="store_const", const=None,
                              help="Home tip position only.")
     parser.set_defaults(tip_axis="z")
-    parser.add_argument("--tilt-tol-deg", type=positive_float, default=2.0)
+    parser.add_argument("--tilt-tol-deg", type=positive_float, default=TILT_TOL_DEG)
     args = parser.parse_args()
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
