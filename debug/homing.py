@@ -136,14 +136,15 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
         previous, previous_stamp = error, stamp
         # Judge retained bend after unloading, even if the loaded tip never
         # reaches the target. Continuous pulling masks viscoelastic recovery.
-        if correction_started is not None and (centered or stamp - correction_started >= 4):
-            release_until = stamp + 6
+        inside_margin = lateral <= 0.75 * xy_tol_mm and (tilt is None or tilt <= 0.6 * tilt_tol_deg)
+        if correction_started is not None and (inside_margin or stamp - correction_started >= 7):
+            release_until = stamp + 10
             correction_started = None
         if np.max(np.abs(loads)) >= soft_limit - BACKOFF_MARGIN_KGF:
             phase = "tension_backoff"
             integral.fill(0)
             desired = np.full(6, PRELOAD)
-        elif centered or stamp < release_until:
+        elif (centered and correction_started is None) or stamp < release_until:
             phase = "relax"
             integral.fill(0)
             desired = np.full(6, PRELOAD)
@@ -158,7 +159,7 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
                     residual = gain @ pulse - request
                     residual[:2] *= max(0., 1 - 0.85 * xy_tol_mm / max(np.linalg.norm(residual[:2]), 1e-9))
                     if tilt is not None:
-                        residual[2:] *= max(0., 1 - 0.70 * weights[2] * tilt_tol_deg / max(np.linalg.norm(residual[2:]), 1e-9))
+                        residual[2:] *= max(0., 1 - 0.35 * weights[2] * tilt_tol_deg / max(np.linalg.norm(residual[2:]), 1e-9))
                     pulse = np.clip(pulse - step * (gain.T @ residual + pulse), 0, CAP - PRELOAD)
             desired = PRELOAD + pulse
         cmd += np.clip(desired - cmd, -RATE * dt, RATE * dt)
