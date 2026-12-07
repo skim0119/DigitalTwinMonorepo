@@ -1,12 +1,4 @@
-"""Counter-bend SpiRob and verify vertical alignment at 0.1 kgf per tendon.
-
-Pass signed probe offsets, e.g. --m0 0.1 --m5 -0.3, for one manual cycle.
-Unspecified tendons stay at baseline. Payout saturates at zero tension.
-Without motor arguments the original automatic procedure runs.
-
-The mocap frame must have +Z aligned with gravity-up. This standalone debug
-run stops force control on exit.
-"""
+"""Center the hanging tip with mocap feedback, then verify at relaxed preload."""
 
 import argparse
 import csv
@@ -16,104 +8,19 @@ import math
 import os
 import sys
 import time
-from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = (0.1,) * 6
-INCREMENT_RATE_KGF_S = 0.5
-DECREMENT_RATE_KGF_S = 0.1
+TRACKING = ROOT / "research" / "circle-control"
+sys.path.insert(0, str(TRACKING))
+import numpy as np
+from mpc_path import CAP, PRELOAD, RATE
+
 MAX_RUN_S = 100.0
-SETTLE_S = 0.5
-FORCE_TOL_KGF = 0.02
 POSE_MAX_AGE_S = 0.25
-BASELINE_S = 0.8
-PROBE_S = 0.75
-PROBE_ON_S = 0.60
-PROBE_KGF = 0.35
-CORRECTION_KGF = 0.65
-FINAL_S = 2.5
-RETRY_SETTLE_S = 1.5
-MAX_PULSE_S = 2.0
-
-
-def pull(tendon, force):
-    targets = list(TARGETS)
-    targets[tendon] = force
-    return targets
-
-
-class CounterBend:
-    def __init__(self, known_tendon=None, *, angle=False):
-        self.known_tendon = known_tendon
-        self.angle = angle
-        self.pulse_start = None
-        self.pulse_xy = None
-        self.known_direction = None
-        self.start = None
-        self.probe_starts = {}
-        self.responses = {}
-        self.returning = False
-        self.selected = None
-
-    def command(self, now, deadline, xyz, xy_tol_mm):
-        if self.start is None:
-            self.start = now
-        elapsed = now - self.start
-        if elapsed < BASELINE_S:
-            return "baseline", TARGETS
-        final_s = 4.0 if self.known_tendon is not None else FINAL_S
-        if self.returning or deadline - now <= final_s + SETTLE_S:
-            return "verify", TARGETS
-
-        probe_time = elapsed - BASELINE_S
-        tendon = int(probe_time / PROBE_S)
-        if self.known_tendon is None and tendon < len(TARGETS):
-            if probe_time - tendon * PROBE_S < PROBE_ON_S:
-                self.probe_starts.setdefault(tendon, xyz)
-                return "probe", pull(tendon, PROBE_KGF)
-            if tendon in self.probe_starts and tendon not in self.responses:
-                self.responses[tendon] = tuple(a - b for a, b in zip(xyz, self.probe_starts[tendon]))
-            return "release", TARGETS
-
-        x, y, _ = xyz
-        lateral = math.hypot(x, y)
-        if self.pulse_start is None and lateral > xy_tol_mm:
-            if self.known_tendon is not None:
-                if self.known_direction is None:
-                    self.known_direction = (x, y)
-                dx, dy = self.known_direction
-                if x * dx + y * dy > 0:
-                    self.selected = self.known_tendon
-            elif self.responses:
-                inward_mm, _, selected = max(
-                    (-(x * dx + y * dy) / lateral, -dz, index)
-                    for index, (dx, dy, dz) in self.responses.items()
-                )
-                if inward_mm > 0.5:
-                    self.selected = selected
-            if self.selected is not None:
-                self.pulse_start = now
-                self.pulse_xy = (x, y)
-
-        if self.pulse_start is not None:
-            x0, y0 = self.pulse_xy
-            initial_offset = math.hypot(x0, y0)
-            if (now - self.pulse_start < (0.5 if self.angle else MAX_PULSE_S)
-                    and -2.0 * initial_offset < x * x0 + y * y0
-                    and lateral <= initial_offset + 2.0):
-                return "counter-bend", pull(self.selected, PROBE_KGF if self.angle else CORRECTION_KGF)
-        self.returning = True
-        return "verify", TARGETS
-
-    def retry(self):
-        if self.pulse_start is None:
-            return False
-        self.pulse_start = None
-        self.selected = None
-        self.returning = False
-        return True
+FORCE_TOL_KGF = 0.02
+SETTLE_S = 1.5
 
 
 def positive_float(value):
@@ -151,141 +58,70 @@ def relative_pose(msg, tip_axis=None):
     return (*xyz, dx * scale, dy * scale)
 
 
-class ManualProbe:
-    def __init__(self, peaks):
-        self.peaks = tuple(peaks)
-        self.phase = "baseline"
-        self.elapsed = 0.0
-        self.previous = None
-        self.stable_since = None
-
-    def command(self, now, forces):
-        dt = 0 if self.previous is None else min(now - self.previous, 0.05)
-        self.previous = now
-        self.elapsed += dt
-        start, end = TARGETS, TARGETS
-        if self.phase == "probe":
-            end = self.peaks
-        elif self.phase == "return":
-            start = self.peaks
-        targets = []
-        for a, b in zip(start, end):
-            if b >= a:
-                targets.append(min(b, a + INCREMENT_RATE_KGF_S * self.elapsed))
-            else:
-                targets.append(max(b, a - DECREMENT_RATE_KGF_S * self.elapsed))
-        phase = self.phase
-        settled = tuple(targets) == end and all(
-            abs(f - b) <= FORCE_TOL_KGF for f, b in zip(forces, end))
-        if settled:
-            if self.stable_since is None:
-                self.stable_since = now
-            hold = PROBE_ON_S if phase == "probe" else SETTLE_S
-            if now - self.stable_since >= hold:
-                self.phase = {"baseline": "probe", "probe": "return", "return": "done"}[phase]
-                self.elapsed = 0.0
-                self.stable_since = None
-        else:
-            self.stable_since = None
-        return phase, targets
-
-
-def home(controller, poll_pose, write_row, xy_tol_mm, deadline, known_tendon=None,
-         tilt_tol_deg=None, manual=None):
+def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
+    gain = np.asarray(json.loads((TRACKING / "calibration.json").read_text())["gain_mm_per_kgf"])[:2]
+    if gain.shape != (2, 6) or not np.isfinite(gain).all() or np.linalg.matrix_rank(gain) != 2:
+        raise ValueError("Invalid horizontal path calibration")
+    allocation = np.linalg.pinv(gain)
+    cmd = np.full(6, PRELOAD)
+    integral = np.zeros(2)
+    velocity = np.zeros(2)
+    previous = previous_stamp = settled = first = last = None
     start = deadline - MAX_RUN_S
-    first = last = None
-    stable = deque()
-    verification_started = None
-    minimum_verification = 4.0 if known_tendon is not None else RETRY_SETTLE_S
-    next_sample = start
-    angle_stage = False
-    sequence = CounterBend(known_tendon)
-    while (remaining := deadline - time.monotonic()) > 0:
-        pose = poll_pose(min(0.05, remaining))
+    while time.monotonic() < deadline:
+        pose = poll_pose(0.05)
         now = time.monotonic()
         if now >= deadline:
             break
-        if pose is not None and first is None:
-            first = pose[1]
-        if now < next_sample:
+        if pose is None or now - pose[0] > POSE_MAX_AGE_S or not controller.ready():
+            if last is not None:
+                return "lost pose or force feedback", first, last
             continue
-        next_sample = now + 0.05
-        try:
-            if pose is None or now - pose[0] > POSE_MAX_AGE_S:
-                if last is not None:
-                    return "mocap data lost", first, last
-                continue
-            if not controller.ready():
-                stable.clear()
-                if manual is not None and last is not None:
-                    return "load-cell data lost", first, last
-                if last is not None:
-                    # Native PID pauses stale channels while it waits for fresh readings.
-                    controller.command(TARGETS, True, min(0.15, deadline - now))
-                continue
-            xyz = pose[1][:3]
-            tilt_xy = pose[1][3:]
-            feedback = (*tilt_xy, -1.0) if angle_stage else xyz
-            tolerance = tilt_tol_deg if angle_stage else xy_tol_mm
-            forces = tuple(channel[0] for channel in controller.pid_status())
-            if len(forces) != 6 or not all(math.isfinite(force) for force in forces):
-                return "invalid load-cell reading", first, last
-            if manual is None:
-                phase, targets = sequence.command(now, deadline, feedback, tolerance)
-            else:
-                phase, targets = manual.command(now, forces)
-            controller.command(targets, True, min(0.15, deadline - now))
-        except RuntimeError as error:
-            return f"controller fault: {error}", first, last
-        stamp = pose[0]
-        tilt = math.hypot(*tilt_xy) if tilt_xy else None
-        x, y, z = xyz
+        stamp, xyz = pose
+        if stamp == previous_stamp:
+            continue
+        dt = 0.02 if previous_stamp is None else stamp - previous_stamp
+        if not 0 < dt < 0.15:
+            return "feedback gap", first, last
+        loads = np.asarray([channel[0] for channel in controller.pid_status()])
+        if loads.shape != (6,) or not np.isfinite(loads).all() or max(abs(loads)) >= 2.0:
+            return "invalid or excessive tendon load", first, last
+
+        x, y, z = xyz[:3]
         lateral = math.hypot(x, y)
-        error = max(abs(force - target) for force, target in zip(forces, TARGETS))
-        stage = "manual" if manual is not None else ("angle" if angle_stage else "position")
-        write_row((now - start, stage, phase,
-                   *xyz, lateral, tilt, *targets, *forces))
-        last = (now, lateral, z, forces, tilt)
-        if manual is not None:
-            if manual.phase == "done":
-                return "probe complete", first, last
-            continue
-        if phase == "verify" and verification_started is None:
-            verification_started = now
-        if (angle_stage and phase == "verify" and now - verification_started >= RETRY_SETTLE_S
-                and error <= FORCE_TOL_KGF and lateral > xy_tol_mm):
-            angle_stage = False
-            sequence = CounterBend(known_tendon)
-            verification_started = None
-            stable.clear()
-            continue
-        residual = tilt if angle_stage else lateral
-        if (phase == "verify" and now - verification_started >= RETRY_SETTLE_S
-                and residual > tolerance and error <= FORCE_TOL_KGF and z < 0
-                and deadline - now > max(FINAL_S, minimum_verification) + SETTLE_S
-                and sequence.retry()):
-            verification_started = None
-            stable.clear()
-            continue
-        if (phase not in ("baseline", "verify") or lateral > xy_tol_mm or z >= 0
-                or error > FORCE_TOL_KGF or (angle_stage and tilt > tilt_tol_deg)):
-            stable.clear()
-            continue
-        if not stable or stamp > stable[-1][0]:
-            stable.append((stamp, xyz))
-        while len(stable) > 1 and stamp - stable[1][0] >= SETTLE_S:
-            stable.popleft()
-        if stamp - stable[0][0] >= SETTLE_S:
-            settle_time = RETRY_SETTLE_S if tilt_tol_deg is not None else minimum_verification
-            if phase == "verify" and now - verification_started < settle_time:
-                continue
-            if all(math.dist(xyz, point) <= xy_tol_mm for _, point in stable):
-                if tilt_tol_deg is None or angle_stage:
-                    return "homed", first, last
-                angle_stage = True
-                sequence = CounterBend(angle=True)
-                verification_started = None
-                stable.clear()
+        tilt = math.hypot(*xyz[3:]) if tilt_tol_deg is not None else None
+        if z >= 0:
+            return "tip is above the base", first, last
+        if first is None:
+            first = xyz
+        last = (now, lateral, z, loads, tilt)
+        error = -np.array([x, y])
+        centered = lateral <= xy_tol_mm and (tilt is None or tilt <= tilt_tol_deg)
+        if tilt is not None and tilt > tilt_tol_deg and lateral <= xy_tol_mm:
+            # The upward-facing tip axis leans opposite the hanging arm's bend.
+            error = np.array(xyz[3:]) * math.pi / 180 * abs(z) / 2
+        if previous is not None:
+            velocity += (1 - math.exp(-dt / 0.20)) * ((error - previous) / dt - velocity)
+        previous, previous_stamp = error, stamp
+        if centered:
+            phase = "relax"
+            integral.fill(0)
+            desired = np.full(6, PRELOAD)
+        else:
+            phase = "center"
+            integral = np.clip(integral + dt * error, -20, 20)
+            correction = allocation @ (0.9 * error + 0.15 * integral + 0.12 * velocity)
+            desired = np.clip(cmd + dt * correction, PRELOAD, CAP)
+        cmd += np.clip(desired - cmd, -RATE * dt, RATE * dt)
+        controller.command(cmd.tolist(), True, min(0.15, deadline - now))
+        write_row((now - start, phase, x, y, z, lateral, tilt, *cmd, *loads))
+        if centered and np.all(cmd == PRELOAD) and max(abs(loads - PRELOAD)) <= FORCE_TOL_KGF:
+            if settled is None:
+                settled = stamp
+            if stamp - settled >= SETTLE_S:
+                return "homed", first, last
+        else:
+            settled = None
     return "timeout", first, last
 
 
@@ -293,9 +129,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "pins.json")
     parser.add_argument("--xy-tol-mm", type=positive_float, default=1.0)
-    parser.add_argument("--max-tension-kg", type=positive_float, default=4.5)
-    parser.add_argument("--known-tendon", type=int, choices=range(1, 7),
-                        help="Use a previously measured inward tendon for pulses of up to 2 s.")
+    parser.add_argument("--max-tension-kg", type=positive_float, default=2.0)
     orientation = parser.add_mutually_exclusive_group()
     orientation.add_argument("--tip-axis", choices=("x", "y", "z"),
                              help="Calibrated local arm_tip axis for tilt correction (default: z).")
@@ -303,28 +137,8 @@ def main():
                              help="Home tip position only.")
     parser.set_defaults(tip_axis="z")
     parser.add_argument("--tilt-tol-deg", type=positive_float, default=2.0)
-    for i in range(6):
-        parser.add_argument(f"--m{i}", type=float, metavar="DELTA_KGF",
-                            help=f"Probe motor {i} by a signed offset from 0.1 kgf.")
     args = parser.parse_args()
-    offsets = [getattr(args, f"m{i}") for i in range(6)]
-    manual = None
-    if any(delta is not None for delta in offsets):
-        if args.known_tendon is not None:
-            parser.error("--known-tendon applies only to automatic homing")
-        if not all(math.isfinite(v) for v in offsets if v is not None):
-            parser.error("motor offsets must be finite")
-        if not all(math.isfinite(v) and v > 0 for v in
-                   (INCREMENT_RATE_KGF_S, DECREMENT_RATE_KGF_S)):
-            parser.error("increment and decrement rates must be positive and finite")
-        requested = [b + (delta or 0.0) for b, delta in zip(TARGETS, offsets)]
-        for i, target in enumerate(requested):
-            if target < 0:
-                print(f"Motor {i}: requested {target:.3f} kgf; limiting to 0 kgf.", flush=True)
-        manual = ManualProbe(max(0.0, value) for value in requested)
-        print("Probe targets (kgf), motors 0–5:", *manual.peaks, flush=True)
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
-    known_tendon = None if args.known_tendon is None else args.known_tendon - 1
 
     import rclpy
     from control_core import open_controller, safety_limits
@@ -335,7 +149,7 @@ def main():
     force_limit, rate_limit = safety_limits(settings)
     force_limit = min(force_limit, args.max_tension_kg)
     step_limit = settings.get("max_tightening_steps", 3000)
-    required_force = CORRECTION_KGF if manual is None else max(*TARGETS, *manual.peaks)
+    required_force = CAP
     if force_limit <= required_force or type(step_limit) is not int or step_limit <= 0:
         parser.error(f"Force limit must exceed {required_force:g} kgf and tightening limit must be positive.")
 
@@ -369,7 +183,7 @@ def main():
             with path.open("w", newline="") as stream:
                 print(f"Performance CSV: {path}", flush=True)
                 writer = csv.writer(stream)
-                writer.writerow(("elapsed_s", "stage", "phase", "x_mm", "y_mm", "z_mm",
+                writer.writerow(("elapsed_s", "phase", "x_mm", "y_mm", "z_mm",
                                  "lateral_mm", "tip_tilt_deg",
                                  *(f"target_{i}_kgf" for i in range(1, 7)),
                                  *(f"tendon_{i}_kgf" for i in range(1, 7))))
@@ -382,7 +196,7 @@ def main():
                 )
                 try:
                     result, first, last = home(
-                        controller, poll_pose, writer.writerow, args.xy_tol_mm, deadline, known_tendon, tilt_tol_deg, manual,
+                        controller, poll_pose, writer.writerow, args.xy_tol_mm, deadline, tilt_tol_deg,
                     )
                 finally:
                     controller.stop()
@@ -404,7 +218,7 @@ def main():
     else:
         print("No complete mocap and load-cell measurements.")
         print("Homing requires arm_base and a valid arm_tip pose in one frame.")
-    return 0 if result in ("homed", "probe complete") else 1
+    return 0 if result == "homed" else 1
 
 
 if __name__ == "__main__":
