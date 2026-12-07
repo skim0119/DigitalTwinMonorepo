@@ -44,6 +44,9 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 #force-locks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem}
 #pose-list{list-style:none;padding:0;margin:.5rem 0 0}
 #pose-list li{border-top:1px solid #d5ddd8;padding:.45rem 0;overflow-wrap:anywhere}
+#homing canvas{width:100%;display:block;margin:.35rem 0 1rem}
+#homing h3{font:normal 1.1rem "Times New Roman",serif;margin:.4rem 0}
+#arm-view{touch-action:pan-y;cursor:ew-resize}
 </style>
 <main><header><strong>SpiRob</strong><h1>Debug board</h1>
 <div class="status"><span id="status" role="status">Connecting…</span><button id="stop" disabled>Stop tool</button></div>
@@ -64,6 +67,12 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <ul id="pose-list"></ul>
 </section>
 </aside>
+<section id="homing" hidden aria-label="Homing progression">
+<h3>Tip position relative to base (mm)</h3><canvas id="home-position" height="175" aria-label="Tip X, Y and Z in world axes versus time"></canvas>
+<h3>Tip orientation in world axes (°)</h3><canvas id="home-orientation" height="175" aria-label="Roll, pitch and yaw versus time"></canvas>
+<h3>Arm posture</h3><canvas id="arm-view" height="260" aria-label="3D arm posture with local Z directors. Drag horizontally to rotate." tabindex="0"></canvas>
+<small id="home-caption"></small>
+</section>
 <section id="visual" hidden><h2 id="mode"></h2><p id="guide"></p><div id="wheel"></div><strong id="selected"></strong><div id="continuous" hidden>
 <div class="force-settings">
 <label>Minimum <output id="minimum-value">0.00 kgf</output><input id="minimum" type="range" min="0" max=".5" step=".05" value="0"></label>
@@ -114,6 +123,7 @@ async function update(path='/status',values={}){
     if(state.tool==='homing'&&!state.running)
       statusLine.textContent=state.exit===0?'Arm homed':'Homing ended without a verified home';
     renderControls(state);
+    showHoming(state);
     runner.hidden=Boolean(state.twin);
     document.querySelector('[aria-labelledby="posture-heading"]').hidden=Boolean(state.twin);
     document.querySelector('.measured').textContent=state.twin?'Simulated applied force':'Measured force';
@@ -126,11 +136,11 @@ async function update(path='/status',values={}){
   }catch(error){
     if(request!==revision)return;
     errorLine.textContent=error.message;
-    if(path==='/status'){showPosture();renderControls({});showRunner('unavailable');statusLine.textContent='Connection lost';starts.forEach(button=>button.disabled=true)}
+    if(path==='/status'){showPosture();showHoming({tool:'homing',offline:true});renderControls({});showRunner('unavailable');statusLine.textContent='Connection lost';starts.forEach(button=>button.disabled=true)}
   }
 }
 function action(path,values){errorLine.textContent='';starts.forEach(button=>button.disabled=true);return update(path,values)}
 document.querySelectorAll('[data-tool]').forEach(button=>button.onclick=()=>action('/start',{tool:button.dataset.tool}));
 stopButton.onclick=()=>action('/stop',{});
-async function poll(){await update();setTimeout(poll,visual.hidden?2000:400)}poll();
+async function poll(){await update();setTimeout(poll,visual.hidden && !homingLive?2000:400)}poll();
 </script></html>
