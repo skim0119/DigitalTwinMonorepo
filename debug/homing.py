@@ -82,13 +82,15 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
     integral = np.zeros(len(weights))
     velocity = np.zeros(len(weights))
     previous = previous_stamp = settled = first = last = None
+    release_until = 0.0
+    correction_started = None
     start = deadline - MAX_RUN_S
     while time.monotonic() < deadline:
         pose = poll_pose(0.05)
         now = time.monotonic()
         if now >= deadline:
             break
-        if pose is None or now - pose[0] > POSE_MAX_AGE_S:
+        if pose is None or now - pose[0] > 1.0:
             if last is not None:
                 return "lost mocap feedback", first, last
             continue
@@ -101,12 +103,13 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
                 velocity.fill(0)
             continue
         stamp, xyz = pose
-        if stamp == previous_stamp:
+        if stamp == previous_stamp or now - stamp > POSE_MAX_AGE_S:
             controller.command([None] * 6, True, min(0.15, deadline - now))
-            settled = None
+            previous = settled = None
+            velocity.fill(0)
             continue
         dt = 0.02 if previous_stamp is None else stamp - previous_stamp
-        if not 0 < dt <= POSE_MAX_AGE_S:
+        if not 0 < dt <= 1.0:
             return "feedback gap", first, last
         if dt >= 0.10:
             previous = settled = None
@@ -125,20 +128,32 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
             first = xyz
         last = (now, lateral, z, loads, tilt)
         error = -weights * np.array([x, y, *xyz[3:]][:len(weights)])
+        # Spend control authority on whichever constraint is furthest from
+        # acceptance. Keep a margin inside the target during release.
+        error[:2] *= max(0., 1 - 0.6 * xy_tol_mm / max(lateral, 1e-9))
+        if tilt is not None:
+            error[2:] *= max(0., 1 - 0.6 * tilt_tol_deg / max(tilt, 1e-9))
         centered = lateral <= xy_tol_mm and (tilt is None or tilt <= tilt_tol_deg)
         if previous is not None:
             velocity += (1 - math.exp(-dt / 0.20)) * ((error - previous) / dt - velocity)
         previous, previous_stamp = error, stamp
+        # Judge retained bend after unloading, even if the loaded tip never
+        # reaches the target. Continuous pulling masks viscoelastic recovery.
+        if correction_started is not None and (centered or stamp - correction_started >= 4):
+            release_until = stamp + 6
+            correction_started = None
         if np.max(np.abs(loads)) >= soft_limit - BACKOFF_MARGIN_KGF:
             phase = "tension_backoff"
             integral.fill(0)
             desired = np.full(6, PRELOAD)
-        elif centered:
+        elif centered or stamp < release_until:
             phase = "relax"
             integral.fill(0)
             desired = np.full(6, PRELOAD)
         else:
             phase = "center"
+            if correction_started is None:
+                correction_started = stamp
             integral = np.clip(integral + dt * error, -20, 20)
             correction = allocation @ (0.9 * error + 0.15 * integral + 0.12 * velocity)
             desired = np.clip(cmd + dt * correction, PRELOAD, CAP)
