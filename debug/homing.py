@@ -190,6 +190,7 @@ def main():
                              help="Home tip position only.")
     parser.set_defaults(tip_axis="z")
     parser.add_argument("--tilt-tol-deg", type=positive_float, default=TILT_TOL_DEG)
+    parser.add_argument("--hardware-lock-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
@@ -223,7 +224,11 @@ def main():
         rclpy.spin_once(node, timeout_sec=timeout)
         return pose
 
-    with (Path.home() / ".spirob-experiment-hardware.lock").open("a") as lock:
+    lock_path = Path.home() / ".spirob-experiment-hardware.lock"
+    with (lock_path.open("a") if args.hardware_lock_fd is None
+          else os.fdopen(args.hardware_lock_fd, "a")) as lock:
+        if not os.path.samestat(os.fstat(lock.fileno()), lock_path.stat()):
+            raise SystemExit("Invalid hardware lock descriptor.")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

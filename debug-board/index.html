@@ -52,6 +52,7 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <div class="workspace">
 <aside aria-label="Debug tools and posture">
 <section aria-label="Debug tools">
+<div class="row"><div><h2>Homing</h2><p>Center the tip within 20 mm and 15° of vertical, then verify relaxed tendon loads.</p></div><button data-tool="homing" disabled>Home arm</button></div>
 <div class="row"><div><h2>PID Multi</h2><p>Adjust six tendon targets from 0 to 5 kgf.</p></div><button data-tool="pid" aria-label="Start PID Multi" disabled>Start</button></div>
 <div class="row"><div><h2>Continuous interaction</h2><p>Set tendon forces by touching the graph.</p></div><button data-tool="continuous" aria-label="Start continuous interaction" disabled>Start</button></div>
 <div class="row"><div><h2>Visual winding</h2><p>Tap or hold to wind and unwind each motor.</p></div><button data-tool="jog" disabled>Start</button></div>
@@ -78,7 +79,7 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <script>
 const starts=document.querySelectorAll('[data-tool]');
 const stopButton=document.querySelector('#stop'), statusLine=document.querySelector('#status'), errorLine=document.querySelector('#error');
-const names={continuous:'Continuous interaction',pid:'PID Multi',jog:'Visual winding',xbox:'Xbox controller'};
+const names={homing:'Homing',continuous:'Continuous interaction',pid:'PID Multi',jog:'Visual winding',xbox:'Xbox controller'};
 const runner=document.querySelector('#runner');
 function showRunner(state){
   runner.dataset.state=state;
@@ -110,6 +111,8 @@ async function update(path='/status',values={}){
     if(request!==revision)return;
     if(!response.ok)throw Error(state.error||'Request failed');
     statusLine.textContent=!state.tool?'Idle':names[state.tool]+' · '+(state.running?(state.stopping?'Stopping':'Running'):(state.exit===0?'Finished':'Exited with code '+state.exit));
+    if(state.tool==='homing'&&!state.running)
+      statusLine.textContent=state.exit===0?'Arm homed':'Homing ended without a verified home';
     renderControls(state);
     runner.hidden=Boolean(state.twin);
     document.querySelector('[aria-labelledby="posture-heading"]').hidden=Boolean(state.twin);

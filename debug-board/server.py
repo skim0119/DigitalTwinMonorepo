@@ -24,6 +24,8 @@ HARDWARE_LOCK = Path.home() / ".spirob-experiment-hardware.lock"
 def command(tool):
     if tool in ("pid", "jog", "continuous"):
         return [sys.executable, "-u", str(HERE / "live.py"), tool]
+    if tool == "homing":
+        return [sys.executable, "-u", str(ROOT / "debug" / "homing.py")]
     if tool == "xbox":
         return [sys.executable, "-u", str(ROOT / "debug" / "xbox_controller_6motors.py")]
     raise ValueError("Unknown tool")
@@ -75,6 +77,8 @@ class Board:
                         parent.setblocking(False)
                         self.channel = parent
                     else:
+                        if tool == "homing":
+                            args.extend(["--hardware-lock-fd", str(lock.fileno())])
                         self.process = subprocess.Popen(args, cwd=ROOT, pass_fds=(lock.fileno(),),
                                                         stdin=subprocess.DEVNULL, start_new_session=True)
                 self.session = secrets.token_hex(12)
