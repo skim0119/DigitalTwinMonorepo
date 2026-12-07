@@ -47,3 +47,21 @@ class HomingTest(unittest.TestCase):
         release = next(i for i, row in enumerate(rows) if row[1] == "tension_backoff")
         self.assertLess(max(rows[release][7:13]), max(rows[release-1][7:13]))
         self.assertEqual(rows[-1][1], "center")
+
+    def test_duplicate_frames_between_fresh_samples_preserve_verified_hold(self):
+        rig = Mock()
+        rig.ready.return_value = True
+        rig.pid_status.return_value = [(0.1,)] * 6
+        clock = [0.0]
+        count = [0]
+
+        def poll(_):
+            count[0] += 1
+            clock[0] = count[0] * 0.04
+            stamp = (count[0] // 2) * 0.08
+            return stamp, (18, 0, -250, 0, 14)
+
+        with patch.object(homing.time, "monotonic", lambda: clock[0]):
+            result, _, _ = homing.home(rig, poll, lambda row: None, 20, 3, 15)
+        self.assertEqual(result, "homed")
+        self.assertGreaterEqual(clock[0], homing.SETTLE_S)
