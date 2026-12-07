@@ -87,10 +87,16 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg):
             continue
         stamp, xyz = pose
         if stamp == previous_stamp:
+            controller.command([None] * 6, True, min(0.15, deadline - now))
+            settled = None
             continue
         dt = 0.02 if previous_stamp is None else stamp - previous_stamp
-        if not 0 < dt < 0.15:
+        if not 0 < dt <= POSE_MAX_AGE_S:
             return "feedback gap", first, last
+        if dt >= 0.10:
+            previous = settled = None
+            velocity.fill(0)
+            dt = 0.02
         loads = np.asarray([channel[0] for channel in controller.pid_status()])
         if loads.shape != (6,) or not np.isfinite(loads).all() or max(abs(loads)) >= 2.0:
             return "invalid or excessive tendon load", first, last
