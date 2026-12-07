@@ -23,6 +23,20 @@ class BoardTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Motors in use"):
                 Board().action("start", {"tool": "pid"})
 
+    def test_homing_child_reuses_board_lock(self):
+        self.assertEqual(Path(command("homing")[-1]).name, "homing.py")
+        probe = (
+            "import fcntl, os, sys; "
+            "assert sys.argv[1] == '--hardware-lock-fd'; "
+            "fd = int(sys.argv[2]); "
+            f"assert os.path.samestat(os.fstat(fd), os.stat({str(self.path)!r})); "
+            "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+        )
+        with patch("server.command", return_value=[sys.executable, "-c", probe]):
+            board = Board()
+            board.action("start", {"tool": "homing"})
+            self.assertEqual(board.process.wait(timeout=3), 0)
+
     def test_removed_force_tool_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown tool"):
             command("force")

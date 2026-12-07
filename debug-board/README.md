@@ -17,6 +17,8 @@ An active experiment blocks debug launches. While a board tool owns the motors,
 experiment uploads return HTTP 409 and can be retried after the tool exits.
 The Pi releases the shared lock automatically on tool exit, including crashes.
 
+**Home arm** runs the calibrated homing routine once. “Arm homed” means the tip and all six loads passed the verification hold. Use **Stop tool** to interrupt it. Each run writes a CSV under `output/debug/`.
+
 **PID Multi** starts at 0.1 kgf on all six channels. Use the sliders arranged in a ring to
 set targets from 0 to 5 kgf in 0.05 kgf increments. Each slider shows the
 target and the filtered load-cell reading. The board displays motors in
