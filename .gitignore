@@ -253,3 +253,6 @@ __marimo__/
 /pull
 
 /output_postprocessed/
+
+# Local working copy of the private Hugging Face dataset.
+/data/
