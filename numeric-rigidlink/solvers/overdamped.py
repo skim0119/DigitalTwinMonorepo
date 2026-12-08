@@ -90,9 +90,9 @@ class OverdampedSpiRob:
             raise ValueError("Routing friction must be finite and nonnegative")
         self.tendon_gains = np.asarray(tendon_gains, dtype=float)
         if self.tendon_gains.shape != (6,) or not np.all(
-            (self.tendon_gains >= 0.5) & (self.tendon_gains <= 1.5)
+            (self.tendon_gains >= 0.0) & (self.tendon_gains <= 1.5)
         ):
-            raise ValueError("Expected six tendon gains in [0.5, 1.5]")
+            raise ValueError("Expected six tendon gains in [0.0, 1.5]")
         self.routing_friction = routing_friction
         self.length, inner, outer = read_link_geometry(geometry_file)
         ratios = np.array(
