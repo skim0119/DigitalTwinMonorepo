@@ -11,6 +11,7 @@ INSTALLED_PI_UNITS = $(patsubst %@.service,%@$(SPIROB_USER).service,$(notdir $(w
 
 .PHONY: help install setup-pi remove-pi
 help:
+	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
 	@echo 'make setup-pi   Build and install the Pi software, then enable and start its services'
 	@echo 'make remove-pi  Stop, disable, and uninstall the Pi services'
@@ -33,3 +34,13 @@ remove-pi:
 	$(if $(INSTALLED_PI_UNITS),sudo systemctl disable --now $(INSTALLED_PI_UNITS))
 	sudo rm -f -- $(PI_UNIT_FILES)
 	sudo systemctl daemon-reload
+
+# The Hugging Face dataset has its own revision history.
+HF_DATASET ?= skim0119/tendon-driven-spirob-kinematic
+DATA_DIR ?= data
+REVISION ?= main
+export HF_DATASET DATA_DIR REVISION RUN
+
+.PHONY: sync-data
+sync-data:
+	@sh scripts/sync-data.sh

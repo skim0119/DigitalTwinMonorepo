@@ -63,3 +63,26 @@ We developed and ran the Spirob experiments on a Raspberry Pi 4 Model B. The Pi 
 The GPIO streamer reads the HX711s and publishes telemetry for the monitor over WebSocket. Live experiments use the native PID and motor workers in `control_core`.
 
 This is a reference for the lab setup we used during development. The [BCM pin map](pins.json) records our GPIO assignments. For tool-specific hardware details, see the [GPIO streamer](stream-gpio/README.md), [control library](control_core/README.md), and [experiment runner](experiment-runner/README.md) READMEs.
+
+## Shared experiment and simulation data
+
+The private [SpiRob dataset](https://huggingface.co/datasets/skim0119/tendon-driven-spirob-kinematic) mirrors the
+Git-ignored root directory `data/`. Hardware recordings go in `experimental/<run-id>/`,
+simulation trajectories in `numerical/<run-id>/`, and training inputs or analyses in
+`derived/<dataset-id>/`. Each folder can contain multiple related files. Keep executable
+scripts and reusable configuration in Git. Include units, frame conventions, completion
+status, source run IDs, and the generating Git revision in the run manifest when known.
+
+With the `hf` CLI installed, authenticate with `hf auth login` using an account with
+access to the dataset. From the checkout root:
+
+```sh
+make sync-data
+make sync-data RUN=experimental/pi-outline-20261206T070101Z
+make sync-data REVISION='<dataset-commit>' DATA_DIR=/tmp/spirob-replay
+```
+
+`sync-data` downloads from the Hub. A pull can replace a local file at the same path,
+so finish new work under a fresh run ID. Use a fresh `DATA_DIR` for an exact historical
+snapshot because downloads preserve extra local files. Use the dataset commit in
+training configurations to reproduce a specific version.
