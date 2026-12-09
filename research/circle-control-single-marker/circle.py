@@ -212,18 +212,29 @@ def trial(rig, allocation, radius, period):
             return
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--check-marker", action="store_true", help="Check live tracking without opening motors")
     parser.add_argument("--topic", default="/spirob_natnet/pointCloud")
     parser.add_argument("--radius-mm", type=float, default=RADIUS)
-    parser.add_argument("--period-s", type=float, default=PERIOD)
-    args = parser.parse_args()
+    timing = parser.add_mutually_exclusive_group()
+    timing.add_argument("--period-s", type=float, default=PERIOD, help="Seconds per lap (default: 40)")
+    timing.add_argument("--speed-mm-s", type=float, help="Tangential reference speed in mm/s")
+    args = parser.parse_args(argv)
+    if args.speed_mm_s is not None:
+        if not np.isfinite(args.speed_mm_s) or args.speed_mm_s <= 0:
+            parser.error("speed must be finite and positive")
+        args.period_s = 2 * np.pi * args.radius_mm / args.speed_mm_s
     if not all(np.isfinite(v) and v > 0 for v in (args.radius_mm, args.period_s)):
         parser.error("radius and period must be finite and positive")
     if not args.check_marker and args.data is None:
         parser.error("--data is required for a circle trial")
+    return args
+
+
+def main():
+    args = parse_args()
     import rclpy
     from control_core import open_controller, safety_limits
     from rclpy.qos import QoSProfile, ReliabilityPolicy
