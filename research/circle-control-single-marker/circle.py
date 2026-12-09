@@ -36,6 +36,16 @@ def reference(t):
     return RADIUS * min(t / ACQUIRE, 1.) * np.array([np.cos(angle), np.sin(angle)])
 
 
+def check_loads(loads, limit, t, log):
+    faults = [f"motor {motor}: {load!s} kgf" for motor, load in enumerate(loads)
+              if not np.isfinite(load) or abs(load) >= limit]
+    if faults:
+        reason = f"Tendon load stop at {t:.3f} s (absolute limit {limit:g} kgf): " + ", ".join(faults)
+        log(dict(kind="load_stop", t=t, limit_kgf=limit, reason=reason,
+                 load_kgf=[float(x) if np.isfinite(x) else None for x in loads]))
+        raise RuntimeError(reason)
+
+
 def trial(rig, allocation):
     start = time.monotonic()
     while rig.pose is None or not rig.controller.ready():
@@ -58,8 +68,7 @@ def trial(rig, allocation):
         if not rig.controller.ready():
             raise RuntimeError("Lost load feedback")
         loads = np.array([row[0] for row in rig.controller.pid_status()])
-        if not np.isfinite(loads).all() or np.max(np.abs(loads)) >= min(2., rig.limit):
-            raise RuntimeError("Invalid or excessive tendon load")
+        check_loads(loads, min(2., rig.limit), t, rig.log)
         target = center + reference(t)
         if t >= ACQUIRE + 2 * PERIOD:
             desired = np.full(6, PRELOAD)
