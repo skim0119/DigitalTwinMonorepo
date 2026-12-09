@@ -1,4 +1,4 @@
-"""Track a two-lap horizontal circle using one NatNet point and tendon force PID."""
+"""Track a two-lap horizontal circle using the lowest of 14 NatNet markers and tendon force PID."""
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -20,11 +20,16 @@ ACQUIRE, PERIOD, RADIUS = 15., 40., 35.  # seconds, seconds, mm
 
 
 def marker(msg):
-    if msg.height * msg.width != 1:
+    # A missing tip would make an arm marker the lowest visible point.
+    if msg.height * msg.width != 14:
         return None
-    xyz = next(cloud_points(msg))
-    if None not in xyz:
-        return np.asarray(xyz) * 1000
+    points = list(cloud_points(msg))
+    if any(None in point for point in points):
+        return None
+    points.sort(key=lambda point: point[2])
+    if points[0][2] == points[1][2]:
+        return None
+    return np.asarray(points[0]) * 1000
 
 
 def reference(t):
@@ -37,7 +42,7 @@ def trial(rig, allocation):
     while rig.pose is None or not rig.controller.ready():
         rig.spin(.025)
         if time.monotonic() - start > 4:
-            raise RuntimeError("Missing single marker or load feedback")
+            raise RuntimeError("Missing 14-marker cloud with a unique lowest tip or load feedback")
     center = rig.pose[:2].copy()
     start = last = last_update = time.monotonic()
     previous = center.copy()
@@ -50,7 +55,7 @@ def trial(rig, allocation):
         dt, t = now - last, now - start
         last = now
         if dt >= .20 or rig.pose is None or now - rig.received > .35:
-            raise RuntimeError("Controller refresh gap or missing single marker")
+            raise RuntimeError("Controller refresh gap or missing or ambiguous tip marker")
         if not rig.controller.ready():
             raise RuntimeError("Lost load feedback")
         loads = np.array([row[0] for row in rig.controller.pid_status()])
