@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -42,7 +43,7 @@ def trial(rig, allocation):
     while rig.pose is None or not rig.controller.ready():
         rig.spin(.025)
         if time.monotonic() - start > 4:
-            raise RuntimeError("Missing 14-marker cloud with a unique lowest tip or load feedback")
+            raise RuntimeError(f"Startup timeout: tip available={rig.pose is not None}, load feedback ready={rig.controller.ready()}")
     center = rig.pose[:2].copy()
     start = last = last_update = time.monotonic()
     previous = center.copy()
@@ -83,9 +84,12 @@ def trial(rig, allocation):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--check-marker", action="store_true", help="Check live tracking without opening motors")
     parser.add_argument("--topic", default="/spirob_natnet/pointCloud")
     args = parser.parse_args()
+    if not args.check_marker and args.data is None:
+        parser.error("--data is required for a circle trial")
     import rclpy
     from control_core import open_controller, safety_limits
     from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -104,25 +108,19 @@ def main():
     steps = settings.get("max_tightening_steps", 3000)
     if CAP >= limit or type(steps) is not int or steps <= 0:
         raise ValueError("Invalid hardware bounds for circle trial")
-    args.data.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        lock = stack.enter_context((Path.home() / ".spirob-experiment-hardware.lock").open("a"))
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         rclpy.init()
         stack.callback(rclpy.try_shutdown)
         node = rclpy.create_node("spirob_single_marker_circle")
         stack.callback(node.destroy_node)
-        date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-        stream = stack.enter_context((args.data / f"marker-circle-{date}.jsonl").open("x"))
-        log = stack.enter_context(background_writer(lambda r: stream.write(json.dumps(r) + "\n")))
-        controller = open_controller(settings, [(-steps, steps)] * 6, max_force=limit, max_rate=rate,
-                                     max_tightening_steps=steps, port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")))
-        stack.callback(controller.stop)
-        rig = Rig(controller, lambda dt: rclpy.spin_once(node, timeout_sec=dt), log, limit)
+        rig = Rig(None, lambda dt: rclpy.spin_once(node, timeout_sec=dt), None, limit)
+        observation = "no cloud received"
 
         def receive(msg):
+            nonlocal observation
             stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
             age = (node.get_clock().now().nanoseconds - stamp) / 1e9
+            observation = f"{msg.height * msg.width} points, frame age {age:.3f} s"
             if not 0 <= age <= .35:
                 rig.pose = None
             elif rig.stamp is None or stamp > rig.stamp:
@@ -131,6 +129,45 @@ def main():
 
         node.create_subscription(PointCloud2, args.topic, receive,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
+        # Give discovery time to find a receiver already serving this topic.
+        discovery = time.monotonic() + 1.5
+        while not node.count_publishers(args.topic) and time.monotonic() < discovery:
+            rig.spin(.1)
+        process = None
+        if args.topic == "/spirob_natnet/pointCloud" and not node.count_publishers(args.topic):
+            from ament_index_python.packages import get_package_prefix
+
+            prefix = Path(get_package_prefix("motion_capture_tracking"))
+            binary = prefix / "lib/motion_capture_tracking/spirob_natnet_receiver"
+            config = prefix / "share/motion_capture_tracking/config/natnet.yaml"
+            process = stack.enter_context(subprocess.Popen([
+                str(binary), "--ros-args", "--params-file", str(config),
+                "-r", "__node:=spirob_natnet", "-r", f"/pointCloud:={args.topic}",
+                "-r", "/poses:=/spirob_natnet/poses", "-r", "/tf:=/spirob_natnet/tf",
+                "-r", "/tf_static:=/spirob_natnet/tf_static",
+            ]))
+            stack.callback(process.kill)
+        deadline = time.monotonic() + 8
+        while rig.pose is None:
+            rig.spin(.1)
+            if process is not None and process.poll() is not None:
+                raise RuntimeError(f"NatNet receiver exited with status {process.returncode}")
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"No valid tip on {args.topic}: {observation}. "
+                                   "Expected 14 finite points with a unique lowest Z.")
+        print(f"NatNet tip XYZ (mm): {rig.pose.tolist()} ({observation})", flush=True)
+        if args.check_marker:
+            return
+        lock = stack.enter_context((Path.home() / ".spirob-experiment-hardware.lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        args.data.mkdir(parents=True, exist_ok=True)
+        date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+        stream = stack.enter_context((args.data / f"marker-circle-{date}.jsonl").open("x"))
+        log = stack.enter_context(background_writer(lambda r: stream.write(json.dumps(r) + "\n")))
+        controller = open_controller(settings, [(-steps, steps)] * 6, max_force=limit, max_rate=rate,
+                                     max_tightening_steps=steps, port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")))
+        stack.callback(controller.stop)
+        rig.controller, rig.log = controller, log
         trial(rig, allocation)
         log(dict(kind="complete"))
 
