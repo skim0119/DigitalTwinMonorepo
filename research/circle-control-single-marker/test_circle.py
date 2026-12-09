@@ -18,7 +18,8 @@ def test_single_marker_and_circle():
     points = arm[:5] + [tip] + arm[5:]
     for ordered in (points, points[::-1]):
         np.testing.assert_allclose(marker(cloud(ordered)), [100, -200, -300])
-    np.testing.assert_allclose(marker(cloud(points + [(0, 0, .7)])), [100, -200, -300])
+    np.testing.assert_allclose(marker(cloud(points + points)), [100, -200, -300])
+    assert marker(cloud(points + [(0, 0, .7)])) is None
     assert marker(cloud(arm)) is None
     assert marker(cloud(arm + [(0, 0, float("nan"))])) is None
     assert marker(cloud(arm[:-1] + [tip, (0, 0, tip[2])])) is None
