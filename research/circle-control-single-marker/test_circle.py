@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from circle import TipTracker, check_loads, parse_args, reference
+from circle import CircleProgress, TipTracker, check_loads, parse_args, reference
 
 
 def test_single_marker_and_circle():
@@ -43,6 +43,24 @@ def test_single_marker_and_circle():
     np.testing.assert_allclose(reference(95), [35, 0], atol=1e-12)
 
 
+def test_measured_circle_progress():
+    control = CircleProgress(100., 3.)
+    for _ in range(100):
+        np.testing.assert_allclose(control.update(np.array([30., 0.]), .1), [100., 0.])
+    assert control.last_angle is None
+    xy = np.array([100., 0.])
+    for _ in range(200):
+        xy = control.update(xy, .05)
+        assert abs(np.linalg.norm(xy) - 100.) < 1e-8
+        if control.laps == 2:
+            break
+    assert control.laps == 2
+    stuck = CircleProgress(50., 20.)
+    for _ in range(1000):
+        stuck.update(np.array([50., 0.]), .1)
+    assert stuck.laps == 0 and stuck.phase <= np.pi / 12 + 1e-9
+
+
 def test_load_stop():
     records = []
     check_loads([0.1] * 6, 2., 1., records.append)
@@ -61,5 +79,6 @@ if __name__ == "__main__":
     period = parse_args(base + ["--period-s", "20"])
     np.testing.assert_allclose(speed.period_s, period.period_s)
     assert parse_args(base).period_s == 40
+    test_measured_circle_progress()
     test_load_stop()
     test_single_marker_and_circle()
