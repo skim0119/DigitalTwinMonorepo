@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from circle import TipTracker, check_loads, reference
+from circle import TipTracker, check_loads, parse_args, reference
 
 
 def test_single_marker_and_circle():
@@ -56,5 +56,10 @@ def test_load_stop():
 
 
 if __name__ == "__main__":
+    base = ["--data", "trials", "--radius-mm", "50"]
+    speed = parse_args(base + ["--speed-mm-s", str(5 * np.pi)])
+    period = parse_args(base + ["--period-s", "20"])
+    np.testing.assert_allclose(speed.period_s, period.period_s)
+    assert parse_args(base).period_s == 40
     test_load_stop()
     test_single_marker_and_circle()
