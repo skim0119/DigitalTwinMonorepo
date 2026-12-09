@@ -70,9 +70,9 @@ class TipTracker:
         return self.state[0].copy()
 
 
-def reference(t):
-    angle = 2 * np.pi * max(t - ACQUIRE, 0.) / PERIOD
-    return RADIUS * min(t / ACQUIRE, 1.) * np.array([np.cos(angle), np.sin(angle)])
+def reference(t, radius=RADIUS, period=PERIOD):
+    angle = 2 * np.pi * max(t - ACQUIRE, 0.) / period
+    return radius * min(t / ACQUIRE, 1.) * np.array([np.cos(angle), np.sin(angle)])
 
 
 def check_loads(loads, limit, t, log):
@@ -107,13 +107,14 @@ def load_monitor_snapshot():
         return f"monitor unavailable ({error})"
 
 
-def trial(rig, allocation):
+def trial(rig, allocation, radius, period):
     start = time.monotonic()
     while rig.pose is None or not rig.controller.ready():
         rig.spin(.025)
         if time.monotonic() - start > 4:
             raise RuntimeError(f"Startup timeout: tip available={rig.pose is not None}, load feedback ready={rig.controller.ready()}")
     center = rig.pose[:2].copy()
+    rig.log(dict(kind="protocol", center_xy_mm=center.tolist(), radius_mm=radius, period_s=period))
     start = last = last_update = time.monotonic()
     previous = center.copy()
     integral = np.zeros(2)
@@ -152,14 +153,14 @@ def trial(rig, allocation):
             paused_at = None
         loads = np.array([row[0] for row in rig.controller.pid_status()])
         check_loads(loads, min(2., rig.limit), t, rig.log)
-        target = center + reference(t)
-        if t >= ACQUIRE + 2 * PERIOD:
+        target = center + reference(t, radius, period)
+        if t >= ACQUIRE + 2 * period:
             desired = np.full(6, PRELOAD)
         elif stamp != rig.stamp and now - last_update >= .10:
             elapsed = now - last_update
             error = target - rig.pose[:2]
             velocity = (rig.pose[:2] - previous) / elapsed
-            integral = np.clip(integral + .12 * elapsed * error, -RADIUS, RADIUS)
+            integral = np.clip(integral + .12 * elapsed * error, -radius, radius)
             correction = .7 * error + integral - .15 * velocity
             desired = np.clip(PRELOAD + allocation @ (target - center + correction), PRELOAD, CAP)
             previous = rig.pose[:2].copy()
@@ -169,7 +170,7 @@ def trial(rig, allocation):
                          desired_kgf=desired.tolist(), load_kgf=loads.tolist()))
         rig.targets += np.clip(desired - rig.targets, -SLEW * dt, SLEW * dt)
         rig.refresh_command()
-        if t >= ACQUIRE + 2 * PERIOD + 4:
+        if t >= ACQUIRE + 2 * period + 4:
             return
 
 
@@ -178,7 +179,11 @@ def main():
     parser.add_argument("--data", type=Path)
     parser.add_argument("--check-marker", action="store_true", help="Check live tracking without opening motors")
     parser.add_argument("--topic", default="/spirob_natnet/pointCloud")
+    parser.add_argument("--radius-mm", type=float, default=RADIUS)
+    parser.add_argument("--period-s", type=float, default=PERIOD)
     args = parser.parse_args()
+    if not all(np.isfinite(v) and v > 0 for v in (args.radius_mm, args.period_s)):
+        parser.error("radius and period must be finite and positive")
     if not args.check_marker and args.data is None:
         parser.error("--data is required for a circle trial")
     import rclpy
@@ -260,7 +265,7 @@ def main():
                                      max_tightening_steps=steps, port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")))
         stack.callback(controller.stop)
         rig.controller, rig.log = controller, log
-        trial(rig, allocation)
+        trial(rig, allocation, args.radius_mm, args.period_s)
         log(dict(kind="complete"))
 
 
