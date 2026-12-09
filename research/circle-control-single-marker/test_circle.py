@@ -36,6 +36,8 @@ def test_single_marker_and_circle():
     tracker.update(cloud([moved]), 150_000_000)
     assert tracker.measured_stamp == 150_000_000
     assert tracker.update(cloud([moved]), 510_000_000) is None
+    np.testing.assert_allclose(reference(20, 50, 20), [0, 50], atol=1e-12)
+    np.testing.assert_allclose(reference(55, 50, 20), [50, 0], atol=1e-12)
     np.testing.assert_allclose(reference(0), [0, 0])
     np.testing.assert_allclose(reference(25), [0, 35], atol=1e-12)
     np.testing.assert_allclose(reference(95), [35, 0], atol=1e-12)
