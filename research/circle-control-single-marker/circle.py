@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -84,6 +85,28 @@ def check_loads(loads, limit, t, log):
         raise RuntimeError(reason)
 
 
+def load_monitor_snapshot():
+    """Read raw HX711 values after a stop; the channel may already have recovered."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as monitor:
+            monitor.settimeout(.1)
+            monitor.connect(("127.0.0.1", int(os.getenv("SPIROB_MONITOR_PORT", "5050"))))
+            monitor.send(b"hx711-fast")
+            rows = monitor.recv(512).splitlines()
+        if len(rows) != 6:
+            raise ValueError("expected six HX711 rows")
+        now = time.monotonic_ns()
+        readings = []
+        for motor, row in enumerate(rows):
+            stamp, load = row.split()
+            age = (now - int(stamp)) / 1e6
+            status = f"{float(load):.4f} kgf, age {age:.1f} ms" if int(stamp) else "missing"
+            readings.append(f"motor {motor}: {status}")
+        return "; ".join(readings)
+    except (OSError, ValueError) as error:
+        return f"monitor unavailable ({error})"
+
+
 def trial(rig, allocation):
     start = time.monotonic()
     while rig.pose is None or not rig.controller.ready():
@@ -104,7 +127,10 @@ def trial(rig, allocation):
         if dt >= .20 or rig.pose is None or now - rig.received > .35:
             raise RuntimeError("Controller refresh gap or missing or ambiguous tip marker")
         if not rig.controller.ready():
-            raise RuntimeError("Lost load feedback")
+            rig.controller.stop()
+            snapshot = load_monitor_snapshot()
+            rig.log(dict(kind="feedback_stop", t=t, post_stop_snapshot=snapshot))
+            raise RuntimeError(f"Lost HX711 feedback at {t:.3f} s. Post-stop snapshot: {snapshot}")
         loads = np.array([row[0] for row in rig.controller.pid_status()])
         check_loads(loads, min(2., rig.limit), t, rig.log)
         target = center + reference(t)
