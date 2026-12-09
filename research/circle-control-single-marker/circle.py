@@ -21,13 +21,11 @@ ACQUIRE, PERIOD, RADIUS = 15., 40., 35.  # seconds, seconds, mm
 
 
 def marker(msg):
-    # The scene has 14 expected markers; NatNet may also stream extra points.
-    if msg.height * msg.width < 14:
+    # The NatNet bridge can repeat the same XYZ in a single cloud.
+    unique = {tuple(point) for point in cloud_points(msg) if None not in point}
+    if len(unique) != 14:
         return None
-    points = list(cloud_points(msg))
-    if any(None in point for point in points):
-        return None
-    points.sort(key=lambda point: point[2])
+    points = sorted(unique, key=lambda point: point[2])
     if points[0][2] == points[1][2]:
         return None
     return np.asarray(points[0]) * 1000
@@ -154,7 +152,7 @@ def main():
                 raise RuntimeError(f"NatNet receiver exited with status {process.returncode}")
             if time.monotonic() > deadline:
                 raise RuntimeError(f"No valid tip on {args.topic}: {observation}. "
-                                   "Expected at least 14 finite points with a unique lowest Z.")
+                                   "Expected 14 distinct finite XYZ positions with a unique lowest Z.")
         print(f"NatNet tip XYZ (mm): {rig.pose.tolist()} ({observation})", flush=True)
         if args.check_marker:
             return
