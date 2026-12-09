@@ -126,7 +126,8 @@ def trial(rig, allocation):
         dt, t = now - last, now - start
         last = now
         if dt >= .20 or rig.pose is None or now - rig.received > .35:
-            raise RuntimeError("Controller refresh gap or missing or ambiguous tip marker")
+            raise RuntimeError(f"Tracking stop at {t:.3f} s: loop interval {dt:.3f} s, "
+                               f"last tip measurement {now-rig.received:.3f} s ago, pose={rig.pose}")
         ready = rig.controller.ready()
         if not ready and paused_at is None:
             paused_at = now
