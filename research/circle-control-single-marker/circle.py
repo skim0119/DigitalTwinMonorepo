@@ -1,5 +1,6 @@
 """Track a two-lap horizontal circle using the lowest visible NatNet marker and tendon force PID."""
 import argparse
+import csv
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import fcntl
@@ -85,6 +86,39 @@ def check_loads(loads, limit, t, log):
         raise RuntimeError(reason)
 
 
+VECTOR_COLUMNS = {
+    "center_xy_mm": ["center_x_mm", "center_y_mm"],
+    "target_xy_mm": ["target_x_mm", "target_y_mm"],
+    "xyz_mm": [f"tip_{axis}_mm" for axis in "xyz"],
+    "load_kgf": [f"motor_{i}_tendon_load_kgf" for i in range(6)],
+    "desired_kgf": [f"motor_{i}_desired_kgf" for i in range(6)],
+    "command_kgf": [f"motor_{i}_command_kgf" for i in range(6)],
+    "motor_steps": [f"motor_{i}_steps" for i in range(6)],
+}
+POSE_COLUMNS = ["body", "frame_id", "pose_x_m", "pose_y_m", "pose_z_m",
+                "qx", "qy", "qz", "qw"]
+CSV_COLUMNS = ["kind", "unix_ns", "monotonic_ns", "elapsed_s", "t", "stamp", "radius_mm",
+               "period_s", "gap_s", "limit_kgf", "reason", "post_stop_snapshot",
+               *POSE_COLUMNS, *(name for names in VECTOR_COLUMNS.values() for name in names)]
+
+
+def csv_row(record):
+    row = record.copy()
+    for key, columns in VECTOR_COLUMNS.items():
+        if key in row:
+            row.update(zip(columns, row.pop(key), strict=True))
+    return row
+
+
+def record_arm_poses(msg, log):
+    stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+    for body in msg.poses:
+        if body.name.startswith("arm_"):
+            p, q = body.pose.position, body.pose.orientation
+            log(dict(kind="arm_pose", stamp=stamp, frame_id=msg.header.frame_id, body=body.name,
+                     pose_x_m=p.x, pose_y_m=p.y, pose_z_m=p.z, qx=q.x, qy=q.y, qz=q.z, qw=q.w))
+
+
 def load_monitor_snapshot():
     """Read raw HX711 values after a stop; the channel may already have recovered."""
     try:
@@ -144,6 +178,9 @@ def trial(rig, allocation, radius, period):
             rig.log(dict(kind="feedback_stop", t=t, post_stop_snapshot=snapshot))
             raise RuntimeError(f"Lost HX711 feedback at {t:.3f} s. Post-stop snapshot: {snapshot}")
         if not ready:
+            status = rig.controller.status()
+            rig.log(dict(kind="disabled", t=t, stamp=rig.stamp, xyz_mm=rig.pose.tolist(),
+                         motor_steps=[r[1] for r in status], load_kgf=[r[0] for r in status]))
             continue
         if paused_at is not None:
             rig.log(dict(kind="feedback_resumed", t=t, gap_s=now-paused_at))
@@ -151,7 +188,8 @@ def trial(rig, allocation, radius, period):
             t = now - start
             last_update, previous = now, rig.pose[:2].copy()
             paused_at = None
-        loads = np.array([row[0] for row in rig.controller.pid_status()])
+        status = rig.controller.status()
+        loads = np.array([row[0] for row in status])
         check_loads(loads, min(2., rig.limit), t, rig.log)
         target = center + reference(t, radius, period)
         if t >= ACQUIRE + 2 * period:
@@ -165,11 +203,11 @@ def trial(rig, allocation, radius, period):
             desired = np.clip(PRELOAD + allocation @ (target - center + correction), PRELOAD, CAP)
             previous = rig.pose[:2].copy()
             last_update, stamp = now, rig.stamp
-            rig.log(dict(t=t, stamp=stamp, motor_steps=[row[1] for row in rig.controller.status()],
-                         xyz_mm=rig.pose.tolist(), target_xy_mm=target.tolist(),
-                         desired_kgf=desired.tolist(), load_kgf=loads.tolist()))
         rig.targets += np.clip(desired - rig.targets, -SLEW * dt, SLEW * dt)
         rig.refresh_command()
+        rig.log(dict(kind="sample", t=t, stamp=rig.stamp, motor_steps=[row[1] for row in status],
+                     xyz_mm=rig.pose.tolist(), target_xy_mm=target.tolist(), desired_kgf=desired.tolist(),
+                     load_kgf=loads.tolist(), command_kgf=rig.targets.tolist()))
         if t >= ACQUIRE + 2 * period + 4:
             return
 
@@ -259,13 +297,30 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         args.data.mkdir(parents=True, exist_ok=True)
         date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-        stream = stack.enter_context((args.data / f"marker-circle-{date}.jsonl").open("x"))
-        log = stack.enter_context(background_writer(lambda r: stream.write(json.dumps(r) + "\n")))
+        path = args.data / f"marker-circle-{date}.csv"
+        stream = stack.enter_context(path.open("x", newline=""))
+        writer = csv.DictWriter(stream, fieldnames=CSV_COLUMNS)
+        writer.writeheader()
+        enqueue = stack.enter_context(background_writer(lambda record: writer.writerow(csv_row(record))))
+        origin = time.monotonic_ns()
+
+        def log(record):
+            now = time.monotonic_ns()
+            enqueue(dict(record, unix_ns=time.time_ns(), monotonic_ns=now, elapsed_s=(now-origin)*1e-9))
+
+        from motion_capture_tracking_interfaces.msg import NamedPoseArray
+        node.create_subscription(NamedPoseArray, "/poses", lambda msg: record_arm_poses(msg, log),
+                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
+        print(f"Recording {path}", flush=True)
         controller = open_controller(settings, [(-steps, steps)] * 6, max_force=limit, max_rate=rate,
                                      max_tightening_steps=steps, port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")))
         stack.callback(controller.stop)
         rig.controller, rig.log = controller, log
-        trial(rig, allocation, args.radius_mm, args.period_s)
+        try:
+            trial(rig, allocation, args.radius_mm, args.period_s)
+        except (Exception, KeyboardInterrupt) as error:
+            log(dict(kind="abort", reason=str(error) or type(error).__name__))
+            raise
         log(dict(kind="complete"))
 
 
