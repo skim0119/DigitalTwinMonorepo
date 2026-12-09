@@ -86,3 +86,7 @@ make sync-data REVISION='<dataset-commit>' DATA_DIR=/tmp/spirob-replay
 so finish new work under a fresh run ID. Use a fresh `DATA_DIR` for an exact historical
 snapshot because downloads preserve extra local files. Use the dataset commit in
 training configurations to reproduce a specific version.
+
+The motor-scale scripts take the data folder explicitly. `scripts/motor_scale/collect.py`
+**actuates the physical rig** for missing blocks. `scripts/motor_scale/prepare.py` processes
+existing results locally and accepts a second directory for derived files.
