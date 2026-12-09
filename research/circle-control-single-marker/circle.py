@@ -76,6 +76,42 @@ def reference(t, radius=RADIUS, period=PERIOD):
     return radius * min(t / ACQUIRE, 1.) * np.array([np.cos(angle), np.sin(angle)])
 
 
+class CircleProgress:
+    """Advance the reference only while a measured tip follows the circle."""
+
+    def __init__(self, radius, period):
+        self.radius = radius
+        self.omega = 2 * np.pi / period
+        self.phase = 0.
+        self.winding = 0.
+        self.last_angle = None
+        self.laps = 0
+
+    def update(self, xy, dt):
+        angle = np.arctan2(xy[1], xy[0])
+        start = np.array([self.radius, 0.])
+        tolerance = min(2., .05 * self.radius)
+        if self.last_angle is None:
+            if np.linalg.norm(xy - start) <= tolerance:
+                self.last_angle = self.winding = angle
+            return start
+        if np.linalg.norm(xy) < self.radius / 2:
+            raise RuntimeError("Tip moved inside half the requested radius during a lap")
+        delta = angle - self.last_angle
+        self.winding += np.arctan2(np.sin(delta), np.cos(delta))
+        self.last_angle = angle
+        boundary = (self.laps + 1) * 2 * np.pi
+        current = self.radius * np.array([np.cos(self.phase), np.sin(self.phase)])
+        gap = np.linalg.norm(current - xy)
+        speed_scale = np.clip(1 - gap / (.4 * self.radius), 0., 1.)
+        self.phase += max(0., min(self.omega * dt * speed_scale,
+                                  self.winding + np.pi / 12 - self.phase, boundary - self.phase))
+        if (self.phase >= boundary - 1e-9 and self.winding >= boundary - tolerance/self.radius
+                and np.linalg.norm(xy - start) <= tolerance):
+            self.laps += 1
+        return self.radius * np.array([np.cos(self.phase), np.sin(self.phase)])
+
+
 def check_loads(loads, limit, t, log):
     faults = [f"motor {motor}: {load!s} kgf" for motor, load in enumerate(loads)
               if not np.isfinite(load) or abs(load) >= limit]
@@ -98,7 +134,7 @@ VECTOR_COLUMNS = {
 POSE_COLUMNS = ["body", "frame_id", "pose_x_m", "pose_y_m", "pose_z_m",
                 "qx", "qy", "qz", "qw"]
 CSV_COLUMNS = ["kind", "unix_ns", "monotonic_ns", "elapsed_s", "t", "stamp", "radius_mm",
-               "period_s", "gap_s", "limit_kgf", "reason", "post_stop_snapshot",
+               "period_s", "measured_radius_mm", "phase_rad", "laps", "gap_s", "limit_kgf", "reason", "post_stop_snapshot",
                *POSE_COLUMNS, *(name for names in VECTOR_COLUMNS.values() for name in names)]
 
 
@@ -150,6 +186,9 @@ def trial(rig, allocation, radius, period):
     center = rig.pose[:2].copy()
     rig.log(dict(kind="protocol", center_xy_mm=center.tolist(), radius_mm=radius, period_s=period))
     start = last = last_update = time.monotonic()
+    progress = CircleProgress(radius, period)
+    target = center.copy()
+    finished_at = None
     previous = center.copy()
     integral = np.zeros(2)
     desired = rig.targets.copy()
@@ -191,11 +230,16 @@ def trial(rig, allocation, radius, period):
         status = rig.controller.status()
         loads = np.array([row[0] for row in status])
         check_loads(loads, min(2., rig.limit), t, rig.log)
-        target = center + reference(t, radius, period)
-        if t >= ACQUIRE + 2 * period:
+        if t > max(600., ACQUIRE + 6 * period) and finished_at is None:
+            raise RuntimeError(f"Circle tracking timed out after {progress.laps} measured laps")
+        if finished_at is not None:
             desired = np.full(6, PRELOAD)
         elif stamp != rig.stamp and now - last_update >= .10:
             elapsed = now - last_update
+            if t < ACQUIRE:
+                target = center + reference(t, radius, period)
+            elif rig.measured_stamp == rig.stamp:
+                target = center + progress.update(rig.pose[:2] - center, elapsed)
             error = target - rig.pose[:2]
             velocity = (rig.pose[:2] - previous) / elapsed
             integral = np.clip(integral + .12 * elapsed * error, -radius, radius)
@@ -203,12 +247,16 @@ def trial(rig, allocation, radius, period):
             desired = np.clip(PRELOAD + allocation @ (target - center + correction), PRELOAD, CAP)
             previous = rig.pose[:2].copy()
             last_update, stamp = now, rig.stamp
+            if progress.laps == 2:
+                finished_at = t
+                desired = np.full(6, PRELOAD)
         rig.targets += np.clip(desired - rig.targets, -SLEW * dt, SLEW * dt)
         rig.refresh_command()
-        rig.log(dict(kind="sample", t=t, stamp=rig.stamp, motor_steps=[row[1] for row in status],
+        rig.log(dict(kind="sample", t=t, stamp=rig.stamp, laps=progress.laps, phase_rad=progress.phase,
+                     measured_radius_mm=float(np.linalg.norm(rig.pose[:2]-center)), motor_steps=[row[1] for row in status],
                      xyz_mm=rig.pose.tolist(), target_xy_mm=target.tolist(), desired_kgf=desired.tolist(),
                      load_kgf=loads.tolist(), command_kgf=rig.targets.tolist()))
-        if t >= ACQUIRE + 2 * period + 4:
+        if finished_at is not None and t >= finished_at + 4:
             return
 
 
@@ -259,6 +307,7 @@ def main():
         node = rclpy.create_node("spirob_single_marker_circle")
         stack.callback(node.destroy_node)
         rig = Rig(None, lambda dt: rclpy.spin_once(node, timeout_sec=dt), None, limit)
+        rig.measured_stamp = None
         observation = "no cloud received"
 
         tracker = TipTracker()
@@ -270,6 +319,7 @@ def main():
             observation = f"{msg.height * msg.width} points, frame age {age:.3f} s"
             if 0 <= age <= .35 and (rig.stamp is None or stamp > rig.stamp):
                 rig.pose, rig.stamp = tracker.update(msg, stamp), stamp
+                rig.measured_stamp = tracker.measured_stamp
                 if tracker.measured_stamp == stamp:
                     rig.received = time.monotonic() - age
 
