@@ -119,6 +119,7 @@ def trial(rig, allocation):
     integral = np.zeros(2)
     desired = rig.targets.copy()
     stamp = None
+    paused_at = None
     while True:
         rig.spin(.025)
         now = time.monotonic()
@@ -126,11 +127,27 @@ def trial(rig, allocation):
         last = now
         if dt >= .20 or rig.pose is None or now - rig.received > .35:
             raise RuntimeError("Controller refresh gap or missing or ambiguous tip marker")
-        if not rig.controller.ready():
+        ready = rig.controller.ready()
+        if not ready and paused_at is None:
+            paused_at = now
+            if rig.last_command is not None:
+                # Clear every target. Native workers retain their step counters and watchdog.
+                rig.controller.command([None] * 6, True, .20)
+                rig.last_command = now
+            rig.log(dict(kind="feedback_pause", t=t))
+        if paused_at is not None and now - paused_at >= .15:
             rig.controller.stop()
             snapshot = load_monitor_snapshot()
             rig.log(dict(kind="feedback_stop", t=t, post_stop_snapshot=snapshot))
             raise RuntimeError(f"Lost HX711 feedback at {t:.3f} s. Post-stop snapshot: {snapshot}")
+        if not ready:
+            continue
+        if paused_at is not None:
+            rig.log(dict(kind="feedback_resumed", t=t, gap_s=now-paused_at))
+            start += now - paused_at
+            t = now - start
+            last_update, previous = now, rig.pose[:2].copy()
+            paused_at = None
         loads = np.array([row[0] for row in rig.controller.pid_status()])
         check_loads(loads, min(2., rig.limit), t, rig.log)
         target = center + reference(t)
