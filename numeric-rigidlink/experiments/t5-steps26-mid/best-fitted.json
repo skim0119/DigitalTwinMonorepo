@@ -11,7 +11,6 @@
   "viscoelasticity": {
     "branch_ratio": 0.32218180213169884,
     "relaxation_time_s": 2.304060908000187,
-    "fractional_order": 1.0,
     "second_branch_ratio": 1.2241286326112313,
     "second_relaxation_time_s": 1.020427008052506,
     "maxwell_total_bend": false,
@@ -35,9 +34,6 @@
     "model": "rotational"
   },
   "mechanics": {
-    "joint_limit_deg": 30.0,
-    "joint_limit_gain": 8.0,
-    "gravity_m_s2": 9.81,
     "tendon_order": [
       0,
       1,
@@ -103,12 +99,10 @@
   "solver": {
     "name": "overdamped",
     "substeps": 4,
-    "device": "cpu",
     "damping_time_s": 0.08,
     "output_hz": 60
   },
   "run": {
     "input": "../../../output_postprocessed/tendon_5/exp1_20261121_210440_975367_nonlinear_steps26_mid/6212e855c3854ebaad9273385cdcde92"
-  },
-  "fit": {}
+  }
 }
