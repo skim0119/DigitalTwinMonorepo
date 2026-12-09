@@ -20,15 +20,53 @@ PRELOAD, CAP, SLEW = 0.10, 1.25, 0.55  # kgf, kgf, kgf/s
 ACQUIRE, PERIOD, RADIUS = 15., 40., 35.  # seconds, seconds, mm
 
 
-def marker(msg):
+def initial_tip(unique):
     # The NatNet bridge can repeat the same XYZ in a single cloud.
-    unique = {tuple(point) for point in cloud_points(msg) if None not in point}
     if len(unique) != 14:
         return None
     points = sorted(unique, key=lambda point: point[2])
     if points[0][2] == points[1][2]:
         return None
     return np.asarray(points[0]) * 1000
+
+
+class TipTracker:
+    """Independent constant-velocity Kalman filters sharing one XYZ noise model."""
+
+    def __init__(self):
+        self.state = None  # rows are XYZ position (mm) and velocity (mm/s)
+        self.cov = np.diag([1., 50.**2])
+        self.stamp = self.measured_stamp = None
+
+    def update(self, msg, stamp):
+        unique = {tuple(point) for point in cloud_points(msg) if None not in point}
+        if self.state is None:
+            tip = initial_tip(unique)
+            if tip is None:
+                return None
+            self.state = np.stack([tip, np.zeros(3)])
+            self.stamp = self.measured_stamp = stamp
+            return tip
+
+        if stamp <= self.stamp or stamp - self.measured_stamp > 350_000_000:
+            return None
+        dt = (stamp - self.stamp) * 1e-9
+        self.stamp = stamp
+        transition = np.array([[1., dt], [0., 1.]])
+        acceleration = np.array([dt**2 / 2, dt])
+        self.state = transition @ self.state
+        self.cov = transition @ self.cov @ transition.T + 200.**2 * np.outer(acceleration, acceleration)
+        if unique:
+            residuals = 1000 * np.asarray(sorted(unique)) - self.state[0]
+            distances = np.linalg.norm(residuals, axis=1)
+            nearest = np.argmin(distances)
+            variance = self.cov[0, 0] + 1.  # 1 mm measurement standard deviation
+            if distances[nearest] <= min(25., 4 * np.sqrt(variance)):
+                gain = self.cov[:, 0] / variance
+                self.state += np.outer(gain, residuals[nearest])
+                self.cov -= np.outer(gain, self.cov[0])
+                self.measured_stamp = stamp
+        return self.state[0].copy()
 
 
 def reference(t):
@@ -123,16 +161,17 @@ def main():
         rig = Rig(None, lambda dt: rclpy.spin_once(node, timeout_sec=dt), None, limit)
         observation = "no cloud received"
 
+        tracker = TipTracker()
+
         def receive(msg):
             nonlocal observation
             stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
             age = (node.get_clock().now().nanoseconds - stamp) / 1e9
             observation = f"{msg.height * msg.width} points, frame age {age:.3f} s"
-            if not 0 <= age <= .35:
-                rig.pose = None
-            elif rig.stamp is None or stamp > rig.stamp:
-                rig.pose, rig.stamp = marker(msg), stamp
-                rig.received = time.monotonic() - age
+            if 0 <= age <= .35 and (rig.stamp is None or stamp > rig.stamp):
+                rig.pose, rig.stamp = tracker.update(msg, stamp), stamp
+                if tracker.measured_stamp == stamp:
+                    rig.received = time.monotonic() - age
 
         node.create_subscription(PointCloud2, args.topic, receive,
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))

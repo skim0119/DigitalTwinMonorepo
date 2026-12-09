@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from circle import check_loads, marker, reference
+from circle import TipTracker, check_loads, reference
 
 
 def test_single_marker_and_circle():
@@ -12,6 +12,9 @@ def test_single_marker_and_circle():
         data = b"".join(struct.pack("<fff", *p) for p in points)
         return NS(width=len(points), height=1, fields=fields, is_bigendian=False,
                   row_step=len(data), point_step=12, data=data)
+
+    def marker(msg):
+        return TipTracker().update(msg, 0)
 
     arm = [(i, 0., z) for i, z in enumerate([.5]*5 + [.3]*4 + [.1]*4)]
     tip = (.1, -.2, -.3)
@@ -23,6 +26,16 @@ def test_single_marker_and_circle():
     assert marker(cloud(arm)) is None
     assert marker(cloud(arm + [(0, 0, float("nan"))])) is None
     assert marker(cloud(arm[:-1] + [tip, (0, 0, tip[2])])) is None
+    tracker = TipTracker()
+    tracker.update(cloud(points), 0)
+    moved = (.102, -.2, -.3)
+    filtered = tracker.update(cloud([moved, moved, (0., 0., -.5)]), 50_000_000)
+    assert 100 < filtered[0] < 102
+    predicted = tracker.update(cloud(arm), 100_000_000)
+    assert predicted[0] > filtered[0] and tracker.measured_stamp == 50_000_000
+    tracker.update(cloud([moved]), 150_000_000)
+    assert tracker.measured_stamp == 150_000_000
+    assert tracker.update(cloud([moved]), 510_000_000) is None
     np.testing.assert_allclose(reference(0), [0, 0])
     np.testing.assert_allclose(reference(25), [0, 35], atol=1e-12)
     np.testing.assert_allclose(reference(95), [35, 0], atol=1e-12)
