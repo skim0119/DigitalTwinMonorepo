@@ -129,14 +129,15 @@ def trial(rig, allocation):
             raise RuntimeError(f"Tracking stop at {t:.3f} s: loop interval {dt:.3f} s, "
                                f"last tip measurement {now-rig.received:.3f} s ago, pose={rig.pose}")
         ready = rig.controller.ready()
-        if not ready and paused_at is None:
-            paused_at = now
+        if not ready:
+            if paused_at is None:
+                paused_at = now
+                rig.log(dict(kind="feedback_pause", t=t))
             if rig.last_command is not None:
                 # Clear every target. Native workers retain their step counters and watchdog.
                 rig.controller.command([None] * 6, True, .20)
                 rig.last_command = now
-            rig.log(dict(kind="feedback_pause", t=t))
-        if paused_at is not None and now - paused_at >= .15:
+        if not ready and now - paused_at >= .35:
             rig.controller.stop()
             snapshot = load_monitor_snapshot()
             rig.log(dict(kind="feedback_stop", t=t, post_stop_snapshot=snapshot))
@@ -163,7 +164,8 @@ def trial(rig, allocation):
             desired = np.clip(PRELOAD + allocation @ (target - center + correction), PRELOAD, CAP)
             previous = rig.pose[:2].copy()
             last_update, stamp = now, rig.stamp
-            rig.log(dict(t=t, stamp=stamp, xyz_mm=rig.pose.tolist(), target_xy_mm=target.tolist(),
+            rig.log(dict(t=t, stamp=stamp, motor_steps=[row[1] for row in rig.controller.status()],
+                         xyz_mm=rig.pose.tolist(), target_xy_mm=target.tolist(),
                          desired_kgf=desired.tolist(), load_kgf=loads.tolist()))
         rig.targets += np.clip(desired - rig.targets, -SLEW * dt, SLEW * dt)
         rig.refresh_command()
