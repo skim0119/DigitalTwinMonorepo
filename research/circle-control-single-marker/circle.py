@@ -1,4 +1,4 @@
-"""Track a two-lap horizontal circle using the lowest of 14 NatNet markers and tendon force PID."""
+"""Track a two-lap horizontal circle using the lowest visible NatNet marker and tendon force PID."""
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -21,8 +21,8 @@ ACQUIRE, PERIOD, RADIUS = 15., 40., 35.  # seconds, seconds, mm
 
 
 def marker(msg):
-    # A missing tip would make an arm marker the lowest visible point.
-    if msg.height * msg.width != 14:
+    # The scene has 14 expected markers; NatNet may also stream extra points.
+    if msg.height * msg.width < 14:
         return None
     points = list(cloud_points(msg))
     if any(None in point for point in points):
@@ -154,7 +154,7 @@ def main():
                 raise RuntimeError(f"NatNet receiver exited with status {process.returncode}")
             if time.monotonic() > deadline:
                 raise RuntimeError(f"No valid tip on {args.topic}: {observation}. "
-                                   "Expected 14 finite points with a unique lowest Z.")
+                                   "Expected at least 14 finite points with a unique lowest Z.")
         print(f"NatNet tip XYZ (mm): {rig.pose.tolist()} ({observation})", flush=True)
         if args.check_marker:
             return
