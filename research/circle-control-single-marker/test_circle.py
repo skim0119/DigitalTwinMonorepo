@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from circle import marker, reference
+from circle import check_loads, marker, reference
 
 
 def test_single_marker_and_circle():
@@ -28,5 +28,18 @@ def test_single_marker_and_circle():
     np.testing.assert_allclose(reference(95), [35, 0], atol=1e-12)
 
 
+def test_load_stop():
+    records = []
+    check_loads([0.1] * 6, 2., 1., records.append)
+    try:
+        check_loads([0., -2., 2.13, float("nan"), .1, .2], 2., 1., records.append)
+    except RuntimeError as error:
+        assert "motor 1: -2.0 kgf, motor 2: 2.13 kgf, motor 3: nan kgf" in str(error)
+        assert records[0]["load_kgf"] == [0., -2., 2.13, None, .1, .2]
+    else:
+        raise AssertionError("Expected a tendon load stop")
+
+
 if __name__ == "__main__":
+    test_load_stop()
     test_single_marker_and_circle()
