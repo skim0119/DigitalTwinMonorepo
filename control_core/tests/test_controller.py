@@ -1,4 +1,6 @@
 import json
+import os
+import struct
 import socket
 import sys
 import threading
@@ -17,9 +19,15 @@ class NativeControllerTest(unittest.TestCase):
         self.missing_motor = None
         self.streaming = threading.Event()
         self.streaming.set()
-        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.port = 1 + os.getpid() % 65535
+        name = f"spirob-hx711-{os.geteuid()}-{self.port}"
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        address = "\0" + name if sys.platform == "linux" else "/tmp/" + name + ".sock"
         self.addCleanup(self.socket.close)
-        self.socket.bind(("127.0.0.1", 0))
+        self.socket.bind(address)
+        if sys.platform != "linux":
+            self.addCleanup(os.unlink, address)
+        self.socket.listen()
         self.socket.settimeout(0.05)
         worker = threading.Thread(target=self.serve)
         worker.start()
@@ -27,7 +35,7 @@ class NativeControllerTest(unittest.TestCase):
         self.addCleanup(self.streaming.clear)
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-3, 3)] * 6, port=self.socket.getsockname()[1],
+            [(-3, 3)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True,
         )
         self.addCleanup(self.controller.stop)
@@ -39,16 +47,22 @@ class NativeControllerTest(unittest.TestCase):
         stamp = 0
         while self.streaming.is_set():
             try:
-                request, sender = self.socket.recvfrom(512)
+                conn, _ = self.socket.accept()
             except socket.timeout:
                 continue
-            if request == b"hx711-fast":
-                now = time.clock_gettime_ns(clock)
-                if self.publish and now - stamp >= 10_000_000:
-                    stamp = now
-                lines = [f"{stamp} {self.force}\n" if self.motor_only in (None, i) and i != self.missing_motor else "0 0\n"
-                         for i in range(6)]
-                self.socket.sendto("".join(lines).encode(), sender)
+            with conn:
+                while self.streaming.is_set():
+                    if self.publish:
+                        stamp = time.clock_gettime_ns(clock)
+                    force = self.force
+                    frames = [struct.pack("=Qqd", i, stamp, force)
+                              if self.motor_only in (None, i) and i != self.missing_motor
+                              else struct.pack("=Qqd", i, 0, 0) for i in range(6)]
+                    try:
+                        conn.sendall(b"".join(frames))
+                    except (BrokenPipeError, ConnectionResetError):
+                        break
+                    time.sleep(0.01)
 
     def wait_for(self, predicate):
         deadline = time.monotonic() + 2
@@ -113,7 +127,7 @@ class NativeControllerTest(unittest.TestCase):
         self.motor_only = 2
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-10, 10)] * 6, port=self.socket.getsockname()[1],
+            [(-10, 10)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2, max_tightening_steps=2,
         )
         self.addCleanup(self.controller.stop)
@@ -129,7 +143,7 @@ class NativeControllerTest(unittest.TestCase):
         self.missing_motor = 2
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-10, 10)] * 6, port=self.socket.getsockname()[1],
+            [(-10, 10)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True, skip_motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -143,7 +157,7 @@ class NativeControllerTest(unittest.TestCase):
         self.controller.stop()
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-100, 100)] * 6, port=self.socket.getsockname()[1],
+            [(-100, 100)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -171,11 +185,26 @@ class NativeControllerTest(unittest.TestCase):
 
         self.wait_for(faulted)
 
+    def test_feedback_disconnect_faults_active_controller(self):
+        self.controller.command([0.2] * 6, True, 0.25)
+        self.streaming.clear()
+
+        def disconnected():
+            try:
+                self.controller.ready()
+            except RuntimeError as error:
+                self.assertIn("feedback disconnected", str(error))
+                return True
+            return False
+
+        self.wait_for(disconnected)
+        self.wait_for(lambda: all(speed == 0 for _, _, speed in self.controller.status()))
+
     def test_target_updates_keep_integral_without_derivative_kick(self):
         self.controller.stop()
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-100, 100)] * 6, port=self.socket.getsockname()[1],
+            [(-100, 100)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -205,7 +234,7 @@ class NativeControllerTest(unittest.TestCase):
         config["pid_max_acceleration_steps_s2"] = 600
         config["motors"][2]["pid"] = dict(kp=0, ki=0, kd=0, kff=100)
         self.controller = open_controller(
-            config, [(-100, 100)] * 6, port=self.socket.getsockname()[1],
+            config, [(-100, 100)] * 6, port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)

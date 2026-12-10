@@ -14,8 +14,8 @@ Source installation needs a C++17 compiler. Use `uv build control_core --wheel`
 to build a wheel for the Pi's architecture and Python version.
 
 Rebuild and start the Pi streamer before opening a live trial.
-It owns the HX711 GPIO and serves unaveraged calibrated conversions over local
-UDP. Each native worker processes fresh timestamps and applies the EMA
+It owns the HX711 GPIO and pushes each calibrated conversion to the native controller on a local
+Unix stream socket. Each native worker processes fresh timestamps and applies the EMA
 configured in root `pins.json`. The existing monitor still receives averaged
 values. Stop any standalone motor or HX711 scripts before a live trial.
 

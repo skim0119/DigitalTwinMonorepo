@@ -7,11 +7,19 @@ Boost.Beast headers. The default mode needs read and write access to
 ```sh
 make
 ./stream-gpio
+./stream-gpio --debug-sensor
 ./stream-gpio -p 5051
 ./stream-gpio --dry-run
 ./stream-gpio --gpio-only
 ./stream-gpio --gpio-only --dry-run
 ```
+
+With `--debug-sensor`, stdout also receives a JSON `sensor_stats` line about once
+per second. Each motor (0–5) reports accepted conversions per elapsed second
+(`hz`) and rejected readouts (`failed`) during that interval. A stretched
+clock pulse or invalid end-of-read data level counts as a failure. Waiting
+for data and discarding the gain-selection conversion do not. A silent sensor
+can therefore show zero Hz and zero failures.
 
 With `--dry-run`, the streamer prints one JSON frame per line to stdout at
 about 20 Hz. It opens no TCP or UDP sockets.
@@ -49,8 +57,7 @@ For force control, install [control_core](../control_core/README.md) and run
 To run every motor except motor 2, use `python3 debug/PID_multi.py --skip-motor 2`.
 The controller ignores that motor’s HX711 readings and leaves its STEP and DIR pins alone.
 The launcher uses root `pins.json` by default. Pass `--config trial-pins.json`
-to try a different configuration. The native controller fetches fresh
-conversions over local UDP and stops on stale data. For a custom port,
+to try a different configuration. The native controller receives each conversion directly from the streamer over a Unix stream socket and stops on stale data. For a custom port,
 set `SPIROB_MONITOR_PORT=5051` to match `./stream-gpio -p 5051`.
 
 The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
