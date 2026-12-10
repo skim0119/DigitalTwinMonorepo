@@ -27,8 +27,8 @@ constexpr std::array<double, Hx711::motor_count> counts_per_kg{34170, 34170, 392
 constexpr int conversions_per_average = 5;
 } // namespace
 
-Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool track_failures)
-    : control_(io), track_failures_(track_failures), gpio_(gpio), timer_(io) {
+Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool track_failures, SensorMask excluded)
+    : control_(io), excluded_(excluded), track_failures_(track_failures), gpio_(gpio), timer_(io) {
     if (endpoint) {
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
@@ -38,6 +38,7 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
 #endif
     }
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         auto& state = motors_[motor];
         const auto data = data_pins[motor];
         const auto clock = clock_pins[motor];
@@ -55,6 +56,7 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
 
 Hx711::~Hx711() {
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         gpio_.write(clock_pins[motor], false);
         gpio_.set_mode(clock_pins[motor], motors_[motor].old_clock_mode);
         gpio_.set_mode(data_pins[motor], motors_[motor].old_data_mode);
@@ -136,6 +138,7 @@ bool Hx711::conversion(std::size_t motor, int32_t& raw) {
 void Hx711::poll() {
     unsigned failed_mask = 0;
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         if (data_is_high(motor))
             continue;
         auto& state = motors_[motor];
