@@ -3,6 +3,7 @@
 #include <limits>
 #include <iostream>
 #include <iomanip>
+#include <cmath>
 #include <cstring>
 #include <unistd.h>
 #include <sstream>
@@ -138,6 +139,8 @@ void Hx711::poll() {
         int32_t raw;
         if (!conversion(motor, raw)) {
             ++state.failed;
+            state.previous_force.reset();
+            state.previous_delta.reset();
             state.sum = 0;
             state.count = 0;
             state.gain_selected = false;
@@ -153,6 +156,25 @@ void Hx711::poll() {
         }
         latest_conversions_[motor] = {double(raw), (raw - offsets[motor]) / counts_per_kg[motor],
                                       std::chrono::steady_clock::now()};
+        const auto& reading = latest_conversions_[motor];
+        if (state.previous_time != std::chrono::steady_clock::time_point{}) {
+            const double dt = std::chrono::duration<double, std::milli>(
+                reading.received - state.previous_time).count();
+            if (state.min_ms == 0 || dt < state.min_ms) state.min_ms = dt;
+            state.max_ms = std::max(state.max_ms, dt);
+        }
+        state.previous_time = reading.received;
+        if (state.previous_force) {
+            const double delta = reading.kg - *state.previous_force;
+            state.largest_jump = std::max(state.largest_jump, std::abs(delta));
+            // A one-sample peak/dip needs a large edge on both sides.
+            constexpr double spike_kgf = 0.1;
+            if (state.previous_delta && delta * *state.previous_delta < 0 &&
+                std::min(std::abs(delta), std::abs(*state.previous_delta)) >= spike_kgf)
+                ++state.spikes;
+            state.previous_delta = delta;
+        }
+        state.previous_force = reading.kg;
         ++state.accepted;
         push(motor, latest_conversions_[motor]);
         state.sum += raw;
@@ -173,15 +195,27 @@ void Hx711::poll() {
 
 void Hx711::print_sensor_stats(double elapsed_seconds) {
     std::ostringstream line;
-    line << std::fixed << std::setprecision(1) << "{\"sensor_stats\":[";
+    line << "\nHX711  |  " << std::fixed << std::setprecision(2) << elapsed_seconds
+         << " s window\n"
+         << "motor      Hz    min dt ms    max dt ms    failed    fail %    spikes    max |jump| kgf\n";
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         auto& state = motors_[motor];
-        if (motor) line << ',';
-        line << "{\"motor\":" << motor << ",\"hz\":" << state.accepted / elapsed_seconds
-             << ",\"failed\":" << state.failed << '}';
-        state.accepted = state.failed = 0;
+        const auto attempts = state.accepted + state.failed;
+        line << std::setw(5) << motor << std::setw(8) << std::setprecision(1)
+             << state.accepted / elapsed_seconds;
+        if (state.max_ms > 0)
+            line << std::setprecision(2) << std::setw(13) << state.min_ms << std::setw(13) << state.max_ms;
+        else
+            line << std::setw(13) << "-" << std::setw(13) << "-";
+        line << std::setw(10) << state.failed << std::setw(10);
+        if (attempts) line << std::setprecision(1) << 100.0 * state.failed / attempts;
+        else line << "-";
+        line << std::setw(10) << state.spikes << std::setw(18) << std::setprecision(3)
+             << state.largest_jump << '\n';
+        state.accepted = state.failed = state.spikes = 0;
+        state.min_ms = state.max_ms = state.largest_jump = 0;
     }
-    std::cout << line.str() << "]}" << std::endl;
+    std::cout << line.str() << std::flush;
 }
 
 void Hx711::receive() {
