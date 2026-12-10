@@ -31,9 +31,6 @@ def open_controller(config_path, step_bounds, *, port=5050, max_force=None, max_
     motors = config["motors"]
     if [motor["motor"] for motor in motors] != list(range(6)) or len(step_bounds) != 6:
         raise ValueError("Expected motors 0 through 5 and six step ranges")
-    pins = [motor[key] for motor in motors for key in ("pul", "dir", "dout", "sck")]
-    if any(type(pin) is not int or not 0 <= pin <= 27 for pin in pins) or len(set(pins)) != len(pins):
-        raise ValueError("GPIO assignments must be distinct BCM pins 0 through 27")
     return Controller(
         [
             (motor["pul"], motor["dir"], *(motor["pid"][key] for key in ("kp", "ki", "kd")), *bounds)

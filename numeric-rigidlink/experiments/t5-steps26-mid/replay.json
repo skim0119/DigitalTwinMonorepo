@@ -22,21 +22,16 @@
     "model": "rotational"
   },
   "mechanics": {
-    "joint_limit_deg": 24.0,
-    "joint_limit_gain": 8.0,
-    "gravity_m_s2": 9.81,
-    "moment_arm_fraction": 0.8
+    "joint_limit_deg": 24.0
   },
   "schema_version": 1,
   "solver": {
     "name": "overdamped",
     "substeps": 4,
-    "device": "cpu",
     "damping_time_s": 0.08,
     "output_hz": 60
   },
   "run": {
     "input": "../../../output_postprocessed/tendon_5/exp1_20261121_210440_975367_nonlinear_steps26_mid/6212e855c3854ebaad9273385cdcde92"
-  },
-  "fit": {}
+  }
 }
