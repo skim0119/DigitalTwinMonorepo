@@ -33,7 +33,13 @@ def parse_args():
                         help="Use an alternate pins.json-format file.")
     parser.add_argument("--terminal", action="store_true",
                         help="Stop after five seconds without motor activity.")
+    parser.add_argument("--step-test", action="store_true",
+                        help="Run a 10-second, 1 Hz square wave between 0.1 and 0.5 kgf; odd motors lead even motors by half a cycle.")
     return parser.parse_args()
+
+
+def step_test_target(elapsed, motor):
+    return (0.1, 0.5)[(int(elapsed * 2) + motor) % 2]
 
 
 @dataclass
@@ -153,9 +159,14 @@ def save_combined_plot(channels, plot_path):
 
 
 def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DEFAULT_CONFIG, terminal=False, live=None, initial_target=0.1,
-         use_configured_tightening_limit=False):
+         use_configured_tightening_limit=False, step_test=False):
     from control_core import open_controller, safety_limits
 
+    if step_test:
+        if tuning is not None or live is not None:
+            raise ValueError("The step test supplies its own targets")
+        duration_s = 10 if duration_s is None else duration_s
+        use_configured_tightening_limit = True
     if motor is not None and motor not in range(6):
         raise ValueError("Motor must be between 0 and 5")
     if skip_motor is not None and (skip_motor not in range(6) or motor is not None):
@@ -170,6 +181,8 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     overrides = tuning or {}
     selected = tuple(index for index in range(6) if index != skip_motor) if motor is None else (motor,)
     schedule = tuple(overrides.get("setpoint_schedule", [initial_target]))
+    if step_test:
+        schedule = (0.1, 0.5)
     if not schedule or (len(schedule) > 1 and duration_s is None):
         raise ValueError("A multi-target schedule requires a finite trial duration")
     target = schedule[0]
@@ -202,6 +215,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
         "motors": selected,
         "target_kg": target,
         "setpoint_schedule_kg": schedule,
+        "step_test_1hz_odd_even": step_test,
         "duration_s": duration_s,
         "terminal": terminal,
         "max_tension_kg": tension_limit,
@@ -240,7 +254,10 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
             elapsed = now - start
             phase = min(int(elapsed / hold_s), len(schedule) - 1)
             target = schedule[phase]
-            if live is None and target != targets[selected[0]]:
+            if step_test:
+                for index in selected:
+                    targets[index] = step_test_target(elapsed, index)
+            elif live is None and target != targets[selected[0]]:
                 for index in selected:
                     targets[index] = target
             if live is not None:
@@ -298,4 +315,4 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
 
 if __name__ == "__main__":
     args = parse_args()
-    main(args.motor, skip_motor=args.skip_motor, config=args.config, terminal=args.terminal)
+    main(args.motor, skip_motor=args.skip_motor, config=args.config, terminal=args.terminal, step_test=args.step_test)

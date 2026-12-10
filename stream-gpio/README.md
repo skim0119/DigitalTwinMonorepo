@@ -14,12 +14,18 @@ make
 ./stream-gpio --gpio-only --dry-run
 ```
 
-With `--debug-sensor`, stdout also receives a JSON `sensor_stats` line about once
-per second. Each motor (0–5) reports accepted conversions per elapsed second
-(`hz`) and rejected readouts (`failed`) during that interval. A stretched
-clock pulse or invalid end-of-read data level counts as a failure. Waiting
-for data and discarding the gain-selection conversion do not. A silent sensor
-can therefore show zero Hz and zero failures.
+With `--debug-sensor`, stdout shows a per-motor table about once per second.
+The dt columns measure elapsed time between accepted conversions, including gaps
+across report windows. Failure percentage uses failed / (accepted + failed).
+Waiting for data and the discarded gain-selection conversion are excluded.
+Spikes count single-sample peaks or dips with a change of at least 0.1 kgf on
+both sides. The last column shows the largest absolute change between successive
+valid readings. A real tension transient can also meet the spike threshold.
+
+To observe the table under PID load, leave the streamer running and, from the
+repo root in a second terminal, run `.venv/bin/python debug/PID_multi.py --step-test`.
+This commands ten seconds of 1 Hz square waves between 0.1 and 0.5 kgf.
+Even and odd motors alternate every half second.
 
 With `--dry-run`, the streamer prints one JSON frame per line to stdout at
 about 20 Hz. It opens no TCP or UDP sockets.
