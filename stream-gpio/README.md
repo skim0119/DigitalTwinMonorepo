@@ -73,12 +73,14 @@ The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
 `raw` and `kg`, or is `null` when no reading is available or the last one
 is over two seconds old.
 
-### HX711 interval histogram
+### HX711 frequency histogram
 
 Stop the streamer before running this standalone test on the Pi so only one
 process clocks the sensors. From this directory, run `make testsuite`, then
-`./hx711-test 10` for a ten-second capture. Each column shows one sensor's
-intervals between successive accepted conversions, including gaps after a
-failed read. All six histograms share the same bar scale. The terminal refreshes
+`./hx711-test 10` for a ten-second capture. Each row shows one sensor. The horizontal axis gives
+the lower edge of each frequency bin in Hz (the last bin is 125 Hz and above).
+Frequency is the reciprocal of the interval between successive accepted conversions,
+including gaps after a failed read. Bar height shows the interval count on a
+shared scale across all six sensors. The terminal refreshes
 four times per second and keeps the final histogram. Redirecting stdout writes
 just the final histogram.
