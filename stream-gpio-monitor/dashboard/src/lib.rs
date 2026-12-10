@@ -44,6 +44,7 @@ struct Channel {
 struct Snapshot {
     motor_rates: Option<[f64; 6]>,
     hx711_failed_polls: Option<u64>,
+    hx711_readout_hz: Option<[f64; 6]>,
     hx711_fail_hz: Option<[f64; 6]>,
     hx711_global_fail_hz: Option<f64>,
     target: String,
@@ -218,7 +219,11 @@ fn TimeAxis() -> Element {
 #[component]
 fn Loads(visible: bool) -> Element {
     let dashboard = use_context::<Signal<Dashboard>>();
-    let failed_polls = dashboard.read().snapshot.as_ref().and_then(|s| s.hx711_failed_polls)
+    let failed_polls = dashboard
+        .read()
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hx711_failed_polls)
         .map_or_else(|| "—".into(), |n| n.to_string());
     let global = dashboard
         .read()
@@ -236,6 +241,7 @@ fn Loads(visible: bool) -> Element {
                     th { "Load (kg)" }
                     th { title: "10-second RMS difference from the reference EMA (alpha 0.20)", "Noise (g)" }
                     th { class: "plot-column load-history", "Load history (kg)" TimeAxis {} }
+                    th { title: "Accepted HX711 conversions per second in the latest reporting interval", "Readout Hz" }
                     th { title: "Failed conversions per second over the last 1,000 seconds", "Fail Hz" }
                     th { "EMA alpha" }
                 } }
@@ -259,6 +265,11 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
         .as_ref()
         .and_then(|snapshot| snapshot.hx711.as_ref())
         .and_then(|loads| loads[motor].as_ref());
+    let readout_hz = state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hx711_readout_hz)
+        .map_or_else(|| "—".into(), |rates| format!("{:.1}", rates[motor]));
     let fail_hz = state
         .snapshot
         .as_ref()
@@ -281,6 +292,7 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
                     {plot::load_plot(&state.history, motor, selected_alpha)}
                 }
             }
+            td { "{readout_hz}" }
             td { "{fail_hz}" }
             td {
                 AlphaSlider {

@@ -27,7 +27,7 @@ public:
     ~Hx711();
 
     void start();
-    void update_failure_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now);
+    void update_sensor_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now);
     void print_sensor_stats(double elapsed_seconds);
     struct FailureRates {
         std::array<double, motor_count> motor{};
@@ -35,6 +35,7 @@ public:
     };
     uint64_t failed_poll_count() const { return failed_poll_count_; }
     const auto& failed_readouts() const { return failed_readouts_; }
+    const auto& readout_hz() const { return readout_hz_; }
     const auto& failure_rates() const { return failure_rates_; }
     const auto& latest_conversions() const { return latest_conversions_; }
     const auto& averaged_readings() const { return averaged_readings_; }
@@ -73,6 +74,7 @@ private:
     SensorMask excluded_;
     bool track_failures_;
     std::optional<FailureRates> failure_rates_;
+    std::array<double, motor_count> readout_hz_{};
     double reported_seconds_ = 0;
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;

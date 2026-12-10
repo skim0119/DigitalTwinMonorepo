@@ -161,6 +161,12 @@ std::string format_snapshot(uint32_t levels, const Hx711* hx711, const LocalTele
         }
         frame << "],\"hx711_failed_polls\":" << hx711->failed_poll_count();
         if (const auto& rates = hx711->failure_rates()) {
+            frame << ",\"hx711_readout_hz\":[";
+            for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
+                if (motor) frame << ',';
+                frame << hx711->readout_hz()[motor];
+            }
+            frame << ']';
             frame << ",\"hx711_fail_hz\":[";
             for (std::size_t motor = 0; motor < rates->motor.size(); ++motor) {
                 if (motor) frame << ',';
@@ -275,7 +281,7 @@ int main(int argc, char** argv) {
                 const auto now = std::chrono::steady_clock::now();
                 if (now - stats_start >= 1s) {
                     const double seconds = std::chrono::duration<double>(now - stats_start).count();
-                    hx711->update_failure_rates(seconds, now);
+                    hx711->update_sensor_rates(seconds, now);
                     if (options.debug_sensor)
                         hx711->print_sensor_stats(seconds);
                     stats_start = now;
