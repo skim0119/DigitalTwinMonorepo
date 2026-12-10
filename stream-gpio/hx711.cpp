@@ -1,6 +1,10 @@
 #include "hx711.hpp"
 
 #include <limits>
+#include <iostream>
+#include <iomanip>
+#include <cstring>
+#include <unistd.h>
 #include <sstream>
 #include <string_view>
 #include <thread>
@@ -22,10 +26,16 @@ constexpr int conversions_per_average = 5;
 } // namespace
 
 Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint)
-    : gpio_(gpio), timer_(io), telemetry_(io) {
+    : control_(io), gpio_(gpio), timer_(io), telemetry_(io) {
     if (endpoint) {
         telemetry_ = udp::socket(io, *endpoint);
         telemetry_.non_blocking(true);
+#ifdef __linux__
+        // Abstract Unix sockets disappear when the service exits.
+        const auto name = std::string(1, '\0') + "spirob-hx711-" +
+                          std::to_string(geteuid()) + "-" + std::to_string(endpoint->port());
+        control_listener_.emplace(io, asio::local::stream_protocol::endpoint(name));
+#endif
     }
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         auto& state = motors_[motor];
@@ -52,9 +62,44 @@ Hx711::~Hx711() {
 }
 
 void Hx711::start() {
+    if (control_listener_) accept_controller();
     poll();
     if (telemetry_.is_open())
         receive();
+}
+
+void Hx711::accept_controller() {
+    control_listener_->async_accept([this](boost::system::error_code error,
+                                            [[maybe_unused]] asio::local::stream_protocol::socket connection) {
+        if (!error) {
+#ifdef __linux__
+            struct ucred peer{};
+            socklen_t size = sizeof(peer);
+            if (getsockopt(connection.native_handle(), SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
+                peer.uid == geteuid()) {
+                connection.non_blocking(true);
+                control_ = std::move(connection);
+            }
+#endif
+            accept_controller();
+        }
+    });
+}
+
+void Hx711::push(std::size_t motor, const Reading& reading) {
+    if (!control_.is_open()) return;
+    const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        reading.received.time_since_epoch()).count();
+    // Local fixed-width frame: motor index, monotonic timestamp, calibrated force.
+    const uint64_t index = motor;
+    std::array<unsigned char, 24> frame;
+    static_assert(sizeof(double) == 8);
+    std::memcpy(frame.data(), &index, 8);
+    std::memcpy(frame.data() + 8, &ns, 8);
+    std::memcpy(frame.data() + 16, &reading.kg, 8);
+    boost::system::error_code error;
+    if (control_.write_some(asio::buffer(frame), error) != frame.size() || error)
+        control_.close(error); // Slow receiver faults rather than silently skipping conversions.
 }
 
 bool Hx711::data_is_high(std::size_t motor) const {
@@ -92,11 +137,13 @@ void Hx711::poll() {
         auto& state = motors_[motor];
         int32_t raw;
         if (!conversion(motor, raw)) {
+            ++state.failed;
             state.sum = 0;
             state.count = 0;
             state.gain_selected = false;
             averaged_readings_[motor] = {};
             latest_conversions_[motor] = {};
+            push(motor, latest_conversions_[motor]);
             continue;
         }
         // The gain selected by the clock pulses applies to the next conversion.
@@ -106,6 +153,8 @@ void Hx711::poll() {
         }
         latest_conversions_[motor] = {double(raw), (raw - offsets[motor]) / counts_per_kg[motor],
                                       std::chrono::steady_clock::now()};
+        ++state.accepted;
+        push(motor, latest_conversions_[motor]);
         state.sum += raw;
         if (++state.count == conversions_per_average) {
             const double mean = static_cast<double>(state.sum) / conversions_per_average;
@@ -120,6 +169,19 @@ void Hx711::poll() {
         if (!error)
             poll();
     });
+}
+
+void Hx711::print_sensor_stats(double elapsed_seconds) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(1) << "{\"sensor_stats\":[";
+    for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        auto& state = motors_[motor];
+        if (motor) line << ',';
+        line << "{\"motor\":" << motor << ",\"hz\":" << state.accepted / elapsed_seconds
+             << ",\"failed\":" << state.failed << '}';
+        state.accepted = state.failed = 0;
+    }
+    std::cout << line.str() << "]}" << std::endl;
 }
 
 void Hx711::receive() {

@@ -22,6 +22,7 @@ public:
     ~Hx711();
 
     void start();
+    void print_sensor_stats(double elapsed_seconds);
     const auto& averaged_readings() const { return averaged_readings_; }
 
 private:
@@ -30,6 +31,7 @@ private:
         uint32_t old_clock_mode = 0;
         int32_t sum = 0;
         int count = 0;
+        unsigned accepted = 0, failed = 0;
         bool gain_selected = false;
     };
 
@@ -37,6 +39,11 @@ private:
     bool conversion(std::size_t motor, int32_t& raw);
     void poll();
     void receive();
+    void accept_controller();
+    void push(std::size_t motor, const Reading& reading);
+    std::optional<boost::asio::local::stream_protocol::acceptor> control_listener_;
+    boost::asio::local::stream_protocol::socket control_;
+
 
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;
