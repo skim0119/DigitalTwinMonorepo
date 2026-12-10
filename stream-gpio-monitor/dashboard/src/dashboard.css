@@ -26,6 +26,7 @@ button[aria-selected="true"] { border-color: var(--accent); color: var(--accent)
 .axis { display: flex; justify-content: space-between; gap: 4px; font-size: .72rem; font-weight: 400; margin-top: 2px; }
 .reading { font-size: .76rem; color: var(--muted); margin-top: 2px; }
 .plot-column { width: 62%; min-width: 180px; }
+.load-history { width: 100%; }
 .table-wrap { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: white; }
 table { border-spacing: 0; width: 100%; min-width: 520px; text-align: left; font-variant-numeric: tabular-nums; }
 th, td { padding: 7px 12px; white-space: nowrap; }
