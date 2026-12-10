@@ -37,7 +37,7 @@ From this directory, run the simulator and monitor in separate terminals
 after building the dashboard:
 
 ```sh
-cargo run --example simulate_spirob
+cargo run --example mock_pi
 ```
 
 ```sh
@@ -64,7 +64,7 @@ streamer, Python motor controller, and dashboard as well.
   **Noise (g)** is the RMS difference between measured load and a fixed 0.20 EMA over
   the same window, in grams. Rapid changes in load also raise this value.
   The tab also displays DOUT and SCK pin levels.
-- **Motor outputs** displays PUL and DIR pin levels.
+- **Motor outputs** displays PUL and DIR pin levels and the native controller’s signed command in steps/s. Zero means idle. A dash means no recent controller telemetry (250 ms timeout). Rebuild the native controller and Pi streamer as well as the dashboard to enable this column.
 - Scroll over a signal's slider or use the slider's arrow keys to adjust
   EMA alpha from 0.01 to 1.00.
 

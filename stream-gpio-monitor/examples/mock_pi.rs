@@ -55,16 +55,22 @@ struct Load {
 struct Sample {
     unix_ms: u64,
     levels: u32,
+    motor_rates: [f64; 6],
     hx711: [Load; 6],
 }
 
 fn sample(wiring: &Wiring, unix_ms: u64, tick: u64) -> Sample {
     let mut levels = 0;
+    let mut motor_rates = [0.0; 6];
     let hx711 = std::array::from_fn(|motor| {
         let pins = &wiring.motors[motor];
         let step = tick + motor as u64 * 3;
         let active = step % 100 < 65;
         let reverse = step % 200 >= 100;
+        if active {
+            let rate = 1.0 / (PERIOD.as_secs_f64() * (3 + motor) as f64);
+            motor_rates[motor] = if reverse { rate } else { -rate };
+        }
         let clock_high = step % 13 == 0;
         levels |= u32::from(active && step % (3 + motor as u64) == 0) << pins.pul;
         levels |= u32::from(reverse) << pins.dir;
@@ -86,6 +92,7 @@ fn sample(wiring: &Wiring, unix_ms: u64, tick: u64) -> Sample {
     Sample {
         unix_ms,
         levels,
+        motor_rates,
         hx711,
     }
 }

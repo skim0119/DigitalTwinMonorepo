@@ -1,7 +1,10 @@
 #include "gpio.hpp"
 #include "hx711.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <cstring>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -86,12 +89,69 @@ private:
     std::string frame_;
 };
 
-std::string format_snapshot(uint32_t levels, const Hx711* hx711) {
+struct LocalTelemetry {
+    udp::socket telemetry_;
+    const Hx711* hx711;
+    udp::endpoint sender_;
+    std::array<char, 128> packet_{};
+    std::array<double, 6> rates{};
+    std::chrono::steady_clock::time_point updated{};
+
+    LocalTelemetry(asio::io_context& io, udp::endpoint endpoint, const Hx711* sensor)
+        : telemetry_(io, endpoint), hx711(sensor) {
+        telemetry_.non_blocking(true);
+        receive();
+    }
+
+    void receive() {
+        telemetry_.async_receive_from(
+            asio::buffer(packet_), sender_, [this](boost::system::error_code error, std::size_t size) {
+                if (!error && size < packet_.size()) {
+                    const std::string_view request(packet_.data(), size);
+                    if (size == 4 + sizeof(rates) && request.substr(0, 4) == "RAT1") {
+                        std::array<double, 6> decoded;
+                        std::memcpy(decoded.data(), packet_.data() + 4, sizeof(decoded));
+                        if (std::all_of(decoded.begin(), decoded.end(), [](double rate) { return std::isfinite(rate); })) {
+                            rates = decoded;
+                            updated = std::chrono::steady_clock::now();
+                        }
+                    } else if (hx711 && (request == "hx711" || request == "hx711-fast")) {
+                        const auto& readings =
+                            request == "hx711-fast" ? hx711->latest_conversions() : hx711->averaged_readings();
+                        std::ostringstream response;
+                        response.precision(std::numeric_limits<double>::max_digits10);
+                        for (const auto& reading : readings) {
+                            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                reading.received.time_since_epoch())
+                                                .count();
+                            response << ns << ' ' << reading.kg << '\n';
+                        }
+                        const auto payload = response.str();
+                        boost::system::error_code ignored;
+                        telemetry_.send_to(asio::buffer(payload), sender_, 0, ignored);
+                    }
+                }
+                if (error != asio::error::operation_aborted)
+                    receive();
+            });
+    }
+};
+
+std::string format_snapshot(uint32_t levels, const Hx711* hx711, const LocalTelemetry* telemetry) {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
     std::ostringstream frame;
     frame.precision(std::numeric_limits<double>::max_digits10);
     frame << "{\"unix_ms\":" << unix_ms << ",\"levels\":" << levels;
+    if (telemetry && telemetry->updated != std::chrono::steady_clock::time_point{} &&
+        std::chrono::steady_clock::now() - telemetry->updated < 250ms) {
+        frame << ",\"motor_rates\":[";
+        for (size_t i = 0; i < telemetry->rates.size(); ++i) {
+            if (i) frame << ',';
+            frame << telemetry->rates[i];
+        }
+        frame << ']';
+    }
     if (hx711) {
         const auto steady_now = std::chrono::steady_clock::now();
         const auto& readings = hx711->averaged_readings();
@@ -185,6 +245,9 @@ int main(int argc, char** argv) {
             hx711.emplace(gpio, io, endpoint);
         }
 
+        std::optional<LocalTelemetry> telemetry;
+        if (!options.dry_run)
+            telemetry.emplace(io, udp::endpoint(address, listen_port), hx711 ? &*hx711 : nullptr);
         asio::steady_timer timer(io);
         asio::signal_set signals(io, SIGINT, SIGTERM);
         signals.async_wait([&](beast::error_code error, int) {
@@ -201,7 +264,7 @@ int main(int argc, char** argv) {
                     stats_start = now;
                 }
             }
-            snapshot = format_snapshot(gpio.levels(), hx711 ? &*hx711 : nullptr);
+            snapshot = format_snapshot(gpio.levels(), hx711 ? &*hx711 : nullptr, telemetry ? &*telemetry : nullptr);
             if (options.dry_run)
                 std::cout << snapshot << std::endl;
             timer.expires_after(50ms);

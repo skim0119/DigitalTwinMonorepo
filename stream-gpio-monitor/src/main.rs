@@ -19,6 +19,7 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 struct Sample {
     unix_ms: u64,
     levels: u32,
+    motor_rates: Option<[f64; 6]>,
     #[serde(default)]
     hx711: [Option<Hx711Reading>; 6],
 }
@@ -321,6 +322,7 @@ mod tests {
             state.update(Sample {
                 unix_ms,
                 levels: 0,
+                motor_rates: None,
                 hx711,
             });
         }
@@ -334,11 +336,13 @@ mod tests {
     #[test]
     fn accepts_hx711_readings_and_older_gpio_frames() {
         let old: Sample = serde_json::from_str(r#"{"unix_ms":1,"levels":0}"#).unwrap();
+        assert!(old.motor_rates.is_none());
         assert!(old.hx711.iter().all(Option::is_none));
         let sample: Sample = serde_json::from_str(
-            r#"{"unix_ms":2,"levels":0,"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
+            r#"{"unix_ms":2,"levels":0,"motor_rates":[-42,0,5,0,0,0],"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
         )
         .unwrap();
+        assert_eq!(sample.motor_rates.unwrap()[0], -42.0);
         let reading = sample.hx711[1].as_ref().unwrap();
         assert_eq!(reading.raw, -285116.4);
         assert_eq!(reading.kg, 0.125);
@@ -351,16 +355,19 @@ mod tests {
         assert!(state.update(Sample {
             unix_ms: 1,
             levels: 0,
+            motor_rates: None,
             hx711: Default::default(),
         }));
         assert!(state.update(Sample {
             unix_ms: 2,
             levels: (1 << 2) | (1 << 3),
+            motor_rates: None,
             hx711: Default::default(),
         }));
         assert!(!state.update(Sample {
             unix_ms: 2,
             levels: 0,
+            motor_rates: None,
             hx711: Default::default(),
         }));
         assert_eq!(state.channels[2].average, Some(0.5));
@@ -371,6 +378,7 @@ mod tests {
         state.update(Sample {
             unix_ms: 10_003,
             levels: 0,
+            motor_rates: None,
             hx711: Default::default(),
         });
         assert_eq!(state.history.len(), 1);

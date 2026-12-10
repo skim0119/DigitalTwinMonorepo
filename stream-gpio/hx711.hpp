@@ -23,6 +23,7 @@ public:
 
     void start();
     void print_sensor_stats(double elapsed_seconds);
+    const auto& latest_conversions() const { return latest_conversions_; }
     const auto& averaged_readings() const { return averaged_readings_; }
 
 private:
@@ -42,7 +43,7 @@ private:
     bool data_is_high(std::size_t motor) const;
     bool conversion(std::size_t motor, int32_t& raw);
     void poll();
-    void receive();
+
     void accept_controller();
     void push(std::size_t motor, const Reading& reading);
     std::optional<boost::asio::local::stream_protocol::acceptor> control_listener_;
@@ -53,9 +54,7 @@ private:
     double reported_seconds_ = 0;
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;
-    boost::asio::ip::udp::socket telemetry_;
-    boost::asio::ip::udp::endpoint sender_;
-    std::array<char, 128> packet_;
+
     std::array<MotorState, motor_count> motors_{};
     std::array<Reading, motor_count> averaged_readings_{}, latest_conversions_{};
 };

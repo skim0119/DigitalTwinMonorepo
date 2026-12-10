@@ -20,6 +20,7 @@
 #include <tuple>
 #include <vector>
 
+#include <netinet/in.h>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -127,7 +128,7 @@ class Controller {
     const long tightening_limit;
     std::array<Channel, 6> channels;
     std::unique_ptr<Gpio> gpio;
-    std::thread acquisition;
+    std::thread acquisition, telemetry;
     int receiver = -1;
     std::atomic<bool> stopping{false};
     std::atomic<const char*> fault{nullptr};
@@ -149,6 +150,28 @@ class Controller {
             channel.wake.notify_one();
             channel.consumed.notify_one();
         }
+    }
+
+    void publish_motor_rates(int port) {
+        const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) return;
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        while (!stopping) {
+            // Same-host binary datagram: tag followed by six signed native doubles.
+            std::array<char, 4 + 6 * sizeof(double)> packet{'R', 'A', 'T', '1'};
+            for (size_t i = 0; i < channels.size(); ++i) {
+                std::lock_guard lock(channels[i].mutex);
+                std::memcpy(packet.data() + 4 + i * sizeof(double), &channels[i].speed, sizeof(double));
+            }
+            if (!stopping)
+                sendto(fd, packet.data(), packet.size(), MSG_DONTWAIT,
+                       reinterpret_cast<sockaddr*>(&address), sizeof(address));
+            std::this_thread::sleep_for(50ms);
+        }
+        close(fd);
     }
 
     void receive() {
@@ -415,6 +438,7 @@ public:
             }
             for (size_t i = 0; i < channels.size(); ++i)
                 if (enabled(i)) channels[i].thread = std::thread(&Controller::run, this, i);
+            if (!simulate) telemetry = std::thread(&Controller::publish_motor_rates, this, port);
         } catch (...) {
             stop();
             throw;
@@ -437,6 +461,7 @@ public:
         for (auto& channel : channels)
             if (channel.thread.joinable()) channel.thread.join();
         if (acquisition.joinable()) acquisition.join();
+        if (telemetry.joinable()) telemetry.join();
         if (receiver >= 0) {
             close(receiver);
             receiver = -1;
