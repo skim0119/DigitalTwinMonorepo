@@ -20,6 +20,10 @@ struct Sample {
     unix_ms: u64,
     levels: u32,
     motor_rates: Option<[f64; 6]>,
+    hx711_failed_readouts: Option<[u64; 6]>,
+    hx711_failed_polls: Option<u64>,
+    hx711_fail_hz: Option<[f64; 6]>,
+    hx711_global_fail_hz: Option<f64>,
     #[serde(default)]
     hx711: [Option<Hx711Reading>; 6],
 }
@@ -323,6 +327,10 @@ mod tests {
                 unix_ms,
                 levels: 0,
                 motor_rates: None,
+                hx711_failed_readouts: None,
+                hx711_failed_polls: None,
+                hx711_fail_hz: None,
+                hx711_global_fail_hz: None,
                 hx711,
             });
         }
@@ -337,12 +345,20 @@ mod tests {
     fn accepts_hx711_readings_and_older_gpio_frames() {
         let old: Sample = serde_json::from_str(r#"{"unix_ms":1,"levels":0}"#).unwrap();
         assert!(old.motor_rates.is_none());
+        assert!(old.hx711_failed_readouts.is_none());
+        assert!(old.hx711_failed_polls.is_none());
         assert!(old.hx711.iter().all(Option::is_none));
         let sample: Sample = serde_json::from_str(
-            r#"{"unix_ms":2,"levels":0,"motor_rates":[-42,0,5,0,0,0],"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
+            r#"{"unix_ms":2,"levels":0,"hx711_failed_readouts":[2,1,0,0,0,0],"hx711_failed_polls":2,"hx711_fail_hz":[0.001,0,0,0,0,0],"hx711_global_fail_hz":0.001,"motor_rates":[-42,0,5,0,0,0],"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
         )
         .unwrap();
         assert_eq!(sample.motor_rates.unwrap()[0], -42.0);
+        assert_eq!(sample.hx711_failed_readouts.unwrap(), [2, 1, 0, 0, 0, 0]);
+        assert_eq!(sample.hx711_failed_polls, Some(2));
+        assert_eq!(sample.hx711_failed_readouts, Some([2, 1, 0, 0, 0, 0]));
+        assert_eq!(sample.hx711_failed_polls, Some(2));
+        assert_eq!(sample.hx711_fail_hz.unwrap()[0], 0.001);
+        assert_eq!(sample.hx711_global_fail_hz, Some(0.001));
         let reading = sample.hx711[1].as_ref().unwrap();
         assert_eq!(reading.raw, -285116.4);
         assert_eq!(reading.kg, 0.125);
@@ -356,18 +372,30 @@ mod tests {
             unix_ms: 1,
             levels: 0,
             motor_rates: None,
+            hx711_failed_readouts: None,
+            hx711_failed_polls: None,
+            hx711_fail_hz: None,
+            hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
         assert!(state.update(Sample {
             unix_ms: 2,
             levels: (1 << 2) | (1 << 3),
             motor_rates: None,
+            hx711_failed_readouts: None,
+            hx711_failed_polls: None,
+            hx711_fail_hz: None,
+            hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
         assert!(!state.update(Sample {
             unix_ms: 2,
             levels: 0,
             motor_rates: None,
+            hx711_failed_readouts: None,
+            hx711_failed_polls: None,
+            hx711_fail_hz: None,
+            hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
         assert_eq!(state.channels[2].average, Some(0.5));
@@ -379,6 +407,10 @@ mod tests {
             unix_ms: 10_003,
             levels: 0,
             motor_rates: None,
+            hx711_failed_readouts: None,
+            hx711_failed_polls: None,
+            hx711_fail_hz: None,
+            hx711_global_fail_hz: None,
             hx711: Default::default(),
         });
         assert_eq!(state.history.len(), 1);

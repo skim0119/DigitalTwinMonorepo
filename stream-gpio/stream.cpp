@@ -154,6 +154,20 @@ std::string format_snapshot(uint32_t levels, const Hx711* hx711, const LocalTele
     }
     if (hx711) {
         const auto steady_now = std::chrono::steady_clock::now();
+        frame << ",\"hx711_failed_readouts\":[";
+        for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
+            if (motor) frame << ',';
+            frame << hx711->failed_readouts()[motor];
+        }
+        frame << "],\"hx711_failed_polls\":" << hx711->failed_poll_count();
+        if (const auto& rates = hx711->failure_rates()) {
+            frame << ",\"hx711_fail_hz\":[";
+            for (std::size_t motor = 0; motor < rates->motor.size(); ++motor) {
+                if (motor) frame << ',';
+                frame << rates->motor[motor];
+            }
+            frame << "],\"hx711_global_fail_hz\":" << rates->global;
+        }
         const auto& readings = hx711->averaged_readings();
         frame << ",\"hx711\":[";
         for (std::size_t motor = 0; motor < readings.size(); ++motor) {
@@ -242,7 +256,7 @@ int main(int argc, char** argv) {
             std::optional<udp::endpoint> endpoint;
             if (!options.dry_run)
                 endpoint.emplace(address, listen_port);
-            hx711.emplace(gpio, io, endpoint, options.debug_sensor);
+            hx711.emplace(gpio, io, endpoint, true);
         }
 
         std::optional<LocalTelemetry> telemetry;
@@ -257,10 +271,13 @@ int main(int argc, char** argv) {
 
         auto stats_start = std::chrono::steady_clock::now();
         std::function<void()> sample = [&] {
-            if (options.debug_sensor) {
+            if (hx711) {
                 const auto now = std::chrono::steady_clock::now();
                 if (now - stats_start >= 1s) {
-                    hx711->print_sensor_stats(std::chrono::duration<double>(now - stats_start).count(), now);
+                    const double seconds = std::chrono::duration<double>(now - stats_start).count();
+                    hx711->update_failure_rates(seconds, now);
+                    if (options.debug_sensor)
+                        hx711->print_sensor_stats(seconds);
                     stats_start = now;
                 }
             }
