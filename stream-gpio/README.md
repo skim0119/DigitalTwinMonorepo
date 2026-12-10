@@ -72,3 +72,13 @@ set `SPIROB_MONITOR_PORT=5051` to match `./stream-gpio -p 5051`.
 The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
 `raw` and `kg`, or is `null` when no reading is available or the last one
 is over two seconds old.
+
+### HX711 interval histogram
+
+Stop the streamer before running this standalone test on the Pi so only one
+process clocks the sensors. From this directory, run `make testsuite`, then
+`./hx711-test 10` for a ten-second capture. Each column shows one sensor's
+intervals between successive accepted conversions, including gaps after a
+failed read. All six histograms share the same bar scale. The terminal refreshes
+four times per second and keeps the final histogram. Redirecting stdout writes
+just the final histogram.

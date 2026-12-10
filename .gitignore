@@ -256,3 +256,4 @@ __marimo__/
 
 # Local working copy of the private Hugging Face dataset.
 /data/
+/stream-gpio/hx711-test
