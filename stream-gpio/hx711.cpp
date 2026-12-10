@@ -109,36 +109,43 @@ bool Hx711::data_is_high(std::size_t motor) const {
 
 bool Hx711::conversion(std::size_t motor, int32_t& raw) {
     uint32_t bits = 0;
-    bool timely = true;
     for (int pulse = 0; pulse < 27; ++pulse) {
         const auto high = std::chrono::steady_clock::now();
         gpio_.write(clock_pins[motor], true);
         const auto raised = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - raised < 1us) {
         }
-        const bool bit = data_is_high(motor);
         gpio_.write(clock_pins[motor], false);
         const auto low = std::chrono::steady_clock::now();
-        if (low - high >= 50us)
-            timely = false;
+        if (low - high >= 50us) {
+            // A stretched high may have powered down the ADC mid-word. Restart
+            // from a known frame boundary before selecting gain 64 again.
+            gpio_.write(clock_pins[motor], true);
+            std::this_thread::sleep_for(80us);
+            gpio_.write(clock_pins[motor], false);
+            return false;
+        }
+        // DOUT advances on the rising edge. Sample while SCK is safely low.
         if (pulse < 24)
-            bits = (bits << 1) | bit;
+            bits = (bits << 1) | data_is_high(motor);
         while (std::chrono::steady_clock::now() - low < 1us) {
         }
     }
     // 27 pulses select channel A at gain 64 for the next conversion.
     raw = static_cast<int32_t>(bits) - ((bits & 0x800000) ? 0x1000000 : 0);
-    return timely && data_is_high(motor);
+    return data_is_high(motor);
 }
 
 void Hx711::poll() {
+    bool frame_failed = false;
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         if (data_is_high(motor))
             continue;
         auto& state = motors_[motor];
         int32_t raw;
         if (!conversion(motor, raw)) {
-            ++state.failed;
+            frame_failed = true;
+            ++state.total_failed;
             state.previous_force.reset();
             state.previous_delta.reset();
             state.sum = 0;
@@ -186,6 +193,8 @@ void Hx711::poll() {
             state.count = 0;
         }
     }
+    if (frame_failed)
+        ++total_failed_frames_;
     timer_.expires_after(1ms);
     timer_.async_wait([this](boost::system::error_code error) {
         if (!error)
@@ -194,27 +203,26 @@ void Hx711::poll() {
 }
 
 void Hx711::print_sensor_stats(double elapsed_seconds) {
+    reported_seconds_ += elapsed_seconds;
     std::ostringstream line;
     line << "\nHX711  |  " << std::fixed << std::setprecision(2) << elapsed_seconds
          << " s window\n"
-         << "motor      Hz    min dt ms    max dt ms    failed    fail %    spikes    max |jump| kgf\n";
+         << "motor      Hz    min dt ms    max dt ms    fail Hz    spikes    max |jump| kgf\n";
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         auto& state = motors_[motor];
-        const auto attempts = state.accepted + state.failed;
         line << std::setw(5) << motor << std::setw(8) << std::setprecision(1)
              << state.accepted / elapsed_seconds;
         if (state.max_ms > 0)
             line << std::setprecision(2) << std::setw(13) << state.min_ms << std::setw(13) << state.max_ms;
         else
             line << std::setw(13) << "-" << std::setw(13) << "-";
-        line << std::setw(10) << state.failed << std::setw(10);
-        if (attempts) line << std::setprecision(1) << 100.0 * state.failed / attempts;
-        else line << "-";
+        line << std::setw(11) << std::setprecision(3) << state.total_failed / reported_seconds_;
         line << std::setw(10) << state.spikes << std::setw(18) << std::setprecision(3)
              << state.largest_jump << '\n';
-        state.accepted = state.failed = state.spikes = 0;
+        state.accepted = state.spikes = 0;
         state.min_ms = state.max_ms = state.largest_jump = 0;
     }
+    line << "global fail Hz: " << std::setprecision(3) << total_failed_frames_ / reported_seconds_ << '\n';
     std::cout << line.str() << std::flush;
 }
 

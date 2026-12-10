@@ -16,7 +16,8 @@ make
 
 With `--debug-sensor`, stdout shows a per-motor table about once per second.
 The dt columns measure elapsed time between accepted conversions, including gaps
-across report windows. Failure percentage uses failed / (accepted + failed).
+across report windows. The fail Hz column shows cumulative failed conversions per second since monitoring began, updated each report to three decimal places.
+Global fail Hz counts each poll pass with one or more failed conversions once, divided by total monitoring time.
 Waiting for data and the discarded gain-selection conversion are excluded.
 Spikes count single-sample peaks or dips with a change of at least 0.1 kgf on
 both sides. The last column shows the largest absolute change between successive
