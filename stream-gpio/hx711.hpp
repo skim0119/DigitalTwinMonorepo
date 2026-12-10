@@ -31,7 +31,8 @@ private:
         uint32_t old_clock_mode = 0;
         int32_t sum = 0;
         int count = 0;
-        unsigned accepted = 0, failed = 0, spikes = 0;
+        unsigned accepted = 0, spikes = 0;
+        uint64_t total_failed = 0;
         std::chrono::steady_clock::time_point previous_time{};
         double min_ms = 0, max_ms = 0, largest_jump = 0;
         std::optional<double> previous_force, previous_delta;
@@ -48,6 +49,8 @@ private:
     boost::asio::local::stream_protocol::socket control_;
 
 
+    uint64_t total_failed_frames_ = 0;
+    double reported_seconds_ = 0;
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;
     boost::asio::ip::udp::socket telemetry_;
