@@ -14,6 +14,9 @@ make
 ./stream-gpio --gpio-only --dry-run
 ```
 
+Plain `make` from the repository root or this directory builds `stream-gpio`,
+`hx711-test`, and the passive probe `debugging/observe-clocks`.
+
 With `--debug-sensor`, stdout shows a per-motor table about once per second.
 The dt columns measure elapsed time between accepted conversions, including gaps
 across report windows. The fail Hz column shows failed conversions per second over the last 1,000 seconds

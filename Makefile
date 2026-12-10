@@ -9,8 +9,12 @@ PI_TEMPLATES := $(addprefix deploy/,$(addsuffix @.service,$(PI_SERVICES)))
 PI_UNIT_FILES := $(addprefix $(SYSTEMD_DIR)/,$(notdir $(PI_TEMPLATES)))
 INSTALLED_PI_UNITS = $(patsubst %@.service,%@$(SPIROB_USER).service,$(notdir $(wildcard $(PI_UNIT_FILES))))
 
-.PHONY: help install setup-pi remove-pi
+.PHONY: all help install setup-pi remove-pi
+all:
+	$(MAKE) -C stream-gpio all
+
 help:
+	@echo 'make           Build the GPIO streamer and HX711 diagnostic tools'
 	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
 	@echo 'make setup-pi   Build and install the Pi software, then enable and start its services'
