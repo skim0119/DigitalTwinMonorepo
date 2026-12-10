@@ -1,6 +1,7 @@
 #include "hx711.hpp"
 
 #include <algorithm>
+#include <boost/property_tree/json_parser.hpp>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -17,20 +18,53 @@ namespace asio = boost::asio;
 using asio::ip::udp;
 using namespace std::chrono_literals;
 
-// Configuration for sensor calibration and pins
-// TODO: move to configuration file at root
 namespace {
-constexpr std::array<unsigned, Hx711::motor_count> data_pins{2, 5, 7, 21, 17, 12};
-constexpr std::array<unsigned, Hx711::motor_count> clock_pins{3, 6, 11, 13, 20, 19};
-constexpr std::array<double, Hx711::motor_count> offsets{170539, -285116.4, 276320,
-                                                         10569,  236592,    -170491};
-constexpr std::array<double, Hx711::motor_count> counts_per_kg{34170, 34170, 39293.8,
-                                                               34824, 33760, 31950};
 constexpr int conversions_per_average = 5;
 } // namespace
 
-Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool track_failures, SensorMask excluded)
-    : control_(io), excluded_(excluded), track_failures_(track_failures), gpio_(gpio), timer_(io) {
+std::filesystem::path Hx711::default_config([[maybe_unused]] const char* executable) {
+#ifdef __linux__
+    const auto binary = std::filesystem::canonical("/proc/self/exe");
+#else
+    const auto binary = std::filesystem::canonical(executable);
+#endif
+    return binary.parent_path().parent_path() / "pins.json";
+}
+
+Hx711::Config Hx711::load_config(const std::filesystem::path& path) {
+    try {
+        boost::property_tree::ptree root;
+        boost::property_tree::read_json(path.string(), root);
+        Config config{};
+        SensorMask seen;
+        std::bitset<28> pins;
+        for (const auto& entry : root.get_child("motors")) {
+            const auto& motor = entry.second;
+            const auto id = motor.get<unsigned>("motor");
+            if (!entry.first.empty() || id >= motor_count || seen.test(id))
+                throw std::runtime_error("invalid or duplicate motor ID");
+            seen.set(id);
+            auto& sensor = config[id];
+            sensor = {motor.get<unsigned>("dout"), motor.get<unsigned>("sck"),
+                      motor.get<double>("hx711.offset_counts"), motor.get<double>("hx711.counts_per_kg")};
+            for (auto pin : {sensor.dout, sensor.sck}) {
+                if (pin >= pins.size() || pins.test(pin))
+                    throw std::runtime_error("invalid or duplicate HX711 pin for motor " + std::to_string(id));
+                pins.set(pin);
+            }
+            if (!std::isfinite(sensor.offset_counts) || !std::isfinite(sensor.counts_per_kg) ||
+                sensor.counts_per_kg == 0)
+                throw std::runtime_error("invalid calibration for motor " + std::to_string(id));
+        }
+        if (!seen.all()) throw std::runtime_error("missing motor entries");
+        return config;
+    } catch (const std::exception& error) {
+        throw std::runtime_error(path.string() + ": " + error.what());
+    }
+}
+
+Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool track_failures, const Config& config, SensorMask excluded)
+    : control_(io), config_(config), excluded_(excluded), track_failures_(track_failures), gpio_(gpio), timer_(io) {
     if (endpoint) {
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
@@ -65,8 +99,8 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
                 throw std::runtime_error("Missing kernel HX711 device for motor " + std::to_string(motor));
             continue;
         }
-        const auto data = data_pins[motor];
-        const auto clock = clock_pins[motor];
+        const auto data = config_[motor].dout;
+        const auto clock = config_[motor].sck;
         state.old_data_mode = gpio_.mode(data);
         state.old_clock_mode = gpio_.mode(clock);
         gpio_.set_mode(data, 0);
@@ -83,9 +117,9 @@ Hx711::~Hx711() {
     if (kernel_clock_) return;
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         if (excluded_[motor]) continue;
-        gpio_.write(clock_pins[motor], false);
-        gpio_.set_mode(clock_pins[motor], motors_[motor].old_clock_mode);
-        gpio_.set_mode(data_pins[motor], motors_[motor].old_data_mode);
+        gpio_.write(config_[motor].sck, false);
+        gpio_.set_mode(config_[motor].sck, motors_[motor].old_clock_mode);
+        gpio_.set_mode(config_[motor].dout, motors_[motor].old_data_mode);
     }
 }
 
@@ -129,7 +163,7 @@ void Hx711::push(std::size_t motor, const Reading& reading) {
 }
 
 bool Hx711::data_is_high(std::size_t motor) const {
-    return (gpio_.levels() & (1u << data_pins[motor])) != 0;
+    return (gpio_.levels() & (1u << config_[motor].dout)) != 0;
 }
 
 bool Hx711::conversion(std::size_t motor, int32_t& raw) {
@@ -159,18 +193,18 @@ bool Hx711::conversion(std::size_t motor, int32_t& raw) {
     uint32_t bits = 0;
     for (int pulse = 0; pulse < 27; ++pulse) {
         const auto high = std::chrono::steady_clock::now();
-        gpio_.write(clock_pins[motor], true);
+        gpio_.write(config_[motor].sck, true);
         const auto raised = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - raised < 1us) {
         }
-        gpio_.write(clock_pins[motor], false);
+        gpio_.write(config_[motor].sck, false);
         const auto low = std::chrono::steady_clock::now();
         if (low - high >= 50us) {
             // A stretched high may have powered down the ADC mid-word. Restart
             // from a known frame boundary before selecting gain 64 again.
-            gpio_.write(clock_pins[motor], true);
+            gpio_.write(config_[motor].sck, true);
             std::this_thread::sleep_for(80us);
-            gpio_.write(clock_pins[motor], false);
+            gpio_.write(config_[motor].sck, false);
             return false;
         }
         // DOUT advances on the rising edge. Sample while SCK is safely low.
@@ -213,7 +247,7 @@ void Hx711::poll() {
             state.gain_selected = true;
             continue;
         }
-        latest_conversions_[motor] = {double(raw), (raw - offsets[motor]) / counts_per_kg[motor],
+        latest_conversions_[motor] = {double(raw), (raw - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                       std::chrono::steady_clock::now()};
         const auto& reading = latest_conversions_[motor];
         if (state.previous_time != std::chrono::steady_clock::time_point{}) {
@@ -239,7 +273,7 @@ void Hx711::poll() {
         state.sum += raw;
         if (++state.count == conversions_per_average) {
             const double mean = static_cast<double>(state.sum) / conversions_per_average;
-            averaged_readings_[motor] = {mean, (mean - offsets[motor]) / counts_per_kg[motor],
+            averaged_readings_[motor] = {mean, (mean - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                          std::chrono::steady_clock::now()};
             state.sum = 0;
             state.count = 0;

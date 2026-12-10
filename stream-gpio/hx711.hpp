@@ -7,6 +7,7 @@
 #include <chrono>
 #include <deque>
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <optional>
 
@@ -21,11 +22,19 @@ public:
     };
     static constexpr std::size_t motor_count = 6;
 
+    struct SensorConfig {
+        unsigned dout, sck;
+        double offset_counts, counts_per_kg;
+    };
+    using Config = std::array<SensorConfig, motor_count>;
+    static Config load_config(const std::filesystem::path& path);
+    static std::filesystem::path default_config(const char* executable);
+
     using SensorMask = std::bitset<motor_count>;
 
     Hx711(GpioRegisters& gpio, boost::asio::io_context& io,
           std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures,
-          SensorMask excluded = {});
+          const Config& config, SensorMask excluded = {});
     ~Hx711();
 
     void start();
@@ -75,6 +84,7 @@ private:
     std::deque<FailedPoll> failed_polls_;
     std::array<uint64_t, motor_count> failed_readouts_{};
     uint64_t failed_poll_count_ = 0;
+    Config config_;
     SensorMask excluded_;
     bool track_failures_;
     bool kernel_clock_ = false;
