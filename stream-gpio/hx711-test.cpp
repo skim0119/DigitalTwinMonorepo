@@ -13,40 +13,33 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 namespace {
-// Upper bounds in milliseconds. The final bin includes all larger gaps.
-constexpr std::array<int, 14> edges{8, 10, 11, 12, 13, 14, 15, 16, 20, 30, 80, 100, 110, 125};
+// Each frequency bin includes its lower edge.
+constexpr std::array<int, 14> edges{8, 10, 12, 20, 40, 50, 60, 65, 70, 75, 80, 85, 100, 125};
 using Histogram = std::array<uint64_t, edges.size() + 1>;
 
 void draw(const std::array<Histogram, Hx711::motor_count>& counts, double elapsed) {
     std::ostringstream out;
-    out << "HX711 conversion intervals   " << std::fixed << std::setprecision(1)
-        << elapsed << " s\n"
-        << "dt (ms)     ";
-    for (size_t m = 0; m < counts.size(); ++m)
-        out << " sensor " << m << "  ";
-    out << '\n';
+    out << "HX711 conversion frequency   " << std::fixed << std::setprecision(1)
+        << elapsed << " s\n";
     uint64_t peak = 0;
     for (const auto& sensor : counts)
         peak = std::max(peak, *std::max_element(sensor.begin(), sensor.end()));
-    for (size_t bin = 0; bin <= edges.size(); ++bin) {
-        std::string label = std::to_string(bin ? edges[bin - 1] : 0);
-        label += bin == edges.size() ? "+" : "-<" + std::to_string(edges[bin]);
-        out << std::left << std::setw(12) << label;
-        for (const auto& sensor : counts) {
-            const auto n = sensor[bin];
-            const auto width = n ? 1 + 7 * n / peak : 0;
-            out << std::setw(11) << std::string(width, '#');
-        }
-        out << '\n';
-    }
-    out << "intervals   ";
-    for (const auto& sensor : counts) {
+
+    out << "Hz from " << std::setw(4) << 0;
+    for (int edge : edges) out << std::setw(4) << edge;
+    out << "   total\n";
+    constexpr std::array<const char*, 9> bars{" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    for (size_t m = 0; m < counts.size(); ++m) {
+        out << "sensor " << m;
         uint64_t total = 0;
-        for (auto n : sensor) total += n;
-        out << std::setw(11) << total;
+        for (auto n : counts[m]) {
+            total += n;
+            const auto height = n ? (8 * n + peak - 1) / peak : 0;
+            out << "   " << bars[height];
+        }
+        out << std::setw(8) << total << '\n';
     }
-    out << "\nLongest bar = " << peak
-        << " intervals\n";
+    out << "Bar height shows interval count (peak " << peak << ").\n";
     std::cout << out.str() << std::flush;
 }
 }
@@ -78,8 +71,8 @@ int main(int argc, char** argv) {
                 const auto t = adc.latest_conversions()[m].received;
                 if (t <= previous[m] || t > end) continue;
                 if (previous[m] != Clock::time_point{}) {
-                    const double ms = std::chrono::duration<double, std::milli>(t - previous[m]).count();
-                    const auto bin = std::upper_bound(edges.begin(), edges.end(), ms) - edges.begin();
+                    const double hz = 1.0 / std::chrono::duration<double>(t - previous[m]).count();
+                    const auto bin = std::upper_bound(edges.begin(), edges.end(), hz) - edges.begin();
                     ++counts[m][bin];
                 }
                 previous[m] = t;
