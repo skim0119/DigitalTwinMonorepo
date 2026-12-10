@@ -89,7 +89,7 @@ shared scale across all six sensors. The terminal refreshes
 four times per second and keeps the final histogram. Redirecting stdout writes
 just the final histogram.
 
-### Kernel-timed HX711 clocks on the Pi 4
+### HX711 setup on the Pi 4
 
 The `spirob-hx711` Device Tree overlay gives the six clock pins to Linux's HX711
 IIO driver. The kernel masks local interrupts during each high pulse. The
@@ -105,6 +105,31 @@ and overlay, installs the overlay and udev rule, and enables the overlay in
 `/boot/firmware/config.txt`. After the first setup, reboot when the rig is idle.
 Both the streamer and the standalone sensor test detect the active overlay.
 To return to userspace clocking, remove the overlay line and reboot.
+
+After the streamer starts, verify that all six channels selected gain 64:
+
+```sh
+grep -H . /sys/bus/platform/devices/spirob-hx711-*/iio:device*/in_voltage_scale
+```
+
+On this rig, expect six entries showing `0.000003072`. If the paths are missing,
+check for `dtoverlay=spirob-hx711` in the boot config and reboot. If the streamer
+reports a gain permission error, rerun `make setup-pi` to install the udev rule
+and confirm its service account belongs to the `gpio` group.
+
+### Known issue: occasional ~100 ms gaps at 80 samples/s
+
+A failed read followed by a ~10 Hz histogram entry can indicate a reset.
+If Linux delays a userspace clock pulse while `PD_SCK` is high for over 60 µs,
+the HX711 powers down. Recovery can leave about 100 ms between accepted reads.
+Use the kernel-timed setup above to protect the high pulse.
+[Upstream kernel fix](https://github.com/torvalds/linux/commit/4043ecfb5fc4355a090111e14faf7945ff0fdbd5) · [Pi library timing discussion](https://github.com/tatobari/hx711py#warning-possible-random-values)
+
+In matched three-minute runs on `spirob` with all six sensors, failed reads
+fell from 50 to 0 and the longest interval fell from 100.12 ms to 16.33 ms.
+[Per-sensor measurements](debugging/clock-comparison.json)
+
+#### Reproducing the comparison
 
 For a temporary 180-second comparison, build the baseline and candidate in
 separate directories on the Pi. With the baseline service running and its
