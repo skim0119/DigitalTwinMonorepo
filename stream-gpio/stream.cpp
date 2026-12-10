@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
             std::optional<udp::endpoint> endpoint;
             if (!options.dry_run)
                 endpoint.emplace(address, listen_port);
-            hx711.emplace(gpio, io, endpoint);
+            hx711.emplace(gpio, io, endpoint, options.debug_sensor);
         }
 
         std::optional<LocalTelemetry> telemetry;
@@ -260,7 +260,7 @@ int main(int argc, char** argv) {
             if (options.debug_sensor) {
                 const auto now = std::chrono::steady_clock::now();
                 if (now - stats_start >= 1s) {
-                    hx711->print_sensor_stats(std::chrono::duration<double>(now - stats_start).count());
+                    hx711->print_sensor_stats(std::chrono::duration<double>(now - stats_start).count(), now);
                     stats_start = now;
                 }
             }

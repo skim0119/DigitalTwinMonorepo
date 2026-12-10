@@ -1,5 +1,6 @@
 #include "hx711.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <iostream>
 #include <iomanip>
@@ -26,8 +27,8 @@ constexpr std::array<double, Hx711::motor_count> counts_per_kg{34170, 34170, 392
 constexpr int conversions_per_average = 5;
 } // namespace
 
-Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint)
-    : control_(io), gpio_(gpio), timer_(io) {
+Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool debug_sensor)
+    : control_(io), debug_sensor_(debug_sensor), gpio_(gpio), timer_(io) {
     if (endpoint) {
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
@@ -133,15 +134,17 @@ bool Hx711::conversion(std::size_t motor, int32_t& raw) {
 }
 
 void Hx711::poll() {
-    bool frame_failed = false;
+    unsigned failed_mask = 0;
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         if (data_is_high(motor))
             continue;
         auto& state = motors_[motor];
         int32_t raw;
         if (!conversion(motor, raw)) {
-            frame_failed = true;
-            ++state.total_failed;
+            if (debug_sensor_) {
+                failed_mask |= 1u << motor;
+                ++state.recent_failures;
+            }
             state.previous_force.reset();
             state.previous_delta.reset();
             state.sum = 0;
@@ -189,8 +192,8 @@ void Hx711::poll() {
             state.count = 0;
         }
     }
-    if (frame_failed)
-        ++total_failed_frames_;
+    if (failed_mask)
+        failed_polls_.push_back({std::chrono::steady_clock::now(), failed_mask});
     timer_.expires_after(1ms);
     timer_.async_wait([this](boost::system::error_code error) {
         if (!error)
@@ -198,8 +201,16 @@ void Hx711::poll() {
     });
 }
 
-void Hx711::print_sensor_stats(double elapsed_seconds) {
-    reported_seconds_ += elapsed_seconds;
+void Hx711::print_sensor_stats(double elapsed_seconds, std::chrono::steady_clock::time_point now) {
+    constexpr auto window = 1000s;
+    reported_seconds_ = std::min(reported_seconds_ + elapsed_seconds, std::chrono::duration<double>(window).count());
+    while (!failed_polls_.empty() && failed_polls_.front().time <= now - window) {
+        for (std::size_t motor = 0; motor < motor_count; ++motor) {
+            if (failed_polls_.front().motor_mask & (1u << motor))
+                --motors_[motor].recent_failures;
+        }
+        failed_polls_.pop_front();
+    }
     std::ostringstream line;
     line << "\nHX711  |  " << std::fixed << std::setprecision(2) << elapsed_seconds
          << " s window\n"
@@ -212,12 +223,12 @@ void Hx711::print_sensor_stats(double elapsed_seconds) {
             line << std::setprecision(2) << std::setw(13) << state.min_ms << std::setw(13) << state.max_ms;
         else
             line << std::setw(13) << "-" << std::setw(13) << "-";
-        line << std::setw(11) << std::setprecision(3) << state.total_failed / reported_seconds_;
+        line << std::setw(11) << std::setprecision(3) << state.recent_failures / reported_seconds_;
         line << std::setw(10) << state.spikes << std::setw(18) << std::setprecision(3)
              << state.largest_jump << '\n';
         state.accepted = state.spikes = 0;
         state.min_ms = state.max_ms = state.largest_jump = 0;
     }
-    line << "global fail Hz: " << std::setprecision(3) << total_failed_frames_ / reported_seconds_ << '\n';
+    line << "global fail Hz: " << std::setprecision(3) << failed_polls_.size() / reported_seconds_ << '\n';
     std::cout << line.str() << std::flush;
 }
