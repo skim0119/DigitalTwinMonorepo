@@ -118,10 +118,11 @@ struct Options {
     unsigned short port = 5050;
     bool dry_run = false;
     bool gpio_only = false;
+    bool debug_sensor = false;
 };
 
 std::optional<int> parse_args(int argc, char** argv, Options& options) {
-    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--gpio-only] [-p PORT]\n";
+    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--gpio-only] [--debug-sensor] [-p PORT]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help") {
@@ -136,6 +137,10 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
             options.gpio_only = true;
             continue;
         }
+        if (arg == "--debug-sensor") {
+            options.debug_sensor = true;
+            continue;
+        }
         // Custom Port
         if (arg == "-p" && i + 1 < argc) {
             std::string_view value(argv[++i]);
@@ -146,6 +151,10 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
                 continue;
         }
         std::cerr << help_msg;
+        return 2;
+    }
+    if (options.debug_sensor && options.gpio_only) {
+        std::cerr << "--debug-sensor requires HX711 acquisition; remove --gpio-only\n";
         return 2;
     }
     return std::nullopt;
@@ -183,7 +192,15 @@ int main(int argc, char** argv) {
                 io.stop();
         });
 
+        auto stats_start = std::chrono::steady_clock::now();
         std::function<void()> sample = [&] {
+            if (options.debug_sensor) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now - stats_start >= 1s) {
+                    hx711->print_sensor_stats(std::chrono::duration<double>(now - stats_start).count());
+                    stats_start = now;
+                }
+            }
             snapshot = format_snapshot(gpio.levels(), hx711 ? &*hx711 : nullptr);
             if (options.dry_run)
                 std::cout << snapshot << std::endl;
