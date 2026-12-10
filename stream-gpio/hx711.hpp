@@ -6,6 +6,8 @@
 #include <bitset>
 #include <chrono>
 #include <deque>
+#include <fstream>
+#include <string>
 #include <optional>
 
 #include <boost/asio.hpp>
@@ -42,6 +44,8 @@ public:
 
 private:
     struct MotorState {
+        std::ifstream kernel_raw;
+        std::string scale_path, gain64_scale;
         uint32_t old_data_mode = 0;
         uint32_t old_clock_mode = 0;
         int32_t sum = 0;
@@ -73,6 +77,7 @@ private:
     uint64_t failed_poll_count_ = 0;
     SensorMask excluded_;
     bool track_failures_;
+    bool kernel_clock_ = false;
     std::optional<FailureRates> failure_rates_;
     std::array<double, motor_count> readout_hz_{};
     double reported_seconds_ = 0;

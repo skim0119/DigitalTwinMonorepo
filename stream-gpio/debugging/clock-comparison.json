@@ -1,0 +1,270 @@
+{
+  "host": "spirob",
+  "runs": {
+    "baseline": {
+      "seconds": 180,
+      "sensors": [
+        {
+          "reads": 15593,
+          "failures": 12,
+          "max_dt_ms": 91.389912,
+          "gaps_over_50ms": 12,
+          "gaps_over_90ms": 7,
+          "motor": 0
+        },
+        {
+          "reads": 15861,
+          "failures": 12,
+          "max_dt_ms": 89.238254,
+          "gaps_over_50ms": 12,
+          "gaps_over_90ms": 0,
+          "motor": 1
+        },
+        {
+          "reads": 15145,
+          "failures": 7,
+          "max_dt_ms": 92.646248,
+          "gaps_over_50ms": 9,
+          "gaps_over_90ms": 7,
+          "motor": 2
+        },
+        {
+          "reads": 14201,
+          "failures": 5,
+          "max_dt_ms": 99.420335,
+          "gaps_over_50ms": 7,
+          "gaps_over_90ms": 5,
+          "motor": 3
+        },
+        {
+          "reads": 14162,
+          "failures": 7,
+          "max_dt_ms": 100.116449,
+          "gaps_over_50ms": 7,
+          "gaps_over_90ms": 7,
+          "motor": 4
+        },
+        {
+          "reads": 15113,
+          "failures": 7,
+          "max_dt_ms": 93.321101,
+          "gaps_over_50ms": 9,
+          "gaps_over_90ms": 7,
+          "motor": 5
+        }
+      ]
+    },
+    "core_3": {
+      "seconds": 180,
+      "sensors": [
+        {
+          "reads": 15641,
+          "failures": 1,
+          "max_dt_ms": 90.83412,
+          "gaps_over_50ms": 7,
+          "gaps_over_90ms": 1,
+          "motor": 0
+        },
+        {
+          "reads": 15883,
+          "failures": 3,
+          "max_dt_ms": 88.929824,
+          "gaps_over_50ms": 11,
+          "gaps_over_90ms": 0,
+          "motor": 1
+        },
+        {
+          "reads": 15178,
+          "failures": 2,
+          "max_dt_ms": 92.487313,
+          "gaps_over_50ms": 4,
+          "gaps_over_90ms": 2,
+          "motor": 2
+        },
+        {
+          "reads": 14230,
+          "failures": 2,
+          "max_dt_ms": 100.106898,
+          "gaps_over_50ms": 2,
+          "gaps_over_90ms": 2,
+          "motor": 3
+        },
+        {
+          "reads": 14188,
+          "failures": 2,
+          "max_dt_ms": 99.628184,
+          "gaps_over_50ms": 4,
+          "gaps_over_90ms": 2,
+          "motor": 4
+        },
+        {
+          "reads": 15131,
+          "failures": 3,
+          "max_dt_ms": 93.690129,
+          "gaps_over_50ms": 7,
+          "gaps_over_90ms": 3,
+          "motor": 5
+        }
+      ]
+    },
+    "core_3_rr_2": {
+      "seconds": 180,
+      "sensors": [
+        {
+          "reads": 15634,
+          "failures": 6,
+          "max_dt_ms": 90.798175,
+          "gaps_over_50ms": 6,
+          "gaps_over_90ms": 3,
+          "motor": 0
+        },
+        {
+          "reads": 15915,
+          "failures": 3,
+          "max_dt_ms": 89.027538,
+          "gaps_over_50ms": 3,
+          "gaps_over_90ms": 0,
+          "motor": 1
+        },
+        {
+          "reads": 15160,
+          "failures": 6,
+          "max_dt_ms": 93.735173,
+          "gaps_over_50ms": 6,
+          "gaps_over_90ms": 6,
+          "motor": 2
+        },
+        {
+          "reads": 14221,
+          "failures": 3,
+          "max_dt_ms": 98.895608,
+          "gaps_over_50ms": 3,
+          "gaps_over_90ms": 3,
+          "motor": 3
+        },
+        {
+          "reads": 14156,
+          "failures": 8,
+          "max_dt_ms": 100.455117,
+          "gaps_over_50ms": 8,
+          "gaps_over_90ms": 7,
+          "motor": 4
+        },
+        {
+          "reads": 15155,
+          "failures": 2,
+          "max_dt_ms": 93.817663,
+          "gaps_over_50ms": 2,
+          "gaps_over_90ms": 2,
+          "motor": 5
+        }
+      ]
+    },
+    "kernel_preselected_gain": {
+      "seconds": 180,
+      "sensors": [
+        {
+          "reads": 15673,
+          "failures": 0,
+          "max_dt_ms": 15.198996,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 0
+        },
+        {
+          "reads": 15929,
+          "failures": 0,
+          "max_dt_ms": 14.805273,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 1
+        },
+        {
+          "reads": 15196,
+          "failures": 0,
+          "max_dt_ms": 15.394431,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 2
+        },
+        {
+          "reads": 14238,
+          "failures": 0,
+          "max_dt_ms": 15.965933,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 3
+        },
+        {
+          "reads": 14207,
+          "failures": 0,
+          "max_dt_ms": 16.064954,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 4
+        },
+        {
+          "reads": 15162,
+          "failures": 0,
+          "max_dt_ms": 15.476517,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 5
+        }
+      ]
+    },
+    "kernel_automatic_gain": {
+      "seconds": 180,
+      "sensors": [
+        {
+          "reads": 15672,
+          "failures": 0,
+          "max_dt_ms": 13.718196,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 0
+        },
+        {
+          "reads": 15928,
+          "failures": 0,
+          "max_dt_ms": 13.690106,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 1
+        },
+        {
+          "reads": 15190,
+          "failures": 0,
+          "max_dt_ms": 14.846553,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 2
+        },
+        {
+          "reads": 14236,
+          "failures": 0,
+          "max_dt_ms": 16.329543,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 3
+        },
+        {
+          "reads": 14206,
+          "failures": 0,
+          "max_dt_ms": 16.332062,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 4
+        },
+        {
+          "reads": 15159,
+          "failures": 0,
+          "max_dt_ms": 14.021321,
+          "gaps_over_50ms": 0,
+          "gaps_over_90ms": 0,
+          "motor": 5
+        }
+      ]
+    }
+  }
+}

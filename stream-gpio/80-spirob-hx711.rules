@@ -1,0 +1,2 @@
+# Allow the GPIO streamer to select channel A gain 64 on the SpiRob load cells.
+ACTION=="add", SUBSYSTEM=="iio", KERNELS=="spirob-hx711-?", ATTR{name}=="hx711", RUN+="/usr/bin/chgrp gpio /sys%p/in_voltage_scale", RUN+="/usr/bin/chmod g+w /sys%p/in_voltage_scale"

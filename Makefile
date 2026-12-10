@@ -23,8 +23,20 @@ $(VENV)/bin/python:
 	$(PYTHON) -m venv --system-site-packages "$(VENV)"
 
 setup-pi:
+	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }
+	@modprobe -n hx711 || { echo "The running kernel needs the HX711 IIO driver." >&2; exit 1; }
+	@command -v dtc >/dev/null || sudo apt-get install -y device-tree-compiler
 	$(MAKE) install VENV=.venv
-	$(MAKE) -C stream-gpio
+	$(MAKE) -C stream-gpio stream-gpio spirob-hx711.dtbo
+	sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/
+	sudo install -m 0644 stream-gpio/spirob-hx711.dtbo /boot/firmware/overlays/
+	sudo $(PYTHON) scripts/enable_hx711_overlay.py /boot/firmware/config.txt
+	sudo udevadm control --reload-rules
+	@if test -d /proc/device-tree/spirob-hx711-0; then \
+		sudo udevadm trigger --action=add --subsystem-match=iio --attr-match=name=hx711 && sudo udevadm settle; \
+	else \
+		echo "Reboot when the rig is idle to activate the HX711 overlay (uses SPI0 pins)."; \
+	fi
 	sudo install -m 0644 $(PI_TEMPLATES) $(SYSTEMD_DIR)/
 	sudo systemctl daemon-reload
 	sudo systemctl enable $(PI_UNITS)

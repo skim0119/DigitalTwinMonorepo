@@ -18,7 +18,9 @@ systemctl status "spirob-gpio@$USER.service" "spirob-mocap@$USER.service" "spiro
 ```
 
 Setup installs the Python packages into `.venv`, builds the streamer, and
-uses `sudo` to install and enable all four units. Run setup again while the
+uses `sudo` to install and enable all four units. Setup also enables the six-sensor HX711 overlay for the Pi 4 pin map. It uses
+GPIO7 and GPIO11 and disables SPI0. Reboot when idle for first activation.
+Run setup again while the
 rig is idle to reinstall the units and restart the services.
 
 The GPIO streamer serves load-cell samples on loopback port 5050. The
