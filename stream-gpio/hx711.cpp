@@ -27,8 +27,8 @@ constexpr std::array<double, Hx711::motor_count> counts_per_kg{34170, 34170, 392
 constexpr int conversions_per_average = 5;
 } // namespace
 
-Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool debug_sensor)
-    : control_(io), debug_sensor_(debug_sensor), gpio_(gpio), timer_(io) {
+Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint, bool track_failures, SensorMask excluded)
+    : control_(io), excluded_(excluded), track_failures_(track_failures), gpio_(gpio), timer_(io) {
     if (endpoint) {
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
@@ -38,6 +38,7 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
 #endif
     }
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         auto& state = motors_[motor];
         const auto data = data_pins[motor];
         const auto clock = clock_pins[motor];
@@ -55,6 +56,7 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
 
 Hx711::~Hx711() {
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         gpio_.write(clock_pins[motor], false);
         gpio_.set_mode(clock_pins[motor], motors_[motor].old_clock_mode);
         gpio_.set_mode(data_pins[motor], motors_[motor].old_data_mode);
@@ -136,12 +138,14 @@ bool Hx711::conversion(std::size_t motor, int32_t& raw) {
 void Hx711::poll() {
     unsigned failed_mask = 0;
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        if (excluded_[motor]) continue;
         if (data_is_high(motor))
             continue;
         auto& state = motors_[motor];
         int32_t raw;
         if (!conversion(motor, raw)) {
-            if (debug_sensor_) {
+            ++failed_readouts_[motor];
+            if (track_failures_) {
                 failed_mask |= 1u << motor;
                 ++state.recent_failures;
             }
@@ -192,8 +196,10 @@ void Hx711::poll() {
             state.count = 0;
         }
     }
-    if (failed_mask)
+    if (failed_mask) {
+        ++failed_poll_count_;
         failed_polls_.push_back({std::chrono::steady_clock::now(), failed_mask});
+    }
     timer_.expires_after(1ms);
     timer_.async_wait([this](boost::system::error_code error) {
         if (!error)
@@ -201,7 +207,7 @@ void Hx711::poll() {
     });
 }
 
-void Hx711::print_sensor_stats(double elapsed_seconds, std::chrono::steady_clock::time_point now) {
+void Hx711::update_failure_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now) {
     constexpr auto window = 1000s;
     reported_seconds_ = std::min(reported_seconds_ + elapsed_seconds, std::chrono::duration<double>(window).count());
     while (!failed_polls_.empty() && failed_polls_.front().time <= now - window) {
@@ -211,6 +217,13 @@ void Hx711::print_sensor_stats(double elapsed_seconds, std::chrono::steady_clock
         }
         failed_polls_.pop_front();
     }
+    failure_rates_.emplace();
+    for (std::size_t motor = 0; motor < motor_count; ++motor)
+        failure_rates_->motor[motor] = motors_[motor].recent_failures / reported_seconds_;
+    failure_rates_->global = failed_polls_.size() / reported_seconds_;
+}
+
+void Hx711::print_sensor_stats(double elapsed_seconds) {
     std::ostringstream line;
     line << "\nHX711  |  " << std::fixed << std::setprecision(2) << elapsed_seconds
          << " s window\n"
@@ -223,12 +236,12 @@ void Hx711::print_sensor_stats(double elapsed_seconds, std::chrono::steady_clock
             line << std::setprecision(2) << std::setw(13) << state.min_ms << std::setw(13) << state.max_ms;
         else
             line << std::setw(13) << "-" << std::setw(13) << "-";
-        line << std::setw(11) << std::setprecision(3) << state.recent_failures / reported_seconds_;
+        line << std::setw(11) << std::setprecision(3) << failure_rates_->motor[motor];
         line << std::setw(10) << state.spikes << std::setw(18) << std::setprecision(3)
              << state.largest_jump << '\n';
         state.accepted = state.spikes = 0;
         state.min_ms = state.max_ms = state.largest_jump = 0;
     }
-    line << "global fail Hz: " << std::setprecision(3) << failed_polls_.size() / reported_seconds_ << '\n';
+    line << "global fail Hz: " << std::setprecision(3) << failure_rates_->global << '\n';
     std::cout << line.str() << std::flush;
 }

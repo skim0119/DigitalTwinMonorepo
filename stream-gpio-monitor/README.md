@@ -63,6 +63,12 @@ streamer, Python motor controller, and dashboard as well.
   Each motor has its own vertical scale. Missing readings leave gaps.
   **Noise (g)** is the RMS difference between measured load and a fixed 0.20 EMA over
   the same window, in grams. Rapid changes in load also raise this value.
+  **Failed reads** counts each motor’s failed conversions since streamer startup.
+  **Failed polls** counts a poll once even if several motors failed in that poll.
+  **Fail Hz** shows each motor’s failed conversions per second over the last 1,000
+  seconds (elapsed time during startup). The global rate counts a poll with any
+  failures once. Both update about once per second. A dash means the streamer
+  has not supplied the rate.
   The tab also displays DOUT and SCK pin levels.
 - **Motor outputs** displays PUL and DIR pin levels and the native controller’s signed command in steps/s. Zero means idle. A dash means no recent controller telemetry (250 ms timeout). Rebuild the native controller and Pi streamer as well as the dashboard to enable this column.
 - Scroll over a signal's slider or use the slider's arrow keys to adjust

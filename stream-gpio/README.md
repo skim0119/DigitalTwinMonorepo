@@ -77,7 +77,8 @@ is over two seconds old.
 
 Stop the streamer before running this standalone test on the Pi so only one
 process clocks the sensors. From this directory, run `make testsuite`, then
-`./hx711-test 10` for a ten-second capture. Each row shows one sensor. The horizontal axis gives
+`./hx711-test 10` for a ten-second capture. Use `./hx711-test 10 --exclude 1 --exclude 2`
+to clock and display only sensors 0, 3, 4 and 5. Each row shows one sensor. The horizontal axis gives
 the lower edge of each frequency bin in Hz (the last bin is 125 Hz and above).
 Frequency is the reciprocal of the interval between successive accepted conversions,
 including gaps after a failed read. Bar height shows the interval count on a

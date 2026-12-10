@@ -3,6 +3,7 @@
 #include "gpio.hpp"
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <deque>
 #include <optional>
@@ -18,12 +19,23 @@ public:
     };
     static constexpr std::size_t motor_count = 6;
 
+    using SensorMask = std::bitset<motor_count>;
+
     Hx711(GpioRegisters& gpio, boost::asio::io_context& io,
-          std::optional<boost::asio::ip::udp::endpoint> endpoint, bool debug_sensor);
+          std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures,
+          SensorMask excluded = {});
     ~Hx711();
 
     void start();
-    void print_sensor_stats(double elapsed_seconds, std::chrono::steady_clock::time_point now);
+    void update_failure_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now);
+    void print_sensor_stats(double elapsed_seconds);
+    struct FailureRates {
+        std::array<double, motor_count> motor{};
+        double global = 0;
+    };
+    uint64_t failed_poll_count() const { return failed_poll_count_; }
+    const auto& failed_readouts() const { return failed_readouts_; }
+    const auto& failure_rates() const { return failure_rates_; }
     const auto& latest_conversions() const { return latest_conversions_; }
     const auto& averaged_readings() const { return averaged_readings_; }
 
@@ -56,7 +68,11 @@ private:
         unsigned motor_mask;
     };
     std::deque<FailedPoll> failed_polls_;
-    bool debug_sensor_;
+    std::array<uint64_t, motor_count> failed_readouts_{};
+    uint64_t failed_poll_count_ = 0;
+    SensorMask excluded_;
+    bool track_failures_;
+    std::optional<FailureRates> failure_rates_;
     double reported_seconds_ = 0;
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;

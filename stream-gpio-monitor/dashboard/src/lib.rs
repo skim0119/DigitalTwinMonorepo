@@ -43,6 +43,10 @@ struct Channel {
 #[derive(Deserialize)]
 struct Snapshot {
     motor_rates: Option<[f64; 6]>,
+    hx711_failed_readouts: Option<[u64; 6]>,
+    hx711_failed_polls: Option<u64>,
+    hx711_fail_hz: Option<[f64; 6]>,
+    hx711_global_fail_hz: Option<f64>,
     target: String,
     status: String,
     live: bool,
@@ -214,15 +218,27 @@ fn TimeAxis() -> Element {
 
 #[component]
 fn Loads(visible: bool) -> Element {
+    let dashboard = use_context::<Signal<Dashboard>>();
+    let failed_polls = dashboard.read().snapshot.as_ref().and_then(|s| s.hx711_failed_polls)
+        .map_or_else(|| "—".into(), |n| n.to_string());
+    let global = dashboard
+        .read()
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hx711_global_fail_hz)
+        .map_or_else(|| "—".into(), |hz| format!("{hz:.3}"));
     rsx! {
         div { class: "table-wrap", tabindex: "0", aria_label: "HX711 loads",
             table {
+                caption { style: "caption-side: bottom", "Failed polls: {failed_polls} · Global read failures (Hz): {global}" }
                 thead { tr {
                     th { "Motor" }
                     th { "Raw counts" }
                     th { "Load (kg)" }
                     th { title: "10-second RMS difference from the reference EMA (alpha 0.20)", "Noise (g)" }
                     th { class: "plot-column", "Load history (kg)" TimeAxis {} }
+                    th { title: "Failed conversions since streamer startup", "Failed reads" }
+                    th { title: "Failed conversions per second over the last 1,000 seconds", "Fail Hz" }
                     th { "EMA alpha" }
                 } }
                 tbody {
@@ -245,6 +261,13 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
         .as_ref()
         .and_then(|snapshot| snapshot.hx711.as_ref())
         .and_then(|loads| loads[motor].as_ref());
+    let failed = state.snapshot.as_ref().and_then(|s| s.hx711_failed_readouts)
+        .map_or_else(|| "—".into(), |counts| counts[motor].to_string());
+    let fail_hz = state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.hx711_fail_hz)
+        .map_or_else(|| "—".into(), |rates| format!("{:.3}", rates[motor]));
     let raw = load.map_or_else(|| "—".into(), |load| format!("{:.1}", load.raw));
     let kg = load.map_or_else(|| "—".into(), |load| format!("{:.3}", load.kg));
     let noise = load
@@ -262,6 +285,8 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
                     {plot::load_plot(&state.history, motor, selected_alpha)}
                 }
             }
+            td { "{failed}" }
+            td { "{fail_hz}" }
             td {
                 AlphaSlider {
                     label: format!("Motor {motor} load EMA alpha"), value: selected_alpha,
