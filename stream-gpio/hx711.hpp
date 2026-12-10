@@ -31,7 +31,10 @@ private:
         uint32_t old_clock_mode = 0;
         int32_t sum = 0;
         int count = 0;
-        unsigned accepted = 0, failed = 0;
+        unsigned accepted = 0, failed = 0, spikes = 0;
+        std::chrono::steady_clock::time_point previous_time{};
+        double min_ms = 0, max_ms = 0, largest_jump = 0;
+        std::optional<double> previous_force, previous_delta;
         bool gain_selected = false;
     };
 
