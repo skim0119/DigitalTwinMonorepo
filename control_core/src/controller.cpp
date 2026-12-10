@@ -124,7 +124,7 @@ class Controller {
     const double max_force, max_rate, deadband, alpha, max_acceleration, output_tau;
     const int selected;
     const int excluded;
-    const bool manual;
+    const bool manual, allow_missing_sensors;
     const long tightening_limit;
     std::array<Channel, 6> channels;
     std::unique_ptr<Gpio> gpio;
@@ -246,7 +246,7 @@ class Controller {
                 channel.reset_pid = false;
             }
             if (!manual && expires != Clock::time_point{}) {
-                if (now - channel.last_usable >= sample_age) {
+                if (!allow_missing_sensors && now - channel.last_usable >= sample_age) {
                     fail("HX711 reading missing or stale");
                     break;
                 }
@@ -255,7 +255,13 @@ class Controller {
                     channel.speed = 0;
                     applied_rate = force_rate = 0;
                     channel.terms = {};
-                    channel.wake.wait_until(lock, std::min(expires, channel.last_usable + sample_age));
+                    if (allow_missing_sensors) {
+                        integral = output = 0;
+                        active_direction = 0;
+                        channel.wake.wait_until(lock, expires);
+                    } else {
+                        channel.wake.wait_until(lock, std::min(expires, channel.last_usable + sample_age));
+                    }
                     continue;
                 }
             }
@@ -383,10 +389,10 @@ class Controller {
 public:
     Controller(std::vector<Motor> config, int port, double force, double rate,
                double band, double smoothing, bool simulate, int motor, long max_tightening_steps, bool manual_motion = false,
-               int skip_motor = -1, double acceleration = 0, std::array<double, 6> feedforward = {}, double output_filter_ms = 0)
+               int skip_motor = -1, double acceleration = 0, std::array<double, 6> feedforward = {}, double output_filter_ms = 0, bool allow_missing = false)
         : motors(std::move(config)), max_force(force), max_rate(rate),
           deadband(band / 1000), alpha(smoothing), max_acceleration(acceleration), output_tau(output_filter_ms / 1000),
-          selected(motor), excluded(skip_motor), manual(manual_motion), tightening_limit(max_tightening_steps) {
+          selected(motor), excluded(skip_motor), manual(manual_motion), allow_missing_sensors(allow_missing), tightening_limit(max_tightening_steps) {
         if (motors.size() != channels.size() || port < 1 || port > 65535 ||
             !std::isfinite(force) || force <= 0 || !std::isfinite(rate) || rate <= 0 ||
             !std::isfinite(band) || band < 0 || !(alpha > 0 && alpha <= 1) ||
@@ -477,17 +483,20 @@ public:
         const auto now = Clock::now();
         for (size_t i = 0; i < channels.size(); ++i) {
             const auto stamp = channels[i].reading.stamp;
-            if (enabled(i) && (channels[i].samples_to_recover || stamp == Clock::time_point{} ||
-                               now - stamp >= pause_age))
-                return false;
+            if (!enabled(i)) continue;
+            const bool fresh = !channels[i].samples_to_recover && stamp != Clock::time_point{} &&
+                               now - stamp < pause_age;
+            if (allow_missing_sensors && fresh) return true;
+            if (!allow_missing_sensors && !fresh) return false;
         }
-        return true;
+        return !allow_missing_sensors;
     }
 
     void command(const std::array<std::optional<double>, 6>& targets, bool force_mode, double ttl,
                  const std::optional<std::array<double, 3>>& gains,
                  const std::optional<std::array<double, 6>>& target_rates) {
         if (manual) throw std::logic_error("Use manual_command in manual mode");
+        if (allow_missing_sensors && !force_mode) throw std::invalid_argument("Partial sensor operation requires force mode");
         if (gains) {
             if (selected < 0 || !force_mode)
                 throw std::invalid_argument("Live gains require one motor in force mode");
@@ -522,7 +531,7 @@ public:
         for (size_t i = 0; i < channels.size(); ++i) {
             const auto& channel = channels[i];
             const auto age = now - channel.last_usable;
-            if (enabled(i) && (channel.last_usable == Clock::time_point{} || age >= sample_age ||
+            if (!allow_missing_sensors && enabled(i) && (channel.last_usable == Clock::time_point{} || age >= sample_age ||
                                (expires == Clock::time_point{} &&
                                 (channel.samples_to_recover || age >= pause_age))))
                 throw std::runtime_error("HX711 reading missing or stale");
@@ -607,13 +616,13 @@ public:
 PYBIND11_MODULE(_native, module) {
     py::class_<Controller>(module, "Controller")
         .def(py::init<std::vector<Motor>, int, double, double, double, double, bool, int, long, bool, int,
-                      double, std::array<double, 6>, double>(),
+                      double, std::array<double, 6>, double, bool>(),
              py::arg("motors"), py::arg("port"), py::arg("max_force"), py::arg("max_rate"),
              py::arg("deadband_g"), py::arg("filter_alpha"), py::arg("simulate") = false,
              py::arg("motor") = -1, py::arg("max_tightening_steps") = 0,
              py::arg("manual_motion") = false, py::arg("skip_motor") = -1,
              py::arg("max_acceleration") = 0, py::arg("feedforward") = std::array<double, 6>{},
-             py::arg("output_filter_ms") = 0)
+             py::arg("output_filter_ms") = 0, py::arg("allow_missing_sensors") = false)
         .def("ready", &Controller::ready, py::call_guard<py::gil_scoped_release>())
         .def("command", &Controller::command, py::arg("targets"), py::arg("force_mode"),
              py::arg("ttl"), py::arg("gains") = py::none(), py::arg("target_rates") = py::none(),
