@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <sys/un.h>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -18,9 +20,7 @@
 #include <tuple>
 #include <vector>
 
-#include <arpa/inet.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -100,6 +100,8 @@ struct Channel {
     std::condition_variable wake;
     std::thread thread;
     Reading reading;
+    bool pending = false;
+    std::condition_variable consumed;
     Clock::time_point last_usable{};
     int samples_to_recover = 0;
     double target = 0, force = 0, speed = 0;
@@ -143,66 +145,51 @@ class Controller {
         const char* expected = nullptr;
         fault.compare_exchange_strong(expected, message);
         stopping = true;
-        for (auto& channel : channels) channel.wake.notify_one();
+        for (auto& channel : channels) {
+            channel.wake.notify_one();
+            channel.consumed.notify_one();
+        }
     }
 
     void receive() {
-        constexpr char request[] = "hx711-fast";
         while (!stopping) {
-            char message[512];
-            pollfd socket_poll{receiver, POLLIN, 0};
-            if (send(receiver, request, sizeof(request) - 1, 0) >= 0 &&
-                poll(&socket_poll, 1, 25) > 0) {
-                auto count = recv(receiver, message, sizeof(message) - 1, MSG_DONTWAIT);
-                if (count > 0) {
-                    message[count] = '\0';
-                    std::array<Reading, 6> next{};
-                    const char* row = message;
-                    const auto now = Clock::now();
-                    bool valid = true;
-                    for (auto& reading : next) {
-                        long long nanos = 0;
-                        int used = 0;
-                        if (std::sscanf(row, "%lld %lf%n", &nanos, &reading.force, &used) != 2 ||
-                            row[used] != '\n' || nanos < 0 || !std::isfinite(reading.force)) {
-                            valid = false;
-                            break;
-                        }
-                        reading.stamp = Clock::time_point(std::chrono::duration_cast<Clock::duration>(
-                            std::chrono::nanoseconds(nanos)));
-                        if (reading.stamp > now) {
-                            valid = false;
-                            break;
-                        }
-                        row += used + 1;
-                    }
-                    if (valid && *row == '\0') {
-                        for (size_t i = 0; i < channels.size(); ++i) {
-                            if (!enabled(i)) continue;
-                            auto& channel = channels[i];
-                            const auto reading = next[i];
-                            std::lock_guard lock(channel.mutex);
-                            if (reading.stamp == channel.reading.stamp) continue;
-                            if (reading.stamp != Clock::time_point{} && reading.force >= max_force) {
-                                std::snprintf(tension_fault, sizeof(tension_fault),
-                                              "Measured tension reached the configured limit on motor %zu "
-                                              "(tendon_%zu): unfiltered %.9g kgf, limit %.9g kgf",
-                                              i, i + 1, reading.force, max_force);
-                                fail(tension_fault);
-                                return;  // Keep the published fault message immutable.
-                            }
-                            if (reading.stamp == Clock::time_point{}) {
-                                channel.samples_to_recover = 2;
-                            } else if (channel.samples_to_recover == 0 || --channel.samples_to_recover == 0) {
-                                channel.last_usable = reading.stamp;
-                            }
-                            channel.reading = reading;
-                            channel.wake.notify_one();
-                        }
-                    }
-                }
+            struct Frame { uint64_t motor; int64_t ns; double force; } frame{};
+            static_assert(sizeof(Frame) == 24);
+            const auto n = recv(receiver, &frame, sizeof(frame), MSG_WAITALL);
+            if (n < 0 && errno == EINTR) continue;
+            if (n != sizeof(frame)) {
+                if (!stopping) fail("HX711 feedback disconnected");
+                return;
             }
-            std::this_thread::sleep_for(5ms);
+            const size_t i = frame.motor;
+            Reading reading{Clock::time_point(std::chrono::duration_cast<Clock::duration>(
+                                std::chrono::nanoseconds(frame.ns))), frame.force};
+            if (frame.motor >= channels.size() || frame.ns < 0 || reading.stamp > Clock::now() ||
+                !std::isfinite(frame.force)) {
+                fail("Invalid HX711 feedback");
+                return;
+            }
+            if (!enabled(i)) continue;
+            auto& channel = channels[i];
+            std::unique_lock lock(channel.mutex);
+            if (reading.stamp == channel.reading.stamp) continue;
+            if (reading.stamp != Clock::time_point{} && reading.force >= max_force) {
+                std::snprintf(tension_fault, sizeof(tension_fault),
+                              "Measured tension reached the configured limit on motor %zu "
+                              "(tendon_%zu): unfiltered %.9g kgf, limit %.9g kgf",
+                              i, i + 1, reading.force, max_force);
+                fail(tension_fault);
+                return;  // Keep the published fault message immutable.
+            }
+            if (reading.stamp == Clock::time_point{}) {
+                channel.samples_to_recover = 2;
+            } else if (channel.samples_to_recover == 0 || --channel.samples_to_recover == 0) {
+                channel.last_usable = reading.stamp;
+            }
+            channel.reading = reading;
+            channel.pending = true;
+            channel.wake.notify_one();
+            channel.consumed.wait(lock, [&] { return !channel.pending || stopping; });
         }
     }
 
@@ -219,6 +206,10 @@ class Controller {
             const double rate_dt = std::chrono::duration<double>(now - rate_update).count();
             rate_update = now;
             const auto reading = channel.reading;
+            if (channel.pending) {
+                channel.pending = false;
+                channel.consumed.notify_one();
+            }
             if (expires != Clock::time_point{} && now >= expires && (!manual || channel.manual_rate != 0)) {
                 fail("Motion command expired");
                 break;
@@ -400,14 +391,26 @@ public:
         gpio = std::make_unique<Gpio>(motors, simulate, enabled_mask);
         try {
             if (!manual) {
-                receiver = socket(AF_INET, SOCK_DGRAM, 0);
-                if (receiver < 0) throw std::runtime_error("Cannot open HX711 socket");
-                sockaddr_in address{};
-                address.sin_family = AF_INET;
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                address.sin_port = htons(port);
-                if (connect(receiver, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
-                    throw std::runtime_error("Cannot connect HX711 socket");
+                receiver = socket(AF_UNIX, SOCK_STREAM, 0);
+                if (receiver < 0) throw std::runtime_error("Cannot open HX711 feedback socket");
+                sockaddr_un address{};
+                address.sun_family = AF_UNIX;
+                std::string name = "spirob-hx711-" + std::to_string(geteuid()) + "-" + std::to_string(port);
+#ifdef __linux__
+                name.insert(0, 1, '\0');
+#else
+                name = "/tmp/" + name + ".sock"; // Portable endpoint for simulated GPIO tests.
+#endif
+                std::memcpy(address.sun_path, name.data(), name.size());
+                if (connect(receiver, reinterpret_cast<sockaddr*>(&address),
+                            offsetof(sockaddr_un, sun_path) + name.size()) != 0)
+                    throw std::runtime_error("Cannot connect to HX711 feedback. Start the updated GPIO streamer.");
+#ifdef __linux__
+                struct ucred peer{};
+                socklen_t size = sizeof(peer);
+                if (getsockopt(receiver, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != geteuid())
+                    throw std::runtime_error("Unexpected HX711 feedback service owner");
+#endif
                 acquisition = std::thread(&Controller::receive, this);
             }
             for (size_t i = 0; i < channels.size(); ++i)
@@ -425,7 +428,11 @@ public:
         {
             auto locks = lock_channels();
             stopping = true;
-            for (auto& channel : channels) channel.wake.notify_one();
+            for (auto& channel : channels) {
+                channel.wake.notify_one();
+                channel.consumed.notify_one();
+            }
+            if (receiver >= 0) shutdown(receiver, SHUT_RDWR);
         }
         for (auto& channel : channels)
             if (channel.thread.joinable()) channel.thread.join();
