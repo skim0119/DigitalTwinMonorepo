@@ -85,3 +85,28 @@ including gaps after a failed read. Bar height shows the interval count on a
 shared scale across all six sensors. The terminal refreshes
 four times per second and keeps the final histogram. Redirecting stdout writes
 just the final histogram.
+
+### Kernel-timed HX711 clocks on the Pi 4
+
+The `spirob-hx711` Device Tree overlay gives the six clock pins to Linux's HX711
+IIO driver. The kernel masks local interrupts during each high pulse. The
+streamer still polls the same DOUT pins, selects channel A at gain 64,
+timestamps accepted conversions, and applies the existing calibration.
+The overlay uses the six pin pairs in this repository, references the Pi's 3.3 V
+regulator for IIO scale metadata, and disables SPI0 because sensor 2 uses GPIO7
+and GPIO11. Use this configuration on rigs where those pins are dedicated to
+the load cells.
+
+Run `make setup-pi` from the repository root on the Pi. It builds the streamer
+and overlay, installs the overlay and udev rule, and enables the overlay in
+`/boot/firmware/config.txt`. After the first setup, reboot when the rig is idle.
+Both the streamer and the standalone sensor test detect the active overlay.
+To return to userspace clocking, remove the overlay line and reboot.
+
+For a temporary 180-second comparison, build the baseline and candidate in
+separate directories on the Pi. With the baseline service running and its
+controller socket idle, run `python3 debugging/measure-stream.py 180` to
+record per-motor failures and maximum accepted-read intervals. Then run
+`sudo bash debugging/kernel-trial.sh /absolute/path/to/candidate`. The candidate
+directory must contain its built streamer, overlay and udev rule. The trial
+restores the previous service and SPI0 configuration on exit.
