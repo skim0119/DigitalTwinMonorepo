@@ -27,10 +27,8 @@ constexpr int conversions_per_average = 5;
 } // namespace
 
 Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpoint> endpoint)
-    : control_(io), gpio_(gpio), timer_(io), telemetry_(io) {
+    : control_(io), gpio_(gpio), timer_(io) {
     if (endpoint) {
-        telemetry_ = udp::socket(io, *endpoint);
-        telemetry_.non_blocking(true);
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
         const auto name = std::string(1, '\0') + "spirob-hx711-" +
@@ -65,8 +63,6 @@ Hx711::~Hx711() {
 void Hx711::start() {
     if (control_listener_) accept_controller();
     poll();
-    if (telemetry_.is_open())
-        receive();
 }
 
 void Hx711::accept_controller() {
@@ -224,30 +220,4 @@ void Hx711::print_sensor_stats(double elapsed_seconds) {
     }
     line << "global fail Hz: " << std::setprecision(3) << total_failed_frames_ / reported_seconds_ << '\n';
     std::cout << line.str() << std::flush;
-}
-
-void Hx711::receive() {
-    telemetry_.async_receive_from(
-        asio::buffer(packet_), sender_, [this](boost::system::error_code error, std::size_t size) {
-            if (!error && size < packet_.size()) {
-                const std::string_view request(packet_.data(), size);
-                if (request == "hx711" || request == "hx711-fast") {
-                    const auto& readings =
-                        request == "hx711-fast" ? latest_conversions_ : averaged_readings_;
-                    std::ostringstream response;
-                    response.precision(std::numeric_limits<double>::max_digits10);
-                    for (const auto& reading : readings) {
-                        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                            reading.received.time_since_epoch())
-                                            .count();
-                        response << ns << ' ' << reading.kg << '\n';
-                    }
-                    const auto payload = response.str();
-                    boost::system::error_code ignored;
-                    telemetry_.send_to(asio::buffer(payload), sender_, 0, ignored);
-                }
-            }
-            if (error != asio::error::operation_aborted)
-                receive();
-        });
 }

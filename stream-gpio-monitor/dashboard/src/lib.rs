@@ -42,6 +42,7 @@ struct Channel {
 
 #[derive(Deserialize)]
 struct Snapshot {
+    motor_rates: Option<[f64; 6]>,
     target: String,
     status: String,
     live: bool,
@@ -278,6 +279,7 @@ fn Gpio(group: usize, visible: bool) -> Element {
             table {
                 thead { tr {
                     th { "Motor" }
+                    if group == 1 { th { "Command (steps/s)" } }
                     th { "Signal" }
                     th { "BCM" }
                     th { class: "plot-column", "GPIO history" TimeAxis {} }
@@ -322,6 +324,11 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
     rsx! {
         tr {
             th { scope: "row", "Motor {motor}" }
+            if signal == "PUL" {
+                td { rowspan: "2",
+                    {state.snapshot.as_ref().and_then(|s| s.motor_rates).map_or_else(|| "—".into(), |rates| format!("{:.1}", rates[motor]))}
+                }
+            }
             td { "{signal}" }
             td { "{pin}" }
             td {
