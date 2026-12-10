@@ -153,6 +153,29 @@ class NativeControllerTest(unittest.TestCase):
                                   for i in (0, 1, 3, 4, 5)))
         self.assertEqual(self.controller.status()[2], (0, 0, 0))
 
+    def test_partial_feedback_keeps_other_motors_running(self):
+        self.controller.stop()
+        self.missing_motor = 2
+        self.controller = open_controller(
+            Path(__file__).resolve().parents[2] / "pins.json",
+            [(-10, 10)] * 6, port=self.port,
+            max_force=1, max_rate=150, simulate=True, allow_missing_sensors=True,
+        )
+        self.addCleanup(self.controller.stop)
+        self.wait_for(self.controller.ready)
+        self.controller.command([0.2] * 6, True, 0.2)
+        self.wait_for(lambda: all(self.controller.tightening_steps(i) > 0
+                                  for i in (0, 1, 3, 4, 5)))
+        self.assertEqual(self.controller.status()[2], (0, 0, 0))
+
+        deadline = time.monotonic() + 1.1
+        while time.monotonic() < deadline:
+            self.controller.command([0.2] * 6, True, 0.2)
+            time.sleep(0.03)
+        self.assertEqual(self.controller.status()[2], (0, 0, 0))
+        self.missing_motor = None
+        self.wait_for(lambda: self.controller.tightening_steps(2) > 0)
+
     def test_live_gain_edits_take_effect_within_one_session(self):
         self.controller.stop()
         self.controller = open_controller(

@@ -18,7 +18,8 @@ def safety_limits(config):
 
 
 def open_controller(config_path, step_bounds, *, port=5050, max_force=None, max_rate=None, simulate=False,
-                    motor=None, max_tightening_steps=0, manual_motion=False, skip_motor=None):
+                    motor=None, max_tightening_steps=0, manual_motion=False, skip_motor=None,
+                    allow_missing_sensors=False):
     """Open native workers from a settings file or a loaded settings dictionary."""
     config = config_path if isinstance(config_path, dict) else json.loads(Path(config_path).read_text())
     from ._native import Controller
@@ -42,7 +43,7 @@ def open_controller(config_path, step_bounds, *, port=5050, max_force=None, max_
         -1 if skip_motor is None else skip_motor,
         config.get("pid_max_acceleration_steps_s2", 0),
         [motor["pid"].get("kff", 0) for motor in motors],
-        config.get("pid_output_filter_ms", 0),
+        config.get("pid_output_filter_ms", 0), allow_missing_sensors,
     )
 
 
