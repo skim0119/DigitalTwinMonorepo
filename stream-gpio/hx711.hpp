@@ -3,6 +3,7 @@
 #include "gpio.hpp"
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <deque>
 #include <optional>
@@ -18,8 +19,11 @@ public:
     };
     static constexpr std::size_t motor_count = 6;
 
+    using SensorMask = std::bitset<motor_count>;
+
     Hx711(GpioRegisters& gpio, boost::asio::io_context& io,
-          std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures);
+          std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures,
+          SensorMask excluded = {});
     ~Hx711();
 
     void start();
@@ -66,6 +70,7 @@ private:
     std::deque<FailedPoll> failed_polls_;
     std::array<uint64_t, motor_count> failed_readouts_{};
     uint64_t failed_poll_count_ = 0;
+    SensorMask excluded_;
     bool track_failures_;
     std::optional<FailureRates> failure_rates_;
     double reported_seconds_ = 0;
