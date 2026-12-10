@@ -89,6 +89,27 @@ shared scale across all six sensors. The terminal refreshes
 four times per second and keeps the final histogram. Redirecting stdout writes
 just the final histogram.
 
+### Observing HX711 clock pulses
+
+Use `debugging/observe-clocks` to inspect the pulses the Pi sends to the six
+HX711s during readout. It samples the clock pins with read-only access to
+`/dev/gpiomem`. Leave the streamer running so there are pulses to observe.
+From the `stream-gpio` directory on the Pi 4, run a five-second capture:
+
+```sh
+make
+./debugging/observe-clocks 5
+```
+
+The argument is the capture duration in seconds (1–300). When the capture ends,
+the tool prints one CSV row per observed burst. Each row gives the motor index,
+the first and last observed edge times in nanoseconds since capture began, the
+number of rising edges, the longest observed high pulse, and the largest gap
+between GPIO samples during the burst. A sampling gap can hide a short pulse.
+
+The probe runs only when invoked. The dashboard gets **Readout Hz** directly
+from the streamer's count of successful conversions per sensor.
+
 ### HX711 setup on the Pi 4
 
 The `spirob-hx711` Device Tree overlay gives the six clock pins to Linux's HX711
