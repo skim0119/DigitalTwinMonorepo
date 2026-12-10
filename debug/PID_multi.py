@@ -34,12 +34,13 @@ def parse_args():
     parser.add_argument("--terminal", action="store_true",
                         help="Stop after five seconds without motor activity.")
     parser.add_argument("--step-test", action="store_true",
-                        help="Run a 10-second, 1 Hz square wave between 0.1 and 0.5 kgf; odd motors lead even motors by half a cycle.")
+                        help="Run 1 Hz square waves between 0.1 and 0.5 kgf until Ctrl+C, with adjacent motors delayed by 1/6 cycle.")
     return parser.parse_args()
 
 
 def step_test_target(elapsed, motor):
-    return (0.1, 0.5)[(int(elapsed * 2) + motor) % 2]
+    phase_slot = (int(elapsed * 6) - motor) % 6
+    return 0.5 if phase_slot < 3 else 0.1
 
 
 @dataclass
@@ -165,7 +166,6 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     if step_test:
         if tuning is not None or live is not None:
             raise ValueError("The step test supplies its own targets")
-        duration_s = 10 if duration_s is None else duration_s
         use_configured_tightening_limit = True
     if motor is not None and motor not in range(6):
         raise ValueError("Motor must be between 0 and 5")
@@ -183,7 +183,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     schedule = tuple(overrides.get("setpoint_schedule", [initial_target]))
     if step_test:
         schedule = (0.1, 0.5)
-    if not schedule or (len(schedule) > 1 and duration_s is None):
+    if not schedule or (not step_test and len(schedule) > 1 and duration_s is None):
         raise ValueError("A multi-target schedule requires a finite trial duration")
     target = schedule[0]
     hold_s = math.inf if duration_s is None else duration_s / len(schedule)
@@ -215,7 +215,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
         "motors": selected,
         "target_kg": target,
         "setpoint_schedule_kg": schedule,
-        "step_test_1hz_odd_even": step_test,
+        "step_test_phase_delay_cycles": [i / 6 for i in range(6)] if step_test else None,
         "duration_s": duration_s,
         "terminal": terminal,
         "max_tension_kg": tension_limit,

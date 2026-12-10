@@ -24,8 +24,9 @@ valid readings. A real tension transient can also meet the spike threshold.
 
 To observe the table under PID load, leave the streamer running and, from the
 repo root in a second terminal, run `.venv/bin/python debug/PID_multi.py --step-test`.
-This commands ten seconds of 1 Hz square waves between 0.1 and 0.5 kgf.
-Even and odd motors alternate every half second.
+The test repeats until Ctrl+C or a controller stop condition. Each motor alternates
+between 0.1 and 0.5 kgf at 1 Hz. Motor 0 starts high and each successive motor's
+rising edge follows by one-sixth of a second (60 degrees).
 
 With `--dry-run`, the streamer prints one JSON frame per line to stdout at
 about 20 Hz. It opens no TCP or UDP sockets.
