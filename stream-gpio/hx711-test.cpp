@@ -73,8 +73,9 @@ int main(int argc, char** argv) {
     }
     try {
         boost::asio::io_context io;
+        auto config = Hx711::load_config(Hx711::default_config(argv[0]));
         GpioRegisters gpio(true);
-        Hx711 adc(gpio, io, std::nullopt, false, excluded);
+        Hx711 adc(gpio, io, std::nullopt, false, config, excluded);
         boost::asio::signal_set signals(io, SIGINT, SIGTERM);
         signals.async_wait([&](auto, int) { io.stop(); });
         std::array<Histogram, Hx711::motor_count> counts{};

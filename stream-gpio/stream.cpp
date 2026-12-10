@@ -197,12 +197,13 @@ namespace {
 struct Options {
     unsigned short port = 5050;
     bool dry_run = false;
+    std::filesystem::path config_path;
     bool gpio_only = false;
     bool debug_sensor = false;
 };
 
 std::optional<int> parse_args(int argc, char** argv, Options& options) {
-    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--gpio-only] [--debug-sensor] [-p PORT]\n";
+    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--gpio-only] [--debug-sensor] [--config PATH] [-p PORT]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help") {
@@ -219,6 +220,10 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
         }
         if (arg == "--debug-sensor") {
             options.debug_sensor = true;
+            continue;
+        }
+        if (arg == "--config" && i + 1 < argc) {
+            options.config_path = argv[++i];
             continue;
         }
         // Custom Port
@@ -256,13 +261,16 @@ int main(int argc, char** argv) {
         if (!options.dry_run)
             acceptor = tcp::acceptor(io, {address, listen_port});
 
+        std::optional<Hx711::Config> config;
+        if (!options.gpio_only)
+            config = Hx711::load_config(options.config_path.empty() ? Hx711::default_config(argv[0]) : options.config_path);
         GpioRegisters gpio(!options.gpio_only);
         std::optional<Hx711> hx711;
         if (!options.gpio_only) {
             std::optional<udp::endpoint> endpoint;
             if (!options.dry_run)
                 endpoint.emplace(address, listen_port);
-            hx711.emplace(gpio, io, endpoint, true);
+            hx711.emplace(gpio, io, endpoint, true, *config);
         }
 
         std::optional<LocalTelemetry> telemetry;
