@@ -207,7 +207,7 @@ void Hx711::poll() {
     });
 }
 
-void Hx711::update_failure_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now) {
+void Hx711::update_sensor_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now) {
     constexpr auto window = 1000s;
     reported_seconds_ = std::min(reported_seconds_ + elapsed_seconds, std::chrono::duration<double>(window).count());
     while (!failed_polls_.empty() && failed_polls_.front().time <= now - window) {
@@ -218,8 +218,11 @@ void Hx711::update_failure_rates(double elapsed_seconds, std::chrono::steady_clo
         failed_polls_.pop_front();
     }
     failure_rates_.emplace();
-    for (std::size_t motor = 0; motor < motor_count; ++motor)
+    for (std::size_t motor = 0; motor < motor_count; ++motor) {
+        readout_hz_[motor] = motors_[motor].accepted / elapsed_seconds;
+        motors_[motor].accepted = 0;
         failure_rates_->motor[motor] = motors_[motor].recent_failures / reported_seconds_;
+    }
     failure_rates_->global = failed_polls_.size() / reported_seconds_;
 }
 
@@ -231,7 +234,7 @@ void Hx711::print_sensor_stats(double elapsed_seconds) {
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         auto& state = motors_[motor];
         line << std::setw(5) << motor << std::setw(8) << std::setprecision(1)
-             << state.accepted / elapsed_seconds;
+             << readout_hz_[motor];
         if (state.max_ms > 0)
             line << std::setprecision(2) << std::setw(13) << state.min_ms << std::setw(13) << state.max_ms;
         else
@@ -239,7 +242,7 @@ void Hx711::print_sensor_stats(double elapsed_seconds) {
         line << std::setw(11) << std::setprecision(3) << failure_rates_->motor[motor];
         line << std::setw(10) << state.spikes << std::setw(18) << std::setprecision(3)
              << state.largest_jump << '\n';
-        state.accepted = state.spikes = 0;
+        state.spikes = 0;
         state.min_ms = state.max_ms = state.largest_jump = 0;
     }
     line << "global fail Hz: " << std::setprecision(3) << failure_rates_->global << '\n';

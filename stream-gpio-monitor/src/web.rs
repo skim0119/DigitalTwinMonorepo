@@ -143,6 +143,7 @@ fn handle(
                 "channels": channels,
                 "hx711_failed_readouts": state.sample.as_ref().and_then(|s| s.hx711_failed_readouts),
                 "hx711_failed_polls": state.sample.as_ref().and_then(|s| s.hx711_failed_polls),
+                "hx711_readout_hz": state.sample.as_ref().and_then(|sample| sample.hx711_readout_hz),
                 "hx711_fail_hz": state.sample.as_ref().and_then(|sample| sample.hx711_fail_hz),
                 "hx711_global_fail_hz": state.sample.as_ref().and_then(|sample| sample.hx711_global_fail_hz),
                 "motor_rates": state.sample.as_ref().and_then(|sample| sample.motor_rates),

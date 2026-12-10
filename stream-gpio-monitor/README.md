@@ -63,6 +63,8 @@ streamer, Python motor controller, and dashboard as well.
   Each motor has its own vertical scale. Missing readings leave gaps.
   **Noise (g)** is the RMS difference between measured load and a fixed 0.20 EMA over
   the same window, in grams. Rapid changes in load also raise this value.
+  **Readout Hz** shows accepted HX711 conversions per second for each motor over
+  the latest one-second reporting interval. Older streamers show a dash.
   **Failed polls** counts a poll once even if several motors failed in that poll.
   **Fail Hz** shows each motor’s failed conversions per second over the last 1,000
   seconds (elapsed time during startup). The global rate counts a poll with any
