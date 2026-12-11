@@ -41,8 +41,10 @@ for peak in (.75,1.5):
         with result.open() as f:
             for r in csv.DictReader(f):
                 t=float(r['elapsed_s'])
-                poses.setdefault(r['body'],[]).append(t)
-                if r['body']=='arm_tip' and r[f'tendon_{upload}_load_kgf']:
+                bodies = [r['body']] if 'body' in r else [key[:-3] for key in r if key.endswith('_qw') and r[key]]
+                for body in bodies:
+                    poses.setdefault(body, []).append(t)
+                if 'arm_tip' in bodies and r[f'tendon_{upload}_load_kgf']:
                     rows[t]=float(r[f'tendon_{upload}_load_kgf'])
         t=np.array(list(rows)); y=np.array(list(rows.values()))
         cycles=[]

@@ -54,19 +54,17 @@ starting motion, and stops the receiver afterward. The live VRPN bridge
 supplies poses throughout. Without `natnet.yaml`, the runner records the
 existing ROS `/pointCloud` topic.
 
-Each recorded ROS pose message is paired with the latest unused, nonempty
-cloud received on the Pi within the preceding 25 ms. Pose rows are always saved.
-The cloud is saved once, with the same `pose_sample_id` as all the rigid-body
-rows from that pose message. Join by that ID. `cloud_minus_pose_s` reports the
-receive-time offset on the cloud row. A pose without a matching cloud still
-has its ID. Clouds also have their own `elapsed_s`, `ros_stamp_ns`, `frame`,
-and `point_cloud_count`. Coordinates in meters occupy columns such as
-`point_1_x_m`, `point_1_y_m`, and `point_1_z_m`. The largest cloud in the run
-sets the number of columns. Shorter frames leave unused cells blank, and
-nonfinite coordinates leave their cells blank. Point numbers follow each
-frame's order. Cloud rows have blank pose
-fields and use the same latest-control-sample alignment as pose rows. The Pi
-also saves `point_clouds.csv` with the cloud frames for that run.
+The downloaded `result.csv` has one row per recorded pose message. Each rigid
+body has seven columns named for the body, such as `arm_tip_x_m` through
+`arm_tip_qw`. Missing bodies leave their columns blank. Tendon columns use the
+latest control samples at the pose receive time.
+
+With cloud capture enabled, the row also contains the latest unused nonempty
+cloud received within the preceding 25 ms. Marker coordinates occupy columns
+such as `point_1_x_m`, in cloud order. Unmatched and unused marker fields are
+blank. The cloud has its own `cloud_elapsed_s`, `cloud_ros_stamp_ns`, and
+`cloud_frame`. `cloud_minus_pose_s` gives the receive-time offset. The Pi also
+retains raw pose and cloud records.
 
 For an entire run, omit a tendon column to leave its motor idle. Keep the remaining
 columns in tendon order. An empty cell stops tension control for that tendon

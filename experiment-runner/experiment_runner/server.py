@@ -13,7 +13,7 @@ import threading
 import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
-from heapq import merge
+from itertools import groupby
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -32,34 +32,47 @@ def export(folder, mapping):
         writer = csv.writer(out)
         rows = csv.DictReader(poses)
         fields = ("target_kgf", "load_kgf", "sample_s")
+        frame_fields = POSE_FIELDS[:3]
+        pose_fields = POSE_FIELDS[4:]
+        bodies = sorted({row["body"] for row in rows})
+        poses.seek(0)
+        rows = csv.DictReader(poses)
         cloud_columns = []
+        cloud_rows = iter(())
         sync_columns = (POSE_SAMPLE_FIELD, CLOUD_OFFSET_FIELD) if POSE_SAMPLE_FIELD in rows.fieldnames else ()
         if clouds is not None:
             max_points = max((len(json.loads(row[CLOUD_DATA_FIELD])) for row in csv.DictReader(clouds)), default=0)
             clouds.seek(0)
-            cloud_columns = ["point_cloud_count",
+            cloud_rows = csv.DictReader(clouds)
+            cloud_columns = [*(f"cloud_{field}" for field in frame_fields), "point_cloud_count",
                              *(f"point_{index}_{axis}_m" for index in range(1, max_points + 1) for axis in "xyz")]
-        writer.writerow([*POSE_FIELDS, *(f"{t}_{f}" for t in TENDONS for f in fields),
+        writer.writerow([*frame_fields, *(f"{body}_{field}" for body in bodies for field in pose_fields),
+                         *(f"{t}_{f}" for t in TENDONS for f in fields),
                          *(f"{t}_position_steps" for t in TENDONS), *cloud_columns, *sync_columns])
         samples = csv.DictReader(controls)
         sample = next(samples, None)
+        cloud = next(cloud_rows, None)
         latest = {}
-        if clouds is not None:
-            rows = merge(rows, csv.DictReader(clouds), key=lambda row: float(row["elapsed_s"]))
-        for row in rows:
+        for _, frame_rows in groupby(rows, key=lambda row: row["elapsed_s"]):
+            postures = {pose["body"]: pose for pose in frame_rows}
+            row = next(iter(postures.values()))
             while sample and float(sample["elapsed_s"]) <= float(row["elapsed_s"]):
                 latest[sample["tendon"]] = sample
                 sample = next(samples, None)
             channels = [latest.get(TENDONS[motor], {}) for motor in mapping]
             cloud_values = []
-            if CLOUD_DATA_FIELD in row:
-                points = json.loads(row[CLOUD_DATA_FIELD])
-                cloud_values = [len(points), *(coordinate for point in points for coordinate in point)]
+            offset = ""
+            if cloud and cloud[POSE_SAMPLE_FIELD] == row[POSE_SAMPLE_FIELD]:
+                points = json.loads(cloud[CLOUD_DATA_FIELD])
+                offset = cloud[CLOUD_OFFSET_FIELD]
+                cloud_values = [*(cloud[k] for k in frame_fields), len(points), *(coordinate for point in points for coordinate in point)]
+                cloud = next(cloud_rows, None)
             cloud_values.extend([""] * (len(cloud_columns) - len(cloud_values)))
-            writer.writerow([*(row.get(k, "") for k in POSE_FIELDS),
+            writer.writerow([*(row[k] for k in frame_fields),
+                             *(postures.get(body, {}).get(k, "") for body in bodies for k in pose_fields),
                              *(channel.get(k, "") for channel in channels for k in ("setpoint", "load_kgf", "elapsed_s")),
                              *(channel.get("position_steps", "") for channel in channels),
-                             *cloud_values, *(row.get(k, "") for k in sync_columns)])
+                             *cloud_values, *((row[POSE_SAMPLE_FIELD], offset) if sync_columns else ())])
     return result
 
 
