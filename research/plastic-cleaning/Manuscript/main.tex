@@ -1,6 +1,7 @@
 \documentclass[11pt]{article}
 
-\usepackage{amsmath}
+\usepackage{amsmath,amssymb}
+\newcommand{\pos}[1]{[#1]_+}
 
 \usepackage[margin=1in]{geometry}
 
@@ -18,7 +19,17 @@
 
 Can an arm use its loading history to reach a surface after bending actuation ends? We propose a cleaning task with two workspaces. In the first, a forming jig bends a tapered arm and holds it for a prescribed time. The jig releases the arm and allows it to settle. In the second, a carriage translates the arm through an aperture whose cross-section follows an S-shaped guide. A brush at the tip must sweep a 60 mm witness strip parallel to the carriage axis. The base heading and transverse position stay fixed during the stroke. The hypothesis is that permanent joint rotations can preserve both wall clearance and brush overlap after release.
 
-\section*{Model and forming control}
+\section*{From the spatial rod to the cleaning model}
+The spatial parent model has two bending directions and one twist direction per joint. Appendix~\ref{app:rod} gives the tapered-link mechanics, loading, constitutive laws and time update for the fitted arm. The cleaning calculation retains the measured lengths and outer envelope, constrains bending to one plane and prescribes the joint turns during forming. Its angular yield law is specified below. In particular, the cleaning calculation assumes free settling with negligible gravity and brush reaction and does not evaluate tendon tensions or viscoelastic transients.
+
+Number the links $i=1,\ldots,20$ from base to tip. Let $L_i$ denote their lengths and $q_i$ the signed turn from the preceding link, with $q_1=0$ fixing the base heading. For base position $\mathbf{x}_0=(0,0)$, the heading $\theta_i$ and distal endpoint $\mathbf{x}_i$ satisfy
+\[
+\theta_i=\sum_{j=1}^i q_j,\qquad
+\mathbf{x}_i=\mathbf{x}_{i-1}+L_i(\cos\theta_i,\sin\theta_i).
+\]
+These coordinates are in millimetres. During insertion the carriage adds the same axial displacement to every point. A brush mounted at $\mathbf{x}_{20}$ therefore sweeps a straight line parallel to the carriage axis. At fixed rest turns $p_i$, the planar spring energy is $\tfrac12\sum_{i=2}^{20}K_i(q_i-p_i)^2$, where $K_i>0$ is the joint bending stiffness in N\,m/rad. Its unloaded minimum is $q_i=p_i$ at every joint, so the released shape can be computed without fitting stiffness magnitudes.
+
+\section*{Forming control}
 
 The planar chain uses the measured SpiRob link lengths and outer diameters from numeric-rigidlink. Consider one joint at time step $n$, with $n=0$ at the start of forming. Its signed turn $q_n$ is the angle between adjacent link headings. Its rest turn $p_n$ is the angle the joint would adopt if unloaded. Both use radians internally and share the same positive bending direction. The joint starts straight, with $p_0=0$. Its elastic deflection $\delta_n$ and updated rest turn are
 \begin{align*}
@@ -59,5 +70,83 @@ The candidate contribution is a reachability benchmark in which the choice of re
 \item Replace the ideal jig and negligible brush reaction with feasible forming loads and a contact model. Measure released joint angles, wipe force and removed area on a physical witness strip. These measurements would test whether the geometric coverage criterion predicts cleaning under load.
 
 \end{enumerate}
+
+\clearpage
+\appendix
+\section{Spatial rigid-link rod model}\label{app:rod}
+The equations below reproduce the mechanics in the repository's Case 12 model note (\texttt{numeric-rigidlink/docs/model-note/spirob-model.tex}). They describe its generation-33 fitted configuration. Here $q_j$ denotes a unit quaternion and $e_j$ a vector of recoverable angles. The scalar turn and elastic deflection in the planar benchmark are $q_n$ and $\delta_n$, indexed by time step $n$. The upright function $\exp$ denotes the ordinary exponential for scalar arguments and the rotation exponential for rotation vectors.
+
+\subsection*{1. Linear elasticity and rigid-link kinematics}
+The arm is a serial chain of 20 rigid annular links and 19 compliant rotational joints. Link $i$ has measured length $L_i$, outer radius $r_i$ and bore radius $b_i$. Joint $j$ lies between links $i=j$ and $i=j+1$. Its local $x,y$ axes bend and its $z$ axis twists. Rigid translations between joint centers impose the link lengths.
+\[
+ A_i=\pi(r_i^2-b_i^2),\quad I_i=\tfrac{\pi}{4}(r_i^4-b_i^4),\quad
+ J_i=2I_i,\quad H_j=L_j/I_j+L_{j+1}/I_{j+1}.
+\]
+Two adjacent half-links in series give bending stiffness $2E/H_j$ and torsional stiffness $4G/H_j$. Thus taper already changes stiffness before any fitting correction. The actual diagonal stiffness and the first, purely elastic law are
+\[
+ k_{bj}=c_j\,2E/H_j,\quad K_j=\mathrm{diag}(k_{bj}\sqrt a,k_{bj}/\sqrt a,4G/H_j),
+ \qquad M_{\rm el}=K_j e_j .
+\]
+$E,G$ are independent effective moduli (Pa), $c_j$ a joint bending multiplier, $a$ the local $x/y$ stiffness ratio. $M$ is a moment (N\,m), $e$ an angular deformation (rad). Independent $G$ permits twist calibration without forcing an isotropic $E$--Poisson relation. The $c_j$ absorb joint and cross-section uncertainty; the tip data provide limited spatial discrimination.
+
+The unit quaternion $q_j$ is the child orientation relative to its parent. With a straight natural joint, $e_j=\log q_j$, where $\log$ returns the axis times the physical rotation angle. Forward kinematics composes the joint rotations and advances by each rotated link length to obtain tip position $x$ and orientation $R$. Link mass is $m_i=s_m\rho A_iL_i$; gravity acts at its center. Summing downstream gravitational moments supplies the gravity load at each joint.
+
+\subsection*{2. Tendon routing turns six tensions into joint moments}
+The inputs are the six measured tensions $T_k(t)$ in N. The angular order of zero-based channels around each link is $(0,1,3,5,4,2)$, with equal $60^\circ$ spacing. The dominant T5 tension provides the plotting axis; all six tensions enter the mechanics. At normalized link-center station $u\in[0,1]$, the guide lies at radius $r_i f(u)$, with
+\[
+ f(u)=(1-u)f_b+uf_t+2u(1-u)[f_c-(f_b+f_t)/2].
+\]
+$f_b,f_t$ are base and tip radius fractions. $f_c$ is a quadratic control value: the actual fraction at $u=1/2$ is halfway between $f_c$ and the linear midpoint. Each crossing span connects a parent guide and child guide. Their axial coordinates relative to the joint are $+\ell L_j/2$ and $-\ell L_{j+1}/2$ respectively. The free-span fraction $\ell=1$ places guides at link centers.
+
+In the child frame let $p_k$ be the transformed parent guide, $c_k$ the child guide, and $d_k=(p_k-c_k)/\|p_k-c_k\|$. Then
+\[
+ M_T=\sum_{k=1}^6 c_k\times T_k d_k,\qquad C=\pos{\sum_k T_k d_{k,z}} .
+\]
+$C$ is the compressive tendon load used later for breakaway, and $[v]_+=\max(v,0)$. Guide geometry matters because the moment arm and pull direction change with pose. Redistributing curvature can change tip travel at the same total tip rotation.
+
+\subsection*{3. Two Maxwell branches give recoverable memory}
+A spring alone retraces the same moment--angle path. Add two relaxing branches in parallel with the equilibrium spring. For each joint and local axis, $z_h$ is branch $h$'s angular memory, $\beta_h$ its stiffness relative to the equilibrium stiffness, and $\tau_h$ its relaxation time. In a locally fixed frame,
+\[
+ \dot z_h=\dot e-z_h/\tau_{hj},\qquad
+ M_{\rm mat}=K_j(e+\textstyle\sum_{h=1}^2\beta_{hj}z_h).
+\]
+During a hold $z_h$ decays; after reversal it depends on the loading path. For normalized joint station $s$, bending uses $\beta_{hj}=\beta_h d_\beta^s$, $\tau_{hj}=\tau_h d_\tau^s$. Twist uses the unscaled branch parameters. This is how taper-related variation can enter memory independently of $I_i$. With step $\Delta t$, $a_h=\exp(-\Delta t/\tau_{hj})$, $g_h=(1-a_h)/(\Delta t/\tau_{hj})$, the stored update is $z_h^{+}=a_h z_h+g_h(e^{+}-e)$. The implemented branches follow recoverable joint rotation.
+
+\subsection*{4. Plastic flow moves the natural joint orientation}
+A relaxing spring eventually loses its transient moment. A plastic reference $q^p_j$ allows persistent set and a different starting pose on the next cycle. Now $e=\log[(q^p_j)^{-1}q_j]$. Let $v=(e_x,e_y)$ at the previous step, $r=\|v\|$, and $\bar r_j=(r_j+r_{j+1})/2$. The shared base yield angle $Y_b$ scales along the arm:
+\[
+ w_j=\frac{\log(\bar r_j/\bar r_1)}{\log(\bar r_{19}/\bar r_1)},\quad
+ Y_j=Y_b d_Y^{w_j},\quad Y_\pm=Y_j(1\pm\delta).
+\]
+The two thresholds represent equal weak and strong contributions sharing one reference. Circular yield in the bending plane allows the direction of flow to follow the actual bending vector. For $u_\pm=\pos{r-Y_\pm}$,
+\[
+ \lambda_j=\lambda_b d_\lambda^s,\quad n_j=(1-s)n_b+s n_t,\qquad
+ A_\pm=\min\{u_\pm,\ (1-\exp(-\lambda_j\Delta t))Y_\pm(u_\pm/Y_\pm)^{n_j}\},
+\]
+\[
+ \Delta p_{xy}=\frac{v}{\max(r,10^{-15})}\frac{A_-+A_+}{2},\qquad
+ q^p_j\leftarrow q^p_j\,\exp(\Delta p).
+\]
+The cap prevents a step from flowing past the threshold. Twist uses its own fixed threshold $Y_z$, componentwise signed excess, base rate and base exponent. The established fit retains $q^p_j$ between steps. A separate candidate allows the reference to recover gradually.
+    
+\textbf{Strain softening.} The surface-strain proxy is $h_j=\|(\log q_j)_{xy}\|(r_j+r_{j+1})/(L_j+L_{j+1})$. The material retains $H_j^\ast=\max_{\rm history}(h_j/\epsilon_s)$ and reduces the equilibrium bending spring by the fraction $D_j=D_{\max}(1-\exp(-H_j^\ast))$. The recovering angle thus contributes $(1-D_j)K_{xy}e_{xy}$, while the Maxwell moment remains. This term permits stiffness loss following a new peak bend. The fitted $D_{\max}$ in this particular snapshot is only 0.00108.
+
+\subsection*{5. Fold resistance and breakaway govern reversal}
+Let $\phi$ be the angle between adjacent link axes; $\phi_{\rm lim}$ interpolates linearly from base to tip. Set $c=\pos{\phi-\phi_{\rm lim}}$. The soft stop adds a resisting moment along the bending axis with magnitude
+\[
+ M_f=g_f k_{bj}\pos{c+\beta_f z_f},\qquad
+ z_f^+=a_fz_f+g_{\Delta f}(c^+-c).
+\]
+The fold memory uses the Maxwell step coefficients with $\tau_f=\tau_1$ in this fit and resets when closure vanishes. Thus crossing the limit increases resistance while allowing further folding. Torsion keeps the componentwise soft stop.
+
+\textbf{Breakaway.} Subtract the material and stop moments from the tendon and gravity loads to obtain residual $m$. Static threshold $B=\gamma\bar r_j C$ acts independently on each local bending axis. For continued slip in its previous direction the threshold is $\eta B$; rest or reversal requires $B$. With the applicable threshold $B_a$,
+\[
+ m'_a=\mathrm{sign}(m_a)\pos{|m_a|-B_a}.
+\]
+The previous slip sign is then updated. This creates an interval in which decreasing T5 can leave joints stationary. It is a joint-level approximation; a flat measured tip trace does not identify the physical friction interface.
+
+\textbf{Integration and history.} The overdamped step uses a diagonal local compliance. For bending in this fit its inverse is
+$K_{ja}[t_d/\Delta t+1-D_j+\sum_h\beta_{hj}g_h]$.
+The fold and breakaway laws modify the applied moment. The implementation advances the plastic reference first, accounts for the associated strain change in the Maxwell predictor, then applies $q^+=q\,\exp(C_{\rm step}m')$, normalizes, and updates recoverable strain and branch memory. The numerical damping time $t_d$ is distinct from either material relaxation time. The six cycles run continuously at 60 frames/s and four substeps/frame. Reference, memory, slip direction and softening history carry through cycle boundaries.
 
 \end{document}
