@@ -117,6 +117,10 @@ class Rig:
         pose = tip_in_base(msg, world_translation=self.world_translation,
                            world_orientation=self.world_orientation)
         if pose is not None and (self.stamp is None or stamp > self.stamp):
+            if getattr(self, 'track_shape', False):
+                base = next(body.pose for body in msg.poses if body.name == 'arm_base')
+                q = base.orientation
+                self.base_quat = [q.x, q.y, q.z, q.w]
             self.stamp, self.pose = stamp, pose
 
     def refresh_command(self):
