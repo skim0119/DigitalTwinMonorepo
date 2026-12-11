@@ -1,6 +1,6 @@
 \documentclass[11pt]{article}
 
-\usepackage{amsmath,amssymb}
+\usepackage{amsmath,amssymb,tikz,booktabs}
 \newcommand{\pos}[1]{[#1]_+}
 
 \usepackage[margin=1in]{geometry}
@@ -29,6 +29,36 @@ Number the links $i=1,\ldots,20$ from base to tip. Let $L_i$ denote their length
 \]
 These coordinates are in millimetres. During insertion the carriage adds the same axial displacement to every point. A brush mounted at $\mathbf{x}_{20}$ therefore sweeps a straight line parallel to the carriage axis. At fixed rest turns $p_i$, the planar spring energy is $\tfrac12\sum_{i=2}^{20}K_i(q_i-p_i)^2$, where $K_i>0$ is the joint bending stiffness in N\,m/rad. Its unloaded minimum is $q_i=p_i$ at every joint, so the released shape can be computed without fitting stiffness magnitudes.
 
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=0.95]
+\filldraw[fill=teal!15] (0,-.32)--(3,-.23)--(3,.23)--(0,.32)--cycle;
+\begin{scope}[shift={(3,0)},rotate=32]
+\filldraw[fill=teal!15] (0,-.23)--(3,-.14)--(3,.14)--(0,.23)--cycle;
+\draw[<->] (0,.62)--node[above]{$L_{j+1}$}(3,.62);
+\end{scope}
+\draw[<->] (0,-.7)--node[below]{$L_j$}(3,-.7);
+\draw[dashed] (3,0)--(5.6,0);
+\draw[->] (4.4,0) arc (0:32:1.4);
+\node at (4.95,.43) {$q_{j+1}$};
+\fill (3,0) circle (2pt) node[below right=6pt] {joint $j$};
+\draw[dashed] (0,0)--(3,0)--(5.544,1.59);
+\begin{scope}[shift={(8.2,.4)}]
+\filldraw[fill=teal!15] (0,0) circle (.95);
+\filldraw[fill=white] (0,0) circle (.31);
+\draw[->] (0,0)--node[above]{$r_i$} (.95,0);
+\draw[<-] (0,-.31)--(.55,-1.05) node[right]{$b_i$};
+\foreach \ang/\channel in {0/1,60/2,120/4,180/6,240/5,300/3}{
+  \fill (\ang:.72) circle (1.5pt);
+}
+\node[above right] at (60:.72) {\small T2};
+\node[below left] at (240:.72) {\small T5};
+\node at (0,1.55) {link section};
+\end{scope}
+\end{tikzpicture}
+\caption{Joint $j$ connects links $j$ and $j+1$. In the planar recurrence the turn is indexed by the outgoing link, hence $q_{j+1}$. Dashed lines mark the centerlines and straight continuation. The section shows outer radius $r_i$ and bore radius $b_i$. Dots mark schematic tendon guides. T2 and T5 lie opposite each other around the ring.}
+\end{figure}
+
 \section*{Forming control}
 
 The planar chain uses the measured SpiRob link lengths and outer diameters from numeric-rigidlink. Consider one joint at time step $n$, with $n=0$ at the start of forming. Its signed turn $q_n$ is the angle between adjacent link headings. Its rest turn $p_n$ is the angle the joint would adopt if unloaded. Both use radians internally and share the same positive bending direction. The joint starts straight, with $p_0=0$. Its elastic deflection $\delta_n$ and updated rest turn are
@@ -53,6 +83,74 @@ The aperture is a constant cross-section swept along the carriage axis. Its inte
 
 The matched elastic control receives the same jig commands with plastic flow set to zero. For initially straight, positive-stiffness joints, the unique unloaded equilibrium has every turn equal to zero. Its brush therefore stays at the same transverse point throughout any permitted stroke, irrespective of forming history. If the distance from that point to the strip exceeds the brush radius, passive elastic cleaning is impossible under the specified base and loading constraints. This gives a controller-independent test of the hypothesis.
 
+\section*{Single-tendon loading and permanent set}
+We ran the spatial overdamped solver with the Arm V2 fitted configuration
+(\texttt{arm-v2-120826.json}), measured taper, gravity, and all fitted tendon gains.
+The cleaning fixture was absent. Each trial started from the same straight arm
+with relaxed material memory. We stepped tendon~5 (T5, one-based channel
+numbering) to a constant force for 10~s, then released it. All other tendons
+remained slack. The solver used 60 frames/s and four substeps per frame.
+The 50~N input probes the simulator's upper force limit. Its response is a
+model prediction outside the 3--21~N force bins used in the Case~12 fitting objective.
+
+For joint $j$, let $\mathbf{p}_j$ be the two bending components of the rotation
+logarithm of its plastic reference quaternion. We report the residual bend
+$P=(\sum_{j=1}^{19}\|\mathbf{p}_j\|^2/19)^{1/2}$ in degrees.
+It measures the change in the unloaded joint reference. The second observable,
+$D$, is the Euclidean tip displacement from the initial hanging pose in mm.
+
+\begin{center}
+\begin{tabular}{r rr rr}
+\toprule
+&\multicolumn{2}{c}{End of 10 s pull}&\multicolumn{2}{c}{4 s after release}\\
+T5 (N)&$P$ (deg)&$D$ (mm)&$P$ (deg)&$D$ (mm)\\
+\midrule
+3 & 0 & 39.4 & 0 & 13.9\\
+23 & 0 & 231.9 & 0 & 100.3\\
+50 & 0.172 & 210.1 & 0.354 & 152.9\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At 23~N the tip remained 100.3~mm from its start four seconds after release,
+even though every plastic reference remained straight. A photograph at this
+instant would therefore be insufficient evidence of plastic deformation.
+At 50~N the joint references changed and continued evolving during early
+unloading. Removing tendon tension leaves the internal elastic and viscoelastic
+states free to evolve.
+
+\subsection*{Counter-bending with the opposing tendon}
+After the 50~N T5 trial we let the arm rest for 40~s total. At that point
+$P=0.527^\circ$ and $D=19.6$~mm. We cloned the complete solver state,
+including its material memories, and pulled the diametrically opposite tendon
+(T2) at 50~N. Each branch received one pulse followed by 40~s at zero tension.
+A fifth branch remained slack for the entire 58~s observation window.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Recovery input & Final $P$ (deg) & Final $D$ (mm)\\
+\midrule
+All tendons slack & 0.527 & 2.8\\
+T2 for 6 s & 0.527 & 11.6\\
+T2 for 10 s & 0.066 & 20.7\\
+T2 for 14 s & 0.478 & 23.9\\
+T2 for 18 s & 0.796 & 25.3\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Of these four pulse durations, 10~s produced the smallest residual bend,
+an 87.5\% reduction from the pre-pulse value. The shorter pulse brought the tip
+closer to its initial position while leaving the residual bend unchanged.
+The longest pulse increased residual bend above its starting value. These
+observations support timed counter-bending as a way to reduce permanent set
+in this fitted model. They also show why a recovery controller needs an
+estimate of joint rest angles if its objective is material recovery.
+The pulse duration was selected from this sweep on one simulated arm.
+The simulations can be reproduced with \texttt{python3 tendon\_release.py}
+from the \texttt{research/plastic-cleaning} directory.
+
 \section*{Proposed novelty}
 
 The candidate contribution is a reachability benchmark in which the choice of rest shape before insertion determines access during a later passive stroke. The elastic exclusion and the plastic clearance and overlap margins can all be inspected in one cross-section. The guide is deliberately constructed around a desired retained shape. Success in the nominal scene would establish one feasible example under ideal forming conditions. Generality across independently specified channels and originality relative to prior shape-forming work require separate evidence.
@@ -61,7 +159,7 @@ The candidate contribution is a reachability benchmark in which the choice of re
 
 \begin{enumerate}
 
-\item Run the paired nominal trial and overlay both released arms, the aperture and the strip at equal scale. Report clearance and brush gap for each arm alongside cleaned length. The predicted separation requires a positive elastic brush gap and full plastic coverage. No simulation results are reported in this draft.
+\item Run the paired nominal trial and overlay both released arms, the aperture and the strip at equal scale. Report clearance and brush gap for each arm alongside cleaned length. The predicted separation requires a positive elastic brush gap and full plastic coverage. The tendon trials above characterize the free arm. The paired cleaning trial remains a separate experiment.
 
 \item Freeze the channel and vary dwell time and jig angle limits. Record where saturation first occurs and whether clearance or brush overlap fails first. Refine link sampling near the admission boundary to identify inconclusive clearance estimates.
 
@@ -77,7 +175,7 @@ The candidate contribution is a reachability benchmark in which the choice of re
 The equations below reproduce the mechanics in the repository's Case 12 model note (\texttt{numeric-rigidlink/docs/model-note/spirob-model.tex}). They describe its generation-33 fitted configuration. Here $q_j$ denotes a unit quaternion and $e_j$ a vector of recoverable angles. The scalar turn and elastic deflection in the planar benchmark are $q_n$ and $\delta_n$, indexed by time step $n$. The upright function $\exp$ denotes the ordinary exponential for scalar arguments and the rotation exponential for rotation vectors.
 
 \subsection*{1. Linear elasticity and rigid-link kinematics}
-The arm is a serial chain of 20 rigid annular links and 19 compliant rotational joints. Link $i$ has measured length $L_i$, outer radius $r_i$ and bore radius $b_i$. Joint $j$ lies between links $i=j$ and $i=j+1$. Its local $x,y$ axes bend and its $z$ axis twists. Rigid translations between joint centers impose the link lengths.
+The arm is a serial chain of 20 rigid annular links and 19 compliant rotational joints. Link $i$ has measured length $L_i$, outer radius $r_i$ and bore radius $b_i$. Dots mark schematic tendon guides. T2 and T5 lie opposite each other around the ring. Joint $j$ lies between links $i=j$ and $i=j+1$. Its local $x,y$ axes bend and its $z$ axis twists. Rigid translations between joint centers impose the link lengths.
 \[
  A_i=\pi(r_i^2-b_i^2),\quad I_i=\tfrac{\pi}{4}(r_i^4-b_i^4),\quad
  J_i=2I_i,\quad H_j=L_j/I_j+L_{j+1}/I_{j+1}.
