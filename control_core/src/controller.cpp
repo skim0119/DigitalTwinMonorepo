@@ -219,7 +219,7 @@ class Controller {
     void run(size_t i) {
         const auto [step_pin, dir_pin, kp, ki, kd, low, high] = motors[i];
         auto& channel = channels[i];
-        Clock::time_point sample{}, last_step{}, dir_ready{}, rate_update = Clock::now();
+        Clock::time_point sample{}, last_step{}, rise_ready{}, rate_update = Clock::now();
         double integral = 0, filtered = 0, output = 0, force_rate = 0, applied_rate = 0;
         int active_direction = 0, pin_direction = 0;
         bool sensor_paused = false;
@@ -348,13 +348,13 @@ class Controller {
                 (direction > 0 ? channel.steps < high : channel.steps > low)) {
                 auto step_time = last_step + std::chrono::duration_cast<Clock::duration>(
                     std::chrono::duration<double>(1 / std::abs(speed)));
-                step_time = std::max(step_time, dir_ready);
+                step_time = std::max(step_time, rise_ready);
                 channel.speed = speed;
                 if (now >= step_time) {
                     if (pin_direction != direction) {
                         gpio->write(dir_pin, direction > 0);
                         pin_direction = direction;
-                        dir_ready = Clock::now() + edge_guard;
+                        rise_ready = Clock::now() + edge_guard;
                         continue;
                     }
                     if (stopping || Clock::now() >= next) continue;
@@ -362,6 +362,8 @@ class Controller {
                     last_step = Clock::now();
                     while (Clock::now() - last_step < edge_guard) {}
                     gpio->write(step_pin, false);
+                    // A preempted high pulse can outlast the requested step period.
+                    rise_ready = Clock::now() + edge_guard;
                     channel.steps += direction;
                     if (manual && channel.steps == channel.target) {
                         channel.manual_rate = 0;
