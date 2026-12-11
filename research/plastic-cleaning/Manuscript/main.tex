@@ -1,0 +1,63 @@
+\documentclass[11pt]{article}
+
+\usepackage{amsmath}
+
+\usepackage[margin=1in]{geometry}
+
+\title{Using permanent set to clean a recessed strip with a passive arm}
+
+\author{}
+
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section*{Research question and task}
+
+Can an arm use its loading history to reach a surface after bending actuation ends? We propose a cleaning task with two workspaces. In the first, a forming jig bends a tapered arm and holds it for a prescribed time. The jig releases the arm and allows it to settle. In the second, a carriage translates the arm through an aperture whose cross-section follows an S-shaped guide. A brush at the tip must sweep a 60 mm witness strip parallel to the carriage axis. The base heading and transverse position stay fixed during the stroke. The hypothesis is that permanent joint rotations can preserve both wall clearance and brush overlap after release.
+
+\section*{Model and forming control}
+
+The planar chain uses the measured SpiRob link lengths and outer diameters from numeric-rigidlink. Consider one joint at time step $n$, with $n=0$ at the start of forming. Its signed turn $q_n$ is the angle between adjacent link headings. Its rest turn $p_n$ is the angle the joint would adopt if unloaded. Both use radians internally and share the same positive bending direction. The joint starts straight, with $p_0=0$. Its elastic deflection $\delta_n$ and updated rest turn are
+\begin{align*}
+\delta_n &= q_n-p_n,\\
+p_{n+1} &= p_n +
+  \bigl[1-\exp(-k\Delta t)\bigr]\,
+  \operatorname{sgn}(\delta_n)\max(|\delta_n|-y,0).
+\end{align*}
+The yield angle $y$ sets the threshold for permanent bending. Only the angular deflection in excess of $y$ contributes to the update. The sign function returns $-1$, $0$, or $+1$ and gives the direction of that change. The flow rate $k$ has units of inverse seconds and the time step $\Delta t$ has units of seconds, so the argument of the natural exponential function $\exp$ is dimensionless.
+
+For a desired signed rest turn $d$ after release, the jig holds a constant angle for a duration $T$ (seconds). Inverting the update over this hold gives the requested forming angle
+\[
+q_{\mathrm{req}}=\operatorname{sgn}(d)\,y+
+                 \frac{d}{1-\exp(-kT)}, \qquad kT>0.
+\]
+The jig clips this request to its angular stops. For the default bending axis, $y=2.5^\circ$ and $k=6\,\mathrm{s}^{-1}$. The jig permits turns up to $18^\circ$ in either direction and holds them for $T=1.5\,\mathrm{s}$ in steps of $\Delta t=0.05\,\mathrm{s}$. The elastic control receives the same clipped angle computed for the plastic arm. Setting $k=0$ in the rest-turn update then keeps its rest turn at zero. After release, each joint settles at its final rest turn. Summing these turns from the base gives the link headings used to locate the brush.
+
+\section*{Geometric outcome and elastic control}
+
+The aperture is a constant cross-section swept along the carriage axis. Its interior extends 23 mm on either side of the guide centerline. The simulation samples each released link, accounts for its radius, and subtracts half the sample interval from the available clearance. This allowance bounds the unsampled distance between adjacent points. The brush gap is the transverse distance from the brush center to the witness strip minus the 8 mm brush radius. Full geometric coverage requires a nonnegative clearance lower bound and a nonpositive brush gap. A negative clearance bound leaves admission uncertified. Geometric coverage is a proxy for cleaning. Surface force and material removal remain experimental quantities.
+
+The matched elastic control receives the same jig commands with plastic flow set to zero. For initially straight, positive-stiffness joints, the unique unloaded equilibrium has every turn equal to zero. Its brush therefore stays at the same transverse point throughout any permitted stroke, irrespective of forming history. If the distance from that point to the strip exceeds the brush radius, passive elastic cleaning is impossible under the specified base and loading constraints. This gives a controller-independent test of the hypothesis.
+
+\section*{Proposed novelty}
+
+The candidate contribution is a reachability benchmark in which the choice of rest shape before insertion determines access during a later passive stroke. The elastic exclusion and the plastic clearance and overlap margins can all be inspected in one cross-section. The guide is deliberately constructed around a desired retained shape. Success in the nominal scene would establish one feasible example under ideal forming conditions. Generality across independently specified channels and originality relative to prior shape-forming work require separate evidence.
+
+\section*{Next experiments}
+
+\begin{enumerate}
+
+\item Run the paired nominal trial and overlay both released arms, the aperture and the strip at equal scale. Report clearance and brush gap for each arm alongside cleaned length. The predicted separation requires a positive elastic brush gap and full plastic coverage. No simulation results are reported in this draft.
+
+\item Freeze the channel and vary dwell time and jig angle limits. Record where saturation first occurs and whether clearance or brush overlap fails first. Refine link sampling near the admission boundary to identify inconclusive clearance estimates.
+
+\item Select additional channels before tuning the forming commands. Repeat with uncertainty in yield angle, flow rate and fixture placement. Compare passive plastic forming with an actively held elastic arm to measure the value of removing bending actuation during insertion.
+
+\item Replace the ideal jig and negligible brush reaction with feasible forming loads and a contact model. Measure released joint angles, wipe force and removed area on a physical witness strip. These measurements would test whether the geometric coverage criterion predicts cleaning under load.
+
+\end{enumerate}
+
+\end{document}
