@@ -1,0 +1,11 @@
+{
+  "joint_turns_deg": [0, 12, 12, 12, 12, 12, 12, 12, -10, -10, -10, -10, -10, -10, -10, -10, -10, -10, -10, -10],
+  "channel_half_width_mm": 23,
+  "sampling_mm": 2,
+  "forming_limit_deg": 18,
+  "forming_time_s": 1.5,
+  "dt_s": 0.05,
+  "brush_radius_mm": 8,
+  "pad_offset_mm": 5,
+  "stroke_mm": 60
+}

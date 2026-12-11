@@ -151,15 +151,46 @@ The pulse duration was selected from this sweep on one simulated arm.
 The simulations can be reproduced with \texttt{python3 tendon\_release.py}
 from the \texttt{research/plastic-cleaning} directory.
 
+\section*{Which released arm reaches the strip?}
+We ran the nominal S-channel scene with the same jig command for both arms.
+Figure~\ref{fig:released} shows the computed centerlines immediately after
+release. This is an end view along the carriage axis. The 60~mm strip
+projects to a single point, and its distance to each brush stays constant
+throughout the axial stroke.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.88\linewidth]{released-shapes.pdf}
+\caption{Released centerlines at equal axis scale. Shading marks the aperture;
+circles mark the 8~mm brush footprints. The plastic brush encloses the strip
+marker. The dashed elastic arm shows the free shape presented for insertion.}
+\label{fig:released}
+\end{figure}
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+ & Clearance bound (mm) & Brush gap (mm) & Covered length (mm)\\
+\midrule
+Plastic & $+3.90$ & $-3.00$ & 60\\
+Linear elastic & $-133.49$ & $+142.42$ & 0\\
+\bottomrule
+\end{tabular}
+\end{center}
+The plastic tip lies 5.00~mm from the strip center, giving 3.00~mm of
+brush overlap. Its clearance bound accounts for the tapered link radii,
+brush envelope and sampling allowance over the whole arm. The elastic
+brush misses the strip by 142.42~mm even before applying the wall constraint.
+Its negative clearance bound means admission was uncertified. The reported
+length is geometric brush coverage under the passive insertion assumptions.
+
 \section*{Proposed novelty}
 
-The candidate contribution is a reachability benchmark in which the choice of rest shape before insertion determines access during a later passive stroke. The elastic exclusion and the plastic clearance and overlap margins can all be inspected in one cross-section. The guide is deliberately constructed around a desired retained shape. Success in the nominal scene would establish one feasible example under ideal forming conditions. Generality across independently specified channels and originality relative to prior shape-forming work require separate evidence.
+The candidate contribution is a reachability benchmark in which the choice of rest shape before insertion determines access during a later passive stroke. The elastic exclusion and the plastic clearance and overlap margins can all be inspected in one cross-section. The guide is deliberately constructed around a desired retained shape. The nominal result establishes one feasible example under ideal forming conditions. Generality across independently specified channels and originality relative to prior shape-forming work require separate evidence.
 
 \section*{Next experiments}
 
 \begin{enumerate}
-
-\item Run the paired nominal trial and overlay both released arms, the aperture and the strip at equal scale. Report clearance and brush gap for each arm alongside cleaned length. The predicted separation requires a positive elastic brush gap and full plastic coverage. The tendon trials above characterize the free arm. The paired cleaning trial remains a separate experiment.
 
 \item Freeze the channel and vary dwell time and jig angle limits. Record where saturation first occurs and whether clearance or brush overlap fails first. Refine link sampling near the admission boundary to identify inconclusive clearance estimates.
 
