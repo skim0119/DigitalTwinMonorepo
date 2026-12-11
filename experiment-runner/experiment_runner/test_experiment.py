@@ -124,11 +124,11 @@ class ExportTest(unittest.TestCase):
                 self.assertEqual([[row[column] for column in columns] for row in clouds],
                                  [["1.0", "2.0", "3.0", "4.0", "5.0", "6.0"]])
                 matched, = clouds
-                self.assertEqual(matched["ros_stamp_ns"], "2000000003")
+                self.assertEqual(matched["cloud_ros_stamp_ns"], "2000000003")
                 self.assertAlmostEqual(float(matched["cloud_minus_pose_s"]), -.001)
-                self.assertEqual({row["body"] for row in rows if row["body"] and
-                                  row["pose_sample_id"] == matched["pose_sample_id"]}, {"arm_tip", "arm_base"})
-                self.assertTrue(any(row["body"] and row["pose_sample_id"] != matched["pose_sample_id"] for row in rows))
+                self.assertTrue(matched["arm_tip_qw"] and matched["arm_base_qw"])
+                self.assertEqual(len(rows), len({row["pose_sample_id"] for row in rows}))
+                self.assertTrue(any(row["arm_tip_qw"] and not row["point_cloud_count"] for row in rows))
                 first_run, = runner.root.iterdir()
                 with (first_run / "result.csv").open("rb") as first_download:
                     plain_header = post("/run?unit=N").splitlines()[0]

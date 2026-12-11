@@ -18,7 +18,14 @@ for folder in sorted(root.glob('motor*')):
     frames={}
     with (folder/'result.csv').open() as stream:
         for row in csv.DictReader(stream):
-            frames.setdefault((float(row['elapsed_s']),row['ros_stamp_ns']),{})[row['body']]=row
+            bodies = frames.setdefault((float(row['elapsed_s']), row['ros_stamp_ns']), {})
+            if 'body' in row:
+                bodies[row['body']] = row
+            else:
+                for body in ('arm_base', 'arm_L2', 'arm_tip'):
+                    if row.get(f'{body}_qw'):
+                        bodies[body] = {**{k: v for k, v in row.items() if k.startswith('tendon_')},
+                                        **{k: row[f'{body}_{k}'] for k in ('x_m', 'y_m', 'z_m', 'qx', 'qy', 'qz', 'qw')}}
     samples=[]
     for (t,stamp),bodies in sorted(frames.items()):
         if not {'arm_base','arm_tip'}<=bodies.keys(): continue
