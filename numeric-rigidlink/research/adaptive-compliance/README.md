@@ -46,3 +46,9 @@ In CSVs, s denotes the station fraction, R the sphere radius, f the signed offse
 ### Submission status
 
 The PDF is anonymous and includes an AI-use acknowledgment. [IEEE RAS lists March 1, 2027 for IROS submissions](https://www.ieee-ras.org/event/2027-ieee-rsj-international-conference-on-intelligent-robots-and-systems-iros-70525/). [RoboSoft 2027](https://robosoft27.com/call-for-papers/) has closed contributed papers. The specific IROS 2027 template, review anonymity, page allowance and submission PDF checks must be reconfirmed from the final author kit. Confirm authorship, affiliations, funding, data release and the [IEEE AI disclosure](https://open.ieee.org/author-guidelines-for-artificial-intelligence-ai-generated-text/) with the human authors. This is an unsubmitted numerical manuscript. No chip benchmarking or physical validation has been performed.
+
+## Neural circuit extension
+
+Run `make build/arm.so` then `../../../.venv/bin/python neural.py` for the additional 1,024 paired draws (seed 72061, id offset 30000). Each draw includes passive drive, the gated single cell, full E–I and five ablations. The additional run is included in `make reproduce`. See [network.h](network.h), [trial scores](results/neural.csv) and [Figure 2](figures/response.pdf).
+
+In the population rows use E + I for total spikes. The inherited spikes field is the sum of absolute net decoder inputs, and active counts ticks with nonzero net input. Column 77 of a solver trace holds that signed fractional decoder input. A writable NumPy float64 trace of shape (600,64) passed to episode records 32 binary emissions followed by 32 pre-reset potentials on each tick. Channel order is E+ (12), E− (12), I+ (4), I− (4). A buffer is reused on the next episode, so copy it to retain a trace. Figure 2 replays the two examples directly. The neural simulator is floating point and has not been ported to Loihi.

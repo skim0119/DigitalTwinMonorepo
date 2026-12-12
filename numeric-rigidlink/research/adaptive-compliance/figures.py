@@ -190,49 +190,118 @@ def hero():
 
 
 def response():
-    fig, ax = plt.subplots(
-        3,
+    fig = plt.figure(figsize=(7, 3.35))
+    left = fig.add_axes([0, 0.04, 0.255, 0.94])
+    left.set(xlim=(0, 1), ylim=(0, 1))
+    left.axis("off")
+    left.set_title("A   Opponent circuit", fontsize=8)
+
+    def edge(x, y, X, Y, color=ink, end="-|>", arc=0):
+        left.annotate(
+            "",
+            (X, Y),
+            (x, y),
+            arrowprops=dict(
+                arrowstyle=end,
+                color=color,
+                lw=1.1,
+                connectionstyle=f"arc3,rad={arc}",
+                mutation_scale=8,
+            ),
+        )
+
+    def label(x, y, s, c=ink):
+        left.text(x, y, s, fontsize=7, ha="center", va="center", color=c)
+
+    label(0.5, 0.965, "Six gauge residuals")
+    edge(0.5, 0.94, 0.5, 0.87)
+    label(0.5, 0.84, "Phase gate + deadband")
+    for x, s in [(0.23, "+"), (0.77, "−")]:
+        for y, lab, col in [
+            (0.62, "E" + s + " ×12", teal),
+            (0.37, "I" + s + " ×4", violet),
+        ]:
+            left.text(
+                x,
+                y,
+                lab,
+                color="white",
+                ha="center",
+                va="center",
+                fontsize=7.3,
+                bbox=dict(boxstyle="round,pad=.32", fc=col, ec="none"),
+            )
+        edge(x, 0.75, x, 0.655)
+        edge(x, 0.59, x, 0.4, teal)
+        edge(x, 0.405, 1 - x + (0.075 if s == "−" else -0.075), 0.577, violet, "-[")
+        edge(x + 0.055, 0.648, x + 0.15, 0.648, teal, arc=-2)
+        label(x, 0.774, "positive" if s == "+" else "negative")
+    label(0.5, 0.286, "E+ fraction − E− fraction")
+    edge(0.5, 0.265, 0.5, 0.207)
+    label(0.5, 0.178, "Filtered cable payout")
+    label(0.5, 0.085, "→   excitation", teal)
+    label(0.5, 0.025, "⊣   inhibition", violet)
+    gs = fig.add_gridspec(
+        5,
         2,
-        figsize=(6.86, 3.15),
-        sharex="col",
-        gridspec_kw=dict(height_ratios=[1, 1, 1.35], hspace=0.22, wspace=0.26),
+        left=0.355,
+        right=0.99,
+        top=0.935,
+        bottom=0.105,
+        wspace=0.23,
+        hspace=0.23,
+        height_ratios=[1, 1.65, 1, 1, 1.25],
     )
     t = np.arange(600) / 100 - 3
     for j, case in enumerate([demo, sample(182)]):
-        zz, ref, c = data(case)
-        title(
-            ax[0, j],
-            ["A    Centered sphere, 90% station", "B    Inner sphere, 91% station"][j],
-        )
-        for a in ax[:, j]:
-            a.grid(axis="y", color=pale, lw=0.45)
-            a.axvline(0, color=grey, lw=0.65, ls=":")
-            a.set_xlim(-0.56, 0.75)
-        for m, col, ls, lab in [
-            ("passive", rust, "-", "Passive"),
-            ("lif", violet, "--", "Lead LIF"),
-            ("guard", teal, "-", "Gated LIF"),
-        ]:
-            z = zz[m]
-            if m != "passive":
-                ax[0, j].plot(t, z[:, 76], lw=0.95, color=col, ls=ls)
-                ax[1, j].plot(t, z[:, 75], lw=1.3, color=col, ls=ls)
-                q = np.flatnonzero(z[:, 77])
-                ax[1, j].plot(
-                    t[q],
-                    z[q, 75],
-                    ls="none",
-                    marker="o",
-                    ms=3.5,
-                    mec="white",
-                    mew=0.4,
-                    color=col,
+        ax = [fig.add_subplot(gs[k, j]) for k in range(5)]
+        zz, _, _ = data(case)
+        tr = np.zeros((600, 64))
+        _, z, _, _ = next(episode(case, methods=["ei"], trace=tr))
+        ax[0].set_title(["B   Centered sphere", "C   Inner sphere"][j], fontsize=8)
+        for k, a in enumerate(ax):
+            a.set_xlim(-0.38, 0.54)
+            a.axvline(0, color=pale, lw=0.7)
+            a.tick_params(labelsize=6.5)
+            if k != 4:
+                a.set_xticks([])
+            if not j:
+                a.set_ylabel(
+                    ["Input (N)", "Cells", "V / θ", "y (mm)", "Load (N)"][k],
+                    fontsize=6.7,
+                    labelpad=1,
                 )
-            ax[2, j].plot(t, z[:, 73], color=col, label=lab, ls=ls)
-        ax[2, j].set_xlabel("Time from nominal encounter (s)")
-    for a, y in zip(ax[:, 0], ["Input (N)", "Payout (mm)", "Normal load (N)"]):
-        a.set_ylabel(y)
-    ax[2, 0].legend(loc="upper left", fontsize=7, handlelength=1.55, labelspacing=0.18)
+        ax[0].plot(t, z[:, 76], color=ink, lw=0.85)
+        for start, end, base, col in [
+            (0, 12, 0, teal),
+            (24, 28, 12, violet),
+            (12, 24, 16, teal),
+            (28, 32, 28, violet),
+        ]:
+            ts, ids = np.nonzero(tr[:, start:end])
+            ax[1].scatter(t[ts], base + ids, marker="|", s=8, lw=0.85, c=col)
+        ax[1].set(
+            ylim=(32, -1), yticks=[5, 13, 21, 30], yticklabels=["E+", "I+", "E−", "I−"]
+        )
+        ax[1].axhline(15.5, lw=0.4, color=grey)
+        ax[2].plot(t, tr[:, 32 + 12 * j] / 0.65, c=teal, lw=0.95)
+        ax[2].plot(t, tr[:, 56 + 4 * j] / 0.35, c=violet, lw=0.8)
+        ax[2].axhline(1, color=grey, ls=":", lw=0.6)
+        for a, k in [(ax[3], 75), (ax[4], 73)]:
+            if k == 73:
+                a.plot(t, zz["passive"][:, k], color=rust, lw=1, label="Passive")
+            a.plot(t, zz["guard"][:, k], color=ink, lw=0.95, ls="--", label="Single")
+            a.plot(t, z[:, k], color=teal, lw=1.1, label="E–I")
+        ax[4].set_xticks([-0.3, 0, 0.3])
+        ax[4].set_xlabel("Time from encounter (s)", fontsize=7, labelpad=1)
+        if j == 0:
+            ax[4].legend(
+                loc="upper left",
+                fontsize=5.8,
+                handlelength=1.25,
+                labelspacing=0.1,
+                borderaxespad=0.05,
+            )
     save(fig, "response")
 
 

@@ -13,7 +13,7 @@ geom = np.loadtxt(
 lengths = np.r_[0.0, geom[:, 0]]
 radii = np.r_[geom[0, 2], geom[:, 2]] / 2
 dll = ct.CDLL("./build/arm.so")
-dll.simulate.argtypes = [ct.c_void_p] * 5
+dll.simulate.argtypes = [ct.c_void_p] * 6
 dll.simulate.restype = None
 
 
@@ -42,6 +42,7 @@ def sim(
     lead=0.6,
     mu=0.0,
     alpha=0.1,
+    trace=None,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -103,12 +104,22 @@ def sim(
     )
     if par.shape != (24,) or not np.isfinite(par).all():
         raise ValueError("Malformed simulator arguments")
+    if trace is not None:
+        if (
+            trace.shape != (T, 64)
+            or trace.dtype != np.float64
+            or not trace.flags.c_contiguous
+            or not trace.flags.writeable
+        ):
+            raise ValueError("Expected writable T x 64 trace")
+        trace.fill(0)
     dll.simulate(
         geom.ctypes.data,
         par.ctypes.data,
         None if cal is None else cal.ctypes.data,
         None if noise is None else noise.ctypes.data,
         out.ctypes.data,
+        None if trace is None else trace.ctypes.data,
     )
     return out
 

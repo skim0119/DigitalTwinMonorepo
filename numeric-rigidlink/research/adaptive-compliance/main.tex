@@ -18,11 +18,11 @@
 \thispagestyle{empty}
 \pagestyle{empty}
 \begin{abstract}
-Can an arm tracing a circle yield to an unexpected obstacle without locating it? A soft backbone already bends on contact, but length-controlled tendons can resist that motion. We use six measured tensions and the phase of the ongoing command to decide when and on which side to pay out cable. A signed leaky integrate-and-fire reflex compares two projections of the load residual. A local compliance calculation explains why their signs matter. In 1,024 new simulated encounters with spheres, both the passive and feedback arms completed every nominal circle. The gated reflex reduced median paired peak normal force by 13.4\% and impulse by 11.4\%, with four events per turn and a 0.45 mm increase in root mean square tracking error. Peak speed fell, but velocity variation rose. A continuous controller achieved greater median relief while increasing peak load in more encounters. Friction, time-step refinement and calibration drift expose failures that nominal tests miss. The results support selective unloading during contact under specified numerical conditions. They do not establish hardware safety or a benefit from neuromorphic execution.
+Can an arm tracing a circle yield to an unexpected obstacle without locating it? A soft backbone already bends on contact, but length-controlled tendons can resist that motion. We use six measured tensions and the phase of the ongoing command to decide when and on which side to pay out cable. A signed leaky integrate-and-fire reflex compares two projections of the load residual. A local compliance calculation explains why their signs matter. In 1,024 new simulated encounters with spheres, both the passive and feedback arms completed every nominal circle. The gated reflex reduced median paired peak normal force by 13.4\% and impulse by 11.4\%, with four events per turn and a 0.45 mm increase in root mean square tracking error. Peak speed fell, but velocity variation rose. A 32-cell circuit moderated this increase while emitting more spikes. Removing reciprocal inhibition left peak forces unchanged. A continuous controller achieved greater median relief while increasing peak load in more encounters. Friction, time-step refinement and calibration drift expose failures that nominal tests miss. The results support selective unloading during contact under specified numerical conditions. They do not establish hardware safety or a benefit from neuromorphic execution.
 \end{abstract}
 
 \section{Introduction}
-An arm sweeping around a vessel meets an object placed in its way. If contact is acceptable, the task may be to keep sweeping while pressing lightly. Stopping defeats the task. Tracking the free path more accurately can increase the load. The body itself can find a way past the obstruction, provided the drive leaves it enough freedom to bend.
+When a soft arm sweeps past an unexpected object, stopping defeats the task and tighter tracking can increase the load. Can the drive yield while the body finds a path around the object?
 
 Spiral graspers draw inspiration from appendages that conform to objects \cite{spirob}. In a tendon-driven arm this adaptability depends on the transmission. An actuator that holds a length can oppose small deformations even when the backbone is very soft \cite{stiff}. A gauge measures cable tension, which can change with posture, preload and contact. It does not measure the normal force on the object. We ask a narrower control question than reconstructing that force. Can the available readings tell the motors which tendons to release?
 
@@ -34,14 +34,10 @@ We study a tapered SpiRob geometry with six tip-anchored tendons. A sinusoidal m
 \label{fig:hero}
 \end{figure}
 
-This paper makes three contributions. First, we relate a tension projection to the local effect of cable payout on contact load. Second, we use that relation to design a signed event controller and test a direction gate on fresh placements. Third, we separate relief from passage, path error and smoothness across a map of obstacle sizes and locations. The strongest result concerns the distribution of load during a pass. The passive arm already completes the nominal task.
+We derive a local release rule, test it on new placements and ask whether an opponent circuit improves on a single cell.
 
 \subsection{Related work}
-Models with general tendon routes and external loads \cite{rucker} and with prescribed displacements, stretch and slack \cite{stiff} describe mechanisms that a force-input simulation can miss. We retain the dependence of tension on length but simplify routing so that the feedback direction can be derived explicitly.
-
-Actuation signals can support estimation without distal sensors \cite{hu}. In particular, Alsarraj \emph{et al.} model motor signatures and demonstrate contact perception on a spiral-inspired robot \cite{alsarraj}. Wang \emph{et al.} compare expected and observed soft-sensor responses to detect interaction and navigate by touch \cite{expect}. Recent work addresses ambiguity in locating contact from tendon measurements using estimation over a time horizon \cite{mhe}. Kim \emph{et al.} use an external torque observer for variable admittance in a cable-driven robot \cite{adm}. Here the sensing task ends at a directional decision. We compare gauge projections against a phase-indexed free sweep and directly change commanded lengths.
-
-Neuromorphic circuits have been demonstrated for robotic trajectory generation on Loihi \cite{loihi}. We leave trajectory generation to a periodic command and ask what a single signed accumulator can contribute to unloading. Sparse events, continuous motor updates and execution cost are distinct quantities throughout this study.
+Tendon routing, stretch and slack affect loaded motion \cite{rucker,stiff}. Actuation readings support contact estimation \cite{hu}, including motor-based sensing on a spiral robot \cite{alsarraj}. Related approaches compare expected and observed sensor responses \cite{expect}, estimate contact over a time horizon \cite{mhe} or use an observer for variable admittance \cite{adm}. Our controller needs only a release direction. While Loihi has supported trajectory generation \cite{loihi}, here a periodic command supplies the trajectory and spikes modulate payout.
 
 \section{A Length-Driven Arm in Contact}
 \subsection{Geometry and actuation}
@@ -103,7 +99,7 @@ For maintained compliant contact, the force change is $-\delta d/(1/k_c+gH^{-1}g
 
 \begin{figure*}[t]
 \centering\includegraphics[width=.98\textwidth]{response}
-\caption{From signal to load in two illustrative trials. The top row shows the noisy projected input after the direction rule, the middle row signed payout $y$ with event times marked, and the bottom row peak normal force in each 10 ms interval. Zero time denotes the nominal encounter phase. A, the 14 mm sphere in Fig.~\ref{fig:hero}. B, the largest relative increase for the lead-only reflex in the initial sample. The gate reverses the release direction. Contact force is available only for evaluation.}
+\caption{A, opponent pools with recurrent excitation and cross-inhibition. B and C, two simulated encounters. From top, gated network input, one tick per spike in 32 rows, pre-reset voltage normalized by threshold for the first active-side E (green) and I (purple) cells, signed payout and normal force. Zero is the nominal encounter phase. The force signal is withheld from all controllers.}
 \label{fig:response}
 \end{figure*}
 
@@ -157,7 +153,7 @@ In sample A the lead reflex reduced median paired peak force by 17.4\% and impul
 
 We evaluated (\ref{eq:gain}) offline on the passive trajectory at the first command event in each of the 511 firing trials. All cables were taut at those snapshots. The median norm of the coefficient mapping normal load to tension residual was 0.37, 0.77 and 1.59 for stations $[0.4,0.6)$, $[0.6,0.8)$ and $[0.8,1]$, respectively. The median time from first contact to first event fell from 640 to 460 to 150 ms. Thus large base-side loads can produce late reactions. A local direction opposite to the first event occurred in 88 cases, including all six adverse peaks. Many of the 88 still benefited as the arm moved. This observation motivated (\ref{eq:gate}).
 
-In Fig.~\ref{fig:response}A, the gated arm reduces peak force from 1.38 to 0.55 N. In B, a 7.74 mm sphere lies inside the nominal sweep. The lead-only controller initially releases the group that bends toward the obstacle's azimuth. Peak force rises from 0.69 to 0.85 N. The gated controller releases the opposing group and peaks at 0.63 N. These examples illustrate mechanisms, not typical effect sizes.
+In Fig.~\ref{fig:response}B the gated single cell and network reduce the peak from 1.38 to 0.55 and 0.53 N, respectively. In C a 7.74 mm inner sphere recruits the opposing pool. Both controllers peak at 0.63 N versus 0.69 N passively.
 
 \subsection{Relief versus tracking on new placements}
 \begin{table}[t]
@@ -192,15 +188,45 @@ In sample C the median peak was 0.941 N for passive drive and 0.711 N for gated 
 \label{fig:outcomes}
 \end{figure*}
 
-Table~\ref{tab:main} quantifies how much of the gain can be achieved mechanically. A softer transmission with a matched free trajectory already gives 10.7\% median relief. Continuous rate feedback gives the largest median reduction, 22.6\%, but increases peak load by more than 1\% in 59 cases. Removing integration while keeping signed pulses gives 14.2\% relief at the cost of larger velocity variation. The gate trades some median relief for fewer adverse cases relative to the lead reflex. The comparisons apply to the tested gains. They do not rank all possible controllers.
+The matched soft transmission alone gives 10.7\% relief. Rate control gives 22.6\% but raises 59 peaks by over 1\% (Table~\ref{tab:main}). These comparisons depend on gain.
 
 \subsection{Location, smoothness and event count}
-The map in Fig.~\ref{fig:maps} separates a weak inner response from stronger relief near distal centered contacts. In C, median relief rose from 6.3\% to 11.1\% to 33.8\% across the three station bands ($n=174,437,413$). Paired RMS changes were $+1.48$, $+0.75$ and $-0.02$ mm. For inner, center and outer placements, relief was 3.3\%, 20.9\% and 14.2\% (Fig.~\ref{fig:outcomes}A). Spheres below 12 mm radius gave 9.8\% relief compared with 16.9\% at 18 mm or larger. Clearance selection couples size and station. These marginal contrasts do not isolate a causal size effect.
+In C, median relief rose from 6.3\% to 11.1\% to 33.8\% across the station bands ($n=174,437,413$). Inner, center and outer placements yielded 3.3\%, 20.9\% and 14.2\% (Figs.~\ref{fig:maps} and \ref{fig:outcomes}). Relief was 9.8\% below 12 mm radius and 16.9\% at 18 mm or more. Clearance selection couples size and station.
 
-Peak speed fell 5.2\% (4.4--6.5\%) under gated LIF, yet $V$ rose 15.2\% (13.1--17.8\%). We had first observed this discrepancy in A. Testing the two-stage filtered lead decoder on B reduced the median increase in $V$ from 14.3\% to approximately zero. It required eight events instead of four and raised adverse cases from 11 to 19. In C, filtering the gated decoder also brought the median variation change close to zero, but its worst peak increase was 29.1\%. Lower peak speed alone is insufficient evidence of smoother passage.
+Gating reduced peak speed by 5.2\% but increased $V$ by 15.2\%. Filtering the gated output nearly eliminated this median increase but raised one peak by 29.1\%. Four median events still required 155 median ticks with payout changes above 0.001 mm. In B, filtering the lead decoder doubled median events from four to eight.
 
-The gated reflex in C emitted a median of four events (5th--95th percentiles 1--12). The median maximum magnitude of $y$ was 2.39 mm. Its value changed by over 0.001 mm on a median of 155 ticks. A sparse event stream still requires continuous sensing and decoding.
+\subsection{Does reciprocal inhibition improve unloading?}
+We compared the gated single cell with two opponent pools (Fig.~\ref{fig:response}A). Each sign $s=\pm1$ has 12 excitatory (E) and four inhibitory (I) cells. Let $E_s,I_s$ denote the fractions firing on the previous tick. Every cell updates $v^-=[0.85v+J]_+$, fires at threshold and resets to zero. The currents are
+\begin{align*}
+ J_{sj}^{E}&=[s b_r]_++0.18E_s-0.55I_{-s}-a_{sj},\\
+ J_{sj}^{I}&=1.5E_s.
+\end{align*}
+Thresholds are $0.65+0.06j$ for E and $0.35+0.15j$ for I, indexed from zero within each pool. Adaptation updates as $a^+=0.93a+0.075 S$ for E spike indicator $S$. All states start at zero. The new E fraction difference replaces $e$ in the same payout filter. This floating-point network uses no training.
 
+\begin{table}[t]
+\centering\small\setlength{\tabcolsep}{3.5pt}
+\caption{New matched neural trials, 1,024 placements}
+\label{tab:ei}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Controller & Peak $\downarrow$ & Imp. $\downarrow$ & $\Delta V$ & Spikes & Adverse\\
+\midrule
+Single gated &13.2&12.1&13.3&4&0\\
+Full E--I &13.9&10.8&3.2&71&0\\
+No cross-inhibition &13.9&10.8&3.2&71&0\\
+No adaptation &16.1&12.4&5.8&84&0\\
+No E recurrence &13.8&10.3&2.1&67&0\\
+Uniform thresholds &11.9&11.0&11.5&64&0\\
+No direction gate &16.1&9.7&2.7&71&42\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{.97\columnwidth}{\footnotesize Changes in percent relative to passive. Spikes count all cells per sweep, including I cells with disconnected outputs. Adverse counts use the same 1\% criterion.}
+\end{table}
+
+On fresh draws under the C protocol (seed 72061), all controllers passed every trial. The network added 0.51 percentage points of median paired peak relief over the single cell (95\% interval 0.40--0.61). Velocity variation rose less, at a cost of more spikes and weaker impulse relief (Table~\ref{tab:ei}). The median RMS penalty fell from 0.40 to 0.31 mm.
+
+We altered one mechanism at a time, retaining the lead projection when removing the gate. Disconnecting inhibitory outputs changed no recorded peak and altered velocity variation by more than 0.001 mm/s in only two trials. The rectified input usually recruits one side at a time. Inhibitory firing alone provides little evidence of competition. Removing adaptation increased both unloading and spike count. Removing the direction gate produced 42 adverse peaks. Setting all thresholds to their respective pool means (0.98 and 0.575) synchronized each pool. The median number of nonzero decoder ticks fell from 21 to four and the increase in velocity variation rose from 3.2\% to 11.5\%. Distributed thresholds allow partial volleys, giving smaller increments than the all-or-none response of identical cells. The data favor the gate for directional selection and threshold diversity for finer payout increments. The value of inhibition during rapid reversals remains open.
 \subsection{Limits of transfer}
 \begin{table}[t]
 \caption{Gated LIF stress tests on the first 128 C placements}
@@ -244,21 +270,9 @@ Changing period to 4 or 8 s gave 13.4\% or 11.0\% relief. Changing the free radi
 In 128 clear replays there were no gated releases at either noise level. Increasing $E$ by 10\% after calibration triggered releases in 89 clear replays. A fresh template eliminated all 89. The apparent load advantage with stale calibration therefore includes unsolicited changes to the free trajectory. The controller needs a recent clear reference. A slow re-estimation during contact could erase the disturbance signal itself.
 
 \section{Discussion and Conclusion}
-The arm's own compliance supplies the detour in this model. The feedback circuit changes how hard the arm pushes while taking it. The local relation in (\ref{eq:sign}) explains a useful control signal without making contact observable. The gate is most attractive when adverse load increases matter and moderate tracking error is acceptable. Continuous feedback remains a strong choice when median unloading dominates. Neither choice guarantees passage, monotone force reduction or smooth motion.
+Passive bending enabled nominal passage. Feedback changed the load and sometimes compromised the path. The gate acts on input, so past events can still drive payout after the preferred direction changes. Friction, multiple contacts, inertia and motor dynamics need physical study.
 
-\subsection{Experimental predictions}
-Two physical comparisons could falsify the mechanism. First, randomize clear and instrumented sphere trials at 60\% and 90\% stations, alternating passive drive and the gate. Measure normal force independently and record motion to check whether proximal events actually arrive later.
-
-Second, replay identical gauge streams through an integer host implementation and a Loihi implementation, then compare event signs, timing and delivered motor payout. The chip test should precede any claim about latency or energy. No hardware results are reported here.
-
-For a reproducibility check, an independent Python implementation replayed the noisy gauge differences and phases of the first 64 gated C trials. Across 38,272 eligible updates, the event signs and integer states agreed exactly with the C++ simulator. The scalar payout matched within numerical tolerance. This checks software consistency only.
-
-A direct implementation can tabulate both sets of six projection weights per phase. For 600 phase bins the six-channel reference takes 7.2 kB at 16 bits per entry. The charge remaining after a reset check has magnitude below 1000. Integer leakage must truncate toward zero for negative inputs. Replacing it with an arithmetic right shift can bias the decision near threshold. A hardware comparison must also include host computation, gauge sampling and motor response. Event count alone gives no energy estimate.
-
-\subsection{Scope}
-The gate changes an input to a dynamical circuit. It does not directly constrain the motor output. A previous event can persist while the preferred sign changes, and the leading projection can amplify noise near a radial zero crossing. The three adverse filtered-gate trials illustrate why adding lag requires repeating the contact tests.
-
-The numerical reduction omits guide friction, finite motor tracking, gravity and multiple contact patches. It uses a single periodic task and one family of stationary spheres. High simulated release speeds warrant inertial modeling before physical interpretation. The results motivate testing a small reflex alongside passive compliance in tasks that permit contact. They cannot justify replacing collision avoidance where contact is unacceptable.
+We propose alternating passive and gated trials against an instrumented sphere at 60\% and 90\% stations to test the predicted difference in event timing. A Python replay matched 38,272 single-cell updates. Both circuits still require on-chip timing and quantization tests. No hardware or energy results are claimed.
 
 \section*{Acknowledgment}
 OpenAI Codex generated the simulation and analysis code, derived the controller, searched the literature, produced the figures and drafted all sections from the proposed research question. All encounter data are simulated.
