@@ -97,3 +97,6 @@ The fixture cohort uses the 48 nominal histories from the original comparison. T
 
 The separate threshold study checks a scalar bound against the same 3-D kernel with prescribed angles for a synthetic 2° initial reference at the last joint. The selected angle is adjusted by bisection on the final crossing step. The comparison with six single-route 33 N pulses on 48 fixture preparations is a numerical challenge to the controller's limited commands, with rows indexed by preparation then routing order. The two columns use 20 s and 60 s pulses. They include 60 s of unloaded evolution. This is a mathematical stress test, with no physical loading recommendations.
 
+
+Two secondary diagnostics follow. Run `python followup.py rescue "$out"` and `python followup.py feedback "$out"` after the other scripts. The first conditions on long pulls that generated distal plastic travel and compares a 60 s pull plus 60 s unload with matched idle from the same state. Each then receives eight refined decisions. These selected route-history pairs may repeat a history. Keep proximity flags and avoid population inference. The second holds the observation model, seed, ensemble and preparation fixed from the restricted homing test while allowing finer commands. It measures whether the improvement with exact state transfers to observation feedback.
+
