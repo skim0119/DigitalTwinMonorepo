@@ -102,11 +102,31 @@ def reset(path):
     assert flow.max() == 0
     p = jax.vmap(k.log)(state[1])
     bayes, linear = estimate(path, pose, np.random.default_rng(982))
-    out = dict(rest=p, theta=theta, spec=spec, linear=linear, bayes=bayes)
+    noisy = (
+        np.asarray(pose)
+        + np.random.default_rng(982).standard_normal(pose.shape) * ev.SIGMA
+    )
+    direction = noisy[:, :, -1, 3:5].mean(1)
+    direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1.0e-12)
+    with np.load(path / "full-release.npz") as lib:
+        typical = np.linalg.norm(lib["rest"][:768], axis=-1).mean(0)
+    simple = np.zeros_like(linear)
+    simple[:, :, :2] = direction[:, None] * typical[None, :, None]
+    out = dict(
+        rest=p,
+        theta=theta,
+        spec=spec,
+        linear=linear,
+        bayes=bayes,
+        simple=simple,
+        readout=noisy,
+        inferred=inferred,
+    )
     planner = jax.jit(jax.vmap(plan))
     action = jax.jit(jax.vmap(apply))
     for tag, estimate_p, estimate_theta in [
         ("straight", j.zeros_like(p), theta),
+        ("direction", simple, inferred),
         ("nominal", linear, j.ones_like(theta)),
         ("high", linear, high),
         ("calibrated", linear, inferred),
@@ -150,6 +170,7 @@ def controls(path):
     for tag, rate, tau in [
         ("same", 1.0, 1.0),
         ("null", 0.0, 1.0),
+        ("mid", 0.0, 1.5),
         ("slow", 0.0, 4.0),
         ("long", 1.0, 4.0),
     ]:
