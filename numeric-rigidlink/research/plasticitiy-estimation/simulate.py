@@ -58,7 +58,7 @@ def fixture(spec, c):
     return (*state[:-1], j.zeros_like(state[-1]))
 
 
-def rollout(state, forces, c):
+def rollout(state, forces, c, stations=STATIONS):
     def sample(carry, rows):
         def step(i, carry):
             current, path, utilization = carry
@@ -73,7 +73,7 @@ def rollout(state, forces, c):
 
         new = jax.lax.fori_loop(0, SAMPLE, step, carry)
         orient, ends, _ = k.kinematics(new[0][0], c)
-        pose = j.concatenate([ends[STATIONS] * 1000, k.log(orient[STATIONS])], axis=1)
+        pose = j.concatenate([ends[stations] * 1000, k.log(orient[stations])], axis=1)
         return new, pose
 
     return jax.lax.scan(
