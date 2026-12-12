@@ -43,3 +43,7 @@ A single device also works by running the tasks sequentially on device 0. Run th
 ## Refit
 
 Set the config path in `simulate.py` to a new fitted profile. Review the specialization checks in `kernel.py`, especially the fixed hardening and recovery assumptions, 19 joints, bending populations and two branch states. Recheck the time step, readout stations, accessible angles and profile bounds for the scalar inverse. Rerun parity and all studies, then compare the newly selected amplitudes in `summary.json` with the fixed policies in `interventions.py` and `audit.py`. Update the study design deliberately if the profile or sensing conditions change. No history from the archived arm should be reused as a calibration of a different arm.
+
+## Follow-up on marker placement
+
+After the main runs, use `python placement.py "$out"` on one GPU. This replays the library with all link poses, chooses a replacement for link index 10 by analytic affine risk on the 768 nominal histories, and recomputes the 160 homing trials with paired slot noise. The 0.40 mm separation of index 18 from the tip excludes that location from the search. The experiment tests virtual pose availability and does not establish physical marker clearance. It was motivated by spatial errors in the existing cohort. A second run uses 160 fresh preparations and noise realizations with the same calibration pairs. Its results are conditional on those pairs.
