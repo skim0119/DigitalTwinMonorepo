@@ -97,6 +97,9 @@ def reset(path):
         theta = grid["params"][int(grid["bank"]) :]
         inferred = results["25+29_estimate"]
         high = results["35+35_estimate"]
+        low = results["18+18_estimate"]
+        moderate = results["27+27_estimate"]
+        rate_pair = results["27+35_estimate"]
     spec = s.experiments(981)[0][: len(theta)]
     state, flow, pose = jax.jit(jax.vmap(read))(spec, theta)
     assert flow.max() == 0
@@ -128,6 +131,9 @@ def reset(path):
         ("straight", j.zeros_like(p), theta),
         ("direction", simple, inferred),
         ("nominal", linear, j.ones_like(theta)),
+        ("low", linear, low),
+        ("moderate", linear, moderate),
+        ("rate_pair", linear, rate_pair),
         ("high", linear, high),
         ("calibrated", linear, inferred),
         ("library", bayes, inferred),
