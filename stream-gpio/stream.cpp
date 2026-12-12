@@ -91,13 +91,13 @@ private:
 
 struct LocalTelemetry {
     udp::socket telemetry_;
-    const Hx711* hx711;
+    const Hx711& hx711;
     udp::endpoint sender_;
     std::array<char, 128> packet_{};
     std::array<double, 6> rates{};
     std::chrono::steady_clock::time_point updated{};
 
-    LocalTelemetry(asio::io_context& io, udp::endpoint endpoint, const Hx711* sensor)
+    LocalTelemetry(asio::io_context& io, udp::endpoint endpoint, const Hx711& sensor)
         : telemetry_(io, endpoint), hx711(sensor) {
         telemetry_.non_blocking(true);
         receive();
@@ -115,9 +115,9 @@ struct LocalTelemetry {
                             rates = decoded;
                             updated = std::chrono::steady_clock::now();
                         }
-                    } else if (hx711 && (request == "hx711" || request == "hx711-fast")) {
+                    } else if (request == "hx711" || request == "hx711-fast") {
                         const auto& readings =
-                            request == "hx711-fast" ? hx711->latest_conversions() : hx711->averaged_readings();
+                            request == "hx711-fast" ? hx711.latest_conversions() : hx711.averaged_readings();
                         std::ostringstream response;
                         response.precision(std::numeric_limits<double>::max_digits10);
                         for (const auto& reading : readings) {
@@ -137,7 +137,7 @@ struct LocalTelemetry {
     }
 };
 
-std::string format_snapshot(uint32_t levels, const Hx711* hx711, const LocalTelemetry* telemetry) {
+std::string format_snapshot(uint32_t levels, const Hx711& hx711, const LocalTelemetry* telemetry) {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const auto unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
     std::ostringstream frame;
@@ -152,43 +152,41 @@ std::string format_snapshot(uint32_t levels, const Hx711* hx711, const LocalTele
         }
         frame << ']';
     }
-    if (hx711) {
-        const auto steady_now = std::chrono::steady_clock::now();
-        frame << ",\"hx711_failed_readouts\":[";
+    const auto steady_now = std::chrono::steady_clock::now();
+    frame << ",\"hx711_failed_readouts\":[";
+    for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
+        if (motor) frame << ',';
+        frame << hx711.failed_readouts()[motor];
+    }
+    frame << "],\"hx711_failed_polls\":" << hx711.failed_poll_count();
+    if (const auto& rates = hx711.failure_rates()) {
+        frame << ",\"hx711_readout_hz\":[";
         for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
             if (motor) frame << ',';
-            frame << hx711->failed_readouts()[motor];
-        }
-        frame << "],\"hx711_failed_polls\":" << hx711->failed_poll_count();
-        if (const auto& rates = hx711->failure_rates()) {
-            frame << ",\"hx711_readout_hz\":[";
-            for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
-                if (motor) frame << ',';
-                frame << hx711->readout_hz()[motor];
-            }
-            frame << ']';
-            frame << ",\"hx711_fail_hz\":[";
-            for (std::size_t motor = 0; motor < rates->motor.size(); ++motor) {
-                if (motor) frame << ',';
-                frame << rates->motor[motor];
-            }
-            frame << "],\"hx711_global_fail_hz\":" << rates->global;
-        }
-        const auto& readings = hx711->averaged_readings();
-        frame << ",\"hx711\":[";
-        for (std::size_t motor = 0; motor < readings.size(); ++motor) {
-            if (motor != 0)
-                frame << ',';
-            const auto& reading = readings[motor];
-            if (reading.received == std::chrono::steady_clock::time_point{} ||
-                steady_now - reading.received > 2s) {
-                frame << "null";
-            } else {
-                frame << "{\"raw\":" << reading.raw << ",\"kg\":" << reading.kg << '}';
-            }
+            frame << hx711.readout_hz()[motor];
         }
         frame << ']';
+        frame << ",\"hx711_fail_hz\":[";
+        for (std::size_t motor = 0; motor < rates->motor.size(); ++motor) {
+            if (motor) frame << ',';
+            frame << rates->motor[motor];
+        }
+        frame << "],\"hx711_global_fail_hz\":" << rates->global;
     }
+    const auto& readings = hx711.averaged_readings();
+    frame << ",\"hx711\":[";
+    for (std::size_t motor = 0; motor < readings.size(); ++motor) {
+        if (motor != 0)
+            frame << ',';
+        const auto& reading = readings[motor];
+        if (reading.received == std::chrono::steady_clock::time_point{} ||
+            steady_now - reading.received > 2s) {
+            frame << "null";
+        } else {
+            frame << "{\"raw\":" << reading.raw << ",\"kg\":" << reading.kg << '}';
+        }
+    }
+    frame << ']';
     frame << '}';
     return frame.str();
 }
@@ -198,12 +196,11 @@ struct Options {
     unsigned short port = 5050;
     bool dry_run = false;
     std::filesystem::path config_path;
-    bool gpio_only = false;
     bool debug_sensor = false;
 };
 
 std::optional<int> parse_args(int argc, char** argv, Options& options) {
-    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--gpio-only] [--debug-sensor] [--config PATH] [-p PORT]\n";
+    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--debug-sensor] [--config PATH] [-p PORT]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help") {
@@ -212,10 +209,6 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
         }
         if (arg == "--dry-run") {
             options.dry_run = true;
-            continue;
-        }
-        if (arg == "--gpio-only") {
-            options.gpio_only = true;
             continue;
         }
         if (arg == "--debug-sensor") {
@@ -238,10 +231,6 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
         std::cerr << help_msg;
         return 2;
     }
-    if (options.debug_sensor && options.gpio_only) {
-        std::cerr << "--debug-sensor requires HX711 acquisition; remove --gpio-only\n";
-        return 2;
-    }
     return std::nullopt;
 }
 } // namespace
@@ -261,21 +250,17 @@ int main(int argc, char** argv) {
         if (!options.dry_run)
             acceptor = tcp::acceptor(io, {address, listen_port});
 
-        std::optional<Hx711::Config> config;
-        if (!options.gpio_only)
-            config = Hx711::load_config(options.config_path.empty() ? Hx711::default_config(argv[0]) : options.config_path);
-        GpioRegisters gpio(!options.gpio_only);
-        std::optional<Hx711> hx711;
-        if (!options.gpio_only) {
-            std::optional<udp::endpoint> endpoint;
-            if (!options.dry_run)
-                endpoint.emplace(address, listen_port);
-            hx711.emplace(gpio, io, endpoint, true, *config);
-        }
+        const auto config = Hx711::load_config(options.config_path.empty() ? Hx711::default_config(argv[0]) : options.config_path);
+        GpioRegisters gpio(false);
+
+        std::optional<udp::endpoint> endpoint;
+        if (!options.dry_run)
+            endpoint.emplace(address, listen_port);
+        Hx711 hx711(gpio, io, endpoint, true, config);
 
         std::optional<LocalTelemetry> telemetry;
         if (!options.dry_run)
-            telemetry.emplace(io, udp::endpoint(address, listen_port), hx711 ? &*hx711 : nullptr);
+            telemetry.emplace(io, udp::endpoint(address, listen_port), hx711);
         asio::steady_timer timer(io);
         asio::signal_set signals(io, SIGINT, SIGTERM);
         signals.async_wait([&](beast::error_code error, int) {
@@ -285,17 +270,15 @@ int main(int argc, char** argv) {
 
         auto stats_start = std::chrono::steady_clock::now();
         std::function<void()> sample = [&] {
-            if (hx711) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now - stats_start >= 1s) {
-                    const double seconds = std::chrono::duration<double>(now - stats_start).count();
-                    hx711->update_sensor_rates(seconds, now);
-                    if (options.debug_sensor)
-                        hx711->print_sensor_stats(seconds);
-                    stats_start = now;
-                }
+            const auto now = std::chrono::steady_clock::now();
+            if (now - stats_start >= 1s) {
+                const double seconds = std::chrono::duration<double>(now - stats_start).count();
+                hx711.update_sensor_rates(seconds, now);
+                if (options.debug_sensor)
+                    hx711.print_sensor_stats(seconds);
+                stats_start = now;
             }
-            snapshot = format_snapshot(gpio.levels(), hx711 ? &*hx711 : nullptr, telemetry ? &*telemetry : nullptr);
+            snapshot = format_snapshot(gpio.levels(), hx711, telemetry ? &*telemetry : nullptr);
             if (options.dry_run)
                 std::cout << snapshot << std::endl;
             timer.expires_after(50ms);
@@ -317,8 +300,7 @@ int main(int argc, char** argv) {
         };
 
 
-        if (hx711)
-            hx711->start();
+        hx711.start();
 
         sample();
         if (!options.dry_run) {
