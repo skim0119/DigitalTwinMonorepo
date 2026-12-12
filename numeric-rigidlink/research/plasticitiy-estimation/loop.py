@@ -202,7 +202,7 @@ def save(path, data, row, last, **extra):
     arrays = {k: np.stack([v[k] for v in data] + [row[k]]) for k in row}
     for key in data[0]:
         if key not in row:
-            arrays[key] = np.stackey([v[key] for v in data])
+            arrays[key] = np.stack([v[key] for v in data])
     arrays.update({"final_" + k: v for k, v in last.items()})
     np.savez_compressed(path, **arrays, **extra)
 
