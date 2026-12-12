@@ -159,17 +159,20 @@ enum Mode {
   Guarded,
   GuardedSmooth
 };
+#include "network.h"
 struct Reflex {
+  Network net;
   int charge = 0; // normalized charge units (1000 = one threshold)
   double mid = 0, rate = 0, target = 0, release = 0;
   double update(int mode, double residual, double gain, double threshold,
-                double decay, double slew, double replay, double alpha) {
+                double decay, double slew, double replay, double alpha,
+                double *trace) {
     if (mode == Guarded)
       mode = Bipolar;
     if (mode == GuardedSmooth)
       mode = Smooth;
     double drive = copysign(max(abs(residual) - threshold, 0.), residual);
-    double event = 0;
+    double event = mode >= 10 ? net.tick(drive, mode, trace) : 0;
     if (mode == Smooth || mode == Bipolar || mode == MaxGauge) {
       charge = (218 * charge) / 256 + lround(1000 * drive);
       if (abs(charge) >= 1000) {
@@ -199,7 +202,8 @@ struct Reflex {
 // One output row per gauge tick. No obstacle state crosses the controller
 // interface.
 extern "C" void simulate(const double *geom, const double *par,
-                         const double *cal, const double *noise, double *out) {
+                         const double *cal, const double *noise, double *out,
+                         double *trace) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -226,7 +230,8 @@ extern "C" void simulate(const double *geom, const double *par,
         for (int i = 0; i < 6; i++) {
           double err =
               out[idx * 80 + i] - cal[idx * 80 + i] + noise[idx * 6 + i];
-          if (mode == Guarded || mode == GuardedSmooth)
+          if (mode == Guarded || mode == GuardedSmooth ||
+              (mode >= 10 && mode != 14))
             radial += err *
                       cos(phase + 2 * pi * ((idx + 1. - 1. / sub) / T - .5) -
                           pi * i / 3) /
@@ -243,7 +248,8 @@ extern "C" void simulate(const double *geom, const double *par,
         if (radial * residual < 0)
           residual = radial;
         spike = reflex.update(mode, residual, gain, threshold, decay, slew,
-                              noise[idx * 6], par[23]);
+                              noise[idx * 6], par[23],
+                              trace ? trace + 64 * t : nullptr);
       }
     }
     for (int m = 0; m < sub; m++) {

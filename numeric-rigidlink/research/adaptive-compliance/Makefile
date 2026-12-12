@@ -4,7 +4,7 @@ export MPLCONFIGDIR ?= /tmp/ac-mpl
 PYTHON ?= ../../../.venv/bin/python
 .PHONY: all paper graphics check reproduce movie
 all: check paper
-build/arm.so: arm.cpp
+build/arm.so: arm.cpp network.h
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -shared $< -o $@
 
@@ -31,6 +31,7 @@ movie: build/arm.so
 reproduce: build/arm.so
 	$(PYTHON) experiments.py
 	$(PYTHON) coupling.py
+	$(PYTHON) neural.py
 	$(MAKE) check paper movie
 
 .PHONY: package

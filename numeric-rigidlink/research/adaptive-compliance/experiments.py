@@ -21,6 +21,7 @@ METHODS = dict(
     soft={},
     replay=dict(mode=5),
 )
+POPULATIONS = dict(ei=10, noI=11, noA=12, noE=13, noGate=14, uniform=15)
 STRESS = dict(
     nominal={},
     fine=dict(sub=8),
@@ -93,7 +94,7 @@ def placements(seed=12409, count=512):
     return cases
 
 
-def episode(case, stress="nominal", methods=METHODS, empty=False):
+def episode(case, stress="nominal", methods=METHODS, empty=False, trace=None):
     opt = STRESS[stress].copy()
     sigma = opt.pop("sigma", 0.04)
     delay = opt.pop("delay", 1)
@@ -115,7 +116,9 @@ def episode(case, stress="nominal", methods=METHODS, empty=False):
             center=center,
             R=0 if empty else case["R"],
         )
-        if m == "guard":
+        if m in POPULATIONS:
+            args.update(mode=POPULATIONS[m])
+        elif m == "guard":
             args.update(mode=8)
         elif m == "guardSmooth":
             args.update(mode=9, hold=0.15)
@@ -134,7 +137,7 @@ def episode(case, stress="nominal", methods=METHODS, empty=False):
                 )
             noise_replay = np.zeros_like(noise)
             noise_replay[: -1 - delay, 0] = np.roll(train[1 + delay :], len(ref) // 4)
-        z = sim(ref, noise_replay if m == "replay" else noise, **args)
+        z = sim(ref, noise_replay if m == "replay" else noise, trace=trace, **args)
         if m == "lif":
             train = z[:, 77]
         yield m, z, ref, center
