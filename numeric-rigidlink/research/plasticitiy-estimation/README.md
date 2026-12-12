@@ -47,3 +47,32 @@ Set the config path in `simulate.py` to a new fitted profile. Review the special
 ## Follow-up on marker placement
 
 After the main runs, use `python placement.py "$out"` on one GPU. This replays the library with all link poses, chooses a replacement for link index 10 by analytic affine risk on the 768 nominal histories, and recomputes the 160 homing trials with paired slot noise. The 0.40 mm separation of index 18 from the tip excludes that location from the search. The experiment tests virtual pose availability and does not establish physical marker clearance. It was motivated by spatial errors in the existing cohort. A second run uses 160 fresh preparations and noise realizations with the same calibration pairs. Its results are conditional on those pairs.
+
+## Six-tendon study
+
+Use the same environment, directory, fitted profile and fresh output folder as above. These are offline trajectories. The force ranges were selected for numerical experiments. They are not limits for hardware. Allow separate filenames for each task.
+
+```sh
+set -eu
+python loop.py oracle "$out"
+python loop.py train "$out"
+python envelope.py "$out" > "$out/dose.log"
+python control.py program "$out"
+python control.py home "$out"
+for task in home program
+do
+    python counterfactual.py "$task" "$out"
+    python adaptive.py "$task" "$out"
+    python confirm.py "$task" "$out"
+    python capped.py "$task" "$out"
+    python screen.py "$task" "$out"
+done
+```
+
+The two task chains can use independent GPUs once the training and target files exist. Program control creates the targets. The first 48 rows in the oracle file use prescribed preparations, the next 48 are tendon driven. Preparation seed 521 is for development only. The training archive comprises four successive 60 s observation windows on 768 independent histories. The two evaluation tasks share histories and noise by design.
+
+- Control rows in blocks of 48 are nominal affine replacement, shifted replacement, shifted propagation and shifted exact model. Counterfactual rows are passive, one correction, a simple policy, replacement, then the replacement sequence replayed without plasticity and with relaxation also disabled. Adaptive uses an ensemble initialized by the same affine map.
+- Confirm (seeds 52097/52098) contains feedback, propagation, one correction and passive or direct replay. Capped (52103/52104) limits total simulated input to 33 N including preparation, ranks only 37 of 49 options and appends full knowledge and propagation with the estimated initial reference zeroed. Its cost and prediction arrays follow feedback, propagation, full knowledge and zeroed reference order. The controller never receives the preparation or true coefficients in the observer groups.
+- Screen replays all six restricted groups and then replays feedback commands on two material variants. It verifies unchanged reference and pose outputs against the original plant simulations. Center distance divided by the sum of radii for link pairs at least four indices apart is a coarse diagnostic sampled at 1 Hz. Self-contact dynamics are absent.
+- For closed-loop files, rest, q and poses index decision boundary (including the initial read) then case. The final arrays start with case and include an extra 180 s of release with poses every 10 s. Angles are in radians. Positions are in mm. Panel scores use the square root of the mean squared vector norm, averaged over cases and, for reference errors, joints.
+
