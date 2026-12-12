@@ -2,6 +2,8 @@
 
 [Six-page paper](paper.pdf) · [LaTeX source](paper-source.zip) · [Before and after video](demo.mp4) · [Research log](PROGRESS.md) · [Hardware protocol](HARDWARE.md)
 
+**Fast sensory extension** · [Results and protocol](SENSORY.md) · [Membrane potential animation](sensory.mp4) · [Comparison figure](figures/sensory.pdf)
+
 The primary controller is **smooth E–I**. A 120-cell spiking central pattern generator drives a six-second sweep. Six tendon gauges and a phase-indexed free template supply a 32-cell reflex with no obstacle coordinates or load measurements. Each 100 Hz reflex update changes a target. Two serial 50 ms motor filters evolve at 400 Hz with a 60 mm/s signed slew bound. The new deadband, gain and target decay are 0.04 N, 1.8 mm and 380 ms. [Primary settings and experiments](primary.py) define this configuration once. The earlier held controller is the explicit original comparator.
 
 The [main comparison](results/motor_test.csv) contains 1,024 placements. Smooth E–I reduced median paired peak load 16.52% from passive drive and force-rate variation 89.98% from original E–I. It added 0.263 mm median paired tracking error relative to original E–I. The [ablations](results/motor_ablation.csv) attribute most smoothing to the follower. A simple RC controller gave 17.03% peak relief with the same motor dynamics. Smooth E–I triggered in 212 of 256 [clear turns at 0.20 N gauge noise](results/motor_noise.csv), compared with none for the single LIF. Nominal gauge noise was 0.04 N. There are no new hardware measurements.

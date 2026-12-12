@@ -210,26 +210,33 @@ enum Mode {
   Comparator,
   Smooth,
   Guarded,
-  GuardedSmooth
+  GuardedSmooth,
+  CoincidentSensory = 23,
+  AnySensory = 24
 };
 #include "circuits.h"
 #include "fixed_reflex.h"
 #include "network.h"
 struct Reflex {
   Network net;
+  Sensory sensor;
   Circuit circuit;
   int charge = 0; // normalized charge units (1000 = one threshold)
   double mid = 0, rate = 0, target = 0, release = 0;
   double update(int mode, double residual, double gain, double threshold,
                 double decay, double slew, double replay, double alpha,
-                double *trace, bool continuous) {
+                double *trace, bool continuous, double boost) {
     if (mode == Guarded)
       mode = Bipolar;
     if (mode == GuardedSmooth)
       mode = Smooth;
     double drive = copysign(max(abs(residual) - threshold, 0.), residual);
     double event = 0;
-    if (mode >= Direct)
+    if (mode == CoincidentSensory || mode == AnySensory) {
+      event = net.tick(drive * (1 + boost), 10, trace);
+      if (net.exc[0] + net.exc[1] > 0)
+        sensor.suppression = 1;
+    } else if (mode >= Direct)
       event = circuit.tick(mode, drive, trace);
     else if (mode >= 10)
       event = net.tick(drive, mode, trace);
@@ -263,12 +270,13 @@ struct Reflex {
 };
 // One output row per gauge tick. No obstacle state crosses the controller
 // interface.
-extern "C" void simulate_extended(const double *geom, const double *par,
-                                  const double *cal, const double *noise,
-                                  double *out, double *trace, double *account,
-                                  double *rhythm, unsigned char *events,
-                                  double motor_tau, const double *balls,
-                                  int count, double *samples) {
+extern "C" void simulate_sensory(const double *geom, const double *par,
+                                 const double *cal, const double *noise,
+                                 double *out, double *trace, double *account,
+                                 double *rhythm, unsigned char *events,
+                                 double motor_tau, const double *balls,
+                                 int count, double *samples, double *sensory,
+                                 double strength) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -337,10 +345,12 @@ extern "C" void simulate_extended(const double *geom, const double *par,
           }
         }
       } else if (idx >= 0) {
+        Six error{};
         double radial = 0;
         for (int i = 0; i < 6; i++) {
           double err =
               out[idx * 80 + i] - cal[idx * 80 + i] + noise[idx * 6 + i];
+          error[i] = err;
           if (mode == Guarded || mode == GuardedSmooth ||
               (mode >= 10 && mode != 14))
             radial += err * projection(i, false) / 3;
@@ -351,9 +361,14 @@ extern "C" void simulate_extended(const double *geom, const double *par,
         }
         if (radial * residual < 0)
           residual = radial;
+        double boost = 0;
+        if (mode == CoincidentSensory || mode == AnySensory)
+          boost = strength * reflex.sensor.tick(
+                                 error, sensory ? sensory + 12 * t : nullptr,
+                                 mode == AnySensory);
         spike = reflex.update(mode, residual, gain, threshold, decay, slew,
                               noise[idx * 6], par[23],
-                              trace ? trace + 64 * t : nullptr, a > 0);
+                              trace ? trace + 64 * t : nullptr, a > 0, boost);
       }
     }
     for (int m = 0; m < sub; m++) {
@@ -467,6 +482,16 @@ extern "C" void simulate_extended(const double *geom, const double *par,
     row[78] = peakT;
     row[79] = reflex.charge;
   }
+}
+
+extern "C" void simulate_extended(const double *geom, const double *par,
+                                  const double *cal, const double *noise,
+                                  double *out, double *trace, double *account,
+                                  double *rhythm, unsigned char *events,
+                                  double motor_tau, const double *balls,
+                                  int count, double *samples) {
+  simulate_sensory(geom, par, cal, noise, out, trace, account, rhythm, events,
+                   motor_tau, balls, count, samples, nullptr, 0.);
 }
 
 // Preserve the legacy nine-argument entry point for external replay clients.

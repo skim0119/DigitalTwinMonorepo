@@ -108,6 +108,7 @@ def episode(
     poles=4,
     events=None,
     samples=None,
+    sensory=None,
     balls=None,
 ):
     opt = STRESS[stress].copy() if disturbance is None else disturbance.copy()
@@ -173,6 +174,7 @@ def episode(
             rhythm=rhythm,
             events=events,
             samples=samples,
+            sensory=sensory,
             balls=None if empty else balls,
             **args,
         )
