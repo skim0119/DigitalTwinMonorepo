@@ -56,7 +56,7 @@ def camera(phase):
 
 def cell_display(fig):
     """Individual spike lamps with 50 ms persistence, grouped as in the raster."""
-    ax = fig.add_axes([0.224, 0.468, 0.134, 0.277])
+    ax = fig.add_axes([0.224, 0.397, 0.134, 0.242])
     ax.set(xlim=(0, 1), ylim=(0, 1))
     ax.axis("off")
     ax.text(0.5, 0.965, "E–I reflex", fontsize=13, c=ink, weight="bold", ha="center")
@@ -110,7 +110,8 @@ def cell_display(fig):
 
 def frames(fig, number, case, title, summary):
     trace = np.zeros((600, 64))
-    trials = list(episode(case, methods=["passive", "ei"], trace=trace))
+    rates = np.zeros((600, 8))
+    trials = list(episode(case, methods=["passive", "ei"], trace=trace, rhythm=rates))
     (_, z, ref, c), (_, active, _, _) = trials
     # All series use the same 10 ms bins. Forces are maxima over the four steps.
     t = np.arange(600) * 0.01
@@ -166,7 +167,7 @@ def frames(fig, number, case, title, summary):
     text(
         0.966,
         0.902,
-        "Same motor cycle and placement in both views. Only the six tendon gauges feed back.",
+        "A linear neural oscillator drives both arms. The reflex adjusts cable payout on the right.",
         12,
         grey,
         False,
@@ -174,13 +175,30 @@ def frames(fig, number, case, title, summary):
     )
     rule(0.033, 0.966, 0.852, 0.852)
     rule(0.568, 0.568, 0.141, 0.823)
+    from figures import rhythm_colors
+
+    osc = fig.add_axes([0.234, 0.676, 0.114, 0.078])
+    osc.set_title("Six CPG outputs", fontsize=12, loc="center")
+    osc.set(
+        xlim=(0, 6),
+        ylim=(-1.16, 1.16),
+        xticks=[0, 3, 6],
+        xticklabels=["0", "3", "6 s"],
+        yticks=[-1, 0, 1],
+    )
+    osc.tick_params(labelsize=9)
+    waves = []
+    for col in rhythm_colors:
+        (line,) = osc.plot([], [], color=col, lw=1.2)
+        waves.append(line)
+    dynamic.extend(waves)
     lamps = cell_display(fig)
     dynamic.extend(group[0] for group in lamps)
     arms = []
     for j, ((_, traj, _, _), label, col) in enumerate(
         zip(
             trials,
-            ["Before    /    Prescribed lengths", "After    /    E–I tension reflex"],
+            ["Before    /    CPG alone", "After    /    CPG + E–I reflex"],
             [rust, teal],
         )
     ):
@@ -341,6 +359,8 @@ def frames(fig, number, case, title, summary):
         else:
             caption = f"Peak force falls by {relief:.1f}% in this encounter."
         message.set_text(caption)
+        for k, line in enumerate(waves):
+            line.set_data(t[:end], rates[:end, k + 2])
         for lampset, k, n, col in lamps:
             lit = spikes[max(0, end - 5) : end, k : k + n].any(axis=0)
             lampset.set_facecolors(np.where(lit[:, None], col, 1.0))

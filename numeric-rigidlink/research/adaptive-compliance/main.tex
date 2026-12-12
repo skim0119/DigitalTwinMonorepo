@@ -18,13 +18,13 @@
 \thispagestyle{empty}
 \pagestyle{empty}
 \begin{abstract}
-A soft arm can bend around an obstacle while its tendons continue to load the surface. We derive a local rule for selecting which tendons to release using six tensions and the phase of a circular sweep. Across 1,024 simulated encounters, all passive and controlled arms completed the nominal circle. Median paired peak force relief was 13.3\% with a 32-cell excitatory--inhibitory network, 13.1\% with four independent cells and 13.0\% with a leaky accumulator. The accumulator responded a paired median of 70 ms earlier than the network. With independent gauge noise of 0.20 N standard deviation, it also triggered on every clear sweep. A thresholded filter suppressed these responses but acted later. Correlated noise defeated both strategies on most clear turns. Disconnecting reciprocal inhibition changed no peak in a separate ablation study. Directional sensing and graded payout explain the main benefits of the circuit.
+A soft arm can bend around an obstacle while its tendons continue to load the surface. We derive a local rule for selecting which tendons to release using six tensions and the state of a linear neural oscillator. Across 1,024 simulated encounters, all passive and controlled arms completed the nominal circle. Median paired peak force relief was 13.3\% with a 32-cell excitatory--inhibitory network, 13.1\% with four independent cells and 13.0\% with a leaky accumulator. The accumulator responded a paired median of 70 ms earlier than the network. At 0.20 N independent gauge noise it triggered on every clear turn. Thresholding suppressed these responses but increased delay. Correlated noise defeated both methods. Disconnecting reciprocal inhibition changed no peak in a separate ablation study. Directional sensing and graded payout explain the main benefits of the circuit.
 \end{abstract}
 
 \section{Introduction}
-Holding a cable at a prescribed length can stiffen a soft arm. When the arm touches a surface it may bend around it yet press harder than necessary. Can the motors release the right cables while the body finds a path past the obstacle?
+Prescribed cable lengths can stiffen a soft arm. Which tendons should yield as the arm bends around an obstacle?
 
-Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. A sphere appears in its path (Fig.~\ref{fig:hero}). The controller sees only the six tensions and the command clock, which continues throughout contact.
+Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. A sphere appears in its path (Fig.~\ref{fig:hero}). A neural central pattern generator (CPG) sustains the sweep. Six tensions modulate payout downstream.
 
 \begin{figure}[b]
 \centering\includegraphics[width=.96\columnwidth]{encounter}
@@ -32,7 +32,7 @@ Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. A
 \label{fig:hero}
 \end{figure}
 
-Can temporal integration reject disturbances and staggered thresholds grade the release? Does inhibition suppress opposing commands at reversals? We compare spiking and conventional controllers at similar force relief, measuring response time and positive spool work.
+We test whether integration, threshold diversity and inhibition improve unloading under matched sensing and actuation.
 
 \subsection{Related work}
 Tendon routing and displacement affect loaded stiffness \cite{stiff,rucker}. Actuation readings support contact estimation \cite{hu}, including on a spiral robot \cite{alsarraj}. Prior work compares predicted and observed signals \cite{expect}, locates contact over a moving horizon \cite{mhe} or regulates admittance with an observer \cite{adm}. Here a free sweep supplies the expected tensions. We seek only a release direction.
@@ -53,7 +53,7 @@ Let $u(\psi)=(\cos\psi,\sin\psi)\T$, $e_i=u(i\pi/3)$ for $i=0,\ldots,5$, $B=[a_1
  T_i&=k_t[m_i-e_i\T Bq]_+,\quad
  M=B\T\sum_i e_iT_i.\label{eq:t}
 \end{align}
-We use bias $b=2$ mm, amplitude $A=13$ mm, cable stiffness $k_t=2$ N/mm and $\dot\phi=2\pi/(6~\mathrm{s})$. Payout $p_i\ge0$ releases cable.
+We use $b=2$ mm, $A=13$ mm and $k_t=2$ N/mm. Payout $p_i\ge0$ releases cable. Two signed rate units generate $u$ by linear recurrence $u^+=\mathcal R(2\pi h/P)u$, with planar rotation $\mathcal R$, step $h$ and period $P=6$ s. From a unit initial state, the six readouts $e_i\T u$ stay one sixth of a cycle apart. This neutral oscillator runs through contact without amplitude correction.
 
 For taut cables, $\sum e_i=0$ and $\sum e_i e_i\T=3I_2$. Holding lengths adds $3k_tB\T B$ to bending stiffness. Bias affects the slack margin but cancels from $M$. The model excludes axial stiffening due to compression.
 
@@ -99,12 +99,12 @@ Under maintained contact the force change is $-\delta d/(1/k_c+gH^{-1}g\T)$. Hen
 
 \begin{figure*}[t]
 \centering\includegraphics[width=.98\textwidth]{response}
-\caption{A, two opponent pools with cross-inhibition. B and C, centered and inward-offset encounters. Rows show the selected residual, all 32 spike trains, pre-reset voltage relative to threshold for the first active-side E (green) and I (purple) cells, signed payout and normal force. Zero denotes mid-turn. Force is withheld from the controller.}
+\caption{A, normalized CPG readouts over one free turn and the opponent reflex. B and C, centered and inward-offset encounters. Rows show the selected residual, all 32 spike trains, pre-reset voltage relative to threshold for the first active-side E (green) and I (purple) cells, signed payout and normal force. Zero denotes mid-turn. Force is withheld from the controller.}
 \label{fig:response}
 \end{figure*}
 
 \subsection{Shared direction gate and single-cell controller}
-At 100 Hz we sample the gauges and look up the free tensions at the measurement phase. With angles in radians, the gate selects
+At 100 Hz both projections use the sampled CPG state with a synchronized free template. The gate selects (radians)
 \begin{equation}
  r=\begin{cases}r_0,&r_0r_{0.6}<0,\\r_{0.6},&\text{otherwise}.\end{cases}
  \label{eq:gate}
@@ -233,9 +233,9 @@ Retuned single LIF &2.040&12.76&13.20&13.20&0.52&22.77&$-2.72$&370&950&0\\
 \end{table*}
 
 \subsection{How much circuitry is needed?}
-Only proportional control missed the 12.49\% development target by more than 0.28 pp. Every test trial passed, including all passive trials (Table~\ref{tab:matched}). Passive medians were 0.946 N peak force, 0.569 N\,s impulse and 7.06 mm RMS error. E--I reduced the peak by a paired median of 0.130 N (0.122--0.140), or 13.28\% (12.08--14.19\%). Two peaks rose by over 1\%, the worst by 7.47\%.
+Only proportional control missed the 12.49\% development target by more than 0.28 pp. All methods used the CPG. Every test trial passed, including all passive trials (Table~\ref{tab:matched}). Passive medians were 0.946 N peak force, 0.569 N\,s impulse and 7.06 mm RMS error. E--I reduced the peak by a paired median of 0.130 N (0.122--0.140), or 13.28\% (12.08--14.19\%). Two peaks rose by over 1\%, the worst by 7.47\%.
 
-The paired relief difference (RC minus E--I) was $-0.07$ pp ($-0.33$ to $0.25$). Individual differences spanned $-8.0$ to $3.8$ pp between the fifth and 95th percentiles. RC reduced the change in $V$ by 6.05 pp (5.51--6.63) at a cost of 0.037 mm RMS error (0.033--0.043) relative to E--I.
+Replacing the CPG with an analytic sinusoid in all 1,024 E--I trials preserved every spike and changed tip positions by less than $3\times10^{-10}$ mm. The paired relief difference (RC minus E--I) was $-0.07$ pp ($-0.33$ to $0.25$). Individual differences spanned $-8.0$ to $3.8$ pp between the fifth and 95th percentiles. RC reduced the change in $V$ by 6.05 pp (5.51--6.63) at a cost of 0.037 mm RMS error (0.033--0.043) relative to E--I.
 
 Four cells gave 0.20 pp less relief than E--I (0.04--0.31) with 25 versus 69 median spikes. Both acted before the passive peak in 979 cases. The retuned single cell gave the greatest impulse relief but increased $V$ by 22.8\%.
 
@@ -299,11 +299,11 @@ For the single cell, Fig.~\ref{fig:fail} shows two failures at $\mu=0.3$. In A t
 Raising $E$ by 10\% after calibration triggered E--I and RC on all 128 clear turns and a single cell on 91. Reacquiring the template eliminated all 89 responses in an earlier 128-turn single-cell test.
 
 \section{Discussion and Conclusion}
-Passive flexibility enabled passage in the nominal simulations. Tension feedback reduced load at a cost in tracking. The gate and staggered thresholds explained much of the network's behavior. Inhibition had little opportunity to act when one side dominated. RC is a simple choice with clean signals. Thresholding after integration offers a conventional alternative when independent noise dominates. Four signed cells offer a compact implementation where events are convenient. No method tested here resolved correlated noise. A change in stiffness can also invalidate the reference.
+Passive flexibility enabled passage. The gate and staggered thresholds reduced loads at a tracking cost. RC is a simple choice with clean signals. Thresholding after integration offers a conventional alternative when independent noise dominates. Four signed cells offer a compact implementation where events are convenient. Correlated noise and stiffness drift remain limitations.
 
-An analog implementation could use a signed deadband, an RC stage and a limited follower. A leaky input stage followed by a threshold could precede the accumulator for noise rejection. Phase-dependent projections and reference storage still require a synchronized front end. Component tolerances and sensor drift remain untested.
+An analog implementation could use a signed deadband, an RC stage and a limited follower. The phase projections and reference still require synchronization.
 
-The model omits motor dynamics, simultaneous contacts and material memory. Matching median relief implies neither optimality nor a safety bound. We propose randomized passive, RC, thresholded and four-cell trials against an independently instrumented sphere at 60\% and 90\% stations. A Loihi comparison should include sensing, phase lookup, host communication and decoding, with matched output precision and measured end-to-end energy and delay. The relevant baseline is a small embedded filter running the same loop.
+Motor dynamics and simultaneous contacts remain untested. Relief gives no safety bound. We propose randomized passive, RC, thresholded and four-cell trials against an independently instrumented sphere at 60\% and 90\% stations. A Loihi comparison should measure end-to-end energy and delay including sensing, phase generation, communication and decoding. The relevant baseline is a small embedded filter running the same loop.
 
 \section*{Acknowledgment}
 OpenAI Codex generated the simulation and analysis code, derived the controller, searched the literature, produced the figures and drafted all sections from the proposed research question. All encounter data are simulated.

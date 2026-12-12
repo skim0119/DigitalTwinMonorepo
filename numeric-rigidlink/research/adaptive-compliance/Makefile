@@ -27,6 +27,7 @@ check: build/arm.so
 	build/testfixed
 	$(PYTHON) verify_matched.py > build/comparisons.txt
 	$(PYTHON) check_tables.py
+	$(PYTHON) verify_cpg.py
 	$(PYTHON) verify.py
 	$(PYTHON) analysis.py > build/estimates.txt
 

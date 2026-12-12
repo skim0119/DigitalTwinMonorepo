@@ -83,3 +83,9 @@ The new low-complexity reference is a standalone C99 signed four-cell controller
 ## Reproduction and release checks
 
 A full make reproduce run regenerated all 16 CSV files byte for byte. The C99 test, 38,272 original single-cell updates, 9,568 four-cell updates, command work and placement checks passed. The table audit caught transcription and double-rounding errors, including the Schmitt relay count before peak (996) and RC follow-up delay (231.25 ms, printed as 231 ms). All 145 numeric table entries now agree at printed precision. An isolated build from paper-source.zip produced six pages and the same extracted text. The embedded fonts and plotted pages were inspected. The 1,044-frame H.264 video decoded completely, with the three encounters and closing test summary checked visually.
+
+## Linear neural rhythm generator
+
+Moved the six-channel circular command into a two-unit linear rate CPG shared by every controller, including the no-reflex baseline. The rate pair rotates once per cycle with fixed weights. It is initialized once before warm-up. The six readouts generate the nominal shortening, and the history of the rate pair aligns sensory feedback with measurement time. Contact affects payout downstream. The oscillator preserves amplitude in exact arithmetic but cannot recover from amplitude perturbations. Quantized implementation and hardware timing remain open.
+
+Reran the study with this default drive. The analytic-clock comparison over 1,024 paired E–I encounters gave identical binary spikes, maximum tip discrepancy 2.55e−10 mm or less and maximum peak-force discrepancy below 3.2e−13 N. The resulting change is architectural. It confers no measured force, speed or energy advantage. Figure 2 and the animation now display the six continuous rate outputs separately from the spiking reflex.
