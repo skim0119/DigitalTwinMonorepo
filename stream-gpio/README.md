@@ -1,8 +1,8 @@
 # Spirob GPIO stream
 
 On the Raspberry Pi 4 Model B, build with a C++17 compiler, make, and
-Boost.Beast headers. The default mode needs read and write access to
-`/dev/gpiomem`. GPIO-only mode needs read access.
+Boost.Beast headers. The streamer and sensor test need read access to
+`/dev/gpiomem` and the kernel HX711 devices.
 
 ```sh
 make
@@ -10,8 +10,6 @@ make
 ./stream-gpio --debug-sensor
 ./stream-gpio -p 5051
 ./stream-gpio --dry-run
-./stream-gpio --gpio-only
-./stream-gpio --gpio-only --dry-run
 ```
 
 Plain `make` from the repository root or this directory builds `stream-gpio`,
@@ -35,11 +33,6 @@ rising edge follows by one-sixth of a second (60 degrees).
 
 With `--dry-run`, the streamer prints one JSON frame per line to stdout at
 about 20 Hz. It opens no TCP or UDP sockets.
-
-With `--gpio-only`, the streamer reads GPIO levels without configuring or
-driving any pins. Frames contain only `unix_ms` and `levels`, and the HX711
-UDP endpoint is disabled. Combine this flag with `--dry-run` to print those
-frames to stdout.
 
 The server listens on IPv4 loopback (port 5050 by default). To leave it
 running after SSH logout, start it from this directory.
@@ -127,8 +120,7 @@ the load cells.
 Run `make setup-pi` from the repository root on the Pi. It builds the streamer
 and overlay, installs the overlay and udev rule, and enables the overlay in
 `/boot/firmware/config.txt`. After the first setup, reboot when the rig is idle.
-Both the streamer and the standalone sensor test detect the active overlay.
-To return to userspace clocking, remove the overlay line and reboot.
+Both the streamer and the standalone sensor test require the active overlay.
 
 After the streamer starts, verify that all six channels selected gain 64:
 
