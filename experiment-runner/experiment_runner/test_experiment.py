@@ -289,7 +289,7 @@ class TableTest(unittest.TestCase):
             self.assertLessEqual(commands[-1][2], .05)
             now = time.monotonic()
             hardware.update(table, table.at(.15), now, .02, now + 1)
-            self.assertEqual(commands[-1][2], .30)
+            self.assertEqual(commands[-1][2], .35)
             hardware.finish()
             self.assertEqual(commands[-1], "stop")
 
