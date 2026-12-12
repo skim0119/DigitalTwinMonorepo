@@ -4,7 +4,7 @@ export MPLCONFIGDIR ?= /tmp/ac-mpl
 PYTHON ?= ../../../.venv/bin/python
 .PHONY: all paper graphics check reproduce movie
 all: check paper
-build/arm.so: arm.cpp network.h circuits.h fixed_reflex.h
+build/arm.so: arm.cpp spiking.h network.h circuits.h fixed_reflex.h
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -shared $< -o $@
 
@@ -28,6 +28,7 @@ check: build/arm.so
 	$(PYTHON) verify_matched.py > build/comparisons.txt
 	$(PYTHON) check_tables.py
 	$(PYTHON) verify_cpg.py
+	$(PYTHON) -c "import spiking; spiking.verify()"
 	$(PYTHON) verify.py
 	$(PYTHON) analysis.py > build/estimates.txt
 
@@ -44,6 +45,7 @@ reproduce: build/arm.so
 	$(PYTHON) neural.py
 	$(PYTHON) compare.py
 	$(PYTHON) competition.py
+	$(PYTHON) spiking.py
 	$(MAKE) check package movie
 
 .PHONY: package

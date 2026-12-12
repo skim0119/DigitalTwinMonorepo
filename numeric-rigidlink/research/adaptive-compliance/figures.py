@@ -499,6 +499,70 @@ def outcomes():
     save(fig, "outcomes")
 
 
+def full_events(ring, trace):
+    ticks, ids = np.nonzero(ring)
+    yield ticks / 400, ids, ink
+    for start, end, base, c in [
+        (0, 12, 124, teal),
+        (24, 28, 136, violet),
+        (12, 24, 140, teal),
+        (28, 32, 152, violet),
+    ]:
+        ticks, ids = np.nonzero(trace[:, start:end])
+        yield ticks / 100, base + ids, c
+
+
+def full_cycle():
+    fig, axs = plt.subplots(
+        2,
+        1,
+        figsize=(3.38, 1.97),
+        sharex=True,
+        gridspec_kw=dict(height_ratios=[2.6, 1], hspace=0.13),
+    )
+    ring = np.empty((2400, 120), np.uint8)
+    tr = np.empty((600, 64))
+    rates = np.empty((600, 8))
+    _, z, _, _ = next(
+        episode(
+            dict(demo, s=0.6),
+            methods=["ei"],
+            spiking=True,
+            events=ring,
+            trace=tr,
+            rhythm=rates,
+        )
+    )
+    ax = axs[0]
+    for t, k, c in full_events(ring, tr):
+        ax.scatter(t, k, marker="|", s=8, lw=0.8, color=c)
+    ax.axhline(121.5, color=grey, lw=0.6)
+    ax.set(
+        xlim=(-0.03, 6.03),
+        ylim=(158, -3),
+        yticks=[0, 59, 119, 131, 147],
+        yticklabels=["1", "60", "120", "+", "−"],
+        ylabel="Cell",
+    )
+    ax.tick_params(labelsize=7)
+    for col, series in zip(rhythm_colors, rates[:, 2:].T):
+        axs[1].plot(np.arange(600) / 100, series, c=col, lw=0.85)
+    axs[1].set(ylim=(-1.2, 1.2), ylabel="Drive", xlabel="Time after insertion (s)")
+    for ax in axs:
+        ax.fill_between(
+            np.arange(600) / 100,
+            0,
+            1,
+            where=z[:, 73] > 0,
+            transform=ax.get_xaxis_transform(),
+            color=gold,
+            alpha=0.21,
+            lw=0,
+            zorder=-1,
+        )
+    save(fig, "cycle")
+
+
 def failure():
     p = select(read("transfer"), "guard", "friction")
     fig, axs = plt.subplots(1, 2, figsize=(3.34, 1.8), gridspec_kw=dict(wspace=0.16))
@@ -540,3 +604,4 @@ if __name__ == "__main__":
     maps()
     outcomes()
     failure()
+    full_cycle()
