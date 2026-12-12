@@ -83,8 +83,6 @@ class Experiments:
         self.mocap_error = None
         self.worker = None
         self.mocap_thread = None
-        self.preview = deque(maxlen=1200)
-        self.sequence = 0
         for path in self.root.glob("*/run.json"):
             run = json.loads(path.read_text())
             if run["status"] in ACTIVE:
@@ -203,11 +201,6 @@ class Experiments:
                 self.mark(run, "stopping")
             return run.copy()
 
-    def emit_preview(self, run_id, kind, data):
-        with self.lock:
-            self.sequence += 1
-            self.preview.append((self.sequence, run_id, kind, data))
-
     def play(self, table, runs, required_bodies, body_prefix):
         for run in runs:
             if self.cancel.is_set():
@@ -258,7 +251,6 @@ class Experiments:
             pose_rows = [(*POSE_FIELDS, POSE_SAMPLE_FIELD) if clouds is not None else POSE_FIELDS]
             control_rows = [CONTROL_FIELDS]
             queue = Queue(maxsize=8192) if self.record_poses else None
-            latest = {}
             stop_video = None
             start = None
             longest_gap = None
@@ -321,13 +313,16 @@ class Experiments:
                         break
                     rows = [(now - start, tendon, value, table.unit, *output)
                             for tendon, value, output in zip(TENDONS, values, outputs)]
-                    with self.lock:
-                        self.live_controls = dict(run_id=run["id"], received_s=now, elapsed_s=now-start,
-                                                  unit=table.unit, targets=list(values), outputs=outputs)
                     control_rows.extend(rows)
                     preview_start = time.monotonic()
-                    self.emit_preview(run["id"], "controls", rows)
-                    control_preview_s = time.monotonic() - preview_start
+                    # Skip a live snapshot if another thread holds the runner lock.
+                    if self.lock.acquire(blocking=False):
+                        try:
+                            self.live_controls = dict(run_id=run["id"], received_s=now, elapsed_s=now-start,
+                                                      unit=table.unit, targets=list(values), outputs=outputs)
+                        finally:
+                            self.lock.release()
+                    timing["preview_s"] = time.monotonic() - preview_start
                     if self.record_poses and self.simulated:
                         x = self.hardware.position * 0.008
                         stamp = time.time_ns()
@@ -339,13 +334,8 @@ class Experiments:
                             self.on_pose(now, stamp, "world", "arm_base", (0, 0, 0.3, 0, 0, 0, 1))
                     drain_start = time.monotonic()
                     if queue is not None:
-                        self.drain(queue, start, end, pose_rows, latest)
-                    drain_end = time.monotonic()
-                    if latest:
-                        self.emit_preview(run["id"], "poses", list(latest.values()))
-                        latest.clear()
-                    timing["pose_drain_s"] = drain_end - drain_start
-                    timing["preview_s"] = control_preview_s + (time.monotonic() - drain_end)
+                        self.drain(queue, start, end, pose_rows)
+                    timing["pose_drain_s"] = time.monotonic() - drain_start
                     previous = now
                     tick = max(tick + self.hardware.interval, now + self.hardware.interval * 0.25)
                     self.cancel.wait(max(0, min(end, tick) - time.monotonic()))
@@ -377,7 +367,7 @@ class Experiments:
                             logger.exception("Could not finalize webcam recording")
                     if pose_file is not None:
                         if start is not None:
-                            self.drain(queue, start, end, pose_rows, latest)
+                            self.drain(queue, start, end, pose_rows)
                         csv.writer(pose_file).writerows(pose_rows)
                     csv.writer(control_file).writerows(control_rows)
                     if clouds is not None:
@@ -397,7 +387,7 @@ class Experiments:
                 raise RuntimeError("Pose recorder could not keep up.")
 
     @staticmethod
-    def drain(queue, start, end, rows, latest):
+    def drain(queue, start, end, rows):
         # Keep draining bounded even if mocap produces new samples during this tick.
         for _ in range(queue.qsize()):
             try:
@@ -407,7 +397,6 @@ class Experiments:
             if start <= timestamp <= end:
                 row = (timestamp - start, *pose)
                 rows.append(row)
-                latest[pose[2]] = row
 
     def close(self):
         self.cancel.set()
