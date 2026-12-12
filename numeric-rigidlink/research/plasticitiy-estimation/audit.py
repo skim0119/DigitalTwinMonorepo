@@ -34,6 +34,19 @@ def audit(path):
     )
     assert np.abs(c["null_rest"]).max() == 0
     before = error(a["rest"])
+    residual = np.degrees(np.linalg.norm(a["oracle_final"], axis=-1))
+    peak = np.degrees(np.linalg.norm(a["oracle_input"], axis=-1))
+    saturated = peak >= 30 - 1.0e-8
+    active = (peak > 0) & ~saturated
+    bound = 30 / 2**13
+    assert np.any(active) and residual[active].max() <= bound + 1.0e-9
+    inverse = dict(
+        active=int(active.sum()),
+        saturated=int(saturated.sum()),
+        bound=bound,
+        worst=residual[active].max(),
+        saturation_fraction=np.sum(residual[saturated] ** 2) / np.sum(residual**2),
+    )
     results = {}
     for k in [key[:-6] for key in a if key.endswith("_final")]:
         end = error(a[k + "_final"])
@@ -111,7 +124,7 @@ def audit(path):
     read_stats["yield_vs_repeat27"] = ev.interval(
         (a["inferred"][:, 0] - y) ** 2, (cal["27+27_estimate"][:, 0] - y) ** 2
     )
-    return dict(homing=results, diagnostic=diagnostic, read=read_stats)
+    return dict(homing=results, diagnostic=diagnostic, read=read_stats, inverse=inverse)
 
 
 def benchmark(lib):
