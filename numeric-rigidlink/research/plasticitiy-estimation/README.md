@@ -79,3 +79,21 @@ The two task chains can use independent GPUs once the training and target files 
 
 For a separate stopping test run `python stopping.py home "$out"` and `python stopping.py program "$out"` after training and target generation. Seeds 52233 and 52234 are independent of the pilot and earlier comparisons. The four groups use four opportunities, early stopping, two opportunities and three opportunities, with subsequent idle slots. On the original 48 development cases the minimum root mean square reference error on the prefix ending before predicted improvement first fell to the tested margin selected 0.02 degrees for home and 0.01 for program from 0, .005, .01, .02, .03, .04, .05, .075, .10, .125, .15, .20 and .25. These are empirical thresholds. The new comparison propagates all idle periods in the simulator.
 
+
+## Mechanical homing limits
+
+Run after the six-tendon study, in the same output directory. Use one device for fixture and the other for tendon if desired.
+
+```sh
+for cohort in fixture tendon
+do
+    python authority.py "$cohort" base "$out"
+    python authority.py "$cohort" fine "$out"
+done
+python threshold.py "$out"
+```
+
+The fixture cohort uses the 48 nominal histories from the original comparison. The tendon cohort uses the 48 shifted histories of the restricted study. Comparisons of controllers are paired within a cohort. Every decision uses perfect knowledge and the same 20 s pulse, 5 s prediction tail and 60 s actual release. The basic 37 options include idle. For each of the best two non-idle inputs, shift the position between adjacent routes by 0, ±1/8 or ±1/4 of the interval and force by 0 or ±3 N, clipping totals at 33 N. Omit the original pair, allowing duplicates at saturation. The 28 extra evaluations extend the coarse set. Four and eight decisions are compared at the same decision boundaries. An extra 180 s of unloading at each comparison point is simulated on a copy. Maxima in peak and tested are last-joint rotation angle, absolute elastic twist and elastic bend, in radians. They cover the executed 80 s slots and all sampled 25 s predictions, respectively. The 1 Hz distance screen covers the executed slots.
+
+The separate threshold study checks a scalar bound against the same 3-D kernel with prescribed angles for a synthetic 2° initial reference at the last joint. The selected angle is adjusted by bisection on the final crossing step. The comparison with six single-route 33 N pulses on 48 fixture preparations is a numerical challenge to the controller's limited commands, with rows indexed by preparation then routing order. The two columns use 20 s and 60 s pulses. They include 60 s of unloaded evolution. This is a mathematical stress test, with no physical loading recommendations.
+
