@@ -1,0 +1,6 @@
+nengo==3.2.0
+nengo-loihi==1.1.0
+numpy==1.26.4; python_version >= '3.9'
+scipy==1.11.4; python_version >= '3.9'
+numpy>=1.19,<1.24; python_version < '3.9'
+scipy>=1.4,<1.11; python_version < '3.9'

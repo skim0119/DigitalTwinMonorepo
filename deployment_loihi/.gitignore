@@ -1,0 +1,6 @@
+.venv/
+.uv-cache/
+__pycache__/
+build/
+!requirements.txt
+!fixtures.npz
