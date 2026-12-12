@@ -13,7 +13,7 @@ geom = np.loadtxt(
 lengths = np.r_[0.0, geom[:, 0]]
 radii = np.r_[geom[0, 2], geom[:, 2]] / 2
 dll = ct.CDLL("./build/arm.so")
-dll.simulate.argtypes = [ct.c_void_p] * 8
+dll.simulate.argtypes = [ct.c_void_p] * 9
 dll.simulate.restype = None
 
 
@@ -46,6 +46,9 @@ def sim(
     account=None,
     recurrent=True,
     rhythm=None,
+    spiking=False,
+    poles=4,
+    events=None,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -103,10 +106,11 @@ def sim(
             mu,
             alpha,
             recurrent,
+            poles if spiking else 0,
         ],
         float,
     )
-    if par.shape != (25,) or not np.isfinite(par).all():
+    if par.shape != (26,) or not np.isfinite(par).all():
         raise ValueError("Malformed simulator arguments")
     if trace is not None:
         if (
@@ -131,6 +135,18 @@ def sim(
         or not rhythm.flags.writeable
     ):
         raise ValueError("Expected writable T x 8 oscillator records")
+    if poles not in (3, 4):
+        raise ValueError("Expected three or four readout poles")
+    if spiking and (not recurrent or period != 6 or sub != 4):
+        raise ValueError("The LIF ring is calibrated for 400 Hz and a six-second cycle")
+    if events is not None and (
+        not spiking
+        or events.shape != (2400, 120)
+        or events.dtype != np.uint8
+        or not events.flags.c_contiguous
+        or not events.flags.writeable
+    ):
+        raise ValueError("Expected a writable 2400 x 120 uint8 LIF raster")
     dll.simulate(
         geom.ctypes.data,
         par.ctypes.data,
@@ -140,6 +156,7 @@ def sim(
         None if trace is None else trace.ctypes.data,
         None if account is None else account.ctypes.data,
         None if rhythm is None else rhythm.ctypes.data,
+        None if events is None else events.ctypes.data,
     )
     return out
 

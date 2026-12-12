@@ -104,6 +104,9 @@ def episode(
     overrides=None,
     disturbance=None,
     rhythm=None,
+    spiking=False,
+    poles=4,
+    events=None,
 ):
     opt = STRESS[stress].copy() if disturbance is None else disturbance.copy()
     corr = opt.pop("corr", 0.0)
@@ -111,6 +114,11 @@ def episode(
     delay = opt.pop("delay", 1)
     actual = opt.pop("E", 1.0) if stress != "recalibrated" else opt["E"]
     ref, center, valid = setup(case["s"], case["R"], case["f"], case["phase"], **opt)
+    if spiking:
+        # Freeze physical placement at the rate reference, recalibrate only gauges.
+        opt["spiking"] = True
+        opt["poles"] = poles
+        ref = free(phase=case["phase"], **opt)
     if not valid and not empty:
         return
     rng = np.random.default_rng(29134 + case["id"])
@@ -161,6 +169,7 @@ def episode(
             trace=trace,
             account=account,
             rhythm=rhythm,
+            events=events,
             **args,
         )
         if m == "lif":

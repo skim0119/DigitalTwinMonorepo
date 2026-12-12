@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 using namespace std;
 constexpr int N = 20, D = 38;
 constexpr double pi = 3.141592653589793;
+#include "spiking.h"
 struct V {
   double x, y, z;
   V operator+(V v) const { return {x + v.x, y + v.y, z + v.z}; }
@@ -211,7 +213,8 @@ struct Reflex {
 // interface.
 extern "C" void simulate(const double *geom, const double *par,
                          const double *cal, const double *noise, double *out,
-                         double *trace, double *account, double *rhythm) {
+                         double *trace, double *account, double *rhythm,
+                         unsigned char *events) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -229,6 +232,9 @@ extern "C" void simulate(const double *geom, const double *par,
   const double step = 2 * pi / (T * sub), c = cos(step), s = sin(step);
   const double cl = cos(lead), sl = sin(lead);
   Rates u{cos(phase - 3 * pi), sin(phase - 3 * pi)};
+  std::optional<SpikeRing> ring;
+  if (par[25])
+    ring.emplace(phase, par[25]);
   std::vector<Rates> history(T);
   Body body(geom, E);
   Reflex reflex;
@@ -295,14 +301,18 @@ extern "C" void simulate(const double *geom, const double *par,
       }
     }
     for (int m = 0; m < sub; m++) {
-      if (!recurrent) {
+      if (ring) {
+        ring->tick(events && t >= 0 ? events + (t * sub + m) * SpikeRing::N
+                                    : nullptr);
+        u = {ring->x[ring->poles - 1], ring->y[ring->poles - 1]};
+      } else if (!recurrent) {
         double angle = phase + 2 * pi * ((t + m / double(sub)) / T - .5);
         u = {cos(angle), sin(angle)};
       }
       double ca = u.x, sa = u.y;
       if (t >= 0 && m == sub - 1)
         history[t] = u;
-      if (recurrent)
+      if (recurrent && !ring)
         u = {c * ca - s * sa, s * ca + c * sa};
       body.pose();
       V bend{}, moment{};

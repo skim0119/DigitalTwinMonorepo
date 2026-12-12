@@ -111,7 +111,17 @@ def cell_display(fig):
 def frames(fig, number, case, title, summary):
     trace = np.zeros((600, 64))
     rates = np.zeros((600, 8))
-    trials = list(episode(case, methods=["passive", "ei"], trace=trace, rhythm=rates))
+    ring = np.empty((2400, 120), np.uint8)
+    trials = list(
+        episode(
+            case,
+            methods=["passive", "ei"],
+            trace=trace,
+            rhythm=rates,
+            spiking=True,
+            events=ring,
+        )
+    )
     (_, z, ref, c), (_, active, _, _) = trials
     # All series use the same 10 ms bins. Forces are maxima over the four steps.
     t = np.arange(600) * 0.01
@@ -167,7 +177,7 @@ def frames(fig, number, case, title, summary):
     text(
         0.966,
         0.902,
-        "A linear neural oscillator drives both arms. The reflex adjusts cable payout on the right.",
+        "A 120-cell spiking ring drives both arms. The reflex adjusts cable payout on the right.",
         12,
         grey,
         False,
@@ -175,30 +185,34 @@ def frames(fig, number, case, title, summary):
     )
     rule(0.033, 0.966, 0.852, 0.852)
     rule(0.568, 0.568, 0.141, 0.823)
-    from figures import rhythm_colors
+    from figures import full_events
 
-    osc = fig.add_axes([0.234, 0.676, 0.114, 0.078])
-    osc.set_title("Six CPG outputs", fontsize=12, loc="center")
+    osc = fig.add_axes([0.231, 0.668, 0.13, 0.096])
+    osc.set_title("Full cycle   /   spikes", fontsize=11, loc="center")
     osc.set(
-        xlim=(0, 6),
-        ylim=(-1.16, 1.16),
+        xlim=(-0.04, 6.04),
+        ylim=(159, -4),
         xticks=[0, 3, 6],
         xticklabels=["0", "3", "6 s"],
-        yticks=[-1, 0, 1],
+        yticks=[56, 140],
+        yticklabels=["CPG", "E–I"],
     )
+    osc.axhline(121.5, c=grey, lw=0.6)
     osc.tick_params(labelsize=9)
     waves = []
-    for col in rhythm_colors:
-        (line,) = osc.plot([], [], color=col, lw=1.2)
-        waves.append(line)
-    dynamic.extend(waves)
+    for times, ids, col in full_events(ring, trace):
+        (line,) = osc.plot([], [], c=col, marker="|", ms=3.4, mew=1.2, ls="none")
+        waves.append((line, times, ids))
+        dynamic.append(line)
+    pointer = osc.axvline(0, color=rust, lw=0.85)
+    dynamic.append(pointer)
     lamps = cell_display(fig)
     dynamic.extend(group[0] for group in lamps)
     arms = []
     for j, ((_, traj, _, _), label, col) in enumerate(
         zip(
             trials,
-            ["Before    /    CPG alone", "After    /    CPG + E–I reflex"],
+            ["Before    /    LIF ring", "After    /    LIF ring + E–I reflex"],
             [rust, teal],
         )
     ):
@@ -359,8 +373,10 @@ def frames(fig, number, case, title, summary):
         else:
             caption = f"Peak force falls by {relief:.1f}% in this encounter."
         message.set_text(caption)
-        for k, line in enumerate(waves):
-            line.set_data(t[:end], rates[:end, k + 2])
+        pointer.set_xdata([end / 100] * 2)
+        for line, times, ids in waves:
+            n = np.searchsorted(times, end / 100)
+            line.set_data(times[:n], ids[:n])
         for lampset, k, n, col in lamps:
             lit = spikes[max(0, end - 5) : end, k : k + n].any(axis=0)
             lampset.set_facecolors(np.where(lit[:, None], col, 1.0))
@@ -410,8 +426,7 @@ def findings(fig):
     from analysis import lower, read, select
 
     fig.clear()
-    p = read("matched")
-    b = select(p, "passive")
+    p = read("spiking")
 
     def text(x, y, label, size=15, c=ink, bold=False, align="left"):
         fig.text(
@@ -433,16 +448,16 @@ def findings(fig):
     text(
         0.056,
         0.918,
-        "PAIRED SIMULATIONS     /     1,024 NEW PLACEMENTS",
+        "PAIRED SIMULATIONS     /     1,024 MATCHED PLACEMENTS",
         12,
         teal,
         True,
     )
-    text(0.056, 0.832, "What changed across the full test?", 26, ink, True)
+    text(0.056, 0.832, "Can a spiking ring replace the rate oscillator?", 26, ink, True)
     text(
         0.056,
         0.751,
-        "Every passive and feedback trial completed the nominal circle. The difference was the load during contact.",
+        "All arms completed the circle. Each drive uses the same E–I reflex and its own passive reference.",
         15,
     )
     rule(0.668)
@@ -450,8 +465,8 @@ def findings(fig):
         "Controller",
         "Peak force relief",
         "Time to 0.10 mm",
-        "Velocity variation",
-        "Cell spikes",
+        "Free velocity TV",
+        "CPG spikes",
     ]
     xs = [0.056, 0.455, 0.64, 0.826, 0.944]
     for i, (x, title) in enumerate(zip(xs, headers)):
@@ -459,20 +474,20 @@ def findings(fig):
     rule(0.572)
     for j, (m, label, col) in enumerate(
         [
-            ("guard", "Single LIF", ink),
-            ("ei", "E–I network", teal),
-            ("four", "Four independent LIF cells", violet),
-            ("rc", "Leaky accumulator", rust),
+            ("rate", "Rate oscillator", ink),
+            ("three", "LIF ring, 3 filters", rust),
+            ("lif", "LIF ring, 4 filters", teal),
         ]
     ):
-        a = select(p, m)
+        a = select(p, "ei", m)
+        b = select(p, "passive", m)
         delay = (a.action - a.contact)[a.action >= a.contact]
         vals = [
             label,
             f"{np.median(lower(a.peak, b.peak)):.1f}%",
             f"{np.median(delay):.0f} ms",
-            f"{np.median(-lower(a.tv, b.tv)):+.1f}%",
-            str(int(np.median(a.cells))) if m != "rc" else "—",
+            f"{np.median(a.free_tv):.1f} mm/s",
+            str(int(np.median(a.ring))),
         ]
         for i, (x, val) in enumerate(zip(xs, vals)):
             text(x, 0.515 - j * 0.085, val, 16, col, i == 0, "right" if i else "left")
@@ -480,13 +495,13 @@ def findings(fig):
     text(
         0.056,
         0.139,
-        "Values are medians. Relief and velocity variation compare each trial with its passive counterpart.",
+        "Medians over six-second turns. Free velocity TV measures repeated changes in tip velocity without an obstacle.",
         13,
     )
     text(
         0.056,
         0.088,
-        "Timing runs from contact to payout, excluding three single-cell misses. No hardware power or latency was measured.",
+        "Timing runs from contact to payout. Synaptic decoding is simulated in floating point. No chip measurements were made.",
         13,
         grey,
     )
