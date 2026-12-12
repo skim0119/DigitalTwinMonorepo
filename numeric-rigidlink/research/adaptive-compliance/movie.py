@@ -1,4 +1,4 @@
-"""Three paired sweeps with a causal, synchronized readout of the E–I circuit."""
+"""Six paired sweeps with a causal, synchronized readout of the E–I circuit."""
 
 import ctypes as ct
 from pathlib import Path
@@ -8,11 +8,12 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.colors import to_rgb
 
+from primary import REFERENCE, obstacle
 from figures import demo, sample, ink, teal, rust, violet, grey, pale
 from study import radii
 from experiments import episode
 
-W, H, FPS = 1920, 1080, 25
+W, H, FPS = 1920, 1080, 50
 native = ct.CDLL("./build/render.so")
 render = native.render
 render.argtypes = (
@@ -20,26 +21,17 @@ render.argtypes = (
     + [ct.c_int] * 3
     + [ct.c_double] * 3
     + [ct.c_void_p] * 3
-    + [ct.c_double, ct.c_void_p]
+    + [ct.c_int, ct.c_void_p]
 )
 render.restype = None
 GOLD = "#a05a00"
 CASES = [
-    (
-        demo,
-        "Yielding near the tip",
-        "The positive pool releases cable on the bending side.",
-    ),
-    (
-        dict(demo, s=0.60),
-        "Moving the sphere toward the base",
-        "A longer contact recruits both sides of the circuit.",
-    ),
-    (
-        sample(182),
-        "Passing an obstacle inside the circle",
-        "The opposite pool releases cable on the other side.",
-    ),
+    (demo, "Yielding near the tip", "sphere", "original"),
+    (dict(demo, s=0.60), "Longer contact near the base", "sphere", "passive"),
+    (sample(182), "An obstacle inside the circle", "sphere", "original"),
+    (dict(demo, s=0.78, R=15), "Five-lobed star", "star", "passive"),
+    (dict(demo, s=0.78, R=15), "Curved crescent", "crescent", "passive"),
+    (dict(demo, s=0.78, R=15), "Twisted S", "twist", "passive"),
 ]
 
 
@@ -108,23 +100,29 @@ def cell_display(fig):
     return groups
 
 
-def frames(fig, number, case, title, summary):
-    trace = np.zeros((600, 64))
-    rates = np.zeros((600, 8))
+def frames(fig, number, case, title, shape, comparison):
+    balls = obstacle(case, shape)
+    trace = np.empty((600, 64))
     ring = np.empty((2400, 120), np.uint8)
-    trials = list(
-        episode(
-            case,
-            methods=["passive", "ei"],
-            trace=trace,
-            rhythm=rates,
-            spiking=True,
-            events=ring,
-        )
-    )
+    samples = np.empty((2400, 2))
+    trials = []
+    raw = []
+    for row in episode(
+        case,
+        methods=[comparison, "ei"],
+        spiking=True,
+        overrides=REFERENCE,
+        events=ring,
+        trace=trace,
+        samples=samples,
+        balls=None if shape == "sphere" else balls,
+    ):
+        trials.append(row)
+        raw.append(samples.copy())
+    rawold, rawnew = [r[:, 0] for r in raw]
+    rough = 100 * (1 - abs(np.diff(rawnew, 2)).sum() / abs(np.diff(rawold, 2)).sum())
     (_, z, ref, c), (_, active, _, _) = trials
-    # All series use the same 10 ms bins. Forces are maxima over the four steps.
-    t = np.arange(600) * 0.01
+    left = "Passive" if comparison == "passive" else "Original E–I"
     spikes = trace[:, :32].astype(bool)
     np.testing.assert_allclose(
         active[:, 77],
@@ -137,7 +135,9 @@ def frames(fig, number, case, title, summary):
     peak = np.max(z[:, 73])
     relief = 100 * (1 - np.max(active[:, 73]) / peak)
     angle = camera(case["phase"])
-    center = angle @ c
+    center = np.ascontiguousarray(
+        np.column_stack((balls[:, :3] @ angle.T, balls[:, 3]))
+    )
     fig.clear()
     dynamic = []
 
@@ -163,12 +163,19 @@ def frames(fig, number, case, title, summary):
             dynamic.append(ln)
         return ln
 
-    text(0.033, 0.954, f"SIMULATED ENCOUNTER     {number}  /  3", 11, teal, True)
+    text(
+        0.033,
+        0.954,
+        f"SIMULATED ENCOUNTER     {number}  /  {len(CASES)}",
+        11,
+        teal,
+        True,
+    )
     text(0.033, 0.899, title, 24, ink, True)
     text(
         0.966,
         0.95,
-        f"Station  {case['s']:.1%}      •      Sphere radius  {case['R']:.1f} mm      •      Free circle radius  90 mm",
+        f"Station  {case['s']:.1%}      •      Obstacle scale  {case['R']:.1f} mm      •      Free circle radius  90 mm",
         13,
         ink,
         False,
@@ -177,7 +184,7 @@ def frames(fig, number, case, title, summary):
     text(
         0.966,
         0.902,
-        "A 120-cell spiking ring drives both arms. The reflex adjusts cable payout on the right.",
+        "Same spiking CPG on both sides. The smooth E–I reflex controls tendon payout on the right.",
         12,
         grey,
         False,
@@ -188,7 +195,7 @@ def frames(fig, number, case, title, summary):
     from figures import full_events
 
     osc = fig.add_axes([0.231, 0.668, 0.13, 0.096])
-    osc.set_title("Full cycle   /   spikes", fontsize=11, loc="center")
+    osc.set_title("Smooth   /   full cycle", fontsize=11, loc="center")
     osc.set(
         xlim=(-0.04, 6.04),
         ylim=(159, -4),
@@ -212,7 +219,7 @@ def frames(fig, number, case, title, summary):
     for j, ((_, traj, _, _), label, col) in enumerate(
         zip(
             trials,
-            ["Before    /    LIF ring", "After    /    LIF ring + E–I reflex"],
+            [left, "Smooth E–I"],
             [rust, teal],
         )
     ):
@@ -258,11 +265,13 @@ def frames(fig, number, case, title, summary):
         False,
         "center",
     )
-    lo, hi, spacing = (1.4, 4.6, 0.4) if start < 220 else (2.4, 3.6, 0.2)
+    lo, hi, spacing = (
+        (1.2, 5.2, 0.5) if shape != "sphere" or start < 220 else (2.4, 3.6, 0.2)
+    )
     sections = [
-        (0.672, 0.122, "Contact force  (N)"),
-        (0.506, 0.10, "Gated tension residual  (N)"),
-        (0.287, 0.153, "Neural activity   /   32 cells"),
+        (0.672, 0.122, "Normal load  (N)"),
+        (0.506, 0.10, "Force rate  (N/s)"),
+        (0.287, 0.153, "Smooth reflex   /   32 cells"),
         (0.144, 0.078, "Signed payout  (mm)"),
     ]
     plots = []
@@ -311,10 +320,13 @@ def frames(fig, number, case, title, summary):
                 plots.append((artist, ticks, rows + offset))
         else:
             series = [
-                [(z[:, 73], rust), (active[:, 73], teal)],
-                [(active[:, 76], ink)],
+                [(rawold, rust), (rawnew, teal)],
+                [
+                    (400 * np.diff(rawold, prepend=0), rust),
+                    (400 * np.diff(rawnew, prepend=0), teal),
+                ],
                 None,
-                [(active[:, 75], teal)],
+                [(raw[0][:, 1], rust), (raw[1][:, 1], teal)],
             ][j]
             vals = np.array([arr for arr, col in series])
             span = np.ptp(vals)
@@ -323,7 +335,7 @@ def frames(fig, number, case, title, summary):
             ax.axhline(0, c=pale, lw=0.9)
             for array, col in series:
                 (artist,) = ax.plot([], [], c=col, lw=2 if j != 1 else 1.45)
-                plots.append((artist, np.arange(len(t)), array))
+                plots.append((artist, np.arange(len(array)), array))
                 dynamic.append(artist)
         cursor = ax.axvline(lo, c=GOLD, lw=1, alpha=0.8)
         cursors.append(cursor)
@@ -338,40 +350,31 @@ def frames(fig, number, case, title, summary):
         obj.set_animated(True)
     fig.canvas.draw()
     background = fig.canvas.copy_from_bbox(fig.bbox)
-    # One frame per gauge tick throughout the burst. Repeat once at the end.
-    slow0 = min(260, first - 14)
-    slow1 = max(337, last + 14)
-    ticks = [
-        *range(-72, 0, 4),
-        *range(0, slow0, 4),
-        *range(slow0, slow1),
-        *range(slow1, 599, 4),
-        599,
-    ]
+    ticks = range(-50, 600)
     for i in ticks:
         fig.canvas.restore_region(background)
         end = max(0, i + 1)
         clock.set_text("Free sweep" if i < 0 else f"Simulation time   {i / 100:.2f} s")
         progress.set_xdata([0.033, 0.033 + 0.933 * end / 600])
         rate.set_text(
-            "End of turn"
-            if i == 599
-            else "¼ speed   •   10 ms per frame"
-            if slow0 <= i < slow1
-            else "Real time"
+            "Half speed    /    10 ms per frame" if i < 599 else "End of cycle"
         )
         if i < 0:
             caption = "The arm follows its free circle."
         elif i < start:
-            caption = "The sphere appears in the sweep."
+            caption = "The obstacle is now in the path of the arm."
         elif i < first:
             caption = "Contact changes the tension in the six tendons."
         elif i <= last:
-            caption = summary
+            caption = "The smooth reflex spreads each payout change over several motor steps."
         elif i < stop:
             caption = "Payout decays as the motor cycle continues."
         else:
-            caption = f"Peak force falls by {relief:.1f}% in this encounter."
+            caption = (
+                f"Force-rate variation fell by {rough:.1f}% in this encounter."
+                if comparison == "original"
+                else f"Peak normal load fell by {relief:.1f}% in this encounter."
+            )
         message.set_text(caption)
         pointer.set_xdata([end / 100] * 2)
         for line, times, ids in waves:
@@ -384,7 +387,7 @@ def frames(fig, number, case, title, summary):
             f"{spikes[:end, :24].sum()} excitatory     {spikes[:end, 24:].sum()} inhibitory"
         )
         info.set_text(
-            "Before   %.2f      After   %.2f" % (z[i, 73], active[i, 73])
+            f"{left}   {z[i, 73]:.2f}      Smooth   {active[i, 73]:.2f}"
             if i >= 0
             else ""
         )
@@ -392,8 +395,9 @@ def frames(fig, number, case, title, summary):
             line.set_data(*nodes[:end, -1, :2].T)
             peak_label.set_text("Peak   %.2f N" % np.max(traj[:end, 73], initial=0.0))
         for plot, idx, values in plots:
-            size = np.searchsorted(idx, end)
-            plot.set_data(t[idx[:size]], values[:size])
+            step = 4 if len(values) == 2400 else 1
+            size = np.searchsorted(idx, end * step)
+            plot.set_data(idx[:size] / (100 * step), values[:size])
         for cursor in cursors:
             cursor.set_visible(lo <= i * 0.01 <= hi)
             cursor.set_xdata([i * 0.01, i * 0.01])
@@ -413,11 +417,11 @@ def frames(fig, number, case, title, summary):
                 pts.ctypes.data,
                 radii.ctypes.data,
                 center.ctypes.data,
-                0 if i < 0 else float(case["R"]),
+                0 if i < 0 else len(center),
                 pigment.ctypes.data,
             )
         yield i, frame
-    for _ in range(45):
+    for _ in range(65):
         yield 599, frame
 
 
@@ -426,7 +430,7 @@ def findings(fig):
     from analysis import lower, read, select
 
     fig.clear()
-    p = read("spiking")
+    p = read("shapes")
 
     def text(x, y, label, size=15, c=ink, bold=False, align="left"):
         fig.text(
@@ -448,46 +452,46 @@ def findings(fig):
     text(
         0.056,
         0.918,
-        "PAIRED SIMULATIONS     /     1,024 MATCHED PLACEMENTS",
+        "PAIRED SIMULATIONS     /     128 PLACEMENTS PER SHAPE",
         12,
         teal,
         True,
     )
-    text(0.056, 0.832, "Can a spiking ring replace the rate oscillator?", 26, ink, True)
+    text(0.056, 0.832, "How often did the arm complete the sweep?", 26, ink, True)
     text(
         0.056,
         0.751,
-        "All arms completed the circle. Each drive uses the same E–I reflex and its own passive reference.",
+        "Passage requires over 0.95 turns, radius above 10 mm and a final 0.5 s clear and within 5 mm of the free path.",
         15,
     )
     rule(0.668)
     headers = [
-        "Controller",
-        "Peak force relief",
-        "Time to 0.10 mm",
-        "Free velocity TV",
-        "CPG spikes",
+        "Obstacle",
+        "Peak relief",
+        "Impulse relief",
+        "Passive passes",
+        "E–I passes",
     ]
-    xs = [0.056, 0.455, 0.64, 0.826, 0.944]
+    xs = [0.056, 0.38, 0.575, 0.78, 0.944]
     for i, (x, title) in enumerate(zip(xs, headers)):
         text(x, 0.617, title, 14, grey, True, "right" if i else "left")
     rule(0.572)
     for j, (m, label, col) in enumerate(
         [
-            ("rate", "Rate oscillator", ink),
-            ("three", "LIF ring, 3 filters", rust),
-            ("lif", "LIF ring, 4 filters", teal),
+            ("sphere", "Sphere", ink),
+            ("star", "Star", teal),
+            ("crescent", "Crescent", ink),
+            ("twist", "Twisted S", teal),
         ]
     ):
         a = select(p, "ei", m)
         b = select(p, "passive", m)
-        delay = (a.action - a.contact)[a.action >= a.contact]
         vals = [
             label,
             f"{np.median(lower(a.peak, b.peak)):.1f}%",
-            f"{np.median(delay):.0f} ms",
-            f"{np.median(a.free_tv):.1f} mm/s",
-            str(int(np.median(a.ring))),
+            f"{np.median(lower(a.impulse, b.impulse)):.1f}%",
+            str(b.passed.sum()),
+            str(a.passed.sum()),
         ]
         for i, (x, val) in enumerate(zip(xs, vals)):
             text(x, 0.515 - j * 0.085, val, 16, col, i == 0, "right" if i else "left")
@@ -495,13 +499,13 @@ def findings(fig):
     text(
         0.056,
         0.139,
-        "Medians over six-second turns. Free velocity TV measures repeated changes in tip velocity without an obstacle.",
+        "Relief is the median paired reduction from passive drive. Load sums simultaneous normal forces across the lobes.",
         13,
     )
     text(
         0.056,
         0.088,
-        "Timing runs from contact to payout. Synaptic decoding is simulated in floating point. No chip measurements were made.",
+        "A lower contact load does not guarantee passage. Shape and placement both matter.",
         13,
         grey,
     )
@@ -533,6 +537,8 @@ def movie():
             "libx264",
             "-threads",
             "4",
+            "-preset",
+            "veryfast",
             "-crf",
             "17",
             "-pix_fmt",

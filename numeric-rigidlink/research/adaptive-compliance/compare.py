@@ -63,8 +63,8 @@ def calibrate(case):
     return rows
 
 
-def match(verbose=False):
-    data = read("calibration")
+def match(verbose=False, dataset="calibration"):
+    data = read(dataset)
     target = np.median(data.relief[data.method == "ei"])
     config = {}
     for key, mode in MODES.items():

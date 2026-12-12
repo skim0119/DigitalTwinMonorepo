@@ -26,6 +26,7 @@ check: build/arm.so
 	$(CC) -std=c99 -pedantic -Wall -Wextra -Werror test_fixed.c -o build/testfixed
 	build/testfixed
 	$(PYTHON) verify_matched.py > build/comparisons.txt
+	$(PYTHON) verify_primary.py
 	$(PYTHON) check_tables.py
 	$(PYTHON) verify_cpg.py
 	$(PYTHON) -c "import spiking; spiking.verify()"
@@ -46,9 +47,15 @@ reproduce: build/arm.so
 	$(PYTHON) compare.py
 	$(PYTHON) competition.py
 	$(PYTHON) spiking.py
+	$(PYTHON) primary.py
+	$(MAKE) check package movie
+
+.PHONY: primary
+primary: build/arm.so
+	$(PYTHON) primary.py
 	$(MAKE) check package movie
 
 .PHONY: package
 package: paper
-	zip -q -X paper-source.zip main.tex references.tex ieeeconf.cls figures/*.pdf
+	zip -q -X -FS paper-source.zip main.tex references.tex ieeeconf.cls figures/encounter.pdf figures/response.pdf figures/cycle.pdf figures/maps.pdf figures/shapes.pdf figures/outcomes.pdf
 	unzip -tq paper-source.zip

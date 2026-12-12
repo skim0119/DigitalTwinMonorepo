@@ -107,6 +107,8 @@ def episode(
     spiking=False,
     poles=4,
     events=None,
+    samples=None,
+    balls=None,
 ):
     opt = STRESS[stress].copy() if disturbance is None else disturbance.copy()
     corr = opt.pop("corr", 0.0)
@@ -170,6 +172,8 @@ def episode(
             account=account,
             rhythm=rhythm,
             events=events,
+            samples=samples,
+            balls=None if empty else balls,
             **args,
         )
         if m == "lif":

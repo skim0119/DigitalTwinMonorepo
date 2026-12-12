@@ -74,6 +74,56 @@ struct Body {
     }
     return best;
   }
+  struct Contact {
+    V p{}, n{};
+    int link = 0;
+    double gap, diagonal, load;
+    Q gradient, response;
+  };
+
+  // One normal penalty per lobe, sharing the same joint increment. Projected
+  // coordinate descent solves the positive-definite normal compliance system.
+  double compound(double h, double tau, V moment, double kc,
+                  vector<Contact> &contacts) {
+    Q dq, mob;
+    for (int i = 0; i < D; ++i) {
+      mob[i] = h / ((tau + h) * k[i]);
+      dq[i] = mob[i] * (arm[i] * (i % 2 ? moment.y : moment.x) - k[i] * q[i]);
+    }
+    for (auto &c : contacts) {
+      c.load = 0;
+      c.diagonal = 1 / kc;
+      for (int i = 0; i < 2 * c.link; ++i) {
+        c.gradient[i] = dot(cross(axis[i], c.p - x[i / 2 + 1]), c.n);
+        c.response[i] = mob[i] * c.gradient[i];
+        c.diagonal += c.gradient[i] * c.response[i];
+      }
+    }
+    for (int sweep = 0; sweep < 2048; ++sweep) {
+      double err = 0;
+      for (auto &c : contacts) {
+        double residual = c.gap + c.load / kc;
+        for (int i = 0; i < 2 * c.link; ++i)
+          residual += c.gradient[i] * dq[i];
+        const double change = max(-c.load, -residual / c.diagonal);
+        err = max(err, abs(change));
+        if (change == 0)
+          continue;
+        c.load += change;
+        for (int i = 0; i < 2 * c.link; ++i)
+          dq[i] += change * c.response[i];
+      }
+      if (err < 1.e-10) {
+        for (int i = 0; i < D; ++i)
+          q[i] += dq[i];
+        double total = 0;
+        for (auto &c : contacts)
+          total += c.load;
+        return total;
+      }
+    }
+    return NAN; // surfaced as a Python error
+  }
   // Normal compliance and optional viscous tangential drag at the contact.
   double step(double h, double tau, V moment, V point, V n, int j, double gap,
               double kc, double drag, double mu) {
@@ -172,7 +222,7 @@ struct Reflex {
   double mid = 0, rate = 0, target = 0, release = 0;
   double update(int mode, double residual, double gain, double threshold,
                 double decay, double slew, double replay, double alpha,
-                double *trace) {
+                double *trace, bool continuous) {
     if (mode == Guarded)
       mode = Bipolar;
     if (mode == GuardedSmooth)
@@ -201,6 +251,8 @@ struct Reflex {
     target = (mode == Proportional || mode == Direct)
                  ? clamp(gain * drive, -12., 12.)
                  : clamp(decay * target + gain * event, -12., 12.);
+    if (continuous)
+      return event; // The follower runs on the mechanical clock below.
     if (mode == Smooth) {
       mid += alpha * (target - mid);
       release += clamp(alpha * (mid - release), -slew, slew);
@@ -211,10 +263,12 @@ struct Reflex {
 };
 // One output row per gauge tick. No obstacle state crosses the controller
 // interface.
-extern "C" void simulate(const double *geom, const double *par,
-                         const double *cal, const double *noise, double *out,
-                         double *trace, double *account, double *rhythm,
-                         unsigned char *events) {
+extern "C" void simulate_extended(const double *geom, const double *par,
+                                  const double *cal, const double *noise,
+                                  double *out, double *trace, double *account,
+                                  double *rhythm, unsigned char *events,
+                                  double motor_tau, const double *balls,
+                                  int count, double *samples) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -222,6 +276,7 @@ extern "C" void simulate(const double *geom, const double *par,
          slew = .01 * par[14], direction = par[15];
   V center{par[16], par[17], par[18]};
   double R = par[19], phase = par[20], lead = par[21], h = .01 / sub;
+  const double a = motor_tau > 0 ? -expm1(-h / motor_tau) : 0;
   int T = lround(P * 100);
   // Two signed, linear rate units with opposite cross-couplings.
   // Initialize at the beginning of the warm-up. No reset at insertion.
@@ -237,6 +292,7 @@ extern "C" void simulate(const double *geom, const double *par,
     ring.emplace(phase, par[25]);
   std::vector<Rates> history(T);
   Body body(geom, E);
+  vector<Body::Contact> contacts(count);
   Reflex reflex;
   SpiReflex four{};
   Six co, si, previous{};
@@ -297,7 +353,7 @@ extern "C" void simulate(const double *geom, const double *par,
           residual = radial;
         spike = reflex.update(mode, residual, gain, threshold, decay, slew,
                               noise[idx * 6], par[23],
-                              trace ? trace + 64 * t : nullptr);
+                              trace ? trace + 64 * t : nullptr, a > 0);
       }
     }
     for (int m = 0; m < sub; m++) {
@@ -314,6 +370,11 @@ extern "C" void simulate(const double *geom, const double *par,
         history[t] = u;
       if (recurrent && !ring)
         u = {c * ca - s * sa, s * ca + c * sa};
+      if (a > 0) {
+        reflex.mid += a * (reflex.target - reflex.mid);
+        reflex.release +=
+            clamp(a * (reflex.mid - reflex.release), -slew / sub, slew / sub);
+      }
       body.pose();
       V bend{}, moment{};
       for (int i = 0; i < D; i += 2) {
@@ -348,8 +409,23 @@ extern "C" void simulate(const double *geom, const double *par,
       }
       V point{}, normal{};
       int j = 0;
-      double gap =
-          t >= 0 && R > 0 ? body.closest(center, R, point, normal, j) : 1e9;
+      double gap = 1e9;
+      if (t >= 0 && R > 0) {
+        if (!count)
+          gap = body.closest(center, R, point, normal, j);
+        for (int b = 0; b < count; ++b) {
+          const double *ball = balls + 4 * b;
+          auto &contact = contacts[b];
+          contact.gap = body.closest({ball[0], ball[1], ball[2]}, ball[3],
+                                     contact.p, contact.n, contact.link);
+          if (contact.gap < gap) {
+            gap = contact.gap;
+            point = contact.p;
+            normal = contact.n;
+            j = contact.link;
+          }
+        }
+      }
       gapmin = min(gapmin, gap);
       if (m == sub - 1) {
         for (int i = 0; i <= N; i++) {
@@ -361,8 +437,14 @@ extern "C" void simulate(const double *geom, const double *par,
         row[70] = normal.x;
         row[71] = normal.y;
       }
-      double force =
-          body.step(h, tau, moment, point, normal, j, gap, kc, drag, par[22]);
+      double force = count && t >= 0
+                         ? body.compound(h, tau, moment, kc, contacts)
+                         : body.step(h, tau, moment, point, normal, j, gap, kc,
+                                     drag, par[22]);
+      if (samples && t >= 0) {
+        samples[2 * (t * sub + m)] = force;
+        samples[2 * (t * sub + m) + 1] = reflex.release;
+      }
       if (force > 0 && onset < 0)
         onset = m;
       if (force > peak)
@@ -385,4 +467,13 @@ extern "C" void simulate(const double *geom, const double *par,
     row[78] = peakT;
     row[79] = reflex.charge;
   }
+}
+
+// Preserve the legacy nine-argument entry point for external replay clients.
+extern "C" void simulate(const double *geom, const double *par,
+                         const double *cal, const double *noise, double *out,
+                         double *trace, double *account, double *rhythm,
+                         unsigned char *events) {
+  simulate_extended(geom, par, cal, noise, out, trace, account, rhythm, events,
+                    0, nullptr, 0, nullptr);
 }

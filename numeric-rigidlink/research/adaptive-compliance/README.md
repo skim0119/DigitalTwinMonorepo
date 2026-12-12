@@ -2,24 +2,54 @@
 
 [Six-page paper](paper.pdf) · [LaTeX source](paper-source.zip) · [Before and after video](demo.mp4) · [Research log](PROGRESS.md) · [Hardware protocol](HARDWARE.md)
 
-A numerical SpiRob sweeps past an unexpected sphere. A 120-cell spiking central pattern generator (CPG) or the two-unit rate baseline supplies six tendon readouts for one turn every six seconds. A phase-dependent tension residual selects a group of tendons to release. The arm has no obstacle sensor or online planner. The reduced plant uses [the measured arm geometry](../../assets/taper_arm_geometry_joint.csv) and linear joint elasticity with finite rotations, unilateral cable forces and contact. No code in this study talks to hardware.
+The primary controller is **smooth E–I**. A 120-cell spiking central pattern generator drives a six-second sweep. Six tendon gauges and a phase-indexed free template supply a 32-cell reflex with no obstacle coordinates or load measurements. Each 100 Hz reflex update changes a target. Two serial 50 ms motor filters evolve at 400 Hz with a 60 mm/s signed slew bound. The new deadband, gain and target decay are 0.04 N, 1.8 mm and 380 ms. [Primary settings and experiments](primary.py) define this configuration once. The earlier held controller is the explicit original comparator.
 
-The passive arm completed every nominal trial. The effect to explain is **lower contact load during continued motion**. In the 1,024-placement test, the 32-cell network, four independent signed cells and a one-pole filter reduced median paired peak force by 13.28%, 13.06% and 12.99%. The filter responded earlier and used less positive spool work, but moved on every clear sweep at five times the nominal independent sensor noise. In a new 256-case follow-up, a thresholded filter rejected those disturbances and responded later. Temporal correlation produced frequent false responses across all methods. An energy or execution-speed advantage for Loihi remains an experimental question.
+The [main comparison](results/motor_test.csv) contains 1,024 placements. Smooth E–I reduced median paired peak load 16.52% from passive drive and force-rate variation 89.98% from original E–I. It added 0.263 mm median paired tracking error relative to original E–I. The [ablations](results/motor_ablation.csv) attribute most smoothing to the follower. A simple RC controller gave 17.03% peak relief with the same motor dynamics. Smooth E–I triggered in 212 of 256 [clear turns at 0.20 N gauge noise](results/motor_noise.csv), compared with none for the single LIF. Nominal gauge noise was 0.04 N. There are no new hardware measurements.
 
-The [animation](demo.mp4) uses the same solver, gauge draws and obstacle in both panels. The first 0.72 s is an illustration of free motion using the end of the free orbit. The scored turn begins at insertion. The raster displays every spike. Each circuit lamp remains lit for 50 ms of simulation time. The cursor follows 10 ms solver records, using the bin maximum for load and the final substep's sampled pose. The view slows to one frame per controller tick during the burst. The final card distinguishes these illustrative examples from the test distribution.
+### Animation
 
-| Video start | Encounter |
+The arms share the spiking drive, gauge noise and obstacle. The right arm always uses smooth E–I. The movie runs at half speed with one 10 ms tick per frame, including a half-second free lead-in and a held final frame. The load and payout curves use every 2.5 ms sample. The live force labels use the maximum in the current tick. Raster and circuit lamps show the right arm with 50 ms persistence for the lamps.
+
+| Video start | Obstacle | Left arm |
+| --- | --- | --- |
+| 0.00 s | 90% station, 14 mm sphere | Original E–I |
+| 14.30 s | 60% station, 14 mm sphere | Passive |
+| 28.60 s | 91.1% station, inward-offset sphere | Original E–I |
+| 42.90 s | Five-lobed star | Passive |
+| 57.20 s | Crescent | Passive |
+| 71.50 s | Twisted S | Passive |
+| 85.80 s | Matched outcomes on 128 placements per shape | |
+
+The [compound tests](results/shapes.csv) use the same 128 placements for each obstacle including the reference sphere. Each compound has eleven spherical lobes. The simulator solves simultaneous compressive loads with one closest point per lobe. It reports their sum, which can exceed the magnitude of the resultant. Lobe overlap affects stiffness. The renderer uses identical centers and radii. [Load profiles](figures/shapes.pdf) show the examples. [Supplementary outcomes](figures/outcomes.pdf) show placement, timing and noise effects.
+
+### Primary simulation interface
+
+After building the library, run this example from the study directory.
+
+```python
+import numpy as np
+from primary import sweep
+
+case = dict(id=0, s=.78, R=15., f=0., phase=0.)
+samples = np.empty((2400, 2))
+for name, z, free, center in sweep(case, shape="star", samples=samples):
+    print(name, "peak N", samples[:, 0].max())
+```
+
+The optional samples buffer records normal load and signed payout. Copy it before advancing the generator. Pass trace and events buffers for the reflex and ring as in the original experiments. Low-level experiments.episode preserves the old defaults for historical replays and separate hardware fixtures. The new comparison applies primary.REFERENCE explicitly.
+
+| Results prefix | Design |
 | --- | --- |
-| 0.00 s | 90% station, centered 14 mm sphere |
-| 10.88 s | 60% station, same radius |
-| 23.88 s | 91.1% station, 7.74 mm sphere offset inward |
-| 34.76 s | Test medians and response definition |
+| motor_fit, motor_dev | Seed 61031, 128 cases, 13 gains per alternative followed by a fitted replay |
+| motor_test, motor_ablation | Seeds 61033 and 72061, 1,024 cases each, matched gains and one-change controls |
+| motor_grid | 1,186 admissible placements with an exact free template |
+| motor_noise | Seed 61034, 256 cases, independent and correlated noise with and without obstacles |
+| motor_holdout | Seed 82909, 256 additional placements using both rate and LIF drives |
+| motor_stress | First 128 test cases on the rate drive, including time refinement, friction and calibration drift |
+| shapes | Seed 54771, 128 common admissible placements at four shapes, seven policies including passive |
 
-## Neural rhythm and contact feedback
+Match rows by dataset, stress and id. In these data, ei means smooth E–I, original means held E–I, guard means fixed-gain single LIF. Variation is the sum of absolute second differences of load divided by the sample interval in seconds. Binvar repeats the calculation on 10 ms maxima. Excess subtracts twice the peak from total force variation. Contact, passive_peak and action use mechanical step times in ms. A missing onset or response is −1. The changed flag for noI detects a difference in excitatory spike trains from the full network. RMS is measured in mm from the free tip trajectory. Comparisons use paired changes before taking medians.
 
-The baseline for Tables I–III uses two signed linear rate states. The recurrent weights are the cosine and signed sine of one mechanical phase increment. Only initialization and weight construction need trigonometry for the rhythm. The six fixed output directions are 60 degrees apart. The oscillator runs from warm-up through insertion and contact. Its delayed state drives both tension projections. The reference template stays indexed by the synchronized sample counter. The gated spiking circuit modifies tendon lengths downstream without resetting the rhythm. The combined loop still includes nonlinear thresholds, clipping, slack and contact.
-
-The optional writable float64 rhythm array in study.sim and experiments.episode has shape (ticks, 8). Rows store the two rate states and six normalized readouts at the gauge sampling instant. Figure 2 shows rate readouts and reflex spikes. Figure 5 and the animation use the LIF ring and show the full-cycle CPG and reflex rasters. The passive condition means CPG alone. The analytic sinusoid is retained for verification with recurrent=False. Run verify_cpg.py to compare the two drives in free space and on the held-out contact ensemble.
 
 ## Reproduce locally
 
@@ -35,7 +65,11 @@ make reproduce               # Replace all CSVs by rerunning the entire experime
 
 `make check` writes `build/estimates.txt`, `build/comparisons.txt`, `build/host_trace.csv` and `build/integer_trace.csv`. `make reproduce` also runs the checks, typesetting, packaging and movie generation. The numerical and plotting code only needs NumPy and Matplotlib in Python. The TeX-only package can be built with `latexmk -pdf main.tex` in a clean directory containing the two TeX files, ieeeconf.cls and figures/. The class is the same one used for the previous local manuscript and retains its original licensing header.
 
-## Evidence and code
+Run `make primary` to refresh just the new study, its checks, package and movie. Use `python check_tables.py --write` only when intentionally updating the printed data after new results. The default check fails on stale rows. Replaying the published reference also runs legacy regression checks.
+
+## Earlier experiments and shared code
+
+The remaining sections document the pre-smoothing benchmarks retained for reproducibility. Their controller names and table numbers describe the earlier experiment. For the current paper use the datasets above.
 
 | File | What to inspect |
 | --- | --- |
@@ -105,6 +139,6 @@ The additional timing columns are in ms from insertion. **contact** and **passiv
 
 [Full-cycle raster](figures/cycle.pdf) · [Ring](spiking.h) · [Paired experiment](spiking.py) · [Test data](results/spiking.csv) · [Fresh placements](results/spike_holdout.csv)
 
-Use `episode(case, methods=["passive","ei"], spiking=True, events=ring, trace=tr)` with a writable uint8 ring buffer of shape (2400, 120) and a float64 reflex buffer of shape (600, 64). Copy each buffer before advancing to the next controller. The movie uses this setting. The rhythm comes from a single propagating impulse and has no external phase drive. Fixed weights computed at initialization compensate for the response of the synaptic filters at the target frequency. Only spike events feed the filters. The six-second design uses 400 Hz and four readout stages. Set poles=3 for the ablation. Other periods require a redesign of the propagation delay and readout weights. The reference experiments retain the rate drive by default.
+Use `episode(case, methods=["passive","ei"], spiking=True, events=ring, trace=tr)` with a writable uint8 ring buffer of shape (2400, 120) and a float64 reflex buffer of shape (600, 64). Copy each buffer before advancing to the next controller. This is the original held E–I controller. The rhythm comes from a single propagating impulse and has no external phase drive. Fixed weights computed at initialization compensate for the response of the synaptic filters at the target frequency. Only spike events feed the filters. The six-second design uses 400 Hz and four readout stages. Set poles=3 for the ablation. Other periods require a redesign of the propagation delay and readout weights. The reference experiments retain the rate drive by default.
 
-After make build/arm.so, run spiking.py to reproduce both ensembles. They use identical world coordinates and sensor noise across drives, with each drive calibrated in free space. Tracking errors compare with the original rate trajectory. Relief and response timing use each drive's own passive trial. The stress column identifies rate, three (three filters) and lif (four filters). Free TV is velocity variation on a clear sweep in mm/s. The cells column counts reflex events and ring counts CPG spikes. Figure 5 replaces the two failure examples in the six-page paper. Their [original plot](figures/failure.pdf) remains available.
+After make build/arm.so, run spiking.py to reproduce both ensembles. They use identical world coordinates and sensor noise across drives, with each drive calibrated in free space. Tracking errors compare with the original rate trajectory. Relief and response timing use each drive's own passive trial. The stress column identifies rate, three (three filters) and lif (four filters). Free TV is velocity variation on a clear sweep in mm/s. The cells column counts reflex events and ring counts CPG spikes. The full-cycle raster now appears in Figure 3. Their [original plot](figures/failure.pdf) remains available.
