@@ -5,71 +5,71 @@
 \usepackage{newtxtext,newtxmath}
 \usepackage{amsmath,graphicx,booktabs,cite,microtype}
 \usepackage[hidelinks]{hyperref}
-\hypersetup{pdftitle={When to Give Slack: A Tension Reflex for a Tendon-Driven Soft Arm},pdfauthor={Anonymous}}
+\hypersetup{pdftitle={How Much Feedback Does a Tendon-Driven Soft Arm Need to Yield?},pdfauthor={Anonymous}}
 \graphicspath{{figures/}}
 \newcommand{\T}{^{\mathsf T}}
 \newcommand{\norm}[1]{\lVert #1\rVert}
 \newcommand{\doi}[1]{\href{https://doi.org/#1}{doi: #1}.}
 \newcommand{\pct}{\%}
-\title{\LARGE\bfseries When to Give Slack: A Tension Reflex for a Tendon-Driven Soft Arm}
+\title{\LARGE\bfseries How Much Feedback Does a Tendon-Driven Soft Arm Need to Yield?}
 \author{Anonymous Authors}
 \begin{document}
 \maketitle
 \thispagestyle{empty}
 \pagestyle{empty}
 \begin{abstract}
-Can an arm tracing a circle yield to an unexpected obstacle without locating it? A soft backbone already bends on contact, but length-controlled tendons can resist that motion. We use six measured tensions and the phase of the ongoing command to decide when and on which side to pay out cable. A signed leaky integrate-and-fire reflex compares two projections of the load residual. A local compliance calculation explains why their signs matter. In 1,024 new simulated encounters with spheres, both the passive and feedback arms completed every nominal circle. The gated reflex reduced median paired peak normal force by 13.4\% and impulse by 11.4\%, with four events per turn and a 0.45 mm increase in root mean square tracking error. Peak speed fell, but velocity variation rose. A 32-cell circuit moderated this increase while emitting more spikes. Removing reciprocal inhibition left peak forces unchanged. A continuous controller achieved greater median relief while increasing peak load in more encounters. Friction, time-step refinement and calibration drift expose failures that nominal tests miss. The results support selective unloading during contact under specified numerical conditions. They do not establish hardware safety or a benefit from neuromorphic execution.
+A soft arm can bend around an obstacle while its tendons continue to load the surface. We derive a local rule for selecting which tendons to release using six tensions and the phase of a circular sweep. Across 1,024 simulated encounters, all passive and controlled arms completed the nominal circle. Median paired peak force relief was 13.3\% with a 32-cell excitatory--inhibitory network, 13.1\% with four independent cells and 13.0\% with a leaky accumulator. The accumulator responded a paired median of 70 ms earlier than the network. With independent gauge noise of 0.20 N standard deviation, it also triggered on every clear sweep. A thresholded filter suppressed these responses but acted later. Correlated noise defeated both strategies on most clear turns. Disconnecting reciprocal inhibition changed no peak in a separate ablation study. Directional sensing and graded payout explain the main benefits of the circuit.
 \end{abstract}
 
 \section{Introduction}
-When a soft arm sweeps past an unexpected object, stopping defeats the task and tighter tracking can increase the load. Can the drive yield while the body finds a path around the object?
+Holding a cable at a prescribed length can stiffen a soft arm. When the arm touches a surface it may bend around it yet press harder than necessary. Can the motors release the right cables while the body finds a path past the obstacle?
 
-Spiral graspers draw inspiration from appendages that conform to objects \cite{spirob}. In a tendon-driven arm this adaptability depends on the transmission. An actuator that holds a length can oppose small deformations even when the backbone is very soft \cite{stiff}. A gauge measures cable tension, which can change with posture, preload and contact. It does not measure the normal force on the object. We ask a narrower control question than reconstructing that force. Can the available readings tell the motors which tendons to release?
+Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. A sphere appears in its path (Fig.~\ref{fig:hero}). The controller sees only the six tensions and the command clock, which continues throughout contact.
 
-We study a tapered SpiRob geometry with six tip-anchored tendons. A sinusoidal motor command produces a circular tip path. A previously absent sphere appears without overlapping the arm and stays in place (Fig.~\ref{fig:hero}). The command clock continues. A filtered burst of cable payout lets the obstacle redirect the arm. No contact labels, robot poses, obstacle parameters, trained weights or online trajectory optimization enter the controller.
-
-\begin{figure}[t]
+\begin{figure}[b]
 \centering\includegraphics[width=.96\columnwidth]{encounter}
-\caption{A simulated encounter. Left, the arm at 3.11 s, with its free circle dashed. Right, a magnified projection of the tip paths onto the sweep plane. The sphere touches the body near the tip. Overlap in projection does not measure penetration. The arrow shows the sweep direction.}
+\caption{Simulated encounter at 3.11 s and projected tip paths. The dashed line marks free motion. The arrow gives the sweep direction. Projected overlap does not measure penetration.}
 \label{fig:hero}
 \end{figure}
 
-We derive a local release rule, test it on new placements and ask whether an opponent circuit improves on a single cell.
+Can temporal integration reject disturbances and staggered thresholds grade the release? Does inhibition suppress opposing commands at reversals? We compare spiking and conventional controllers at similar force relief, measuring response time and positive spool work.
 
 \subsection{Related work}
-Tendon routing, stretch and slack affect loaded motion \cite{rucker,stiff}. Actuation readings support contact estimation \cite{hu}, including motor-based sensing on a spiral robot \cite{alsarraj}. Related approaches compare expected and observed sensor responses \cite{expect}, estimate contact over a time horizon \cite{mhe} or use an observer for variable admittance \cite{adm}. Our controller needs only a release direction. While Loihi has supported trajectory generation \cite{loihi}, here a periodic command supplies the trajectory and spikes modulate payout.
+Tendon routing and displacement affect loaded stiffness \cite{stiff,rucker}. Actuation readings support contact estimation \cite{hu}, including on a spiral robot \cite{alsarraj}. Prior work compares predicted and observed signals \cite{expect}, locates contact over a moving horizon \cite{mhe} or regulates admittance with an observer \cite{adm}. Here a free sweep supplies the expected tensions. We seek only a release direction.
+
+Spiking interneurons can mediate grasping \cite{tieck} and artificial reflex arcs can couple sensing to actuation \cite{he}. Neuromorphic hardware has supported trajectory generation \cite{loihi} and energy and latency measurements in force control \cite{amaya}. We ask which circuit operations help under a common sensing and actuation interface.
 
 \section{A Length-Driven Arm in Contact}
 \subsection{Geometry and actuation}
-The centerline comprises 20 rigid spans with total length $L=262.43$ mm. The fixed first span is 22.13 mm long. Outer diameters taper from 36.36 to 13.45 mm. The 19 joints apply successive local rotations $R_y(q_{jx})R_x(-q_{jy})$ with bending coordinates $q_j\in\mathbb R^2$. Link positions follow by advancing along the rotated local $z$ axes. We use measured span lengths $l_j$ and annular radii $r_j,r_{ij}$ at the distal end of span $j$. Our linear joint stiffness and effective tendon arm are
+The 20 rigid spans total $L=262.43$ mm with a fixed 22.13 mm first span. Diameters taper from 36.36 to 13.45 mm. Each of 19 two-axis joints rotates the local frame by $R_y(q_{jx})R_x(-q_{jy})$ before advancing along local $z$. Measured lengths $l_j$ and distal outer and inner radii $r_j,r_{ij}$ give the linear joint model
 \begin{equation}
  K_j=\frac{E\pi(r_j^4-r_{ij}^4)}{4l_j}I_2,\qquad a_j=0.74r_j.
 \end{equation}
-We take $E=1$ MPa and $K=\mathrm{diag}(K_j)$. These values define a numerical specimen. Only the geometry comes from arm measurements. We neglect gravity, inertia, twist, extension, self-contact and material memory. The finite rotations and contact retain geometric nonlinearities.
+We assume $E=1$ MPa and set $K=\mathrm{diag}(K_j)$. Only geometry is measured. We omit gravity, inertia, twist, stretch of the backbone, self-contact and material memory.
 
-Write $u(\psi)=(\cos\psi,\sin\psi)\T$, $e_i=u(i\pi/3)$ for $i=0,\ldots,5$, and $B=[a_1I_2\ \cdots\ a_{19}I_2]$. A constant moment-arm approximation gives the path shortening $e_i\T Bq$. Each cable traverses all joints to the tip. With $[x]_+=\max(x,0)$, the motor shortening $m_i$ and tension $T_i$ obey
+Let $u(\psi)=(\cos\psi,\sin\psi)\T$, $e_i=u(i\pi/3)$ for $i=0,\ldots,5$, $B=[a_1I_2\ \cdots\ a_{19}I_2]$ and $[x]_+=\max(x,0)$. With joint angles stacked in $q$, tendon shortening due to bending is $e_i\T Bq$. Motor shortening, tension and generalized moments obey
 \begin{align}
  m_i&=b+A e_i\T u(\phi)-p_i,\label{eq:m}\\
  T_i&=k_t[m_i-e_i\T Bq]_+,\quad
  M=B\T\sum_i e_iT_i.\label{eq:t}
 \end{align}
-The free drive uses $b=2$ mm, $A=13$ mm, $k_t=2$ N/mm and period $P=6$ s. Phase advances at $2\pi/P$. Positive $p_i$ releases cable. $M$ is the vector of generalized tendon moments. The spring represents transmission compliance, and slack cables carry no load.
+We use bias $b=2$ mm, amplitude $A=13$ mm, cable stiffness $k_t=2$ N/mm and $\dot\phi=2\pi/(6~\mathrm{s})$. Payout $p_i\ge0$ releases cable.
 
-When all cables are taut, $\sum e_i=0$ and $\sum e_i e_i\T=3I_2$. Holding motor lengths adds $3k_tB\T B$ to the bending stiffness. Common preload cancels in the moment and affects the margin to slack. This reduction cannot represent axial compression stiffening from co-contraction.
+For taut cables, $\sum e_i=0$ and $\sum e_i e_i\T=3I_2$. Holding lengths adds $3k_tB\T B$ to bending stiffness. Bias affects the slack margin but cancels from $M$. The model excludes axial stiffening due to compression.
 
 \subsection{Motion and contact}
 The overdamped balance is $\tau K\dot q+Kq=M+g\T F$, with $\tau=80$ ms, normal force $F$ and gap gradient $g$. For a sphere of center $c$ and radius $R$ the signed gap is
 \begin{equation}
  d(q)=\min_{0\le s\le L}\{\norm{x(q,s)-c}-r(s)-R\}.
 \end{equation}
-Here $x$ and $r$ interpolate the centerline and outer radius on each span, with constant radius on the first. The closest span and point are recomputed each step. At a unique minimum, $g=n\T J$ for outward sphere normal $n$ and the position Jacobian $J$ of that point. We resolve one resultant contact. Competing minima can exchange abruptly.
+We interpolate centerline $x$ and radius $r$ linearly on each span, with constant radius on the first. At each step one closest point determines contact. For a unique minimum, $g=n\T J$ with outward sphere normal $n$ and point Jacobian $J$.
 
 For $h=2.5$ ms, let $D=hK^{-1}/(\tau+h)$ and $w=D(M-Kq)$. Treating the spring implicitly and the tendon moments explicitly gives
 \begin{align}
  F&=\frac{[-d-gw]_+}{1/k_c+gDg\T},\qquad
  q^+=q+w+Dg\T F,\label{eq:step}
 \end{align}
-using a linearized gap and normal penalty $k_c=5$ N/mm. The nominal sphere is frictionless. A stress test adds tangential resistance opposing the predicted centerline point velocity, with magnitude $\min(0.1\norm{v_t},\mu F)$ in N for $v_t$ in mm/s. The solver couples tangential and normal increments and bisects the effective drag to enforce the cap. This is a sliding approximation without a static friction state.
+with linearized gap and penalty $k_c=5$ N/mm. The nominal contact is frictionless. Stress tests couple a tangential force opposing predicted point velocity $v_t$ (mm/s) to the normal solve. Bisection limits viscous drag to $\min(0.1\norm{v_t},\mu F)$ N. We omit static friction.
 
 \section{From Measured Tensions to Payout}
 \subsection{Which side should yield?}
@@ -78,13 +78,13 @@ For gauge residuals $\Delta T_i=T_i-T_i^0(\phi)$ relative to a clear cycle, defi
  z=\tfrac13\sum_i e_i\Delta T_i,\qquad
  r_\beta=u(\phi+\beta)\T z.\label{eq:res}
 \end{equation}
-The spatial first harmonic cancels equal gauge offsets. The radial component $r_0$ has a direct mechanical interpretation. Freeze the normal, Jacobian and phase about the free equilibrium. Assume taut cables, no previous payout and a small sustained frictionless load. Writing $S=\sum_j a_j^2/(K_j)_{11}$ gives $BK^{-1}B\T=SI_2$. Then
+This harmonic cancels common offsets. Freeze the normal, Jacobian and phase at free equilibrium. Assume taut cables, zero payout and a small sustained frictionless load. With $S=\sum_j a_j^2/(K_j)_{11}$, $BK^{-1}B\T=SI_2$ gives
 \begin{align}
  H\delta q&=g\T F,\quad H=K+3k_tB\T B,\\
  z&=-k_t B\delta q=-\frac{k_t BK^{-1}g\T}{1+3k_t S}F.
  \label{eq:gain}
 \end{align}
-The last equality follows by left multiplying the first by $BK^{-1}$. The factor multiplying $F$ depends on geometry. At the fixed base $g=0$ and even a large force can be invisible.
+Left multiplication by $BK^{-1}$ gives (\ref{eq:gain}). At the fixed base $g=0$ and a load can be invisible.
 
 A signed scalar $y$ produces six nonnegative payouts
 \begin{equation}
@@ -95,117 +95,93 @@ Both signs release cable. Negative $y$ releases the opposing group. At fixed $F$
  \delta d=-\tfrac32 k_t g H^{-1}B\T u(\phi)y
           =\tfrac32 (r_0/F)y.\label{eq:sign}
 \end{equation}
-For maintained compliant contact, the force change is $-\delta d/(1/k_c+gH^{-1}g\T)$. Thus the sign of $r_0$ selects a locally unloading direction for $F>0$. When the initial loading is tangential, $r_0$ can be small. A phase lead admits some tangential signal, at the risk of choosing the wrong side. The argument is local. Residuals after payout include the controller's own action, and slack changes $H$.
+Under maintained contact the force change is $-\delta d/(1/k_c+gH^{-1}g\T)$. Hence the sign of $r_0$ locally selects an unloading direction for $F>0$. Phase lead admits tangential signal when $r_0$ is small but can reverse this choice. Payout itself alters residuals, and slack changes $H$.
 
 \begin{figure*}[t]
 \centering\includegraphics[width=.98\textwidth]{response}
-\caption{A, opponent pools with recurrent excitation and cross-inhibition. B and C, two simulated encounters. From top, gated network input, one tick per spike in 32 rows, pre-reset voltage normalized by threshold for the first active-side E (green) and I (purple) cells, signed payout and normal force. Zero is the nominal encounter phase. The force signal is withheld from all controllers.}
+\caption{A, two opponent pools with cross-inhibition. B and C, centered and inward-offset encounters. Rows show the selected residual, all 32 spike trains, pre-reset voltage relative to threshold for the first active-side E (green) and I (purple) cells, signed payout and normal force. Zero denotes mid-turn. Force is withheld from the controller.}
 \label{fig:response}
 \end{figure*}
 
-\subsection{Signed leaky integrate-and-fire reflex}
-At 100 Hz we sample the gauges and look up the free tensions at the measurement phase. The original reflex uses $r_{0.6}$ (angles in radians). The gated version uses
+\subsection{Shared direction gate and single-cell controller}
+At 100 Hz we sample the gauges and look up the free tensions at the measurement phase. With angles in radians, the gate selects
 \begin{equation}
  r=\begin{cases}r_0,&r_0r_{0.6}<0,\\r_{0.6},&\text{otherwise}.\end{cases}
  \label{eq:gate}
 \end{equation}
-This uses only the command clock and the gauge readings. No estimate of $g$ enters the rule. We process sample $k-2$ at tick $k$, initializing the states to zero. Sampling at the last mechanical substep of each tick makes the nominal reading 12.5 ms old at command application. With $b_r=\mathrm{sgn}(r)[|r|-0.08]_+$ in N, the signed integer charge evolves as
+A pilot informed the lead, deadband and decoder constants. All states start at zero. Tick $k$ processes sample $k-2$, taken at the start of the last mechanical substep and thus 12.5 ms old. With $b_r=\mathrm{sgn}(r)[|r|-0.08]_+$ in N, the signed integer charge follows
 \begin{align}
  v^-&=\mathrm{trunc}(218v/256)+\mathrm{round}(1000b_r),\\
  e&=\mathrm{sgn}(v^-)\,\mathbf 1_{|v^-|\ge1000},\quad
  v^+=(1-|e|)v^-.
 \end{align}
-The sign identifies a tendon group. We limit the command state $w_c$ to $\pm12$ mm and its follower to a change of $0.6$ mm per tick, writing $\mathcal C_a(x)=\max(-a,\min(a,x))$:
+Let $\mathcal C_a$ clip to $[-a,a]$. For gain $G$, the decoder and scalar payout in mm obey
 \begin{align}
- w_c^+&=\mathcal C_{12}(\exp(-0.01/0.25)w_c+1.2e),\\
+ w_c^+&=\mathcal C_{12}(\exp(-0.01/0.25)w_c+Ge),\\
  y^+&=y+\mathcal C_{0.6}(0.18(w_c^+-y)).
 \end{align}
-The scalar is held between ticks while the phase in (\ref{eq:pay}) advances. The slew bound applies to $y$, not to total motor velocity. There is no change to the reference phase or stop command. The signed threshold and reset are a bipolar LIF abstraction. Projection and decoding run in floating point.
+Between ticks $y$ is held while phase advances. Only $y$ is slew limited. The original leaky integrate-and-fire (LIF) cell uses $G=1.2$ mm per pulse.
 
-\section{Numerical Experiments}
-\subsection{Task and sampling}
-After one warm-up turn, a sphere appears at the beginning of the scored revolution. The free tip traces a 90.0 mm radius circle with less than 0.02 mm radial range. We draw station $\xi\in[0.4,1]$, radius $R\in[6,24]$ mm, offset fraction $f\in[-0.75,0.75]$ and encounter phase $\phi_*\in[0,2\pi)$ independently and uniformly. At mid-turn the command reaches $\phi_*$. The center is placed at the corresponding free centerline point $x(\xi L)$ plus a radial offset $f(R+r(\xi L))$ in the sweep plane. Negative $f$ moves the sphere inward. We require its center to be on the same side of the axis as the nominal tip and at least 3 mm initial surface clearance. This excludes many proximal placements. Station indexes construction, not necessarily the actual point of contact.
-
-We replay each geometry with the same initial state, phase and independent Gaussian gauge noise of standard deviation 0.04 N per channel and sample, shared across controllers. A pilot sweep informed the lead, pulse size and decay. We then separated three numerical samples:
-\begin{itemize}
-\item A: 512 of 655 proposals, noiseless reference, for the original lead reflex, ablations and failure analysis.
-\item B: 512 of 666 new proposals, for a smoother decoder selected on the first 128 A cases. Reference noise is the mean of four independent clear sweeps.
-\item C: 1,024 of 1,338 new proposals, with the same noisy calibration as B, for the direction gate developed from A. The gate was fixed before running C.
-\end{itemize}
-The random seeds are 12409, 24110 and 35011. These are independent placements in one model family. They do not sample different physical robots. We also evaluate a fixed grid at zero encounter phase to separate geometry from sampling density.
-
-\subsection{Controls and endpoints}
-The passive control keeps the motor trajectory unchanged through contact. A softer passive transmission uses $k_t=0.5$ N/mm, $b=8$ mm, $A=17.11384$ mm and phase advance 0.018555 rad. These match the free path and mean tension by compensating the discrete harmonic response of $Bq$. A mistimed control cyclically shifts the lead event train a quarter turn later within the available control ticks.
-
-Other controls use the same decoder where applicable. Radial LIF uses $r_0$. An unsigned LIF takes the largest positive channel residual. A threshold control sends a signed pulse whenever $|b_r|\ge0.15$ N without integration. A proportional control replaces $w_c^+$ by $\mathcal C_{12}(4b_r)$ in mm. A continuous rate control replaces $e$ by $\rho^+=0.85\rho+0.15b_r$ using numerical inputs in N. These last three use the lead projection. For the filtered LIF variant, decay time is 0.15 s and two cascaded followers of coefficient 0.10 replace the single follower, retaining the final slew limit.
-
-The primary endpoint is paired peak normal force relief, $100(1-F_{\rm peak}/F_{\rm passive})$. We integrate $F$ at the mechanical step for normal impulse. We compute tip RMS error in 3-D relative to the time-matched free trajectory. With 10 ms tip differences divided by the sample interval giving $v_k$, we measure peak speed and velocity variation $V=\sum_k\norm{v_{k+1}-v_k}$. The latter penalizes repeated corrections. Passage requires more than 0.95 net revolutions of unwrapped tip azimuth, projected radius always above 10 mm, and the final 0.5 s free of contact and within 5 mm of the reference. A peak increase above 1\% counts as adverse. We report medians of paired changes with percentile intervals from 10,000 resamples of whole placements. These quantify sampling variation conditional on the simulator.
-
-\begin{figure*}[t]
-\centering\includegraphics[width=.99\textwidth]{maps}
-\caption{Gated LIF peak relief relative to passive drive over 1,186 admissible grid placements. Sphere radius varies in 1 mm steps, station in 2.5 percentage point steps. Gray cells fail the insertion criteria. Pale cells show little relief even where the arm touches. Each panel uses the same color scale. The highest relief occurs just short of the tip for many centered encounters.}
-\label{fig:maps}
-\end{figure*}
-
-\section{Results}
-\subsection{Why the direction matters}
-In sample A the lead reflex reduced median paired peak force by 17.4\% and impulse by 14.4\%. Six cases were adverse. The unsigned reflex gave 4.2\% peak relief and 129 adverse cases. Shifting the events by a quarter turn gave zero median peak relief and eight failed passes. Timing and direction both affected relief.
-
-We evaluated (\ref{eq:gain}) offline on the passive trajectory at the first command event in each of the 511 firing trials. All cables were taut at those snapshots. The median norm of the coefficient mapping normal load to tension residual was 0.37, 0.77 and 1.59 for stations $[0.4,0.6)$, $[0.6,0.8)$ and $[0.8,1]$, respectively. The median time from first contact to first event fell from 640 to 460 to 150 ms. Thus large base-side loads can produce late reactions. A local direction opposite to the first event occurred in 88 cases, including all six adverse peaks. Many of the 88 still benefited as the arm moved. This observation motivated (\ref{eq:gate}).
-
-In Fig.~\ref{fig:response}B the gated single cell and network reduce the peak from 1.38 to 0.55 and 0.53 N, respectively. In C a 7.74 mm inner sphere recruits the opposing pool. Both controllers peak at 0.63 N versus 0.69 N passively.
-
-\subsection{Relief versus tracking on new placements}
-\begin{table}[t]
-\caption{Paired changes on sample C, 1,024 encounters}
-\label{tab:main}
-\centering\small
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-Controller & Peak $\downarrow$ & Imp. $\downarrow$ & $\Delta$RMS & $\Delta V$ & Adverse\\
- & (\%) & (\%) & (mm) & (\%) & (count)\\
-\midrule
-Soft spring &10.7&10.9&0.66&5.0&5\\
-Proportional &10.0&5.6&0.27&17.8&53\\
-Threshold &14.2&16.9&0.66&59.5&32\\
-Continuous rate &22.6&14.4&0.80&2.3&59\\
-Radial LIF &9.1&10.0&0.52&17.4&1\\
-Lead LIF &14.1&10.6&0.51&15.3&11\\
-Filtered lead &13.2&8.3&0.50&0.3&23\\
-\textbf{Gated LIF} &\textbf{13.4}&11.4&0.45&15.2&\textbf{0}\\
-Filtered gate &12.4&9.2&0.48&0.4&3\\
-\bottomrule
-\end{tabular}
-\par\smallskip
-\parbox{.97\columnwidth}{\footnotesize Positive relief indicates lower peak or impulse. Positive $\Delta$ indicates larger tracking error or velocity variation. All rows passed every nominal case.}
-\end{table}
-
-In sample C the median peak was 0.941 N for passive drive and 0.711 N for gated LIF. Median paired reduction was 0.128 N (95\% interval 0.115--0.142), or 13.4\% (12.1--14.4\%). These paired statistics differ from a ratio of marginal medians. Of 1,024 peaks, 915 fell by more than 1\%, 33 fell by smaller amounts and 76 were unchanged at recorded precision. Impulse fell by 11.4\% (10.5--12.3\%). Median paired tracking cost was 0.45 mm (0.40--0.52). The largest gated RMS error was 25.95 mm. All passive and gated trials passed, so this comparison establishes no nominal increase in passage probability.
-
-\begin{figure*}[t]
-\centering\includegraphics[width=.98\textwidth]{outcomes}
-\caption{Sample C. A, individual gated trials and 10\%-station bin medians for inner ($f<-0.25$), center ($|f|\le0.25$) and outer placements. Lines omit bins with fewer than eight cases. B, controller medians. Rightward means lower peak load and upward means more velocity variation. P denotes proportional feedback.}
-\label{fig:outcomes}
-\end{figure*}
-
-The matched soft transmission alone gives 10.7\% relief. Rate control gives 22.6\% but raises 59 peaks by over 1\% (Table~\ref{tab:main}). These comparisons depend on gain.
-
-\subsection{Location, smoothness and event count}
-In C, median relief rose from 6.3\% to 11.1\% to 33.8\% across the station bands ($n=174,437,413$). Inner, center and outer placements yielded 3.3\%, 20.9\% and 14.2\% (Figs.~\ref{fig:maps} and \ref{fig:outcomes}). Relief was 9.8\% below 12 mm radius and 16.9\% at 18 mm or more. Clearance selection couples size and station.
-
-Gating reduced peak speed by 5.2\% but increased $V$ by 15.2\%. Filtering the gated output nearly eliminated this median increase but raised one peak by 29.1\%. Four median events still required 155 median ticks with payout changes above 0.001 mm. In B, filtering the lead decoder doubled median events from four to eight.
-
-\subsection{Does reciprocal inhibition improve unloading?}
-We compared the gated single cell with two opponent pools (Fig.~\ref{fig:response}A). Each sign $s=\pm1$ has 12 excitatory (E) and four inhibitory (I) cells. Let $E_s,I_s$ denote the fractions firing on the previous tick. Every cell updates $v^-=[0.85v+J]_+$, fires at threshold and resets to zero. The currents are
+\subsection{Opponent circuit and independent cells}
+For each sign $s=\pm1$, the network has 12 excitatory (E) and four inhibitory (I) cells (Fig.~\ref{fig:response}A). With $E_s,I_s$ the previous tick's firing fractions, each cell updates $v^-=[0.85v+J]_+$, fires at threshold and resets to zero. The currents are
 \begin{align*}
  J_{sj}^{E}&=[s b_r]_++0.18E_s-0.55I_{-s}-a_{sj},\\
  J_{sj}^{I}&=1.5E_s.
 \end{align*}
-Thresholds are $0.65+0.06j$ for E and $0.35+0.15j$ for I, indexed from zero within each pool. Adaptation updates as $a^+=0.93a+0.075 S$ for E spike indicator $S$. All states start at zero. The new E fraction difference replaces $e$ in the same payout filter. This floating-point network uses no training.
+Thresholds are $0.65+0.06j$ for E and $0.35+0.15j$ for I from index zero. Adaptation follows $a^+=0.93a+0.075 S$ for E spike indicator $S$. The new fraction difference $E_+^+-E_-^+$ gives $e$ with $G=1.2$. No weights are trained.
+
+Four independent signed cells use $v^-=0.85v+b_r$ and thresholds $\theta_j=0.65+0.22j$, $0\le j<4$. They emit $\mathrm{sgn}(v^-)$ at $|v^-|\ge\theta_j$ and reset on firing. Their mean emission gives $e$. From rest, constant input yields $v_n=b_r(1-0.85^n)/0.15$ before reset. Hence firing requires $|b_r|>0.15\theta_j$, allowing partial recruitment.
+
+\subsection{Nonspiking controls}
+All alternatives share $b_r$ and the follower. Proportional control sets $w_c^+=\mathcal C_{12}(G b_r)$. A leaky accumulator (RC) uses $e=b_r$. A Schmitt relay sets $e$ to the input sign at $|b_r|\ge0.15$ N, otherwise retaining its previous value until $eb_r\le0.075$ N clears it. A static bank outputs the signed fraction of the 12 excitatory thresholds satisfying $|b_r|\ge0.15\theta_j$.
+
+After examining clear RC trials we added a thresholded filter (RC+$\theta$) to test rejection without resets. It uses $u_f^+=0.85u_f+b_r$ and $e=\mathrm{sgn}(u_f^+)[|u_f^+|-0.65]_+$.
+
+\section{Numerical Experiments}
+\subsection{Geometry and paired trials}
+After one warm-up turn, a stationary sphere appears at the start of the scored turn. The free circle has 90.0 mm radius and less than 0.02 mm radial range. We independently sample uniform station $\xi\in[0.4,1]$, radius $R\in[6,24]$ mm, offset $f\in[-0.75,0.75]$ and mid-turn phase $\phi_*\in[0,2\pi)$. The center is the mid-turn free point $x(\xi L)$ shifted by $f(R+r(\xi L))$ radially outward in the sweep plane. We require 3 mm initial clearance and a positive dot product of projected center and mid-turn tip. This excludes many proximal placements. Station specifies placement, not contact location.
+
+Controllers share initial conditions and noise draws. Passive drive sets $p_i=0$. Independent Gaussian gauge noise has nominal standard deviation (SD) 0.04 N per reading. We average four noisy free sweeps for the template unless noted.
+
+\emph{Mechanism.} A pilot (512 trials, seed 12409, exact template) motivated the gate. Separate tests assessed the gate (1,024 placements, seed 35011) and individual network ablations without retuning (1,024, seed 72061). We added the uniform-threshold ablation retrospectively.
+
+\emph{Gain selection.} We kept the original single cell and network fixed. Each alternative, including a retuned single cell, used 13 gains $G_0 2^{k/2}$, $k=-6,\ldots,6$, on 128 development placements (seed 61031). Anchors were 4 for proportional, 0.3 for relay and bank, 0.12 for RC+$\theta$ and 1.2 otherwise. Nearest matching sometimes selected excessive gains on declining curves in a pilot. We therefore interpolated log gain at the first crossing of the network's median peak relief or selected maximum relief if unattained. We evaluated the fixed gains on 1,024 new placements (1,342 proposals, seed 61033).
+
+\emph{Noise follow-up.} On 256 fresh placements (seed 61034) we added RC+$\theta$ and integer four-cell control. Clear replays span SD 0.04--0.28 N. At 0.20 N we also applied a stationary first-order autoregression with coefficient 0.8 to each channel, preserving combined measurement and template variance.
+
+\subsection{Endpoints}
+Peak relief is $100(1-F_{\rm peak}/F_{\rm passive})$. We integrate normal force at each mechanical step for impulse. A peak rise over 1\% is adverse. We measure 3-D tip RMS error from the time-matched free path and velocity variation $V=\sum_k\norm{v_{k+1}-v_k}$ using 10 ms tip differences divided by the sample interval. Higher $V$ indicates larger or more frequent velocity changes. Passage requires over 0.95 net turns in unwrapped azimuth, projected radius above 10 mm and a final 0.5 s free of contact within 5 mm of reference. We report median paired changes with 95\% percentile intervals from 10,000 whole-placement bootstrap resamples, conditional on the model.
+
+Delay runs from the first loaded passive step to the first $|y|\ge0.10$ mm. We also count crossings before the passive peak and during clear sweeps. The latter are unsolicited responses. Passive contact times use the start of the substep. We flag early and missing responses.
+
+With tensions $T_i^-,T_i^+$ under old and new commands at the same pre-step pose, positive spool work is
+\begin{equation}
+ W_+=\sum_{\mathrm{steps}}\sum_i
+ \frac{[(T_i^+)^2-(T_i^-)^2]_+}{2k_t}.
+ \label{eq:work}
+\end{equation}
+This includes the circular drive and ignores energy recovery, electrical losses and computation.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.99\textwidth]{maps}
+\caption{Single LIF relief on 1,186 admissible placements at zero phase with an exact template. Steps are 1 mm in radius and 2.5 percentage points in station. Gray cells fail insertion criteria. All panels use the same scale.}
+\label{fig:maps}
+\end{figure*}
+
+\section{Results}
+\subsection{Where does the direction signal help?}
+In the pilot a single LIF using $r_{0.6}$ alone gave 17.4\% relief and six adverse peaks. Using the largest positive residual gave 4.2\% and 129 adverse peaks. A circular quarter-turn delay of the original events gave zero median relief and eight failures.
+
+At the first event in 511 firing trials, all passive cables were taut. The median norm of the force coefficient in (\ref{eq:gain}) was 0.37, 0.77 and 1.59 for stations $[0.4,0.6)$, $[0.6,0.8)$ and $[0.8,1]$. The local sign opposed the first event in 88 cases including all six adverse peaks, motivating (\ref{eq:gate}).
+
+In the gate test, switching from $r_{0.6}$ to (\ref{eq:gate}) reduced adverse peaks from 11 to zero and relief from 14.1\% to 13.4\%. A softer passive transmission (0.5 N/mm) matched for free motion and tension ($b=8$ mm, $A=17.114$ mm, phase advanced 0.01856 rad) gave 10.7\% relief and five adverse peaks. Fig.~\ref{fig:maps} maps the single-cell effect.
+
+\subsection{What does inhibition contribute?}
+In Fig.~\ref{fig:response}B the single cell and network reduce the peak from 1.38 to 0.55 and 0.53 N, respectively. In C an inner sphere recruits the opposing pool.
 
 \begin{table}[t]
 \centering\small\setlength{\tabcolsep}{3.5pt}
-\caption{New matched neural trials, 1,024 placements}
+\caption{Circuit ablations on 1,024 paired placements}
 \label{tab:ei}
 \begin{tabular}{@{}lrrrrr@{}}
 \toprule
@@ -215,64 +191,119 @@ Single gated &13.2&12.1&13.3&4&0\\
 Full E--I &13.9&10.8&3.2&71&0\\
 No cross-inhibition &13.9&10.8&3.2&71&0\\
 No adaptation &16.1&12.4&5.8&84&0\\
-No E recurrence &13.8&10.3&2.1&67&0\\
+No E recurrence &13.7&10.3&2.1&67&0\\
 Uniform thresholds &11.9&11.0&11.5&64&0\\
 No direction gate &16.1&9.7&2.7&71&42\\
 \bottomrule
 \end{tabular}
 \par\smallskip
-\parbox{.97\columnwidth}{\footnotesize Changes in percent relative to passive. Spikes count all cells per sweep, including I cells with disconnected outputs. Adverse counts use the same 1\% criterion.}
+\parbox{.97\columnwidth}{\footnotesize Peak and impulse relief and $V$ change are percentages relative to passive. Spikes count all cells per turn, including disconnected interneurons. Adverse counts use the 1\% criterion.}
 \end{table}
 
-On fresh draws under the C protocol (seed 72061), all controllers passed every trial. The network added 0.51 percentage points of median paired peak relief over the single cell (95\% interval 0.40--0.61). Velocity variation rose less, at a cost of more spikes and weaker impulse relief (Table~\ref{tab:ei}). The median RMS penalty fell from 0.40 to 0.31 mm.
+The network improved paired relief by 0.51 percentage points (pp) over the single cell (0.40--0.61), with less velocity variation but more spikes (Table~\ref{tab:ei}). All ablation trials passed.
 
-We altered one mechanism at a time, retaining the lead projection when removing the gate. Disconnecting inhibitory outputs changed no recorded peak and altered velocity variation by more than 0.001 mm/s in only two trials. The rectified input usually recruits one side at a time. Inhibitory firing alone provides little evidence of competition. Removing adaptation increased both unloading and spike count. Removing the direction gate produced 42 adverse peaks. Setting all thresholds to their respective pool means (0.98 and 0.575) synchronized each pool. The median number of nonzero decoder ticks fell from 21 to four and the increase in velocity variation rose from 3.2\% to 11.5\%. Distributed thresholds allow partial volleys, giving smaller increments than the all-or-none response of identical cells. The data favor the gate for directional selection and threshold diversity for finer payout increments. The value of inhibition during rapid reversals remains open.
-\subsection{Limits of transfer}
-\begin{table}[t]
-\caption{Gated LIF stress tests on the first 128 C placements}
-\label{tab:stress}
-\setlength{\tabcolsep}{3pt}
+What would make inhibition relevant? Starting from rest with $b_r\ge0$ throughout, the negative pool stays silent by induction. Inhibition from the positive side acts only on cells already clamped at zero. Disconnecting it cannot change payout. The same argument holds for negative drive. Sign changes permit interaction but need not cause it.
+
+In paired replays, inhibitory cells fired in 1,019 encounters and both excitatory signs fired in 116. Disconnecting inhibitory outputs changed the excitatory spike train in only two of 1,024 trials and changed no peak. In contrast, removing the direction gate left $r_{0.6}$ alone and produced 42 adverse peaks. Equal thresholds within each pool (0.98 E, 0.575 I) synchronized spikes. Median active decoder ticks fell from 21 to four and the rise in $V$ grew from 3.2\% to 11.5\%. Threshold diversity allowed smaller corrections.
+
+\begin{table*}[t]
 \centering\small
+\caption{Gain calibration on 128 development placements and results on 1,024 new paired encounters}
+\label{tab:matched}
+\begin{tabular*}{.99\textwidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+\toprule
+& & Dev. & \multicolumn{8}{c}{Test placements}\\
+\cmidrule(l){4-11}
+Controller & $G$ & Peak & Peak & Impulse & $\Delta$RMS & $\Delta V$ & $\Delta W_+$ & Delay & Before peak & Adverse\\
+ & & (\%) & (\%) & (\%) & (mm) & (\%) & (\%) & (ms) & (count) & (count)\\
+\midrule
+Single LIF &1.200&11.87&12.34&11.56&0.42&13.40&$-2.87$&370&950&2\\
+E--I network &1.200&12.49&13.28&10.85&0.31&3.34&$-3.13$&331&979&2\\
+\midrule
+Proportional &5.657&9.19&9.11&10.11&0.27&56.78&$-0.77$&161&1,024&2\\
+Leaky accumulator (RC) &0.3636&12.53&12.99&10.93&0.39&$-2.45$&$-3.63$&240&1,021&2\\
+Schmitt relay &0.0968&12.32&12.11&9.88&0.39&$-1.10$&$-3.62$&314&996&12\\
+Threshold bank &0.1104&12.67&12.52&9.82&0.35&$-1.12$&$-3.53$&301&1,003&11\\
+Four signed cells &0.7101&12.69&13.06&10.06&0.32&2.92&$-3.22$&340&979&4\\
+Retuned single LIF &2.040&12.76&13.20&13.20&0.52&22.77&$-2.72$&370&950&0\\
+\bottomrule
+\end{tabular*}
+\par\smallskip
+\parbox{.98\textwidth}{\footnotesize First two gains fixed. Peak and impulse report median paired relief relative to passive drive. Delay is median time to 0.10 mm among responders. Each single-cell variant missed three crossings. All other controllers always responded. No response preceded passive contact.}
+\end{table*}
+
+\subsection{How much circuitry is needed?}
+Only proportional control missed the 12.49\% development target by more than 0.28 pp. Every test trial passed, including all passive trials (Table~\ref{tab:matched}). Passive medians were 0.946 N peak force, 0.569 N\,s impulse and 7.06 mm RMS error. E--I reduced the peak by a paired median of 0.130 N (0.122--0.140), or 13.28\% (12.08--14.19\%). Two peaks rose by over 1\%, the worst by 7.47\%.
+
+The paired relief difference (RC minus E--I) was $-0.07$ pp ($-0.33$ to $0.25$). Individual differences spanned $-8.0$ to $3.8$ pp between the fifth and 95th percentiles. RC reduced the change in $V$ by 6.05 pp (5.51--6.63) at a cost of 0.037 mm RMS error (0.033--0.043) relative to E--I.
+
+Four cells gave 0.20 pp less relief than E--I (0.04--0.31) with 25 versus 69 median spikes. Both acted before the passive peak in 979 cases. The retuned single cell gave the greatest impulse relief but increased $V$ by 22.8\%.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.99\textwidth]{outcomes}
+\caption{A, test placements and 10\%-station bin medians for inner ($f<-0.25$), centered and outer ($f>0.25$) cases. We omit bins with fewer than eight observations. B, cumulative share of the same 1,024 trials reaching 0.10 mm payout after passive contact. C, clear turns reaching that threshold in the 256-case follow-up, using temporally independent gauge noise. Points at the same noise level use the same noise draws.}
+\label{fig:outcomes}
+\end{figure*}
+
+\subsection{How early is the response?}
+For the network, median response time fell from 550 to 448 to 183 ms across the three station bands ($n=163,405,456$). Median relief rose from 7.1\% to 11.7\% to 30.8\%. Inner placements yielded 5.3\% versus 23.1\% for centered placements (Fig.~\ref{fig:outcomes}A). Relief was 10.4\% for radii below 12 mm and 14.1\% for radii at least 18 mm. Insertion clearance couples station and size.
+
+RC responded a paired median of 70 ms earlier than E--I (60--70 ms). At 0.05, 0.10 and 0.20 mm, RC median delays were 193, 240 and 295 ms versus 318, 331 and 355 ms for E--I. These intervals include load buildup and decoding (Fig.~\ref{fig:outcomes}B). They quantify response in the closed loop, independently of execution speed.
+
+\subsection{What happens on a clear sweep?}
+No controller triggered in 128 nominal clear replays. At SD 0.20 N, every proportional, RC, relay and static bank trial triggered. The subsequent RC+$\theta$ control ($G=0.12694$, 12.47\% development relief) suppressed all 256 RC false releases at this SD in the follow-up (Table~\ref{tab:noise}). Nominal median delay rose from 231 to 385 ms.
+
+\begin{table}[t]
+\caption{Follow-up with 256 paired sweeps per condition}
+\label{tab:noise}
+\centering\small
+\setlength{\tabcolsep}{3.2pt}
 \begin{tabular}{@{}lrrrrr@{}}
 \toprule
-Change & $n$ & Relief (\%) & Adverse & Pass P & Pass G\\
+&\multicolumn{2}{c}{Contact relief (\%)}&\multicolumn{3}{c}{Clear triggers (count)}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-6}
+Controller&Nominal&High&High&Higher&AR\\
 \midrule
-Nominal &128&12.1&0&128&128\\
-$h=0.625$ ms &128&12.0&1&128&128\\
-$\mu=0.3$ &128&19.8&1&128&125\\
-$\mu=0.8$ &128&21.2&0&112&115\\
-7-tick offset &128&9.4&0&128&128\\
-Gauge SD 0.20 N &128&11.9&0&128&128\\
-$E$ up 10\%, stale &128&19.9&5&128&128\\
-$E$ up 10\%, refreshed &127&12.6&0&127&127\\
-$A=10$ mm &114&9.6&0&114&113\\
-$A=16$ mm &128&13.6&0&128&128\\
-$b=1$ mm &127&10.3&7&127&127\\
-$b=4$ mm &128&12.7&0&128&128\\
+Single LIF &11.88&12.47&0&0&186\\
+E--I &12.51&12.05&5&146&255\\
+RC &13.01&12.44&256&256&256\\
+RC+$\theta$ &12.19&11.57&0&1&204\\
+Four cells &12.98&11.89&3&121&255\\
+Integer four &13.05&11.89&3&120&255\\
 \bottomrule
 \end{tabular}
 \par\smallskip
-\parbox{.97\columnwidth}{\footnotesize P and G denote passive and gated passes. Geometry is regenerated relative to each free path unless calibration is stale. Only valid insertions are compared.}
+\parbox{.96\columnwidth}{\footnotesize Nominal, high and higher denote independent gauge SDs of 0.04, 0.20 and 0.24 N. AR has SD 0.20 N and lag-one correlation 0.8. Contact relief uses peak force. A clear trigger means any $|y|\ge0.10$ mm in one turn.}
 \end{table}
 
-Table~\ref{tab:stress} shows why zero nominal increases cannot be interpreted as a bound. Comparing the nominal step to a fourfold refinement gave a median absolute relative peak discrepancy of 0.32\% for the gated arm (95th percentile 2.88\%, maximum 10.26\%) relative to the fine solution. One adverse case appeared. Nominal maximum overlap in C was 0.66 mm across the passive and gated arms. Varying $k_c$ from 1 to 25 N/mm gave median relief from 11.9\% to 12.6\% on the subset. Under high friction, halving $h$ preserved both pass counts. Moderate friction introduced three gated failures where the passive arm passed. All three arms still wound once and returned to the reference but crossed the 10 mm radius threshold. At $\mu=0.8$, six passive failures became passes and three passes became failures. The net change hides the exchanges.
+At 0.20 N independent noise, median maximum RC payout was only 0.185 mm. A 0.20 mm criterion cut RC triggers to 86 and E--I to one. Correlation defeated every method on most clear turns. With correlated noise, RC and E--I acted before passive contact in 256 and 214 encounters respectively.
 
+In a further ablation with correlated noise, inhibition changed 18 contact peaks, lowering seven and raising 11. Both variants triggered on 255 of 256 clear turns. With symmetric noise before any payout, each rectified pool receives mean drive $\mathbb{E}|b_r|/2$ while a signed integrator receives zero mean drive. Temporally persistent excursions can accumulate in either circuit.
+
+\subsection{Implementation and work}
+We implemented the four-cell controller in C99. It uses six signed 16-bit states (12 bytes) including target and payout. It projects millinewton residuals with precomputed cosines scaled by $2^{14}$ and tests integer thresholds 650, 870, 1090 and 1310 after the 80 mN deadband. Membrane, decoder and follower factors use 218, 246 and 46 divided by 256, truncating toward zero. Each spike adds a signed 178 $\mu$m. Independent replay matched 9,568 decisions across 16 turns. State size excludes templates, tables and I/O. Absolute peak discrepancies from floating point had median 0.04\% and maximum 2.95\% in nominal follow-up trials. The maximum reached 12.33\% with correlated noise.
+
+Passive median $W_+$ was 651 mJ per turn. RC used a paired median 3.43 mJ less positive work than E--I (3.08--3.80). Even with ideal motors, an E--I implementation would need to save about 0.57 mW elsewhere over six seconds to offset that median difference. This is a break-even calculation. Neither processor power nor system energy was measured. The network still changed $y$ by over 0.001 mm on a median 155 ticks despite only 21 ticks of net firing.
+
+\subsection{Limits of transfer}
+On the first 128 test placements, reducing $h$ fourfold gave a median absolute relative peak discrepancy of 0.43\% for E--I (95th percentile 1.47\%, maximum 2.75\%) against the finer run. The sampling instant within each gauge tick also shifts with $h$. At $\mu=0.8$, passive and E--I failed 10 and nine passages, respectively. Three passive failures became passes and two passes became failures.
 \begin{figure}[t]
 \centering\includegraphics[width=\columnwidth]{failure}
-\caption{Two failure modes at $\mu=0.3$. The free circle is dashed, the passive tip path orange and the gated path green. Dots mark minimum radius. The gray disk has radius 10 mm. Gold disks show the projected spheres. A, the reflex decreases the peak but violates the radial criterion. B, both trajectories pass and the gated reflex increases the load.}
+\caption{Two gated single-cell failures at $\mu=0.3$. The free circle is dashed, the passive tip path orange and the gated path green. Dots mark minimum radius. The gray disk has radius 10 mm. Gold disks show the projected spheres. A, the reflex decreases the peak but violates the radial criterion. B, both trajectories pass and the gated reflex increases the load.}
 \label{fig:fail}
 \end{figure}
 
-In Fig.~\ref{fig:fail}A the obstacle radius is 21.4 mm at the 70\% station. The peak falls from 2.92 to 2.30 N, yet the tip passes within 3.38 mm of the axis. In B, a 15.4 mm sphere lies well inside the sweep at the 91\% station. The reflex increases peak load from 1.15 to 1.65 N. Surface interaction can therefore change which trajectory is preferable even for a distal obstacle.
+For the single cell, Fig.~\ref{fig:fail} shows two failures at $\mu=0.3$. In A the peak falls from 2.92 to 2.30 N but radius reaches 3.38 mm. In B the peak rises from 1.15 to 1.65 N.
 
-Changing period to 4 or 8 s gave 13.4\% or 11.0\% relief. Changing the free radius from 90 mm to 73 or 104 mm shifted both relief and insertion feasibility. A reduced bias can slacken a tendon during the free motion and invalidate the taut analysis.
 
-In 128 clear replays there were no gated releases at either noise level. Increasing $E$ by 10\% after calibration triggered releases in 89 clear replays. A fresh template eliminated all 89. The apparent load advantage with stale calibration therefore includes unsolicited changes to the free trajectory. The controller needs a recent clear reference. A slow re-estimation during contact could erase the disturbance signal itself.
+Raising $E$ by 10\% after calibration triggered E--I and RC on all 128 clear turns and a single cell on 91. Reacquiring the template eliminated all 89 responses in an earlier 128-turn single-cell test.
 
 \section{Discussion and Conclusion}
-Passive bending enabled nominal passage. Feedback changed the load and sometimes compromised the path. The gate acts on input, so past events can still drive payout after the preferred direction changes. Friction, multiple contacts, inertia and motor dynamics need physical study.
+Passive flexibility enabled passage in the nominal simulations. Tension feedback reduced load at a cost in tracking. The gate and staggered thresholds explained much of the network's behavior. Inhibition had little opportunity to act when one side dominated. RC is a simple choice with clean signals. Thresholding after integration offers a conventional alternative when independent noise dominates. Four signed cells offer a compact implementation where events are convenient. No method tested here resolved correlated noise. A change in stiffness can also invalidate the reference.
 
-We propose alternating passive and gated trials against an instrumented sphere at 60\% and 90\% stations to test the predicted difference in event timing. A Python replay matched 38,272 single-cell updates. Both circuits still require on-chip timing and quantization tests. No hardware or energy results are claimed.
+An analog implementation could use a signed deadband, an RC stage and a limited follower. A leaky input stage followed by a threshold could precede the accumulator for noise rejection. Phase-dependent projections and reference storage still require a synchronized front end. Component tolerances and sensor drift remain untested.
+
+The model omits motor dynamics, simultaneous contacts and material memory. Matching median relief implies neither optimality nor a safety bound. We propose randomized passive, RC, thresholded and four-cell trials against an independently instrumented sphere at 60\% and 90\% stations. A Loihi comparison should include sensing, phase lookup, host communication and decoding, with matched output precision and measured end-to-end energy and delay. The relevant baseline is a small embedded filter running the same loop.
 
 \section*{Acknowledgment}
 OpenAI Codex generated the simulation and analysis code, derived the controller, searched the literature, produced the figures and drafted all sections from the proposed research question. All encounter data are simulated.

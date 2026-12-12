@@ -1,159 +1,482 @@
-"""Animate three numerical encounters, using solver states (no video input)."""
+"""Three paired sweeps with a causal, synchronized readout of the E–I circuit."""
 
+import ctypes as ct
+from pathlib import Path
 import subprocess
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle
-from figures import (
-    proj,
-    radii,
-    ink,
-    teal,
-    grey,
-    rust,
-    pale,
-    ball,
-    data,
-    demo,
-    sample,
+from matplotlib.lines import Line2D
+from matplotlib.colors import to_rgb
+
+from figures import demo, sample, ink, teal, rust, violet, grey, pale
+from study import radii
+from experiments import episode
+
+W, H, FPS = 1920, 1080, 25
+native = ct.CDLL("./build/render.so")
+render = native.render
+render.argtypes = (
+    [ct.c_void_p]
+    + [ct.c_int] * 3
+    + [ct.c_double] * 3
+    + [ct.c_void_p] * 3
+    + [ct.c_double, ct.c_void_p]
 )
+render.restype = None
+GOLD = "#a05a00"
+CASES = [
+    (
+        demo,
+        "Yielding near the tip",
+        "The positive pool releases cable on the bending side.",
+    ),
+    (
+        dict(demo, s=0.60),
+        "Moving the sphere toward the base",
+        "A longer contact recruits both sides of the circuit.",
+    ),
+    (
+        sample(182),
+        "Passing an obstacle inside the circle",
+        "The opposite pool releases cable on the other side.",
+    ),
+]
 
 
-def panel(fig, rect):
-    a = fig.add_axes(rect)
-    a.axis("off")
-    a.set_aspect("equal")
-    return a
-
-
-def show(fig, case, title, i, pipe):
-    zz, ref, center = data(case)
-    fig.clear()
-    fig.text(0.04, 0.93, f"{i}   /   {title}", fontsize=19, weight="bold", color=ink)
-    fig.text(
-        0.96,
-        0.936,
-        "NUMERICAL STUDY     /     HALF SPEED",
-        fontsize=10,
-        ha="right",
-        color=grey,
-    )
-    fig.text(
-        0.04,
-        0.879,
-        f"Station {case['s']:.0%}     •     Sphere radius {case['R']:.1f} mm     •     Circle radius 90 mm",
-        fontsize=12,
-    )
-    fig.text(
-        0.96,
-        0.878,
-        "Dashed line shows the free tip path",
-        ha="right",
-        fontsize=11,
-        color=grey,
-    )
-    axes = []
-    anim = []
-    paths = []
-    for j, (name, label, col) in enumerate(
+def camera(phase):
+    a, b = phase + 0.72, 0.30
+    return np.array(
         [
-            ("passive", "Fixed motor program", rust),
-            ("guard", "Gated tension reflex", teal),
+            [np.cos(a), np.sin(a), 0],
+            [-np.sin(a) * np.sin(b), np.cos(a) * np.sin(b), -np.cos(b)],
+            [np.sin(a) * np.cos(b), -np.cos(a) * np.cos(b), -np.sin(b)],
         ]
+    )
+
+
+def cell_display(fig):
+    """Individual spike lamps with 50 ms persistence, grouped as in the raster."""
+    ax = fig.add_axes([0.224, 0.468, 0.134, 0.277])
+    ax.set(xlim=(0, 1), ylim=(0, 1))
+    ax.axis("off")
+    ax.text(0.5, 0.965, "E–I reflex", fontsize=13, c=ink, weight="bold", ha="center")
+    ax.text(0.5, 0.06, "Spikes in the last 50 ms", fontsize=10, c=grey, ha="center")
+    groups = []
+    for side, x in enumerate([0.26, 0.74]):
+        sign = ["+", "−"][side]
+        for top, n, start, c, label in [
+            (0.746, 12, side * 12, teal, "E"),
+            (0.31, 4, 24 + side * 4, violet, "I"),
+        ]:
+            ax.text(
+                x,
+                top + (0.08 if n == 12 else -0.115),
+                label + sign,
+                color=c,
+                fontsize=11,
+                ha="center",
+                weight="bold",
+            )
+            k = np.arange(n)
+            pos = ax.scatter(
+                x + (k % 4 - 1.5) * 0.084,
+                top - (k // 4) * 0.074,
+                s=49,
+                edgecolor=c,
+                linewidth=0.75,
+                facecolor="white",
+            )
+            groups.append((pos, start, n, np.array(to_rgb(c))))
+        d = 1 - 2 * side
+        for a, b, color, end, arc in [
+            ((x - 0.10 * d, 0.563), (x - 0.10 * d, 0.346), teal, "-|>", 0),
+            ((x + 0.06 * d, 0.346), (1 - x - 0.06 * d, 0.518), violet, "-[", 0),
+            ((x - 0.15 * d, 0.69), (x - 0.15 * d, 0.61), teal, "-|>", 2.2 * d),
+        ]:
+            ax.annotate(
+                "",
+                b,
+                a,
+                arrowprops=dict(
+                    arrowstyle=end,
+                    color=color,
+                    lw=1.25,
+                    mutation_scale=7 if color == violet else 10,
+                    connectionstyle=f"arc3,rad={arc}",
+                ),
+            )
+    return groups
+
+
+def frames(fig, number, case, title, summary):
+    trace = np.zeros((600, 64))
+    trials = list(episode(case, methods=["passive", "ei"], trace=trace))
+    (_, z, ref, c), (_, active, _, _) = trials
+    # All series use the same 10 ms bins. Forces are maxima over the four steps.
+    t = np.arange(600) * 0.01
+    spikes = trace[:, :32].astype(bool)
+    np.testing.assert_allclose(
+        active[:, 77],
+        (spikes[:, :12].sum(1) - spikes[:, 12:24].sum(1)) / 12,
+        atol=1e-12,
+    )
+    hit = np.flatnonzero((z[:, 73] > 0) | (active[:, 73] > 0))
+    start, stop = hit[0], hit[-1]
+    first, last = np.flatnonzero(spikes.any(axis=1))[[0, -1]]
+    peak = np.max(z[:, 73])
+    relief = 100 * (1 - np.max(active[:, 73]) / peak)
+    angle = camera(case["phase"])
+    center = angle @ c
+    fig.clear()
+    dynamic = []
+
+    def text(x, y, msg="", size=12, col=ink, bold=False, ha="left", live=False):
+        tx = fig.text(
+            x,
+            y,
+            msg,
+            fontsize=size,
+            color=col,
+            ha=ha,
+            va="center",
+            weight="bold" if bold else "normal",
+        )
+        if live:
+            dynamic.append(tx)
+        return tx
+
+    def rule(x, X, y, Y, col=pale, lw=0.85, live=False):
+        ln = Line2D([x, X], [y, Y], color=col, lw=lw, transform=fig.transFigure)
+        fig.add_artist(ln)
+        if live:
+            dynamic.append(ln)
+        return ln
+
+    text(0.033, 0.954, f"SIMULATED ENCOUNTER     {number}  /  3", 11, teal, True)
+    text(0.033, 0.899, title, 24, ink, True)
+    text(
+        0.966,
+        0.95,
+        f"Station  {case['s']:.1%}      •      Sphere radius  {case['R']:.1f} mm      •      Free circle radius  90 mm",
+        13,
+        ink,
+        False,
+        "right",
+    )
+    text(
+        0.966,
+        0.902,
+        "Same motor cycle and placement in both views. Only the six tendon gauges feed back.",
+        12,
+        grey,
+        False,
+        "right",
+    )
+    rule(0.033, 0.966, 0.852, 0.852)
+    rule(0.568, 0.568, 0.141, 0.823)
+    lamps = cell_display(fig)
+    dynamic.extend(group[0] for group in lamps)
+    arms = []
+    for j, ((_, traj, _, _), label, col) in enumerate(
+        zip(
+            trials,
+            ["Before    /    Prescribed lengths", "After    /    E–I tension reflex"],
+            [rust, teal],
+        )
     ):
-        x = 0.025 + j * 0.266
-        fig.text(
-            x + 0.13, 0.805, label, ha="center", color=col, fontsize=14, weight="bold"
+        cx = 0.158 + j * 0.266
+        text(cx, 0.808, label, 15, col, True, "center")
+        # Use the exact same transform for the vector path and depth renderer.
+        width, height = 464, 604
+        scale = height / 289
+        x, y = round(cx * W - width / 2), round(H * 0.241)
+        ax = fig.add_axes([x / W, y / H, width / W, height / H])
+        ax.set(xlim=(-width / (2 * scale), width / (2 * scale)), ylim=(-264, 25))
+        ax.axis("off")
+        path = ref[:, 66:69] @ angle.T
+        ax.plot(*path[:, :2].T, c=grey, ls=(0, (4, 3)), lw=1.35)
+        if j == 0:
+            ax.plot([-93, -43], [-65, -65], c=grey, lw=1.1)
+            ax.text(-68, -57, "50 mm", ha="center", color=grey, fontsize=10)
+        (line,) = ax.plot([], [], c=col, lw=2.25)
+        dynamic.append(line)
+        peak_label = text(
+            cx, 0.204, size=17, col=col, bold=True, ha="center", live=True
         )
-        a = panel(fig, [x, 0.15, 0.258, 0.64])
-        a.set(xlim=(-110, 110), ylim=(-264, 17))
-        a.plot(*proj(ref[:, 66:69]).T, color=grey, ls="--", lw=1.3)
-        a.fill_between([-26, 26], 0, 7, color=ink)
-        (outline,) = a.plot([], [], color=col, lw=2.5)
-        facets = []
-        for k in range(19):
-            patch = plt.Polygon(np.zeros((4, 2)), fc=col, ec="white", lw=0.8)
-            a.add_patch(patch)
-            facets.append(patch)
-        tip = Circle((0, 0), radii[-1], fc=col, ec="white", lw=0.6)
-        a.add_patch(tip)
-        ball(a, proj(center), case["R"])
-        balls = a.patches[-2:]
-        text = fig.text(
-            x + 0.13, 0.115, "", ha="center", color=col, fontsize=14, weight="bold"
+        pigment = np.array(to_rgb(col)) * 255
+        nodes = traj[:, 6:69].reshape(-1, 21, 3) @ angle.T
+        warm = ref[:, 6:69].reshape(-1, 21, 3) @ angle.T
+        arms.append(
+            (
+                traj,
+                line,
+                peak_label,
+                pigment,
+                nodes,
+                warm,
+                (x, H - y - height, width, height, scale),
+            )
         )
-        axes.append((zz[name], outline, facets, tip, balls, text))
-        anim.extend([outline, *facets, tip, *balls, text])
-    ax = fig.add_axes([0.635, 0.48, 0.313, 0.30])
-    ax.set(xlim=(0, 6), ylim=(0, 1.16 * max(zz["passive"][:, 73])), xlabel="Time (s)")
-    ax.set_title("Contact force (N)", fontsize=13)
-    ax.tick_params(labelsize=10)
-    ax.grid(axis="y", lw=0.6, color=pale)
-    for col in [rust, teal]:
-        (line,) = ax.plot([], [], lw=2.4, c=col)
-        paths.append(line)
-        anim.append(line)
-    ax2 = fig.add_axes([0.635, 0.17, 0.313, 0.16])
-    ax2.set(
-        xlim=(0, 6),
-        ylim=(-2.1, max(3.0, max(zz["guard"][:, 75]) + 1)),
-        xlabel="Time (s)",
+    text(
+        0.29,
+        0.159,
+        "Dashed circle shows free motion. The solid trace follows the simulated tip.",
+        11,
+        grey,
+        False,
+        "center",
     )
-    ax2.set_title("Signed payout (mm)   /   Dots mark events", fontsize=11)
-    ax2.axhline(0, color=pale, lw=1)
-    ax2.tick_params(labelsize=10)
-    (qline,) = ax2.plot([], [], lw=2, c=teal)
-    (dots,) = ax2.plot([], [], "o", ms=6, mec="white", mew=0.8, color=ink)
-    time = fig.text(0.04, 0.04, "", fontsize=11)
-    fig.text(
-        0.96,
-        0.04,
-        "One arm model   •   Same obstacle and command phase   •   Contact force is hidden from the reflex",
-        fontsize=10,
-        ha="right",
-        color=grey,
-    )
-    anim.extend([time, qline, dots])
-    for obj in anim:
+    lo, hi, spacing = (1.4, 4.6, 0.4) if start < 220 else (2.4, 3.6, 0.2)
+    sections = [
+        (0.672, 0.122, "Contact force  (N)"),
+        (0.506, 0.10, "Gated tension residual  (N)"),
+        (0.287, 0.153, "Neural activity   /   32 cells"),
+        (0.144, 0.078, "Signed payout  (mm)"),
+    ]
+    plots = []
+    cursors = []
+    for j, (bottom, height, label) in enumerate(sections):
+        ax = fig.add_axes([0.626, bottom, 0.34, height])
+        ax.set(xlim=(lo, hi), xticks=np.arange(lo, hi + 0.001, spacing))
+        ax.tick_params(labelsize=10, length=4, width=0.8, pad=4, labelbottom=(j == 3))
+        for spine in ax.spines.values():
+            spine.set_linewidth(0.8)
+        ax.grid(axis="x", color="#e0e8eb", linewidth=0.65)
+        text(0.626, bottom + height + 0.023, label, 12.5, ink, True)
+        if j == 3:
+            ax.set_xlabel("Time since sphere insertion (s)", fontsize=10.5, labelpad=1)
+        if j == 2:
+            ax.set(
+                yticks=[5, 13, 21, 29],
+                yticklabels=["E+", "I+", "E−", "I−"],
+                ylim=(32, -1),
+            )
+            for tick, col in zip(ax.get_yticklabels(), [teal, violet] * 2):
+                tick.set_color(col)
+                tick.set_weight("bold")
+            for edge in [11.5, 27.5]:
+                ax.axhspan(edge, edge + 4, color=violet, alpha=0.10, linewidth=0)
+            ax.axhline(15.5, color=pale, lw=1)
+            activity = text(
+                0.965,
+                bottom + height + 0.023,
+                size=12,
+                col=violet,
+                ha="right",
+                live=True,
+            )
+            for k, K, offset, col in [
+                (0, 12, 0, teal),
+                (24, 28, 12, violet),
+                (12, 24, 16, teal),
+                (28, 32, 28, violet),
+            ]:
+                ticks, rows = np.nonzero(spikes[:, k:K])
+                (artist,) = ax.plot(
+                    [], [], ls="none", marker="|", ms=5.0, mew=1.5, c=col
+                )
+                dynamic.append(artist)
+                plots.append((artist, ticks, rows + offset))
+        else:
+            series = [
+                [(z[:, 73], rust), (active[:, 73], teal)],
+                [(active[:, 76], ink)],
+                None,
+                [(active[:, 75], teal)],
+            ][j]
+            vals = np.array([arr for arr, col in series])
+            span = np.ptp(vals)
+            ax.set_ylim(vals.min() - 0.09 * span, vals.max() + 0.13 * span)
+            ax.locator_params(axis="y", nbins=4)
+            ax.axhline(0, c=pale, lw=0.9)
+            for array, col in series:
+                (artist,) = ax.plot([], [], c=col, lw=2 if j != 1 else 1.45)
+                plots.append((artist, np.arange(len(t)), array))
+                dynamic.append(artist)
+        cursor = ax.axvline(lo, c=GOLD, lw=1, alpha=0.8)
+        cursors.append(cursor)
+        dynamic.append(cursor)
+    info = text(0.965, 0.817, size=12, ha="right", live=True)
+    clock = text(0.033, 0.044, size=13, bold=True, live=True)
+    message = text(0.50, 0.044, size=13, col=teal, ha="center", bold=True, live=True)
+    rate = text(0.966, 0.044, size=12, col=grey, ha="right", live=True)
+    rule(0.033, 0.966, 0.080, 0.080, pale, 2)
+    progress = rule(0.033, 0.033, 0.080, 0.080, teal, 2.5, True)
+    for obj in dynamic:
         obj.set_animated(True)
     fig.canvas.draw()
-    back = fig.canvas.copy_from_bbox(fig.bbox)
-    for tick in [*range(-100, 600, 2), *([599] * 32)]:
-        fig.canvas.restore_region(back)
-        before = tick < 0
-        time.set_text(
-            "Free sweep" if before else f"{tick / 100:.2f} s after sphere insertion"
+    background = fig.canvas.copy_from_bbox(fig.bbox)
+    # One frame per gauge tick throughout the burst. Repeat once at the end.
+    slow0 = min(260, first - 14)
+    slow1 = max(337, last + 14)
+    ticks = [
+        *range(-72, 0, 4),
+        *range(0, slow0, 4),
+        *range(slow0, slow1),
+        *range(slow1, 599, 4),
+        599,
+    ]
+    for i in ticks:
+        fig.canvas.restore_region(background)
+        end = max(0, i + 1)
+        clock.set_text("Free sweep" if i < 0 else f"Simulation time   {i / 100:.2f} s")
+        progress.set_xdata([0.033, 0.033 + 0.933 * end / 600])
+        rate.set_text(
+            "End of turn"
+            if i == 599
+            else "¼ speed   •   10 ms per frame"
+            if slow0 <= i < slow1
+            else "Real time"
         )
-        ts = np.arange(max(0, tick + 1)) * 0.01
-        for j, (z, outline, facets, tip, balls, text) in enumerate(axes):
-            nodes = proj((ref if before else z)[tick, 6:69].reshape(-1, 3))
-            p = proj(z[: len(ts), 66:69])
-            outline.set_data(*p.T)
-            v = np.diff(nodes, axis=0)
-            ns = (
-                np.column_stack((-v[:, 1], v[:, 0]))
-                / np.linalg.norm(v, axis=1)[:, None]
-            )
-            for k, patch in enumerate(facets):
-                a, b = nodes[k : k + 2]
-                u, w = ns[k] * radii[k], ns[k] * radii[k + 1]
-                patch.set_xy([a + u, b + w, b - w, a - u])
-            tip.center = nodes[-1]
-            for art in balls:
-                art.set_visible(not before)
-            text.set_text("Peak   %.2f N" % np.max(z[: len(ts), 73], initial=0))
-            paths[j].set_data(ts, z[: len(ts), 73])
-        v = zz["guard"][: len(ts)]
-        qline.set_data(ts, v[:, 75])
-        events = v[:, 77] != 0
-        dots.set_data(ts[events], v[events, 75])
-        for obj in anim:
+        if i < 0:
+            caption = "The arm follows its free circle."
+        elif i < start:
+            caption = "The sphere appears in the sweep."
+        elif i < first:
+            caption = "Contact changes the tension in the six tendons."
+        elif i <= last:
+            caption = summary
+        elif i < stop:
+            caption = "Payout decays as the motor cycle continues."
+        else:
+            caption = f"Peak force falls by {relief:.1f}% in this encounter."
+        message.set_text(caption)
+        for lampset, k, n, col in lamps:
+            lit = spikes[max(0, end - 5) : end, k : k + n].any(axis=0)
+            lampset.set_facecolors(np.where(lit[:, None], col, 1.0))
+        activity.set_text(
+            f"{spikes[:end, :24].sum()} excitatory     {spikes[:end, 24:].sum()} inhibitory"
+        )
+        info.set_text(
+            "Before   %.2f      After   %.2f" % (z[i, 73], active[i, 73])
+            if i >= 0
+            else ""
+        )
+        for traj, line, peak_label, pigment, nodes, warm, box in arms:
+            line.set_data(*nodes[:end, -1, :2].T)
+            peak_label.set_text("Peak   %.2f N" % np.max(traj[:end, 73], initial=0.0))
+        for plot, idx, values in plots:
+            size = np.searchsorted(idx, end)
+            plot.set_data(t[idx[:size]], values[:size])
+        for cursor in cursors:
+            cursor.set_visible(lo <= i * 0.01 <= hi)
+            cursor.set_xdata([i * 0.01, i * 0.01])
+        for obj in dynamic:
             obj.draw(fig.canvas.get_renderer())
-        pipe.write(fig.canvas.buffer_rgba())
+        frame = np.asarray(fig.canvas.buffer_rgba())
+        for _, _, _, pigment, nodes, warm, (x, y, w, h, scale) in arms:
+            pts = np.ascontiguousarray((warm if i < 0 else nodes)[i])
+            render(
+                frame[y:, x:].ctypes.data,
+                frame.strides[0],
+                w,
+                h,
+                scale,
+                w / 2,
+                25 * scale,
+                pts.ctypes.data,
+                radii.ctypes.data,
+                center.ctypes.data,
+                0 if i < 0 else float(case["R"]),
+                pigment.ctypes.data,
+            )
+        yield i, frame
+    for _ in range(45):
+        yield 599, frame
 
 
-if __name__ == "__main__":
-    fig = plt.figure(figsize=(12.8, 7.2), dpi=100)
+def findings(fig):
+    """Put the three illustrative cases in the context of the paired test."""
+    from analysis import lower, read, select
+
+    fig.clear()
+    p = read("matched")
+    b = select(p, "passive")
+
+    def text(x, y, label, size=15, c=ink, bold=False, align="left"):
+        fig.text(
+            x,
+            y,
+            label,
+            ha=align,
+            va="center",
+            color=c,
+            fontsize=size,
+            weight="bold" if bold else "normal",
+        )
+
+    def rule(y):
+        fig.add_artist(
+            Line2D([0.056, 0.944], [y, y], lw=1, color=pale, transform=fig.transFigure)
+        )
+
+    text(
+        0.056,
+        0.918,
+        "PAIRED SIMULATIONS     /     1,024 NEW PLACEMENTS",
+        12,
+        teal,
+        True,
+    )
+    text(0.056, 0.832, "What changed across the full test?", 26, ink, True)
+    text(
+        0.056,
+        0.751,
+        "Every passive and feedback trial completed the nominal circle. The difference was the load during contact.",
+        15,
+    )
+    rule(0.668)
+    headers = [
+        "Controller",
+        "Peak force relief",
+        "Time to 0.10 mm",
+        "Velocity variation",
+        "Cell spikes",
+    ]
+    xs = [0.056, 0.455, 0.64, 0.826, 0.944]
+    for i, (x, title) in enumerate(zip(xs, headers)):
+        text(x, 0.617, title, 14, grey, True, "right" if i else "left")
+    rule(0.572)
+    for j, (m, label, col) in enumerate(
+        [
+            ("guard", "Single LIF", ink),
+            ("ei", "E–I network", teal),
+            ("four", "Four independent LIF cells", violet),
+            ("rc", "Leaky accumulator", rust),
+        ]
+    ):
+        a = select(p, m)
+        delay = (a.action - a.contact)[a.action >= a.contact]
+        vals = [
+            label,
+            f"{np.median(lower(a.peak, b.peak)):.1f}%",
+            f"{np.median(delay):.0f} ms",
+            f"{np.median(-lower(a.tv, b.tv)):+.1f}%",
+            str(int(np.median(a.cells))) if m != "rc" else "—",
+        ]
+        for i, (x, val) in enumerate(zip(xs, vals)):
+            text(x, 0.515 - j * 0.085, val, 16, col, i == 0, "right" if i else "left")
+    rule(0.203)
+    text(
+        0.056,
+        0.139,
+        "Values are medians. Relief and velocity variation compare each trial with its passive counterpart.",
+        13,
+    )
+    text(
+        0.056,
+        0.088,
+        "Timing runs from contact to payout, excluding three single-cell misses. No hardware power or latency was measured.",
+        13,
+        grey,
+    )
+    fig.canvas.draw()
+    return np.asarray(fig.canvas.buffer_rgba())
+
+
+def movie():
+    fig = plt.figure(figsize=(16, 9), dpi=120)
+    output = Path("build/demo.mp4")
     with subprocess.Popen(
         [
             "ffmpeg",
@@ -162,14 +485,12 @@ if __name__ == "__main__":
             "-y",
             "-f",
             "rawvideo",
-            "-vcodec",
-            "rawvideo",
             "-s",
-            "1280x720",
+            f"{W}x{H}",
             "-pix_fmt",
             "rgba",
             "-r",
-            "25",
+            str(FPS),
             "-i",
             "-",
             "-an",
@@ -178,23 +499,32 @@ if __name__ == "__main__":
             "-threads",
             "4",
             "-crf",
-            "19",
+            "17",
             "-pix_fmt",
             "yuv420p",
             "-movflags",
             "+faststart",
-            "demo.mp4",
+            str(output),
         ],
         stdin=subprocess.PIPE,
     ) as proc:
-        for i, (case, title) in enumerate(
-            [
-                (demo, "Contact near the tip"),
-                (dict(demo, s=0.60), "The same sphere closer to the base"),
-                (sample(182), "An obstacle inside the sweep"),
-            ]
-        ):
-            show(fig, case, title, i + 1, proc.stdin)
+        count = 0
+        for number, case in enumerate(CASES, 1):
+            print(f"Scene {number} starts at {count / FPS:.2f} s", flush=True)
+            for _, frame in frames(fig, number, *case):
+                proc.stdin.write(frame)
+                count += 1
+        final = findings(fig)
+        for _ in range(7 * FPS):
+            proc.stdin.write(final)
+            count += 1
         proc.stdin.close()
         if proc.wait():
             raise RuntimeError("ffmpeg failed")
+    print(f"{count} frames at {FPS} frames/s")
+    output.replace("demo.mp4")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    movie()

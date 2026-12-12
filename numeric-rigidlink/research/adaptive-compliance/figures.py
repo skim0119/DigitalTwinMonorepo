@@ -3,6 +3,7 @@
 from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+from matplotlib.font_manager import findfont
 from matplotlib.patches import Circle, Polygon
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
@@ -19,11 +20,19 @@ violet = "#7440a0"
 grey = "#667888"
 pale = "#d5dee1"
 gold = "#ffbd60"
+# Fail explicitly if the exact typeface is unavailable.
+findfont("Times New Roman", fallback_to_default=False)
 mpl.rcParams.update(
     {
         "font.size": 8,
-        "axes.spines.right": False,
-        "axes.spines.top": False,
+        "axes.spines.right": True,
+        "axes.spines.top": True,
+        "axes.spines.left": True,
+        "axes.spines.bottom": True,
+        "xtick.direction": "in",
+        "ytick.direction": "in",
+        "xtick.top": True,
+        "ytick.right": True,
         "axes.linewidth": 0.55,
         "axes.edgecolor": grey,
         "axes.labelcolor": ink,
@@ -38,7 +47,7 @@ mpl.rcParams.update(
         "ytick.major.pad": 2,
         "legend.frameon": False,
         "pdf.fonttype": 42,
-        "font.family": "DejaVu Sans",
+        "font.family": "Times New Roman",
         "lines.linewidth": 1.4,
         "axes.axisbelow": True,
         "axes.titleweight": "bold",
@@ -57,7 +66,7 @@ def sample(idx):
 
 
 def data(case):
-    rows = list(episode(case, methods=["passive", "lif", "guard"]))
+    rows = list(episode(case, methods=["passive", "ei", "guard"]))
     return {m: z for m, z, _, _ in rows}, rows[0][2], rows[0][3]
 
 
@@ -88,7 +97,7 @@ def proj(x):
 
 def arm(ax, nodes, color=teal):
     p = proj(nodes)
-    for j in range(19):
+    for j in range(20):
         a, b = p[j : j + 2]
         v = b - a
         n = np.array([-v[1], v[0]]) / np.linalg.norm(v)
@@ -132,7 +141,7 @@ def context(ax, z, ref, ctr, R, t):
 
 def hero():
     zz, ref, c = data(demo)
-    z = zz["guard"]
+    z = zz["ei"]
     fig = plt.figure(figsize=(3.35, 2.25))
     ax = fig.add_axes([0, 0, 0.5, 1])
     context(ax, z, ref, c, 14, 311)
@@ -177,7 +186,7 @@ def hero():
             for v, ls, k in [
                 (grey, "--", "Free"),
                 (rust, "-", "Passive"),
-                (teal, "-", "Gated LIF"),
+                (teal, "-", "E–I reflex"),
             ]
         ],
         loc="upper center",
@@ -234,13 +243,29 @@ def response():
         edge(x, 0.75, x, 0.655)
         edge(x, 0.59, x, 0.4, teal)
         edge(x, 0.405, 1 - x + (0.075 if s == "−" else -0.075), 0.577, violet, "-[")
-        edge(x + 0.055, 0.648, x + 0.15, 0.648, teal, arc=-2)
+        d = 1 if s == "+" else -1
+        edge(x + d * 0.035, 0.65, x + d * 0.12, 0.65, teal, arc=-2 * d)
+        outer = x - 0.195 * d
+        left.plot([x - 0.107 * d, outer, outer], [0.62, 0.62, 0.286], c=teal, lw=0.9)
+        left.annotate(
+            "",
+            (x - 0.026 * d, 0.286),
+            (outer, 0.286),
+            arrowprops=dict(
+                arrowstyle="-|>", color=teal, lw=0.9, shrinkA=0, mutation_scale=8
+            ),
+        )
+
         label(x, 0.774, "positive" if s == "+" else "negative")
     label(0.5, 0.286, "E+ fraction − E− fraction")
     edge(0.5, 0.265, 0.5, 0.207)
     label(0.5, 0.178, "Filtered cable payout")
-    label(0.5, 0.085, "→   excitation", teal)
-    label(0.5, 0.025, "⊣   inhibition", violet)
+    for y, kind, col, sign in [
+        (0.085, "excitation", teal, "-|>"),
+        (0.025, "inhibition", violet, "-["),
+    ]:
+        edge(0.23, y, 0.39, y, col, sign)
+        label(0.6, y, kind, col)
     gs = fig.add_gridspec(
         5,
         2,
@@ -263,8 +288,8 @@ def response():
             a.set_xlim(-0.38, 0.54)
             a.axvline(0, color=pale, lw=0.7)
             a.tick_params(labelsize=6.5)
-            if k != 4:
-                a.set_xticks([])
+            a.set_xticks([-0.3, 0, 0.3])
+            a.tick_params(labelbottom=k == 4)
             if not j:
                 a.set_ylabel(
                     ["Input (N)", "Cells", "V / θ", "y (mm)", "Load (N)"][k],
@@ -284,6 +309,8 @@ def response():
             ylim=(32, -1), yticks=[5, 13, 21, 30], yticklabels=["E+", "I+", "E−", "I−"]
         )
         ax[1].axhline(15.5, lw=0.4, color=grey)
+        for lo in (11.5, 27.5):
+            ax[1].axhspan(lo, lo + 4, color=violet, alpha=0.08, lw=0)
         ax[2].plot(t, tr[:, 32 + 12 * j] / 0.65, c=teal, lw=0.95)
         ax[2].plot(t, tr[:, 56 + 4 * j] / 0.35, c=violet, lw=0.8)
         ax[2].axhline(1, color=grey, ls=":", lw=0.6)
@@ -292,7 +319,6 @@ def response():
                 a.plot(t, zz["passive"][:, k], color=rust, lw=1, label="Passive")
             a.plot(t, zz["guard"][:, k], color=ink, lw=0.95, ls="--", label="Single")
             a.plot(t, z[:, k], color=teal, lw=1.1, label="E–I")
-        ax[4].set_xticks([-0.3, 0, 0.3])
         ax[4].set_xlabel("Time from encounter (s)", fontsize=7, labelpad=1)
         if j == 0:
             ax[4].legend(
@@ -356,71 +382,104 @@ def maps():
         ticks=[-25, 0, 25, 50, 75],
         extend="neither",
     )
+    cb.ax.tick_params(left=True, right=True, direction="in")
     cb.set_label("Peak relief (%)")
     save(fig, "maps")
 
 
 def outcomes():
-    p = read("guard")
+    p = read("matched")
+    a = select(p, "ei")
     b = select(p, "passive")
-    a = select(p, "guard")
     h = lower(a.peak, b.peak)
-    fig, axes = plt.subplots(1, 2, figsize=(6.8, 1.95), gridspec_kw=dict(wspace=0.37))
+    fig, axes = plt.subplots(1, 3, figsize=(7, 1.92), gridspec_kw=dict(wspace=0.43))
     ax = axes[0]
-    title(ax, "A    Relief depends on placement")
-    for j, (mask, label, col) in enumerate(
-        [
-            (a.f < -0.25, "Inner", violet),
-            (abs(a.f) <= 0.25, "Center", teal),
-            (a.f > 0.25, "Outer", rust),
-        ]
-    ):
-        ax.scatter(a.s[mask] * 100, h[mask], s=4, c=col, alpha=0.38, lw=0)
+    title(ax, "A   E–I relief by placement")
+    for mask, label, col in [
+        (a.f < -0.25, "Inner", violet),
+        (abs(a.f) <= 0.25, "Center", teal),
+        (a.f > 0.25, "Outer", rust),
+    ]:
+        ax.scatter(a.s[mask] * 100, h[mask], s=3, c=col, alpha=0.32, lw=0)
         xx = np.arange(45, 100, 10)
-        med = [
-            np.median(h[mask & (abs(a.s * 100 - x) < 5)])
-            if sum(mask & (abs(a.s * 100 - x) < 5)) >= 8
-            else np.nan
-            for x in xx
-        ]
-        ax.plot(xx, med, color=col, marker="o", ms=3, label=label)
+        groups = [h[mask & (abs(a.s * 100 - x) < 5)] for x in xx]
+        ax.plot(
+            xx,
+            [np.median(g) if len(g) >= 8 else np.nan for g in groups],
+            color=col,
+            marker="o",
+            ms=3,
+            label=label,
+        )
     ax.set(
         xlabel="Arm station (%)",
         ylabel="Peak relief (%)",
-        ylim=(-5, 82),
+        ylim=(-10, 82),
         xlim=(39, 101),
+        xticks=[40, 60, 80, 100],
     )
-    ax.legend(loc="upper left", fontsize=7, handlelength=1.7, labelspacing=0.12)
+    ax.legend(loc="upper left", fontsize=7, handlelength=1.4, labelspacing=0.14)
     ax = axes[1]
-    title(ax, "B    Motion and load trade-off")
-    for m, c, label, dx, dy in [
-        ("guard", teal, "Gated", 4, -5),
-        ("guardSmooth", teal, "Filtered gate", 3, -11),
-        ("rate", violet, "Rate", -11, 6),
-        ("prop4", grey, "P", 3, 4),
-        ("soft", ink, "Soft spring", -34, -15),
-        ("comparator", rust, "Threshold", 5, -2),
-        ("radial", grey, "Radial", -18, 6),
-    ]:
+    title(ax, "B   Time to 0.10 mm")
+    names = [
+        ("rc", "RC", rust, "-"),
+        ("ei", "E–I", teal, "-"),
+        ("four", "Four", violet, "--"),
+        ("guard", "Single", ink, ":"),
+    ]
+    for m, label, c, ls in names:
         z = select(p, m)
-        x = np.median(lower(z.peak, b.peak))
-        y = -np.median(lower(z.tv, b.tv))
-        ax.plot(x, y, "o", color=c, ms=5, mec="white", mew=0.5)
-        ax.annotate(
-            label,
-            (x, y),
-            xytext=(dx, dy),
-            textcoords="offset points",
-            fontsize=7,
-            color=c,
+        valid = z.action >= 0
+        t = np.sort(z.action[valid] - z.contact[valid])
+        ax.step(
+            t,
+            np.arange(1, len(t) + 1) / len(z) * 100,
+            where="post",
+            c=c,
+            ls=ls,
+            lw=1.15,
+            label=label,
         )
     ax.set(
-        xlabel="Median peak relief (%)",
-        ylabel="Velocity variation change (%)",
-        xlim=(6, 26),
-        ylim=(-18, 68),
+        xlabel="Time after contact (ms)",
+        ylabel="Responded (%)",
+        xlim=(0, 1950),
+        ylim=(-3, 104),
+        xticks=[0, 600, 1200, 1800],
     )
-    ax.axhline(0, color=grey, lw=0.55, ls=":")
+    ax.legend(loc="lower right", fontsize=7, handlelength=1.7, labelspacing=0.11)
+    ax = axes[2]
+    title(ax, "C   Releases on clear turns")
+    p = read("noise")
+    tags = ["nominal", "8", "12", "16", "noisy", "24", "28"]
+    for (m, label, c, ls), mark in zip(
+        [*names, ("filtered", "RC + θ", grey, "-.")], ["o", "s", "^", "D", "v"]
+    ):
+        rate = [100 * np.mean(select(p, m, "clear_" + tag).action >= 0) for tag in tags]
+        ax.plot(
+            np.arange(1, 8) * 0.04,
+            rate,
+            marker=mark,
+            ms=3,
+            lw=1.1,
+            label=label,
+            ls=ls,
+            c=c,
+        )
+    ax.set(
+        xlabel="Gauge noise SD (N)",
+        ylabel="Clear turns triggered (%)",
+        xlim=(0.031, 0.289),
+        ylim=(-5, 105),
+        xticks=[0.04, 0.12, 0.20, 0.28],
+    )
+    ax.legend(
+        loc="upper left",
+        fontsize=6.7,
+        handlelength=1.55,
+        labelspacing=0.12,
+        borderpad=0.08,
+    )
     save(fig, "outcomes")
 
 
@@ -434,7 +493,12 @@ def failure():
         case = {k: x[k] for k in ["id", "s", "f", "phase", "R"]}
         title(ax, tag)
         ax.set_aspect("equal")
-        ax.axis("off")
+        ax.tick_params(labelsize=6)
+        ax.set(xticks=[-80, 0, 80], yticks=[-80, 0, 80], xlabel="x (mm)")
+        if ax is axs[0]:
+            ax.set_ylabel("y (mm)")
+        else:
+            ax.tick_params(labelleft=False)
         ax.add_patch(Circle([0, 0], 10, fc=pale, ec=ink, lw=0.6))
         ax.set(xlim=(-114, 114), ylim=(-114, 114))
         for m, z, ref, c in episode(case, "friction", ["passive", "guard"]):
