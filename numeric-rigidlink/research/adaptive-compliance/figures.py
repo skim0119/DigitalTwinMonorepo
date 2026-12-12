@@ -198,12 +198,28 @@ def hero():
     save(fig, "encounter")
 
 
+rhythm_colors = [ink, teal, rust, violet, "#3673bb", "#b4800d"]
+
+
 def response():
     fig = plt.figure(figsize=(7, 3.35))
-    left = fig.add_axes([0, 0.04, 0.255, 0.94])
+    rates = np.zeros((600, 8))
+    next(episode(demo, methods=["ei"], rhythm=rates))
+    osc = fig.add_axes([0.025, 0.772, 0.216, 0.16])
+    osc.set_title("A   Six CPG outputs", fontsize=8)
+    for series, col in zip(rates[:, 2:].T, rhythm_colors):
+        osc.plot(np.arange(600) * 0.01, series, color=col, lw=0.85)
+    osc.set(
+        xlim=(0, 6),
+        ylim=(-1.2, 1.2),
+        xticks=[0, 3, 6],
+        xticklabels=["0", "3", "6 s"],
+        yticks=[-1, 0, 1],
+    )
+    osc.tick_params(labelsize=6.5)
+    left = fig.add_axes([0, 0.012, 0.255, 0.69])
     left.set(xlim=(0, 1), ylim=(0, 1))
     left.axis("off")
-    left.set_title("A   Opponent circuit", fontsize=8)
 
     def edge(x, y, X, Y, color=ink, end="-|>", arc=0):
         left.annotate(
@@ -224,7 +240,7 @@ def response():
 
     label(0.5, 0.965, "Six gauge residuals")
     edge(0.5, 0.94, 0.5, 0.87)
-    label(0.5, 0.84, "Phase gate + deadband")
+    label(0.5, 0.84, "CPG phase gate + deadband")
     for x, s in [(0.23, "+"), (0.77, "−")]:
         for y, lab, col in [
             (0.62, "E" + s + " ×12", teal),

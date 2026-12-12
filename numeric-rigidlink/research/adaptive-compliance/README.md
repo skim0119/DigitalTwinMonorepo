@@ -2,7 +2,7 @@
 
 [Six-page paper](paper.pdf) · [LaTeX source](paper-source.zip) · [Before and after video](demo.mp4) · [Research log](PROGRESS.md) · [Hardware protocol](HARDWARE.md)
 
-A numerical SpiRob sweeps past an unexpected sphere. Six prescribed tendon shortenings generate one turn every six seconds. A phase-dependent tension residual selects a group of tendons to release. The arm has no obstacle sensor or online planner. The reduced plant uses [the measured arm geometry](../../assets/taper_arm_geometry_joint.csv) and linear joint elasticity with finite rotations, unilateral cable forces and contact. No code in this study talks to hardware.
+A numerical SpiRob sweeps past an unexpected sphere. A two-unit linear recurrent central pattern generator (CPG) supplies six tendon readouts for one turn every six seconds. A phase-dependent tension residual selects a group of tendons to release. The arm has no obstacle sensor or online planner. The reduced plant uses [the measured arm geometry](../../assets/taper_arm_geometry_joint.csv) and linear joint elasticity with finite rotations, unilateral cable forces and contact. No code in this study talks to hardware.
 
 The passive arm completed every nominal trial. The effect to explain is **lower contact load during continued motion**. In the 1,024-placement test, the 32-cell network, four independent signed cells and a one-pole filter reduced median paired peak force by 13.28%, 13.06% and 12.99%. The filter responded earlier and used less positive spool work, but moved on every clear sweep at five times the nominal independent sensor noise. In a new 256-case follow-up, a thresholded filter rejected those disturbances and responded later. Temporal correlation produced frequent false responses across all methods. An energy or execution-speed advantage for Loihi remains an experimental question.
 
@@ -14,6 +14,12 @@ The [animation](demo.mp4) uses the same solver, gauge draws and obstacle in both
 | 10.88 s | 60% station, same radius |
 | 23.88 s | 91.1% station, 7.74 mm sphere offset inward |
 | 34.76 s | Test medians and response definition |
+
+## Neural rhythm and contact feedback
+
+The default drive uses two signed linear rate states. The recurrent weights are the cosine and signed sine of one mechanical phase increment. Only initialization and weight construction need trigonometry for the rhythm. The six fixed output directions are 60 degrees apart. The oscillator runs from warm-up through insertion and contact. Its delayed state drives both tension projections. The reference template stays indexed by the synchronized sample counter. The gated spiking circuit modifies tendon lengths downstream without resetting the rhythm. The combined loop still includes nonlinear thresholds, clipping, slack and contact.
+
+The optional writable float64 rhythm array in study.sim and experiments.episode has shape (ticks, 8). Rows store the two rate states and six normalized readouts at the gauge sampling instant. The continuous traces in Figure 2 and the movie are these readouts. The raster contains only actual reflex spikes. The passive condition means CPG alone. The analytic sinusoid is retained for verification with recurrent=False. Run verify_cpg.py to compare the two drives in free space and on the held-out contact ensemble.
 
 ## Reproduce locally
 

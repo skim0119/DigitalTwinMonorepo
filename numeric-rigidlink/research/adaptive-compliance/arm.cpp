@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 using namespace std;
 constexpr int N = 20, D = 38;
 constexpr double pi = 3.141592653589793;
@@ -210,7 +211,7 @@ struct Reflex {
 // interface.
 extern "C" void simulate(const double *geom, const double *par,
                          const double *cal, const double *noise, double *out,
-                         double *trace, double *account) {
+                         double *trace, double *account, double *rhythm) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -219,6 +220,16 @@ extern "C" void simulate(const double *geom, const double *par,
   V center{par[16], par[17], par[18]};
   double R = par[19], phase = par[20], lead = par[21], h = .01 / sub;
   int T = lround(P * 100);
+  // Two signed, linear rate units with opposite cross-couplings.
+  // Initialize at the beginning of the warm-up. No reset at insertion.
+  struct Rates {
+    double x, y;
+  };
+  const bool recurrent = par[24] != 0;
+  const double step = 2 * pi / (T * sub), c = cos(step), s = sin(step);
+  const double cl = cos(lead), sl = sin(lead);
+  Rates u{cos(phase - 3 * pi), sin(phase - 3 * pi)};
+  std::vector<Rates> history(T);
   Body body(geom, E);
   Reflex reflex;
   SpiReflex four{};
@@ -234,16 +245,24 @@ extern "C" void simulate(const double *geom, const double *par,
            peakT = 0;
     if (t >= 0 && cal) {
       int idx = t - 1 - delay;
+      auto projection = [&](int i, bool advanced) {
+        if (!recurrent)
+          return cos(phase + (advanced ? lead : 0.) +
+                     2 * pi * ((idx + 1. - 1. / sub) / T - .5) - pi * i / 3);
+        Rates v = history[idx];
+        if (advanced)
+          v = {cl * v.x - sl * v.y, sl * v.x + cl * v.y};
+        return co[i] * v.x + si[i] * v.y;
+      };
       if (idx >= 0 && mode == FixedFour) {
         int16_t error[6], weights[2][6];
-        double theta = phase + 2 * pi * ((idx + 1. - 1. / sub) / T - .5);
+
         for (int i = 0; i < 6; i++) {
           double err =
               out[idx * 80 + i] - cal[idx * 80 + i] + noise[idx * 6 + i];
           error[i] = (int16_t)lround(clamp(err * 1000., -32768., 32767.));
           for (int j = 0; j < 2; j++)
-            weights[j][i] =
-                (int16_t)lround(16384 * cos(theta + j * .6 - pi * i / 3));
+            weights[j][i] = (int16_t)lround(16384 * projection(i, j == 1));
         }
         auto result = spi_tick(&four, error, weights);
         residual = result.projection * .001;
@@ -262,16 +281,9 @@ extern "C" void simulate(const double *geom, const double *par,
               out[idx * 80 + i] - cal[idx * 80 + i] + noise[idx * 6 + i];
           if (mode == Guarded || mode == GuardedSmooth ||
               (mode >= 10 && mode != 14))
-            radial += err *
-                      cos(phase + 2 * pi * ((idx + 1. - 1. / sub) / T - .5) -
-                          pi * i / 3) /
-                      3;
+            radial += err * projection(i, false) / 3;
           if (mode != MaxGauge)
-            residual +=
-                err *
-                cos(phase + lead + 2 * pi * ((idx + 1. - 1. / sub) / T - .5) -
-                    pi * i / 3) /
-                3;
+            residual += err * projection(i, true) / 3;
           else
             residual = max(residual, err);
         }
@@ -283,8 +295,15 @@ extern "C" void simulate(const double *geom, const double *par,
       }
     }
     for (int m = 0; m < sub; m++) {
-      double angle = phase + 2 * pi * ((t + .0 + m / double(sub)) / T - .5);
-      double ca = cos(angle), sa = sin(angle);
+      if (!recurrent) {
+        double angle = phase + 2 * pi * ((t + m / double(sub)) / T - .5);
+        u = {cos(angle), sin(angle)};
+      }
+      double ca = u.x, sa = u.y;
+      if (t >= 0 && m == sub - 1)
+        history[t] = u;
+      if (recurrent)
+        u = {c * ca - s * sa, s * ca + c * sa};
       body.pose();
       V bend{}, moment{};
       for (int i = 0; i < D; i += 2) {
@@ -293,6 +312,11 @@ extern "C" void simulate(const double *geom, const double *par,
       }
       for (int i = 0; i < 6; i++) {
         double cosine = co[i] * ca + si[i] * sa;
+        if (rhythm && t >= 0 && m == sub - 1) {
+          rhythm[8 * t] = ca;
+          rhythm[8 * t + 1] = sa;
+          rhythm[8 * t + 2 + i] = cosine;
+        }
         double extra = abs(reflex.release) * (1 - direction) +
                        reflex.release * direction * cosine;
         double tension = kt * max(0., bias + A * cosine - extra -

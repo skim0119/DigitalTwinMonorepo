@@ -103,6 +103,7 @@ def episode(
     account=None,
     overrides=None,
     disturbance=None,
+    rhythm=None,
 ):
     opt = STRESS[stress].copy() if disturbance is None else disturbance.copy()
     corr = opt.pop("corr", 0.0)
@@ -159,6 +160,7 @@ def episode(
             noise_replay if m == "replay" else noise,
             trace=trace,
             account=account,
+            rhythm=rhythm,
             **args,
         )
         if m == "lif":

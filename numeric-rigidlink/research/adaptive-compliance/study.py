@@ -13,7 +13,7 @@ geom = np.loadtxt(
 lengths = np.r_[0.0, geom[:, 0]]
 radii = np.r_[geom[0, 2], geom[:, 2]] / 2
 dll = ct.CDLL("./build/arm.so")
-dll.simulate.argtypes = [ct.c_void_p] * 7
+dll.simulate.argtypes = [ct.c_void_p] * 8
 dll.simulate.restype = None
 
 
@@ -44,6 +44,8 @@ def sim(
     alpha=0.1,
     trace=None,
     account=None,
+    recurrent=True,
+    rhythm=None,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -100,10 +102,11 @@ def sim(
             lead,
             mu,
             alpha,
+            recurrent,
         ],
         float,
     )
-    if par.shape != (24,) or not np.isfinite(par).all():
+    if par.shape != (25,) or not np.isfinite(par).all():
         raise ValueError("Malformed simulator arguments")
     if trace is not None:
         if (
@@ -121,6 +124,13 @@ def sim(
         or not account.flags.writeable
     ):
         raise ValueError("Expected writable T x 4 work and contact records")
+    if rhythm is not None and (
+        rhythm.shape != (T, 8)
+        or rhythm.dtype != np.float64
+        or not rhythm.flags.c_contiguous
+        or not rhythm.flags.writeable
+    ):
+        raise ValueError("Expected writable T x 8 oscillator records")
     dll.simulate(
         geom.ctypes.data,
         par.ctypes.data,
@@ -129,6 +139,7 @@ def sim(
         out.ctypes.data,
         None if trace is None else trace.ctypes.data,
         None if account is None else account.ctypes.data,
+        None if rhythm is None else rhythm.ctypes.data,
     )
     return out
 
