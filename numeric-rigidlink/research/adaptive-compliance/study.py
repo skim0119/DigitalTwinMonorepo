@@ -22,6 +22,11 @@ dll.simulate_extended.argtypes = dll.simulate.argtypes + [
     ct.c_void_p,
 ]
 dll.simulate_extended.restype = None
+dll.simulate_sensory.argtypes = dll.simulate_extended.argtypes + [
+    ct.c_void_p,
+    ct.c_double,
+]
+dll.simulate_sensory.restype = None
 
 
 def sim(
@@ -59,6 +64,8 @@ def sim(
     motor_tau=0.0,
     balls=None,
     samples=None,
+    sensory=None,
+    strength=0.0,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -181,7 +188,18 @@ def sim(
             raise ValueError(
                 "Expected obstacle rows of x, y, z and positive radius with positive scale R"
             )
-    dll.simulate_extended(
+    if not np.isfinite(strength) or strength < 0 or (strength and mode not in (23, 24)):
+        raise ValueError("Invalid sensory facilitation strength")
+    if sensory is not None:
+        if (
+            sensory.shape != (T, 12)
+            or sensory.dtype != np.float64
+            or not sensory.flags.c_contiguous
+            or not sensory.flags.writeable
+        ):
+            raise ValueError("Expected writable T x 12 sensory trace")
+        sensory.fill(0)
+    dll.simulate_sensory(
         geom.ctypes.data,
         par.ctypes.data,
         None if cal is None else cal.ctypes.data,
@@ -195,6 +213,8 @@ def sim(
         None if balls is None else balls.ctypes.data,
         0 if balls is None else len(balls),
         None if samples is None else samples.ctypes.data,
+        None if sensory is None else sensory.ctypes.data,
+        strength,
     )
     if balls is not None and not np.isfinite(out).all():
         raise ArithmeticError("Compound contact failed to converge")

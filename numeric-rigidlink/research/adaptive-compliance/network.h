@@ -39,3 +39,38 @@ struct Network {
     return e[0] - e[1];
   }
 };
+
+// Six unsigned LIF afferents precede the directional E-I circuit. Only
+// tension errors enter the detector. Coincidence transiently increases the
+// sensitivity of BOTH pools. The signed projection still chooses the side.
+struct Sensory {
+  double v[6]{}, facilitation = 0;
+  double suppression = 0;
+  int recent[6]{};
+  double tick(const Six &error, double *trace, bool single) {
+    int count = 0;
+    bool any = false;
+    for (int i = 0; i < 6; i++) {
+      // After a spike, ignore input for four ticks (50 ms minimum ISI).
+      if (recent[i] > 0)
+        --recent[i];
+      if (single || !recent[i])
+        v[i] = .6 * v[i] + max(0., abs(error[i]) - .09);
+      bool fired = v[i] >= .16;
+      if (trace) {
+        trace[i] = fired;
+        trace[6 + i] = v[i]; // pre-reset, as in Network
+      }
+      if (fired) {
+        v[i] = 0;
+        recent[i] = 5;
+      }
+      count += recent[i] >= 3;
+      any |= fired;
+    }
+    // Require two distinct afferents within three bins for the fast path.
+    facilitation = (any && (single || count >= 2)) ? 1. : .8 * facilitation;
+    suppression *= .95;
+    return facilitation * (1 - suppression);
+  }
+};

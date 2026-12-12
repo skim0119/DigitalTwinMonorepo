@@ -24,6 +24,7 @@ render.argtypes = (
     + [ct.c_int, ct.c_void_p]
 )
 render.restype = None
+BLUE = "#245aab"
 GOLD = "#a05a00"
 CASES = [
     (demo, "Yielding near the tip", "sphere", "original"),
@@ -46,14 +47,35 @@ def camera(phase):
     )
 
 
-def cell_display(fig):
+def cell_display(fig, fast=False):
     """Individual spike lamps with 50 ms persistence, grouped as in the raster."""
     ax = fig.add_axes([0.224, 0.397, 0.134, 0.242])
     ax.set(xlim=(0, 1), ylim=(0, 1))
     ax.axis("off")
-    ax.text(0.5, 0.965, "E–I reflex", fontsize=13, c=ink, weight="bold", ha="center")
+    if not fast:
+        ax.text(
+            0.5, 0.965, "E–I reflex", fontsize=13, c=ink, weight="bold", ha="center"
+        )
     ax.text(0.5, 0.06, "Spikes in the last 50 ms", fontsize=10, c=grey, ha="center")
     groups = []
+    if fast:
+        ax.text(
+            0.5,
+            0.975,
+            "Sensory LIF",
+            color=BLUE,
+            fontsize=11,
+            weight="bold",
+            ha="center",
+        )
+        pos = ax.scatter(
+            np.linspace(0.2, 0.8, 6),
+            np.full(6, 0.918),
+            s=52,
+            edgecolor=BLUE,
+            facecolor="white",
+        )
+        groups.append((pos, 32, 6, np.array(to_rgb(BLUE))))
     for side, x in enumerate([0.26, 0.74]):
         sign = ["+", "−"][side]
         for top, n, start, c, label in [
@@ -100,7 +122,10 @@ def cell_display(fig):
     return groups
 
 
-def frames(fig, number, case, title, shape, comparison):
+def frames(fig, number, case, title, shape, comparison, fast=False):
+    from sensory import PAIR, first as first_time
+
+    sensors = np.zeros((600, 12))
     balls = obstacle(case, shape)
     trace = np.empty((600, 64))
     ring = np.empty((2400, 120), np.uint8)
@@ -109,9 +134,10 @@ def frames(fig, number, case, title, shape, comparison):
     raw = []
     for row in episode(
         case,
-        methods=[comparison, "ei"],
+        methods=list(PAIR) if fast else [comparison, "ei"],
         spiking=True,
-        overrides=REFERENCE,
+        overrides=PAIR if fast else REFERENCE,
+        sensory=sensors,
         events=ring,
         trace=trace,
         samples=samples,
@@ -124,6 +150,23 @@ def frames(fig, number, case, title, shape, comparison):
     (_, z, ref, c), (_, active, _, _) = trials
     left = "Passive" if comparison == "passive" else "Original E–I"
     spikes = trace[:, :32].astype(bool)
+    if fast:
+        left = "Smooth E–I"
+        spikes = np.column_stack((spikes, sensors[:, :6].astype(bool)))
+        aff = np.flatnonzero(spikes[:, 32:].any(1))[0]
+        onset = first_time(rawold > 0, 2.5)
+        delays = [first_time(abs(x[:, 1]) >= 0.1, 2.5) - onset for x in raw]
+        # Envelope of pre-reset voltages, normalized by each cell's own threshold.
+        ve = trace[:, 32:56] / np.tile(0.65 + 0.06 * np.arange(12), 2)
+        vi = trace[:, 56:] / np.tile(0.35 + 0.15 * np.arange(4), 2)
+        potentials = [
+            (np.minimum(1, v.max(1)) + offset, col)
+            for v, offset, col in [
+                (sensors[:, 6:] / 0.16, 2.5, BLUE),
+                (ve, 1.25, teal),
+                (vi, 0, violet),
+            ]
+        ]
     np.testing.assert_allclose(
         active[:, 77],
         (spikes[:, :12].sum(1) - spikes[:, 12:24].sum(1)) / 12,
@@ -131,7 +174,7 @@ def frames(fig, number, case, title, shape, comparison):
     )
     hit = np.flatnonzero((z[:, 73] > 0) | (active[:, 73] > 0))
     start, stop = hit[0], hit[-1]
-    first, last = np.flatnonzero(spikes.any(axis=1))[[0, -1]]
+    first, last = np.flatnonzero(spikes[:, :32].any(axis=1))[[0, -1]]
     peak = np.max(z[:, 73])
     relief = 100 * (1 - np.max(active[:, 73]) / peak)
     angle = camera(case["phase"])
@@ -184,7 +227,9 @@ def frames(fig, number, case, title, shape, comparison):
     text(
         0.966,
         0.902,
-        "Same spiking CPG on both sides. The smooth E–I reflex controls tendon payout on the right.",
+        "Six sensory cells briefly amplify directional feedback. Both arms use the same CPG and motors."
+        if fast
+        else "Same spiking CPG on both sides. The smooth E–I reflex controls tendon payout on the right.",
         12,
         grey,
         False,
@@ -195,10 +240,14 @@ def frames(fig, number, case, title, shape, comparison):
     from figures import full_events
 
     osc = fig.add_axes([0.231, 0.668, 0.13, 0.096])
-    osc.set_title("Smooth   /   full cycle", fontsize=11, loc="center")
+    osc.set_title(
+        "Fast   /   full cycle" if fast else "Smooth   /   full cycle",
+        fontsize=11,
+        loc="center",
+    )
     osc.set(
         xlim=(-0.04, 6.04),
-        ylim=(159, -4),
+        ylim=(167 if fast else 159, -4),
         xticks=[0, 3, 6],
         xticklabels=["0", "3", "6 s"],
         yticks=[56, 140],
@@ -207,19 +256,23 @@ def frames(fig, number, case, title, shape, comparison):
     osc.axhline(121.5, c=grey, lw=0.6)
     osc.tick_params(labelsize=9)
     waves = []
-    for times, ids, col in full_events(ring, trace):
+    trains = list(full_events(ring, trace))
+    if fast:
+        ticks, ids = np.nonzero(spikes[:, 32:])
+        trains.append((ticks / 100, ids + 159, BLUE))
+    for times, ids, col in trains:
         (line,) = osc.plot([], [], c=col, marker="|", ms=3.4, mew=1.2, ls="none")
         waves.append((line, times, ids))
         dynamic.append(line)
     pointer = osc.axvline(0, color=rust, lw=0.85)
     dynamic.append(pointer)
-    lamps = cell_display(fig)
+    lamps = cell_display(fig, fast)
     dynamic.extend(group[0] for group in lamps)
     arms = []
     for j, ((_, traj, _, _), label, col) in enumerate(
         zip(
             trials,
-            [left, "Smooth E–I"],
+            [left, "Fast sensory + E–I" if fast else "Smooth E–I"],
             [rust, teal],
         )
     ):
@@ -274,6 +327,12 @@ def frames(fig, number, case, title, shape, comparison):
         (0.287, 0.153, "Smooth reflex   /   32 cells"),
         (0.144, 0.078, "Signed payout  (mm)"),
     ]
+    if fast:
+        sections[1] = (0.479, 0.135, "Membrane potential   /   threshold")
+        sections[2] = (0.282, 0.138, "Spikes   /   38 cells")
+        text(0.965, 0.637, "Peak per group, capped at 1", 10, grey, ha="right")
+        text(0.965, 0.245, "0.10 mm response", 10, grey, ha="right")
+        timing = text(0.29, 0.121, size=12, col=ink, bold=True, ha="center", live=True)
     plots = []
     cursors = []
     for j, (bottom, height, label) in enumerate(sections):
@@ -285,14 +344,25 @@ def frames(fig, number, case, title, shape, comparison):
         ax.grid(axis="x", color="#e0e8eb", linewidth=0.65)
         text(0.626, bottom + height + 0.023, label, 12.5, ink, True)
         if j == 3:
-            ax.set_xlabel("Time since sphere insertion (s)", fontsize=10.5, labelpad=1)
+            ax.set_xlabel(
+                "Time since obstacle insertion (s)", fontsize=10.5, labelpad=1
+            )
         if j == 2:
             ax.set(
                 yticks=[5, 13, 21, 29],
                 yticklabels=["E+", "I+", "E−", "I−"],
                 ylim=(32, -1),
             )
-            for tick, col in zip(ax.get_yticklabels(), [teal, violet] * 2):
+            if fast:
+                ax.set(
+                    yticks=[-4, 5, 13, 21, 29],
+                    yticklabels=["S", "E+", "I+", "E−", "I−"],
+                    ylim=(32, -7),
+                )
+                ax.axhspan(-6.5, -0.5, color=BLUE, alpha=0.08, lw=0)
+            for tick, col in zip(
+                ax.get_yticklabels(), ([BLUE] if fast else []) + [teal, violet] * 2
+            ):
                 tick.set_color(col)
                 tick.set_weight("bold")
             for edge in [11.5, 27.5]:
@@ -306,12 +376,15 @@ def frames(fig, number, case, title, shape, comparison):
                 ha="right",
                 live=True,
             )
-            for k, K, offset, col in [
+            groups = [
                 (0, 12, 0, teal),
                 (24, 28, 12, violet),
                 (12, 24, 16, teal),
                 (28, 32, 28, violet),
-            ]:
+            ]
+            if fast:
+                groups.append((32, 38, -6, BLUE))
+            for k, K, offset, col in groups:
                 ticks, rows = np.nonzero(spikes[:, k:K])
                 (artist,) = ax.plot(
                     [], [], ls="none", marker="|", ms=5.0, mew=1.5, c=col
@@ -328,11 +401,29 @@ def frames(fig, number, case, title, shape, comparison):
                 None,
                 [(raw[0][:, 1], rust), (raw[1][:, 1], teal)],
             ][j]
+            if fast and j == 1:
+                series = potentials
             vals = np.array([arr for arr, col in series])
             span = np.ptp(vals)
             ax.set_ylim(vals.min() - 0.09 * span, vals.max() + 0.13 * span)
             ax.locator_params(axis="y", nbins=4)
             ax.axhline(0, c=pale, lw=0.9)
+            if fast and j == 1:
+                ax.set(
+                    ylim=(-0.12, 3.62),
+                    yticks=[3, 1.75, 0.5],
+                    yticklabels=["S", "E", "I"],
+                )
+                for tick, (_, col), base in zip(
+                    ax.get_yticklabels(), series, [2.5, 1.25, 0]
+                ):
+                    tick.set_color(col)
+                    tick.set_weight("bold")
+                    ax.axhline(base + 1, c=col, lw=0.75, ls="--", alpha=0.7)
+                    ax.axhline(base, c=pale, lw=0.65)
+            if fast and j == 3:
+                for level in [-0.1, 0.1]:
+                    ax.axhline(level, ls=":", lw=0.8, c=grey)
             for array, col in series:
                 (artist,) = ax.plot([], [], c=col, lw=2 if j != 1 else 1.45)
                 plots.append((artist, np.arange(len(array)), array))
@@ -366,7 +457,9 @@ def frames(fig, number, case, title, shape, comparison):
         elif i < first:
             caption = "Contact changes the tension in the six tendons."
         elif i <= last:
-            caption = "The smooth reflex spreads each payout change over several motor steps."
+            caption = (
+                "The smooth reflex spreads each payout change over several motor steps."
+            )
         elif i < stop:
             caption = "Payout decays as the motor cycle continues."
         else:
@@ -374,6 +467,24 @@ def frames(fig, number, case, title, shape, comparison):
                 f"Force-rate variation fell by {rough:.1f}% in this encounter."
                 if comparison == "original"
                 else f"Peak normal load fell by {relief:.1f}% in this encounter."
+            )
+        if fast:
+            if start <= i < aff:
+                caption = "Contact begins. The six cells integrate tendon errors."
+            elif aff <= i < first:
+                caption = "Sensory spikes precede directional firing."
+            elif first <= i <= last:
+                caption = "The E–I pools choose which tendons to release."
+            elif i >= max(stop, last + 1):
+                caption = f"Peak load {'fell' if relief >= 0 else 'rose'} by {abs(relief):.1f}% with sensory feedback."
+
+            def elapsed(ms):
+                return f"{ms:g} ms" if end * 10 > ms + onset else "…"
+
+            timing.set_text(
+                f"From contact     •     Sensory spike  {elapsed(aff * 10 - onset)}     •     Payout   {elapsed(delays[0])}  vs  {elapsed(delays[1])}"
+                if i >= start
+                else ""
             )
         message.set_text(caption)
         pointer.set_xdata([end / 100] * 2)
@@ -384,10 +495,12 @@ def frames(fig, number, case, title, shape, comparison):
             lit = spikes[max(0, end - 5) : end, k : k + n].any(axis=0)
             lampset.set_facecolors(np.where(lit[:, None], col, 1.0))
         activity.set_text(
-            f"{spikes[:end, :24].sum()} excitatory     {spikes[:end, 24:].sum()} inhibitory"
+            f"{spikes[:end, 32:].sum()} S    {spikes[:end, :24].sum()} E    {spikes[:end, 24:32].sum()} I"
+            if fast
+            else f"{spikes[:end, :24].sum()} excitatory     {spikes[:end, 24:].sum()} inhibitory"
         )
         info.set_text(
-            f"{left}   {z[i, 73]:.2f}      Smooth   {active[i, 73]:.2f}"
+            f"{left}   {z[i, 73]:.2f}      {'Fast' if fast else 'Smooth'}   {active[i, 73]:.2f}"
             if i >= 0
             else ""
         )
@@ -513,9 +626,9 @@ def findings(fig):
     return np.asarray(fig.canvas.buffer_rgba())
 
 
-def movie():
+def movie(fast=False):
     fig = plt.figure(figsize=(16, 9), dpi=120)
-    output = Path("build/demo.mp4")
+    output = Path("build/sensory.mp4" if fast else "build/demo.mp4")
     with subprocess.Popen(
         [
             "ffmpeg",
@@ -552,10 +665,15 @@ def movie():
         count = 0
         for number, case in enumerate(CASES, 1):
             print(f"Scene {number} starts at {count / FPS:.2f} s", flush=True)
-            for _, frame in frames(fig, number, *case):
+            for _, frame in frames(fig, number, *case, fast=fast):
                 proc.stdin.write(frame)
                 count += 1
-        final = findings(fig)
+        if fast:
+            from sensory_report import findings as card
+
+            final = card(fig)
+        else:
+            final = findings(fig)
         for _ in range(7 * FPS):
             proc.stdin.write(final)
             count += 1
@@ -563,9 +681,13 @@ def movie():
         if proc.wait():
             raise RuntimeError("ffmpeg failed")
     print(f"{count} frames at {FPS} frames/s")
-    output.replace("demo.mp4")
+    output.replace(output.name)
     plt.close(fig)
 
 
 if __name__ == "__main__":
-    movie()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sensory", action="store_true")
+    movie(parser.parse_args().sensory)

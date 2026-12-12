@@ -59,3 +59,15 @@ primary: build/arm.so
 package: paper
 	zip -q -X -FS paper-source.zip main.tex references.tex ieeeconf.cls figures/encounter.pdf figures/response.pdf figures/cycle.pdf figures/maps.pdf figures/shapes.pdf figures/outcomes.pdf
 	unzip -tq paper-source.zip
+
+.PHONY: sensory sensory-check sensory-movie
+sensory: build/arm.so
+	$(PYTHON) sensory.py
+	$(MAKE) sensory-check sensory-movie
+
+sensory-check: build/arm.so
+	$(PYTHON) verify_sensory.py
+	$(PYTHON) sensory_report.py
+
+sensory-movie: build/arm.so build/render.so
+	$(PYTHON) movie.py --sensory
