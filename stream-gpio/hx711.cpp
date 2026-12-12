@@ -12,7 +12,6 @@
 #include <unistd.h>
 #include <sstream>
 #include <string_view>
-#include <thread>
 
 namespace asio = boost::asio;
 using asio::ip::udp;
@@ -74,52 +73,33 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
 #endif
     }
     // When the overlay is present the kernel owns these GPIOs, even if probe failed.
-    kernel_clock_ = std::filesystem::exists("/proc/device-tree/spirob-hx711-0");
+    if (!std::filesystem::exists("/proc/device-tree/spirob-hx711-0")){
+        throw std::runtime_error(
+            "HX711 overlay missing. Run make setup-pi on the Pi and reboot.");
+    }
+
+
     for (std::size_t motor = 0; motor < motor_count; ++motor) {
         if (excluded_[motor]) continue;
         auto& state = motors_[motor];
-        if (kernel_clock_) {
-            const auto node = std::filesystem::path("/sys/bus/platform/devices") /
-                              ("spirob-hx711-" + std::to_string(motor));
-            for (const auto& entry : std::filesystem::directory_iterator(node)) {
-                if (entry.path().filename().string().rfind("iio:device", 0) != 0) continue;
-                std::ifstream scales(entry.path() / "in_voltage0_scale_available");
-                state.scale_path = (entry.path() / "in_voltage_scale").string();
-                std::ifstream selected(state.scale_path);
-                std::string gain128, current;
-                if (!(scales >> gain128 >> state.gain64_scale) || !(selected >> current))
-                    throw std::runtime_error("Cannot read HX711 gain for motor " + std::to_string(motor));
-                if (current != state.gain64_scale && access(state.scale_path.c_str(), W_OK) != 0)
-                    throw std::runtime_error("Install the HX711 udev rule to select gain 64 for motor " +
-                                             std::to_string(motor));
-                state.kernel_raw.open(entry.path() / "in_voltage0_raw");
-                break;
-            }
-            if (!state.kernel_raw.is_open())
-                throw std::runtime_error("Missing kernel HX711 device for motor " + std::to_string(motor));
-            continue;
+        const auto node = std::filesystem::path("/sys/bus/platform/devices") /
+                          ("spirob-hx711-" + std::to_string(motor));
+        for (const auto& entry : std::filesystem::directory_iterator(node)) {
+            if (entry.path().filename().string().rfind("iio:device", 0) != 0) continue;
+            std::ifstream scales(entry.path() / "in_voltage0_scale_available");
+            state.scale_path = (entry.path() / "in_voltage_scale").string();
+            std::ifstream selected(state.scale_path);
+            std::string gain128, current;
+            if (!(scales >> gain128 >> state.gain64_scale) || !(selected >> current))
+                throw std::runtime_error("Cannot read HX711 gain for motor " + std::to_string(motor));
+            if (current != state.gain64_scale && access(state.scale_path.c_str(), W_OK) != 0)
+                throw std::runtime_error("Install the HX711 udev rule to select gain 64 for motor " +
+                                         std::to_string(motor));
+            state.kernel_raw.open(entry.path() / "in_voltage0_raw");
+            break;
         }
-        const auto data = config_[motor].dout;
-        const auto clock = config_[motor].sck;
-        state.old_data_mode = gpio_.mode(data);
-        state.old_clock_mode = gpio_.mode(clock);
-        gpio_.set_mode(data, 0);
-        gpio_.write(clock, false);
-        gpio_.set_mode(clock, 1);
-        // Hold PD_SCK high long enough to power down the HX711, then reset it by lowering the pin.
-        gpio_.write(clock, true);
-        std::this_thread::sleep_for(80us);
-        gpio_.write(clock, false);
-    }
-}
-
-Hx711::~Hx711() {
-    if (kernel_clock_) return;
-    for (std::size_t motor = 0; motor < motor_count; ++motor) {
-        if (excluded_[motor]) continue;
-        gpio_.write(config_[motor].sck, false);
-        gpio_.set_mode(config_[motor].sck, motors_[motor].old_clock_mode);
-        gpio_.set_mode(config_[motor].dout, motors_[motor].old_data_mode);
+        if (!state.kernel_raw.is_open())
+            throw std::runtime_error("Missing kernel HX711 device for motor " + std::to_string(motor));
     }
 }
 
@@ -167,54 +147,26 @@ bool Hx711::data_is_high(std::size_t motor) const {
 }
 
 bool Hx711::conversion(std::size_t motor, int32_t& raw) {
-    if (kernel_clock_) {
-        auto& state = motors_[motor];
-        if (!state.gain_selected) {
-            std::string current;
-            if (!(std::ifstream(state.scale_path) >> current)) return false;
-            if (current != state.gain64_scale) {
-                // Writing the scale clocks the pending word and selects gain 64.
-                // poll() discards this conversion before publishing readings.
-                std::ofstream scale(state.scale_path);
-                scale << state.gain64_scale << '\n';
-                scale.close();
-                return scale && data_is_high(motor);
-            }
-        }
-        auto& file = state.kernel_raw;
-        file.clear();
-        file.seekg(0);
-        int32_t offset_binary;
-        if (!(file >> offset_binary) || offset_binary < 0 || offset_binary > 0xffffff)
-            return false;
-        raw = offset_binary - 0x800000;
-        return data_is_high(motor);
-    }
-    uint32_t bits = 0;
-    for (int pulse = 0; pulse < 27; ++pulse) {
-        const auto high = std::chrono::steady_clock::now();
-        gpio_.write(config_[motor].sck, true);
-        const auto raised = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - raised < 1us) {
-        }
-        gpio_.write(config_[motor].sck, false);
-        const auto low = std::chrono::steady_clock::now();
-        if (low - high >= 50us) {
-            // A stretched high may have powered down the ADC mid-word. Restart
-            // from a known frame boundary before selecting gain 64 again.
-            gpio_.write(config_[motor].sck, true);
-            std::this_thread::sleep_for(80us);
-            gpio_.write(config_[motor].sck, false);
-            return false;
-        }
-        // DOUT advances on the rising edge. Sample while SCK is safely low.
-        if (pulse < 24)
-            bits = (bits << 1) | data_is_high(motor);
-        while (std::chrono::steady_clock::now() - low < 1us) {
+    auto& state = motors_[motor];
+    if (!state.gain_selected) {
+        std::string current;
+        if (!(std::ifstream(state.scale_path) >> current)) return false;
+        if (current != state.gain64_scale) {
+            // Writing the scale clocks the pending word and selects gain 64.
+            // poll() discards this conversion before publishing readings.
+            std::ofstream scale(state.scale_path);
+            scale << state.gain64_scale << '\n';
+            scale.close();
+            return scale && data_is_high(motor);
         }
     }
-    // 27 pulses select channel A at gain 64 for the next conversion.
-    raw = static_cast<int32_t>(bits) - ((bits & 0x800000) ? 0x1000000 : 0);
+    auto& file = state.kernel_raw;
+    file.clear();
+    file.seekg(0);
+    int32_t offset_binary;
+    if (!(file >> offset_binary) || offset_binary < 0 || offset_binary > 0xffffff)
+        return false;
+    raw = offset_binary - 0x800000;
     return data_is_high(motor);
 }
 

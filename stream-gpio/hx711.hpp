@@ -35,7 +35,6 @@ public:
     Hx711(GpioRegisters& gpio, boost::asio::io_context& io,
           std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures,
           const Config& config, SensorMask excluded = {});
-    ~Hx711();
 
     void start();
     void update_sensor_rates(double elapsed_seconds, std::chrono::steady_clock::time_point now);
@@ -55,8 +54,6 @@ private:
     struct MotorState {
         std::ifstream kernel_raw;
         std::string scale_path, gain64_scale;
-        uint32_t old_data_mode = 0;
-        uint32_t old_clock_mode = 0;
         int32_t sum = 0;
         int count = 0;
         unsigned accepted = 0, spikes = 0;
@@ -87,7 +84,6 @@ private:
     Config config_;
     SensorMask excluded_;
     bool track_failures_;
-    bool kernel_clock_ = false;
     std::optional<FailureRates> failure_rates_;
     std::array<double, motor_count> readout_hz_{};
     double reported_seconds_ = 0;
