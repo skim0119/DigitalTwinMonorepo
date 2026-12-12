@@ -1,0 +1,267 @@
+\documentclass[letterpaper,10pt,conference]{ieeeconf}
+\IEEEoverridecommandlockouts
+\overrideIEEEmargins
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{amsmath,graphicx,booktabs,cite,microtype}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={When to Give Slack: A Tension Reflex for a Tendon-Driven Soft Arm},pdfauthor={Anonymous}}
+\graphicspath{{figures/}}
+\newcommand{\T}{^{\mathsf T}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\doi}[1]{\href{https://doi.org/#1}{doi: #1}.}
+\newcommand{\pct}{\%}
+\title{\LARGE\bfseries When to Give Slack: A Tension Reflex for a Tendon-Driven Soft Arm}
+\author{Anonymous Authors}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\pagestyle{empty}
+\begin{abstract}
+Can an arm tracing a circle yield to an unexpected obstacle without locating it? A soft backbone already bends on contact, but length-controlled tendons can resist that motion. We use six measured tensions and the phase of the ongoing command to decide when and on which side to pay out cable. A signed leaky integrate-and-fire reflex compares two projections of the load residual. A local compliance calculation explains why their signs matter. In 1,024 new simulated encounters with spheres, both the passive and feedback arms completed every nominal circle. The gated reflex reduced median paired peak normal force by 13.4\% and impulse by 11.4\%, with four events per turn and a 0.45 mm increase in root mean square tracking error. Peak speed fell, but velocity variation rose. A continuous controller achieved greater median relief while increasing peak load in more encounters. Friction, time-step refinement and calibration drift expose failures that nominal tests miss. The results support selective unloading during contact under specified numerical conditions. They do not establish hardware safety or a benefit from neuromorphic execution.
+\end{abstract}
+
+\section{Introduction}
+An arm sweeping around a vessel meets an object placed in its way. If contact is acceptable, the task may be to keep sweeping while pressing lightly. Stopping defeats the task. Tracking the free path more accurately can increase the load. The body itself can find a way past the obstruction, provided the drive leaves it enough freedom to bend.
+
+Spiral graspers draw inspiration from appendages that conform to objects \cite{spirob}. In a tendon-driven arm this adaptability depends on the transmission. An actuator that holds a length can oppose small deformations even when the backbone is very soft \cite{stiff}. A gauge measures cable tension, which can change with posture, preload and contact. It does not measure the normal force on the object. We ask a narrower control question than reconstructing that force. Can the available readings tell the motors which tendons to release?
+
+We study a tapered SpiRob geometry with six tip-anchored tendons. A sinusoidal motor command produces a circular tip path. A previously absent sphere appears without overlapping the arm and stays in place (Fig.~\ref{fig:hero}). The command clock continues. A filtered burst of cable payout lets the obstacle redirect the arm. No contact labels, robot poses, obstacle parameters, trained weights or online trajectory optimization enter the controller.
+
+\begin{figure}[t]
+\centering\includegraphics[width=.96\columnwidth]{encounter}
+\caption{A simulated encounter. Left, the arm at 3.11 s, with its free circle dashed. Right, a magnified projection of the tip paths onto the sweep plane. The sphere touches the body near the tip. Overlap in projection does not measure penetration. The arrow shows the sweep direction.}
+\label{fig:hero}
+\end{figure}
+
+This paper makes three contributions. First, we relate a tension projection to the local effect of cable payout on contact load. Second, we use that relation to design a signed event controller and test a direction gate on fresh placements. Third, we separate relief from passage, path error and smoothness across a map of obstacle sizes and locations. The strongest result concerns the distribution of load during a pass. The passive arm already completes the nominal task.
+
+\subsection{Related work}
+Models with general tendon routes and external loads \cite{rucker} and with prescribed displacements, stretch and slack \cite{stiff} describe mechanisms that a force-input simulation can miss. We retain the dependence of tension on length but simplify routing so that the feedback direction can be derived explicitly.
+
+Actuation signals can support estimation without distal sensors \cite{hu}. In particular, Alsarraj \emph{et al.} model motor signatures and demonstrate contact perception on a spiral-inspired robot \cite{alsarraj}. Wang \emph{et al.} compare expected and observed soft-sensor responses to detect interaction and navigate by touch \cite{expect}. Recent work addresses ambiguity in locating contact from tendon measurements using estimation over a time horizon \cite{mhe}. Kim \emph{et al.} use an external torque observer for variable admittance in a cable-driven robot \cite{adm}. Here the sensing task ends at a directional decision. We compare gauge projections against a phase-indexed free sweep and directly change commanded lengths.
+
+Neuromorphic circuits have been demonstrated for robotic trajectory generation on Loihi \cite{loihi}. We leave trajectory generation to a periodic command and ask what a single signed accumulator can contribute to unloading. Sparse events, continuous motor updates and execution cost are distinct quantities throughout this study.
+
+\section{A Length-Driven Arm in Contact}
+\subsection{Geometry and actuation}
+The centerline comprises 20 rigid spans with total length $L=262.43$ mm. The fixed first span is 22.13 mm long. Outer diameters taper from 36.36 to 13.45 mm. The 19 joints apply successive local rotations $R_y(q_{jx})R_x(-q_{jy})$ with bending coordinates $q_j\in\mathbb R^2$. Link positions follow by advancing along the rotated local $z$ axes. We use measured span lengths $l_j$ and annular radii $r_j,r_{ij}$ at the distal end of span $j$. Our linear joint stiffness and effective tendon arm are
+\begin{equation}
+ K_j=\frac{E\pi(r_j^4-r_{ij}^4)}{4l_j}I_2,\qquad a_j=0.74r_j.
+\end{equation}
+We take $E=1$ MPa and $K=\mathrm{diag}(K_j)$. These values define a numerical specimen. Only the geometry comes from arm measurements. We neglect gravity, inertia, twist, extension, self-contact and material memory. The finite rotations and contact retain geometric nonlinearities.
+
+Write $u(\psi)=(\cos\psi,\sin\psi)\T$, $e_i=u(i\pi/3)$ for $i=0,\ldots,5$, and $B=[a_1I_2\ \cdots\ a_{19}I_2]$. A constant moment-arm approximation gives the path shortening $e_i\T Bq$. Each cable traverses all joints to the tip. With $[x]_+=\max(x,0)$, the motor shortening $m_i$ and tension $T_i$ obey
+\begin{align}
+ m_i&=b+A e_i\T u(\phi)-p_i,\label{eq:m}\\
+ T_i&=k_t[m_i-e_i\T Bq]_+,\quad
+ M=B\T\sum_i e_iT_i.\label{eq:t}
+\end{align}
+The free drive uses $b=2$ mm, $A=13$ mm, $k_t=2$ N/mm and period $P=6$ s. Phase advances at $2\pi/P$. Positive $p_i$ releases cable. $M$ is the vector of generalized tendon moments. The spring represents transmission compliance, and slack cables carry no load.
+
+When all cables are taut, $\sum e_i=0$ and $\sum e_i e_i\T=3I_2$. Holding motor lengths adds $3k_tB\T B$ to the bending stiffness. Common preload cancels in the moment and affects the margin to slack. This reduction cannot represent axial compression stiffening from co-contraction.
+
+\subsection{Motion and contact}
+The overdamped balance is $\tau K\dot q+Kq=M+g\T F$, with $\tau=80$ ms, normal force $F$ and gap gradient $g$. For a sphere of center $c$ and radius $R$ the signed gap is
+\begin{equation}
+ d(q)=\min_{0\le s\le L}\{\norm{x(q,s)-c}-r(s)-R\}.
+\end{equation}
+Here $x$ and $r$ interpolate the centerline and outer radius on each span, with constant radius on the first. The closest span and point are recomputed each step. At a unique minimum, $g=n\T J$ for outward sphere normal $n$ and the position Jacobian $J$ of that point. We resolve one resultant contact. Competing minima can exchange abruptly.
+
+For $h=2.5$ ms, let $D=hK^{-1}/(\tau+h)$ and $w=D(M-Kq)$. Treating the spring implicitly and the tendon moments explicitly gives
+\begin{align}
+ F&=\frac{[-d-gw]_+}{1/k_c+gDg\T},\qquad
+ q^+=q+w+Dg\T F,\label{eq:step}
+\end{align}
+using a linearized gap and normal penalty $k_c=5$ N/mm. The nominal sphere is frictionless. A stress test adds tangential resistance opposing the predicted centerline point velocity, with magnitude $\min(0.1\norm{v_t},\mu F)$ in N for $v_t$ in mm/s. The solver couples tangential and normal increments and bisects the effective drag to enforce the cap. This is a sliding approximation without a static friction state.
+
+\section{From Measured Tensions to Payout}
+\subsection{Which side should yield?}
+For gauge residuals $\Delta T_i=T_i-T_i^0(\phi)$ relative to a clear cycle, define
+\begin{equation}
+ z=\tfrac13\sum_i e_i\Delta T_i,\qquad
+ r_\beta=u(\phi+\beta)\T z.\label{eq:res}
+\end{equation}
+The spatial first harmonic cancels equal gauge offsets. The radial component $r_0$ has a direct mechanical interpretation. Freeze the normal, Jacobian and phase about the free equilibrium. Assume taut cables, no previous payout and a small sustained frictionless load. Writing $S=\sum_j a_j^2/(K_j)_{11}$ gives $BK^{-1}B\T=SI_2$. Then
+\begin{align}
+ H\delta q&=g\T F,\quad H=K+3k_tB\T B,\\
+ z&=-k_t B\delta q=-\frac{k_t BK^{-1}g\T}{1+3k_t S}F.
+ \label{eq:gain}
+\end{align}
+The last equality follows by left multiplying the first by $BK^{-1}$. The factor multiplying $F$ depends on geometry. At the fixed base $g=0$ and even a large force can be invisible.
+
+A signed scalar $y$ produces six nonnegative payouts
+\begin{equation}
+ p_i=\tfrac12(|y|+y e_i\T u(\phi)).\label{eq:pay}
+\end{equation}
+Both signs release cable. Negative $y$ releases the opposing group. At fixed $F$, the corresponding gap increment is
+\begin{equation}
+ \delta d=-\tfrac32 k_t g H^{-1}B\T u(\phi)y
+          =\tfrac32 (r_0/F)y.\label{eq:sign}
+\end{equation}
+For maintained compliant contact, the force change is $-\delta d/(1/k_c+gH^{-1}g\T)$. Thus the sign of $r_0$ selects a locally unloading direction for $F>0$. When the initial loading is tangential, $r_0$ can be small. A phase lead admits some tangential signal, at the risk of choosing the wrong side. The argument is local. Residuals after payout include the controller's own action, and slack changes $H$.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.98\textwidth]{response}
+\caption{From signal to load in two illustrative trials. The top row shows the noisy projected input after the direction rule, the middle row signed payout $y$ with event times marked, and the bottom row peak normal force in each 10 ms interval. Zero time denotes the nominal encounter phase. A, the 14 mm sphere in Fig.~\ref{fig:hero}. B, the largest relative increase for the lead-only reflex in the initial sample. The gate reverses the release direction. Contact force is available only for evaluation.}
+\label{fig:response}
+\end{figure*}
+
+\subsection{Signed leaky integrate-and-fire reflex}
+At 100 Hz we sample the gauges and look up the free tensions at the measurement phase. The original reflex uses $r_{0.6}$ (angles in radians). The gated version uses
+\begin{equation}
+ r=\begin{cases}r_0,&r_0r_{0.6}<0,\\r_{0.6},&\text{otherwise}.\end{cases}
+ \label{eq:gate}
+\end{equation}
+This uses only the command clock and the gauge readings. No estimate of $g$ enters the rule. We process sample $k-2$ at tick $k$, initializing the states to zero. Sampling at the last mechanical substep of each tick makes the nominal reading 12.5 ms old at command application. With $b_r=\mathrm{sgn}(r)[|r|-0.08]_+$ in N, the signed integer charge evolves as
+\begin{align}
+ v^-&=\mathrm{trunc}(218v/256)+\mathrm{round}(1000b_r),\\
+ e&=\mathrm{sgn}(v^-)\,\mathbf 1_{|v^-|\ge1000},\quad
+ v^+=(1-|e|)v^-.
+\end{align}
+The sign identifies a tendon group. We limit the command state $w_c$ to $\pm12$ mm and its follower to a change of $0.6$ mm per tick, writing $\mathcal C_a(x)=\max(-a,\min(a,x))$:
+\begin{align}
+ w_c^+&=\mathcal C_{12}(\exp(-0.01/0.25)w_c+1.2e),\\
+ y^+&=y+\mathcal C_{0.6}(0.18(w_c^+-y)).
+\end{align}
+The scalar is held between ticks while the phase in (\ref{eq:pay}) advances. The slew bound applies to $y$, not to total motor velocity. There is no change to the reference phase or stop command. The signed threshold and reset are a bipolar LIF abstraction. Projection and decoding run in floating point.
+
+\section{Numerical Experiments}
+\subsection{Task and sampling}
+After one warm-up turn, a sphere appears at the beginning of the scored revolution. The free tip traces a 90.0 mm radius circle with less than 0.02 mm radial range. We draw station $\xi\in[0.4,1]$, radius $R\in[6,24]$ mm, offset fraction $f\in[-0.75,0.75]$ and encounter phase $\phi_*\in[0,2\pi)$ independently and uniformly. At mid-turn the command reaches $\phi_*$. The center is placed at the corresponding free centerline point $x(\xi L)$ plus a radial offset $f(R+r(\xi L))$ in the sweep plane. Negative $f$ moves the sphere inward. We require its center to be on the same side of the axis as the nominal tip and at least 3 mm initial surface clearance. This excludes many proximal placements. Station indexes construction, not necessarily the actual point of contact.
+
+We replay each geometry with the same initial state, phase and independent Gaussian gauge noise of standard deviation 0.04 N per channel and sample, shared across controllers. A pilot sweep informed the lead, pulse size and decay. We then separated three numerical samples:
+\begin{itemize}
+\item A: 512 of 655 proposals, noiseless reference, for the original lead reflex, ablations and failure analysis.
+\item B: 512 of 666 new proposals, for a smoother decoder selected on the first 128 A cases. Reference noise is the mean of four independent clear sweeps.
+\item C: 1,024 of 1,338 new proposals, with the same noisy calibration as B, for the direction gate developed from A. The gate was fixed before running C.
+\end{itemize}
+The random seeds are 12409, 24110 and 35011. These are independent placements in one model family. They do not sample different physical robots. We also evaluate a fixed grid at zero encounter phase to separate geometry from sampling density.
+
+\subsection{Controls and endpoints}
+The passive control keeps the motor trajectory unchanged through contact. A softer passive transmission uses $k_t=0.5$ N/mm, $b=8$ mm, $A=17.11384$ mm and phase advance 0.018555 rad. These match the free path and mean tension by compensating the discrete harmonic response of $Bq$. A mistimed control cyclically shifts the lead event train a quarter turn later within the available control ticks.
+
+Other controls use the same decoder where applicable. Radial LIF uses $r_0$. An unsigned LIF takes the largest positive channel residual. A threshold control sends a signed pulse whenever $|b_r|\ge0.15$ N without integration. A proportional control replaces $w_c^+$ by $\mathcal C_{12}(4b_r)$ in mm. A continuous rate control replaces $e$ by $\rho^+=0.85\rho+0.15b_r$ using numerical inputs in N. These last three use the lead projection. For the filtered LIF variant, decay time is 0.15 s and two cascaded followers of coefficient 0.10 replace the single follower, retaining the final slew limit.
+
+The primary endpoint is paired peak normal force relief, $100(1-F_{\rm peak}/F_{\rm passive})$. We integrate $F$ at the mechanical step for normal impulse. We compute tip RMS error in 3-D relative to the time-matched free trajectory. With 10 ms tip differences divided by the sample interval giving $v_k$, we measure peak speed and velocity variation $V=\sum_k\norm{v_{k+1}-v_k}$. The latter penalizes repeated corrections. Passage requires more than 0.95 net revolutions of unwrapped tip azimuth, projected radius always above 10 mm, and the final 0.5 s free of contact and within 5 mm of the reference. A peak increase above 1\% counts as adverse. We report medians of paired changes with percentile intervals from 10,000 resamples of whole placements. These quantify sampling variation conditional on the simulator.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.99\textwidth]{maps}
+\caption{Gated LIF peak relief relative to passive drive over 1,186 admissible grid placements. Sphere radius varies in 1 mm steps, station in 2.5 percentage point steps. Gray cells fail the insertion criteria. Pale cells show little relief even where the arm touches. Each panel uses the same color scale. The highest relief occurs just short of the tip for many centered encounters.}
+\label{fig:maps}
+\end{figure*}
+
+\section{Results}
+\subsection{Why the direction matters}
+In sample A the lead reflex reduced median paired peak force by 17.4\% and impulse by 14.4\%. Six cases were adverse. The unsigned reflex gave 4.2\% peak relief and 129 adverse cases. Shifting the events by a quarter turn gave zero median peak relief and eight failed passes. Timing and direction both affected relief.
+
+We evaluated (\ref{eq:gain}) offline on the passive trajectory at the first command event in each of the 511 firing trials. All cables were taut at those snapshots. The median norm of the coefficient mapping normal load to tension residual was 0.37, 0.77 and 1.59 for stations $[0.4,0.6)$, $[0.6,0.8)$ and $[0.8,1]$, respectively. The median time from first contact to first event fell from 640 to 460 to 150 ms. Thus large base-side loads can produce late reactions. A local direction opposite to the first event occurred in 88 cases, including all six adverse peaks. Many of the 88 still benefited as the arm moved. This observation motivated (\ref{eq:gate}).
+
+In Fig.~\ref{fig:response}A, the gated arm reduces peak force from 1.38 to 0.55 N. In B, a 7.74 mm sphere lies inside the nominal sweep. The lead-only controller initially releases the group that bends toward the obstacle's azimuth. Peak force rises from 0.69 to 0.85 N. The gated controller releases the opposing group and peaks at 0.63 N. These examples illustrate mechanisms, not typical effect sizes.
+
+\subsection{Relief versus tracking on new placements}
+\begin{table}[t]
+\caption{Paired changes on sample C, 1,024 encounters}
+\label{tab:main}
+\centering\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Controller & Peak $\downarrow$ & Imp. $\downarrow$ & $\Delta$RMS & $\Delta V$ & Adverse\\
+ & (\%) & (\%) & (mm) & (\%) & (count)\\
+\midrule
+Soft spring &10.7&10.9&0.66&5.0&5\\
+Proportional &10.0&5.6&0.27&17.8&53\\
+Threshold &14.2&16.9&0.66&59.5&32\\
+Continuous rate &22.6&14.4&0.80&2.3&59\\
+Radial LIF &9.1&10.0&0.52&17.4&1\\
+Lead LIF &14.1&10.6&0.51&15.3&11\\
+Filtered lead &13.2&8.3&0.50&0.3&23\\
+\textbf{Gated LIF} &\textbf{13.4}&11.4&0.45&15.2&\textbf{0}\\
+Filtered gate &12.4&9.2&0.48&0.4&3\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{.97\columnwidth}{\footnotesize Positive relief indicates lower peak or impulse. Positive $\Delta$ indicates larger tracking error or velocity variation. All rows passed every nominal case.}
+\end{table}
+
+In sample C the median peak was 0.941 N for passive drive and 0.711 N for gated LIF. Median paired reduction was 0.128 N (95\% interval 0.115--0.142), or 13.4\% (12.1--14.4\%). These paired statistics differ from a ratio of marginal medians. Of 1,024 peaks, 915 fell by more than 1\%, 33 fell by smaller amounts and 76 were unchanged at recorded precision. Impulse fell by 11.4\% (10.5--12.3\%). Median paired tracking cost was 0.45 mm (0.40--0.52). The largest gated RMS error was 25.95 mm. All passive and gated trials passed, so this comparison establishes no nominal increase in passage probability.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.98\textwidth]{outcomes}
+\caption{Sample C. A, individual gated trials and 10\%-station bin medians for inner ($f<-0.25$), center ($|f|\le0.25$) and outer placements. Lines omit bins with fewer than eight cases. B, controller medians. Rightward means lower peak load and upward means more velocity variation. P denotes proportional feedback.}
+\label{fig:outcomes}
+\end{figure*}
+
+Table~\ref{tab:main} quantifies how much of the gain can be achieved mechanically. A softer transmission with a matched free trajectory already gives 10.7\% median relief. Continuous rate feedback gives the largest median reduction, 22.6\%, but increases peak load by more than 1\% in 59 cases. Removing integration while keeping signed pulses gives 14.2\% relief at the cost of larger velocity variation. The gate trades some median relief for fewer adverse cases relative to the lead reflex. The comparisons apply to the tested gains. They do not rank all possible controllers.
+
+\subsection{Location, smoothness and event count}
+The map in Fig.~\ref{fig:maps} separates a weak inner response from stronger relief near distal centered contacts. In C, median relief rose from 6.3\% to 11.1\% to 33.8\% across the three station bands ($n=174,437,413$). Paired RMS changes were $+1.48$, $+0.75$ and $-0.02$ mm. For inner, center and outer placements, relief was 3.3\%, 20.9\% and 14.2\% (Fig.~\ref{fig:outcomes}A). Spheres below 12 mm radius gave 9.8\% relief compared with 16.9\% at 18 mm or larger. Clearance selection couples size and station. These marginal contrasts do not isolate a causal size effect.
+
+Peak speed fell 5.2\% (4.4--6.5\%) under gated LIF, yet $V$ rose 15.2\% (13.1--17.8\%). We had first observed this discrepancy in A. Testing the two-stage filtered lead decoder on B reduced the median increase in $V$ from 14.3\% to approximately zero. It required eight events instead of four and raised adverse cases from 11 to 19. In C, filtering the gated decoder also brought the median variation change close to zero, but its worst peak increase was 29.1\%. Lower peak speed alone is insufficient evidence of smoother passage.
+
+The gated reflex in C emitted a median of four events (5th--95th percentiles 1--12). The median maximum magnitude of $y$ was 2.39 mm. Its value changed by over 0.001 mm on a median of 155 ticks. A sparse event stream still requires continuous sensing and decoding.
+
+\subsection{Limits of transfer}
+\begin{table}[t]
+\caption{Gated LIF stress tests on the first 128 C placements}
+\label{tab:stress}
+\setlength{\tabcolsep}{3pt}
+\centering\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Change & $n$ & Relief (\%) & Adverse & Pass P & Pass G\\
+\midrule
+Nominal &128&12.1&0&128&128\\
+$h=0.625$ ms &128&12.0&1&128&128\\
+$\mu=0.3$ &128&19.8&1&128&125\\
+$\mu=0.8$ &128&21.2&0&112&115\\
+7-tick offset &128&9.4&0&128&128\\
+Gauge SD 0.20 N &128&11.9&0&128&128\\
+$E$ up 10\%, stale &128&19.9&5&128&128\\
+$E$ up 10\%, refreshed &127&12.6&0&127&127\\
+$A=10$ mm &114&9.6&0&114&113\\
+$A=16$ mm &128&13.6&0&128&128\\
+$b=1$ mm &127&10.3&7&127&127\\
+$b=4$ mm &128&12.7&0&128&128\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\parbox{.97\columnwidth}{\footnotesize P and G denote passive and gated passes. Geometry is regenerated relative to each free path unless calibration is stale. Only valid insertions are compared.}
+\end{table}
+
+Table~\ref{tab:stress} shows why zero nominal increases cannot be interpreted as a bound. Comparing the nominal step to a fourfold refinement gave a median absolute relative peak discrepancy of 0.32\% for the gated arm (95th percentile 2.88\%, maximum 10.26\%) relative to the fine solution. One adverse case appeared. Nominal maximum overlap in C was 0.66 mm across the passive and gated arms. Varying $k_c$ from 1 to 25 N/mm gave median relief from 11.9\% to 12.6\% on the subset. Under high friction, halving $h$ preserved both pass counts. Moderate friction introduced three gated failures where the passive arm passed. All three arms still wound once and returned to the reference but crossed the 10 mm radius threshold. At $\mu=0.8$, six passive failures became passes and three passes became failures. The net change hides the exchanges.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{failure}
+\caption{Two failure modes at $\mu=0.3$. The free circle is dashed, the passive tip path orange and the gated path green. Dots mark minimum radius. The gray disk has radius 10 mm. Gold disks show the projected spheres. A, the reflex decreases the peak but violates the radial criterion. B, both trajectories pass and the gated reflex increases the load.}
+\label{fig:fail}
+\end{figure}
+
+In Fig.~\ref{fig:fail}A the obstacle radius is 21.4 mm at the 70\% station. The peak falls from 2.92 to 2.30 N, yet the tip passes within 3.38 mm of the axis. In B, a 15.4 mm sphere lies well inside the sweep at the 91\% station. The reflex increases peak load from 1.15 to 1.65 N. Surface interaction can therefore change which trajectory is preferable even for a distal obstacle.
+
+Changing period to 4 or 8 s gave 13.4\% or 11.0\% relief. Changing the free radius from 90 mm to 73 or 104 mm shifted both relief and insertion feasibility. A reduced bias can slacken a tendon during the free motion and invalidate the taut analysis.
+
+In 128 clear replays there were no gated releases at either noise level. Increasing $E$ by 10\% after calibration triggered releases in 89 clear replays. A fresh template eliminated all 89. The apparent load advantage with stale calibration therefore includes unsolicited changes to the free trajectory. The controller needs a recent clear reference. A slow re-estimation during contact could erase the disturbance signal itself.
+
+\section{Discussion and Conclusion}
+The arm's own compliance supplies the detour in this model. The feedback circuit changes how hard the arm pushes while taking it. The local relation in (\ref{eq:sign}) explains a useful control signal without making contact observable. The gate is most attractive when adverse load increases matter and moderate tracking error is acceptable. Continuous feedback remains a strong choice when median unloading dominates. Neither choice guarantees passage, monotone force reduction or smooth motion.
+
+\subsection{Experimental predictions}
+Two physical comparisons could falsify the mechanism. First, randomize clear and instrumented sphere trials at 60\% and 90\% stations, alternating passive drive and the gate. Measure normal force independently and record motion to check whether proximal events actually arrive later.
+
+Second, replay identical gauge streams through an integer host implementation and a Loihi implementation, then compare event signs, timing and delivered motor payout. The chip test should precede any claim about latency or energy. No hardware results are reported here.
+
+For a reproducibility check, an independent Python implementation replayed the noisy gauge differences and phases of the first 64 gated C trials. Across 38,272 eligible updates, the event signs and integer states agreed exactly with the C++ simulator. The scalar payout matched within numerical tolerance. This checks software consistency only.
+
+A direct implementation can tabulate both sets of six projection weights per phase. For 600 phase bins the six-channel reference takes 7.2 kB at 16 bits per entry. The charge remaining after a reset check has magnitude below 1000. Integer leakage must truncate toward zero for negative inputs. Replacing it with an arithmetic right shift can bias the decision near threshold. A hardware comparison must also include host computation, gauge sampling and motor response. Event count alone gives no energy estimate.
+
+\subsection{Scope}
+The gate changes an input to a dynamical circuit. It does not directly constrain the motor output. A previous event can persist while the preferred sign changes, and the leading projection can amplify noise near a radial zero crossing. The three adverse filtered-gate trials illustrate why adding lag requires repeating the contact tests.
+
+The numerical reduction omits guide friction, finite motor tracking, gravity and multiple contact patches. It uses a single periodic task and one family of stationary spheres. High simulated release speeds warrant inertial modeling before physical interpretation. The results motivate testing a small reflex alongside passive compliance in tasks that permit contact. They cannot justify replacing collision avoidance where contact is unacceptable.
+
+\section*{Acknowledgment}
+OpenAI Codex generated the simulation and analysis code, derived the controller, searched the literature, produced the figures and drafted all sections from the proposed research question. All encounter data are simulated.
+
+\input{references}
+\end{document}
