@@ -159,9 +159,12 @@ enum Mode {
   Guarded,
   GuardedSmooth
 };
+#include "circuits.h"
+#include "fixed_reflex.h"
 #include "network.h"
 struct Reflex {
   Network net;
+  Circuit circuit;
   int charge = 0; // normalized charge units (1000 = one threshold)
   double mid = 0, rate = 0, target = 0, release = 0;
   double update(int mode, double residual, double gain, double threshold,
@@ -172,7 +175,11 @@ struct Reflex {
     if (mode == GuardedSmooth)
       mode = Smooth;
     double drive = copysign(max(abs(residual) - threshold, 0.), residual);
-    double event = mode >= 10 ? net.tick(drive, mode, trace) : 0;
+    double event = 0;
+    if (mode >= Direct)
+      event = circuit.tick(mode, drive, trace);
+    else if (mode >= 10)
+      event = net.tick(drive, mode, trace);
     if (mode == Smooth || mode == Bipolar || mode == MaxGauge) {
       charge = (218 * charge) / 256 + lround(1000 * drive);
       if (abs(charge) >= 1000) {
@@ -188,7 +195,7 @@ struct Reflex {
       event = copysign(1., drive);
     if (mode == Replay)
       event = replay;
-    target = mode == Proportional
+    target = (mode == Proportional || mode == Direct)
                  ? clamp(gain * drive, -12., 12.)
                  : clamp(decay * target + gain * event, -12., 12.);
     if (mode == Smooth) {
@@ -203,7 +210,7 @@ struct Reflex {
 // interface.
 extern "C" void simulate(const double *geom, const double *par,
                          const double *cal, const double *noise, double *out,
-                         double *trace) {
+                         double *trace, double *account) {
   double P = par[0], A = par[1], bias = par[2], kt = par[3], tau = par[4],
          E = par[5], kc = par[6], drag = par[7];
   int sub = par[8], mode = par[9], delay = par[10];
@@ -214,18 +221,41 @@ extern "C" void simulate(const double *geom, const double *par,
   int T = lround(P * 100);
   Body body(geom, E);
   Reflex reflex;
-  Six co, si;
+  SpiReflex four{};
+  Six co, si, previous{};
   for (int i = 0; i < 6; i++) {
     co[i] = cos(pi * i / 3);
     si[i] = sin(pi * i / 3);
   }
   for (int t = -T; t < T; t++) {
     double *row = out + max(0, t) * 80;
+    double positiveWork = 0, tensionDose = 0, onset = -1, peakAt = -1;
     double spike = 0, residual = 0, peak = 0, integral = 0, gapmin = 1e9,
            peakT = 0;
     if (t >= 0 && cal) {
       int idx = t - 1 - delay;
-      if (idx >= 0) {
+      if (idx >= 0 && mode == FixedFour) {
+        int16_t error[6], weights[2][6];
+        double theta = phase + 2 * pi * ((idx + 1. - 1. / sub) / T - .5);
+        for (int i = 0; i < 6; i++) {
+          double err =
+              out[idx * 80 + i] - cal[idx * 80 + i] + noise[idx * 6 + i];
+          error[i] = (int16_t)lround(clamp(err * 1000., -32768., 32767.));
+          for (int j = 0; j < 2; j++)
+            weights[j][i] =
+                (int16_t)lround(16384 * cos(theta + j * .6 - pi * i / 3));
+        }
+        auto result = spi_tick(&four, error, weights);
+        residual = result.projection * .001;
+        reflex.release = result.payout_um * .001;
+        for (int j = 0; j < 4; j++) {
+          spike += .25 * result.spike[j];
+          if (trace) {
+            trace[64 * t + j] = result.spike[j];
+            trace[64 * t + 32 + j] = four.v[j] * .001;
+          }
+        }
+      } else if (idx >= 0) {
         double radial = 0;
         for (int i = 0; i < 6; i++) {
           double err =
@@ -267,6 +297,15 @@ extern "C" void simulate(const double *geom, const double *par,
                        reflex.release * direction * cosine;
         double tension = kt * max(0., bias + A * cosine - extra -
                                           co[i] * bend.x - si[i] * bend.y);
+        if (account) {
+          // Command jump at frozen pose, followed by the mechanical step.
+          // Evaluate extension with BOTH commands at that same pose.
+          double old =
+              kt * max(0., previous[i] - co[i] * bend.x - si[i] * bend.y);
+          positiveWork += max(0., (tension * tension - old * old) / (2 * kt));
+          tensionDose += h * tension * tension;
+          previous[i] = bias + A * cosine - extra;
+        }
         if (m == sub - 1)
           row[i] = tension;
         moment.x += co[i] * tension;
@@ -290,8 +329,18 @@ extern "C" void simulate(const double *geom, const double *par,
       }
       double force =
           body.step(h, tau, moment, point, normal, j, gap, kc, drag, par[22]);
+      if (force > 0 && onset < 0)
+        onset = m;
+      if (force > peak)
+        peakAt = m;
       peak = max(peak, force);
       integral += h * force;
+    }
+    if (account && t >= 0) {
+      account[4 * t] = positiveWork; // N mm = mJ
+      account[4 * t + 1] = tensionDose;
+      account[4 * t + 2] = onset;
+      account[4 * t + 3] = peakAt;
     }
     row[72] = gapmin;
     row[73] = peak;

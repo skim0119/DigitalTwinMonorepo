@@ -94,8 +94,18 @@ def placements(seed=12409, count=512):
     return cases
 
 
-def episode(case, stress="nominal", methods=METHODS, empty=False, trace=None):
-    opt = STRESS[stress].copy()
+def episode(
+    case,
+    stress="nominal",
+    methods=METHODS,
+    empty=False,
+    trace=None,
+    account=None,
+    overrides=None,
+    disturbance=None,
+):
+    opt = STRESS[stress].copy() if disturbance is None else disturbance.copy()
+    corr = opt.pop("corr", 0.0)
     sigma = opt.pop("sigma", 0.04)
     delay = opt.pop("delay", 1)
     actual = opt.pop("E", 1.0) if stress != "recalibrated" else opt["E"]
@@ -106,6 +116,11 @@ def episode(case, stress="nominal", methods=METHODS, empty=False, trace=None):
     noise = rng.normal(0, sigma, (len(ref), 6))
     if case["id"] >= 10000:
         noise -= rng.normal(0, sigma, (4, len(ref), 6)).mean(axis=0)
+    if corr:
+        # Maintain each channel's marginal variance, including template noise.
+        noise[1:] *= np.sqrt(1 - corr**2)
+        for j in range(1, len(noise)):
+            noise[j] += corr * noise[j - 1]
     train = None
     for m in methods:
         args = dict(
@@ -116,7 +131,9 @@ def episode(case, stress="nominal", methods=METHODS, empty=False, trace=None):
             center=center,
             R=0 if empty else case["R"],
         )
-        if m in POPULATIONS:
+        if overrides and m in overrides:
+            args.update(overrides[m])
+        elif m in POPULATIONS:
             args.update(mode=POPULATIONS[m])
         elif m == "guard":
             args.update(mode=8)
@@ -137,7 +154,13 @@ def episode(case, stress="nominal", methods=METHODS, empty=False, trace=None):
                 )
             noise_replay = np.zeros_like(noise)
             noise_replay[: -1 - delay, 0] = np.roll(train[1 + delay :], len(ref) // 4)
-        z = sim(ref, noise_replay if m == "replay" else noise, trace=trace, **args)
+        z = sim(
+            ref,
+            noise_replay if m == "replay" else noise,
+            trace=trace,
+            account=account,
+            **args,
+        )
         if m == "lif":
             train = z[:, 77]
         yield m, z, ref, center

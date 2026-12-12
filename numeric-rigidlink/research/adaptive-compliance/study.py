@@ -13,7 +13,7 @@ geom = np.loadtxt(
 lengths = np.r_[0.0, geom[:, 0]]
 radii = np.r_[geom[0, 2], geom[:, 2]] / 2
 dll = ct.CDLL("./build/arm.so")
-dll.simulate.argtypes = [ct.c_void_p] * 6
+dll.simulate.argtypes = [ct.c_void_p] * 7
 dll.simulate.restype = None
 
 
@@ -43,6 +43,7 @@ def sim(
     mu=0.0,
     alpha=0.1,
     trace=None,
+    account=None,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -113,6 +114,13 @@ def sim(
         ):
             raise ValueError("Expected writable T x 64 trace")
         trace.fill(0)
+    if account is not None and (
+        account.shape != (T, 4)
+        or account.dtype != np.float64
+        or not account.flags.c_contiguous
+        or not account.flags.writeable
+    ):
+        raise ValueError("Expected writable T x 4 work and contact records")
     dll.simulate(
         geom.ctypes.data,
         par.ctypes.data,
@@ -120,6 +128,7 @@ def sim(
         None if noise is None else noise.ctypes.data,
         out.ctypes.data,
         None if trace is None else trace.ctypes.data,
+        None if account is None else account.ctypes.data,
     )
     return out
 

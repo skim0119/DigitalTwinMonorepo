@@ -4,7 +4,7 @@ export MPLCONFIGDIR ?= /tmp/ac-mpl
 PYTHON ?= ../../../.venv/bin/python
 .PHONY: all paper graphics check reproduce movie
 all: check paper
-build/arm.so: arm.cpp network.h
+build/arm.so: arm.cpp network.h circuits.h fixed_reflex.h
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) -shared $< -o $@
 
@@ -17,22 +17,33 @@ paper: graphics
 	pdfinfo paper.pdf | grep -E '^Pages: +6$$'
 	! grep -E 'Overfull|undefined references|undefined citations|LaTeX Warning:|multiply defined' build/main.log
 	pdffonts paper.pdf > build/fonts.txt
+	for f in figures/*.pdf; do pdffonts "$$f" | grep -q TimesNewRoman || exit 1; done
 	! grep -E 'Type 3|[[:space:]]no[[:space:]]+yes[[:space:]]' build/fonts.txt
 	pdftoppm -r 95 -png paper.pdf build/page
 	pdftotext -layout paper.pdf build/layout.txt
 
 check: build/arm.so
+	$(CC) -std=c99 -pedantic -Wall -Wextra -Werror test_fixed.c -o build/testfixed
+	build/testfixed
+	$(PYTHON) verify_matched.py > build/comparisons.txt
+	$(PYTHON) check_tables.py
 	$(PYTHON) verify.py
 	$(PYTHON) analysis.py > build/estimates.txt
 
-movie: build/arm.so
+build/render.so: render.cpp
+	mkdir -p build
+	$(CXX) $(CXXFLAGS) -shared $< -o $@
+
+movie: build/arm.so build/render.so
 	$(PYTHON) movie.py
 
 reproduce: build/arm.so
 	$(PYTHON) experiments.py
 	$(PYTHON) coupling.py
 	$(PYTHON) neural.py
-	$(MAKE) check paper movie
+	$(PYTHON) compare.py
+	$(PYTHON) competition.py
+	$(MAKE) check package movie
 
 .PHONY: package
 package: paper
