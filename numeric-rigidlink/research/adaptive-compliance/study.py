@@ -15,6 +15,13 @@ radii = np.r_[geom[0, 2], geom[:, 2]] / 2
 dll = ct.CDLL("./build/arm.so")
 dll.simulate.argtypes = [ct.c_void_p] * 9
 dll.simulate.restype = None
+dll.simulate_extended.argtypes = dll.simulate.argtypes + [
+    ct.c_double,
+    ct.c_void_p,
+    ct.c_int,
+    ct.c_void_p,
+]
+dll.simulate_extended.restype = None
 
 
 def sim(
@@ -49,6 +56,9 @@ def sim(
     spiking=False,
     poles=4,
     events=None,
+    motor_tau=0.0,
+    balls=None,
+    samples=None,
 ):
     # Guard buffer sizes at the native boundary, even in optimized Python.
     T = int(np.floor(100 * period + 0.5))
@@ -147,7 +157,31 @@ def sim(
         or not events.flags.writeable
     ):
         raise ValueError("Expected a writable 2400 x 120 uint8 LIF raster")
-    dll.simulate(
+    if not np.isfinite(motor_tau) or motor_tau < 0 or (mode == 22 and motor_tau):
+        raise ValueError("Invalid follower time constant or fixed-point override")
+    if samples is not None and (
+        samples.shape != (T * sub, 2)
+        or samples.dtype != np.float64
+        or not samples.flags.c_contiguous
+        or not samples.flags.writeable
+    ):
+        raise ValueError("Expected writable mechanical samples (T * sub, 2)")
+    if balls is not None:
+        if mu or drag:
+            raise ValueError("Compound contacts support frictionless tests only")
+        balls = np.ascontiguousarray(balls, dtype=float)
+        if (
+            balls.ndim != 2
+            or balls.shape[1] != 4
+            or not len(balls)
+            or not np.isfinite(balls).all()
+            or np.any(balls[:, 3] <= 0)
+            or R <= 0
+        ):
+            raise ValueError(
+                "Expected obstacle rows of x, y, z and positive radius with positive scale R"
+            )
+    dll.simulate_extended(
         geom.ctypes.data,
         par.ctypes.data,
         None if cal is None else cal.ctypes.data,
@@ -157,7 +191,13 @@ def sim(
         None if account is None else account.ctypes.data,
         None if rhythm is None else rhythm.ctypes.data,
         None if events is None else events.ctypes.data,
+        motor_tau,
+        None if balls is None else balls.ctypes.data,
+        0 if balls is None else len(balls),
+        None if samples is None else samples.ctypes.data,
     )
+    if balls is not None and not np.isfinite(out).all():
+        raise ArithmeticError("Compound contact failed to converge")
     return out
 
 

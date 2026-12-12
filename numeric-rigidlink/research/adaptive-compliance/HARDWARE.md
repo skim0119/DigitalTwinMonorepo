@@ -2,6 +2,8 @@
 
 These are proposed experiments. The repository contains no new hardware measurements. The simulation constants are not motor, travel or load limits. Check that the physical tendon routing, six channel signs, rate limits, pretension and gauge bandwidth support the experiment. Use the lab's independent stop and overload procedures throughout. Log interventions as outcomes.
 
+The current simulation comparison uses smooth E–I in [primary.py](primary.py). Include it and the original held E–I in the physical comparison. Record actual tendon motion at sufficient bandwidth to resolve updates between gauge ticks. Compare force-rate variation on the same sampling grid. The integer single-cell and four-cell fixtures below describe earlier baselines. They do not implement the revised two-stage follower.
+
 ## 1. Does the gauge reflex reduce load while the arm keeps circling?
 
 Use a spherical cap or ball on an independent multiaxis force transducer, encoder timestamps and an external camera or motion capture system. The latter two scoring instruments must not feed the control loop. To estimate the normal component from a multiaxis reading, recover the surface normal from the tracked sphere and contact point. Report the resultant separately. If the normal is unobservable, use resultant force as a distinct endpoint and rerun the frictional model for that comparison.

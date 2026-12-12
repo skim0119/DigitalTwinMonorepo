@@ -21,7 +21,7 @@ struct Hit {
 };
 extern "C" void render(uint8_t *rgba, int stride, int width, int height,
                        double scale, double ox, double oy, const P *nodes,
-                       const double *radii, const P *ball, double R,
+                       const double *radii, const double *balls, int count,
                        const P *color) {
   // Axis-aligned bounds keep the work local to the arm.
   int w = width * 2, h = height * 2;
@@ -75,9 +75,14 @@ extern "C" void render(uint8_t *rgba, int stride, int width, int height,
             glint *= .7;
           } else if (seam < .80)
             glint += 33;
-          if (R > 0) {
+          if (count) {
             P point = {a.x + X, a.y + Y, a.z + Z};
-            double gap = sqrt(dot(point - *ball, point - *ball)) - R;
+            double gap = 1e9;
+            for (int l = 0; l < count; ++l) {
+              const auto row = balls + 4 * l;
+              P d = point - P{row[0], row[1], row[2]};
+              gap = min(gap, sqrt(dot(d, d)) - row[3]);
+            }
             brightness *= 1 - .38 * exp(-max(0., gap) * .23);
           }
         }
@@ -88,8 +93,11 @@ extern "C" void render(uint8_t *rgba, int stride, int width, int height,
     surface(nodes[j], nodes[j + 1], radii[j], radii[j + 1], *color, 0);
     surface(nodes[j + 1], nodes[j + 1], radii[j + 1], radii[j + 1], *color, 0);
   }
-  if (R > 0)
-    surface(*ball, *ball, R, R, {255, 172, 38}, 1);
+  for (int l = 0; l < count; ++l) {
+    const auto row = balls + 4 * l;
+    P center{row[0], row[1], row[2]};
+    surface(center, center, row[3], row[3], {255, 172, 38}, 1);
+  }
   // The mounting collar is a visual marker on the fixed first span.
   P d = nodes[1] * (1 / sqrt(dot(nodes[1], nodes[1])));
   const P dark{48, 68, 85}, metal{155, 174, 182};

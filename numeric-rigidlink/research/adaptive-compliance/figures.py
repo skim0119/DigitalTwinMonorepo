@@ -9,6 +9,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 import numpy as np
 
+from primary import REFERENCE, SHAPES, obstacle
 from study import radii
 from experiments import episode
 from analysis import select, read, lower
@@ -66,7 +67,11 @@ def sample(idx):
 
 
 def data(case):
-    rows = list(episode(case, methods=["passive", "ei", "guard"]))
+    rows = list(
+        episode(
+            case, methods=["passive", "ei", "guard"], overrides=REFERENCE, spiking=True
+        )
+    )
     return {m: z for m, z, _, _ in rows}, rows[0][2], rows[0][3]
 
 
@@ -204,7 +209,7 @@ rhythm_colors = [ink, teal, rust, violet, "#3673bb", "#b4800d"]
 def response():
     fig = plt.figure(figsize=(7, 3.35))
     rates = np.zeros((600, 8))
-    next(episode(demo, methods=["ei"], rhythm=rates))
+    next(episode(demo, methods=["ei"], rhythm=rates, overrides=REFERENCE, spiking=True))
     osc = fig.add_axes([0.025, 0.772, 0.216, 0.16])
     osc.set_title("A   Six CPG outputs", fontsize=8)
     for series, col in zip(rates[:, 2:].T, rhythm_colors):
@@ -275,7 +280,7 @@ def response():
         label(x, 0.774, "positive" if s == "+" else "negative")
     label(0.5, 0.286, "E+ fraction − E− fraction")
     edge(0.5, 0.265, 0.5, 0.207)
-    label(0.5, 0.178, "Filtered cable payout")
+    label(0.5, 0.178, "Two 50 ms filters → payout")
     for y, kind, col, sign in [
         (0.085, "excitation", teal, "-|>"),
         (0.025, "inhibition", violet, "-["),
@@ -298,7 +303,9 @@ def response():
         ax = [fig.add_subplot(gs[k, j]) for k in range(5)]
         zz, _, _ = data(case)
         tr = np.zeros((600, 64))
-        _, z, _, _ = next(episode(case, methods=["ei"], trace=tr))
+        _, z, _, _ = next(
+            episode(case, methods=["ei"], trace=tr, overrides=REFERENCE, spiking=True)
+        )
         ax[0].set_title(["B   Centered sphere", "C   Inner sphere"][j], fontsize=8)
         for k, a in enumerate(ax):
             a.set_xlim(-0.38, 0.54)
@@ -335,7 +342,7 @@ def response():
                 a.plot(t, zz["passive"][:, k], color=rust, lw=1, label="Passive")
             a.plot(t, zz["guard"][:, k], color=ink, lw=0.95, ls="--", label="Single")
             a.plot(t, z[:, k], color=teal, lw=1.1, label="E–I")
-        ax[4].set_xlabel("Time from encounter (s)", fontsize=7, labelpad=1)
+        ax[4].set_xlabel("Time from mid-turn (s)", fontsize=7, labelpad=1)
         if j == 0:
             ax[4].legend(
                 loc="upper left",
@@ -348,8 +355,8 @@ def response():
 
 
 def maps():
-    g = read("grid")
-    a = select(g, "guard")
+    g = read("motor_grid")
+    a = select(g, "ei")
     b = select(g, "passive")
     fig, axes = plt.subplots(
         1, 3, figsize=(6.9, 1.79), sharey=True, gridspec_kw=dict(wspace=0.15)
@@ -404,7 +411,7 @@ def maps():
 
 
 def outcomes():
-    p = read("matched")
+    p = read("motor_test")
     a = select(p, "ei")
     b = select(p, "passive")
     h = lower(a.peak, b.peak)
@@ -430,7 +437,7 @@ def outcomes():
     ax.set(
         xlabel="Arm station (%)",
         ylabel="Peak relief (%)",
-        ylim=(-10, 82),
+        ylim=(-22, 82),
         xlim=(39, 101),
         xticks=[40, 60, 80, 100],
     )
@@ -466,7 +473,7 @@ def outcomes():
     ax.legend(loc="lower right", fontsize=7, handlelength=1.7, labelspacing=0.11)
     ax = axes[2]
     title(ax, "C   Releases on clear turns")
-    p = read("noise")
+    p = read("motor_noise")
     tags = ["nominal", "8", "12", "16", "noisy", "24", "28"]
     for (m, label, c, ls), mark in zip(
         [*names, ("filtered", "RC + θ", grey, "-.")], ["o", "s", "^", "D", "v"]
@@ -529,6 +536,7 @@ def full_cycle():
             methods=["ei"],
             spiking=True,
             events=ring,
+            overrides=REFERENCE,
             trace=tr,
             rhythm=rates,
         )
@@ -561,6 +569,93 @@ def full_cycle():
             zorder=-1,
         )
     save(fig, "cycle")
+
+
+def shape_profiles():
+    # The sphere panel enlarges the most active portion of the original trace.
+    fig, axes = plt.subplots(1, 4, figsize=(7, 1.68), gridspec_kw=dict(wspace=0.37))
+    for i, (ax, shape, name) in enumerate(
+        zip(
+            axes,
+            ("sphere", *SHAPES),
+            ("A   Tip sphere", "B   Star", "C   Crescent", "D   Twisted S"),
+        )
+    ):
+        c = demo if not i else dict(demo, s=0.78, R=15)
+        balls = obstacle(c, shape)
+        samples = np.empty((2400, 2))
+        title(ax, name)
+        for (m, z, ref, center), color, style in zip(
+            episode(
+                c,
+                methods=["passive", "original", "ei"],
+                spiking=True,
+                overrides=REFERENCE,
+                balls=balls if i else None,
+                samples=samples,
+            ),
+            [grey, rust, teal],
+            ["--", "-", "-"],
+        ):
+            if not i and m == "passive":
+                continue
+            ax.plot(
+                np.arange(2400) / 400,
+                samples[:, 0].copy(),
+                color=color,
+                lw=0.95,
+                ls=style,
+            )
+        ax.set_xlabel("Time (s)", fontsize=7)
+        ax.tick_params(labelsize=6.5)
+        if i:
+            ax.set(
+                xlim=(1.4, 5.3),
+                xticks=[2, 3, 4, 5],
+                ylim=(-0.15, 3.35),
+                yticks=[0, 1, 2, 3],
+            )
+            icon = ax.inset_axes([0.01, 0.59, 0.36, 0.39])
+            icon.set_aspect("equal")
+            icon.set(xlim=(-35, 35), ylim=(-35, 35))
+            icon.axis("off")
+            for x, y, z, r in balls:
+                icon.add_patch(
+                    Circle(
+                        (
+                            (x - center[0]) * np.cos(0.94)
+                            + (y - center[1]) * np.sin(0.94),
+                            center[2] - z,
+                        ),
+                        r,
+                        fc=gold,
+                        ec="#b66111",
+                        lw=0.42,
+                    )
+                )
+        else:
+            ax.set(
+                xlim=(2.9, 3.14),
+                xticks=[2.9, 3, 3.1],
+                ylim=(0.22, 0.58),
+                ylabel="Normal load (N)",
+                yticks=[0.3, 0.4, 0.5],
+            )
+    fig.legend(
+        handles=[
+            Line2D([], [], color=c, ls=ls, label=label)
+            for label, c, ls in [
+                ("Passive", grey, "--"),
+                ("Original E–I", rust, "-"),
+                ("Smooth E–I", teal, "-"),
+            ]
+        ],
+        bbox_to_anchor=(0.5, 1.26),
+        loc="upper center",
+        ncol=3,
+        fontsize=7.5,
+    )
+    save(fig, "shapes")
 
 
 def failure():
@@ -603,5 +698,5 @@ if __name__ == "__main__":
     response()
     maps()
     outcomes()
-    failure()
+    shape_profiles()
     full_cycle()
