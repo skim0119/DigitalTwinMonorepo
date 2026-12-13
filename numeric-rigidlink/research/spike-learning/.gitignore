@@ -1,0 +1,6 @@
+build/
+__pycache__/
+!trials.csv
+!calibration.csv
+!learning.pdf
+!learning.png
