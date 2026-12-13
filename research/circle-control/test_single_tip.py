@@ -111,3 +111,12 @@ class TestFilter(unittest.TestCase):
         for i in range(100):
             y = f.update(i * 5000000, np.array([i * 1.5, 0.0, 0.0]))
         np.testing.assert_allclose(y, [148.5, 0, 0], atol=0.1)
+
+
+class TestWindow(unittest.TestCase):
+    def test_extended(self):
+        tip = [101, 66, -195]
+        pts = [tip, tip, [0, 0, -130]]
+        self.assertIsNone(select(pts, 0))
+        np.testing.assert_allclose(select(pts, 0, extended=True), tip)
+        self.assertIsNone(select(pts + [[20, 0, -220]], 0, extended=True))

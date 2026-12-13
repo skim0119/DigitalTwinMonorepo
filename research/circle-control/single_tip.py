@@ -7,19 +7,23 @@ from scipy.spatial.transform import Rotation
 from tip_filter import TipFilter
 
 
-def select(points, base, previous=None):
+def select(points, base, previous=None, *, extended=False, stats=None):
     delta = np.asarray(points, float).reshape(-1, 3) - base
     region = (
-        (np.linalg.norm(delta[:, :2], axis=1) < 120)
-        & (delta[:, 2] < -205)
+        (np.linalg.norm(delta[:, :2], axis=1) < (155 if extended else 120))
+        & (delta[:, 2] < (-170 if extended else -205))
         & (delta[:, 2] > -300)
     )
     candidates = delta[region]
     if not len(candidates):
+        if stats is not None:
+            stats["no_point_in_window"] += 1
         return None
     # NatNet may report both labeled and unlabeled copies of one point.
     lowest = candidates[np.argmin(candidates[:, 2])]
     if np.any(np.linalg.norm(candidates - lowest, axis=1) > 2):
+        if stats is not None:
+            stats["competing_points"] += 1
         return None
     tip = candidates.mean(axis=0)
     if previous is not None and np.linalg.norm(tip - previous) > 5:
@@ -155,7 +159,9 @@ class Marker:
         points = np.frombuffer(msg.data, dtype="<f4", count=3 * msg.width).reshape(
             -1, 3
         )
-        tip = select(points * 1000, self.base)
+        tip = select(
+            points * 1000, self.base, extended=self.filter is not None, stats=self.stats
+        )
         if self.filter:
             self.observations.append(
                 dict(stamp=t, raw_mm=None if tip is None else tip.tolist())
