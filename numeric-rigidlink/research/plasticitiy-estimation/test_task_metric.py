@@ -26,6 +26,24 @@ class Checks(unittest.TestCase):
         fd = tm.body(q, (val(state, p + h * v, u) - val(state, p - h * v, u)) / (2 * h))
         np.testing.assert_allclose(tan, fd, atol=2e-6, rtol=2e-6)
 
+    def test_plan_batches(self):
+        from unittest.mock import patch
+
+        n = tt.N
+
+        def trial(st, f):
+            assert len(st[0]) == len(f)
+            return np.zeros((len(f), len(tt.A), 57))
+
+        x = np.zeros((tt.E * n, tt.ad.M, 233))
+        x[:, :, 228:] = 1
+        reset = tt.ad.decode(np.zeros(((len(tt.PLANNERS) - tt.E) * n, 233)))
+        args = (x, reset, np.zeros((n, 57)), *([np.eye(57)] * 3))
+        with patch.object(tt, "candidates", trial):
+            for first in [True, False]:
+                val, _ = tt.plan(*args, first=first)
+                self.assertEqual(val.shape, (len(tt.PLANNERS) * n, len(tt.A)))
+
     def test_metric(self):
         rng = np.random.default_rng(29)
         z = rng.normal(size=(2, 6, 500, 3, 57))
