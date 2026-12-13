@@ -2,11 +2,14 @@
 #include "plant.cpp"
 
 #include "local_ei.h"
-extern "C" int path_trial_record(double *geom, double *weights, double *balls,
-                                 int count, double *baseline, double *noise,
-                                 double *rows, double *nodes,
-                                 unsigned char *events, double *loads,
-                                 const double *par, double *trace) {
+#include "surrogate.h"
+extern "C" int path_trial_train(double *geom, double *weights, double *balls,
+                                int count, double *baseline, double *noise,
+                                double *rows, double *nodes,
+                                unsigned char *events, double *loads,
+                                const double *par, double *trace, int mode,
+                                double *anchor, double *commands) {
+  TrainEI trained;
   LocalEI local;
   Plant p(geom);
   auto &b = p.body;
@@ -28,17 +31,23 @@ extern "C" int path_trial_record(double *geom, double *weights, double *balls,
         int k = 19 * (t - 2) + i;
         err[i] = rows[k] - baseline[k] + noise[6 * (t - 2) + i];
       }
-    if (par && t >= 2)
+    if (mode && t >= 2)
+      trained.tick(err, par, trace + 24 * t, anchor + 18 * t, mode == 2,
+                   mode == 3);
+    else if (par && t >= 2)
       local.tick(err, par, trace + 24 * t);
     for (int m = 0; m < 4; m++) {
       control(&l, 4 * t + m, baseline && !par ? 23 : 0, err, cmd);
-      if (par)
+      if (mode)
+        trained.follow();
+      else if (par)
         local.follow();
     }
     if (t >= 0)
       for (int i = 0; i < 6; i++) {
         if (par)
-          cmd[i] -= local.payout[i];
+          cmd[i] -= mode ? trained.payout[i] : local.payout[i];
+        commands[6 * t + i] = cmd[i];
         double c = cos(pi * i / 3) * l.xy[t][0] + sin(pi * i / 3) * l.xy[t][1];
         trace[24 * t + 18 + i] = 2 + 13 * c - cmd[i];
         if (!par)
