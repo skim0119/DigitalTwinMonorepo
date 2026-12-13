@@ -87,14 +87,21 @@ def rotate(q, v):
     return v + 2 * (q[..., 3:] * cross + j.cross(q[..., :3], cross))
 
 
+def _norm(v, axis, keepdims=False):
+    # Choose zero subgradient at the origin. Many radial functions below are
+    # locally constant there. A NaN from sqrt would contaminate their JVPs.
+    sq = j.sum(v * v, axis=axis, keepdims=keepdims)
+    return j.where(sq > 0, j.sqrt(j.where(sq > 0, sq, 1.0)), 0.0)
+
+
 def exp(v):
-    a = j.linalg.norm(v, axis=-1, keepdims=True)
+    a = _norm(v, axis=-1, keepdims=True)
     return j.concatenate((0.5 * j.sinc(a / (2 * j.pi)) * v, j.cos(a / 2)), axis=-1)
 
 
 def log(q):
     q = j.where(q[..., 3:] < 0, -q, q)
-    n = j.linalg.norm(q[..., :3], axis=-1, keepdims=True)
+    n = _norm(q[..., :3], axis=-1, keepdims=True)
     return q[..., :3] * j.where(
         n > 1e-12, 2 * j.arctan2(n, q[..., 3:]) / j.maximum(n, 1e-30), 2.0
     )
@@ -133,12 +140,12 @@ def advance(state, forces_n, dt, c, prescribed=None):
     lever = j.cumsum(weighted[::-1], axis=0)[::-1][1:] - c["distal_weight"] * ends[:-1]
     gravity = j.stack((-lever[:, 1], lever[:, 0], j.zeros(len(q))), axis=1)
     span = rotate(inverse(q)[:, None], c["parent_guides"]) - c["child_guides"]
-    direction = span / j.maximum(j.linalg.norm(span, axis=2, keepdims=True), 1e-12)
+    direction = span / j.maximum(_norm(span, axis=2, keepdims=True), 1e-12)
     moment = j.einsum("jta,t->ja", j.cross(c["child_guides"], direction), forces)
     moment += rotate(inverse(orient[1:]), gravity)
     parent_z = rotate(inverse(q), j.array([0.0, 0.0, 1.0]))
     axis = j.stack((parent_z[:, 1], -parent_z[:, 0]), axis=1)
-    sine = j.linalg.norm(axis, axis=1)
+    sine = _norm(axis, axis=1)
     closure = j.maximum(j.arctan2(sine, parent_z[:, 2]) - c["fold_limit"], 0.0)
     x = dt / c["fold_tau"]
     stop_history = j.where(
@@ -157,11 +164,14 @@ def advance(state, forces_n, dt, c, prescribed=None):
     increment = j.sign(strain) * j.minimum(
         excess, flow * threshold * (excess / threshold) ** c["plastic_exponent"]
     )
-    radius = j.linalg.norm(strain[:, :2], axis=1, keepdims=True)
+    radius = _norm(strain[:, :2], axis=1, keepdims=True)
     local = threshold[:, :1] * (1 + c["bend_yield_spread"] * j.array([-1.0, 1.0]))
     beyond = j.maximum(radius - local, 0.0)
+    # At a strictly inactive joint the increment is identically zero.
+    # Use a positive base there to avoid 0**(n-1) for sublinear exponents.
+    ratio = j.where(beyond > 0, beyond / local, 1.0)
     step = j.minimum(
-        beyond, flow[:, :1] * local * (beyond / local) ** c["bend_flow_exponent"]
+        beyond, flow[:, :1] * local * ratio ** c["bend_flow_exponent"]
     ).mean(1)
     increment = increment.at[:, :2].set(
         strain[:, :2] * (step[:, None] / j.maximum(radius, 1e-15))
@@ -179,7 +189,7 @@ def advance(state, forces_n, dt, c, prescribed=None):
     restoring = c["k"] * (e0 + branches(decay * z + gain * (e0 - strain)))
     compliance = 1 / (c["k"] * (c["damping"] / dt + 1 + branches(gain)))
     soft_history = j.maximum(
-        soft_history, j.linalg.norm(log(q)[:, :2], axis=1) * c["normalized_aspect"]
+        soft_history, _norm(log(q)[:, :2], axis=1) * c["normalized_aspect"]
     )
     loss = -c["softening_max"] * j.expm1(-soft_history)
     lost = c["k"][:, :2] * loss[:, None]
@@ -191,7 +201,7 @@ def advance(state, forces_n, dt, c, prescribed=None):
     )
     bend = net[:, :2] - j.clip(net[:, :2], -bound, bound)
     q = product(q, exp(compliance * net.at[:, :2].set(bend)))
-    q /= j.linalg.norm(q, axis=1, keepdims=True)
+    q /= _norm(q, axis=1, keepdims=True)
     if prescribed is not None:
         q = prescribed
     new_strain = log(product(inverse(ref), q))
