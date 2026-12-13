@@ -8,8 +8,8 @@ from progress_pi import trial, PRELOAD, CAP
 from single_tip import Marker
 
 
-def track(rig, gain):
-    marker = Marker()
+def track(rig, gain, *, allow_slip=False):
+    marker = Marker(allow_slip=allow_slip)
     original_spin, original_log = rig.spin, rig.log
     acquired = None
     start = time.monotonic()
@@ -25,6 +25,8 @@ def track(rig, gain):
         nonlocal acquired
         if row["kind"] == "sample":
             row["base_xyzw"] = rig.base_quat.tolist()
+            if marker.last_jump is not None:
+                row["latest_jump"] = marker.last_jump
             row["marker_stats"] = dict(marker.stats)
         original_log(row)
         if row["kind"] == "sample":
@@ -46,6 +48,7 @@ def track(rig, gain):
                 kind="position_source",
                 topic="/spirob_natnet/pointCloud",
                 orientation_measured=False,
+                allow_slip=allow_slip,
                 frame="world_minus_base",
             )
         )
