@@ -8,22 +8,30 @@ from progress_pi import trial, PRELOAD, CAP
 from single_tip import Marker
 
 
-def track(rig, gain, *, allow_slip=False):
-    marker = Marker(allow_slip=allow_slip)
+def track(rig, gain, *, allow_slip=False, kalman=False):
+    marker = Marker(allow_slip=allow_slip, kalman=kalman)
     original_spin, original_log = rig.spin, rig.log
     acquired = None
     start = time.monotonic()
 
+    last_feedback = None
+
     def spin(timeout):
+        nonlocal last_feedback
         sample = marker.poll()
         if sample is not None:
             rig.stamp, rig.base_quat, rig.pose = sample
+            last_feedback = marker.last
         if marker.last is not None and time.monotonic() - marker.last > 0.25:
             raise RuntimeError(f"Single marker lost {dict(marker.stats)}")
 
     def record(row):
         nonlocal acquired
         if row["kind"] == "sample":
+            if kalman:
+                row["tip_observations"] = list(marker.observations)
+                marker.observations.clear()
+                row["pose_age_s"] = time.monotonic() - last_feedback
             row["base_xyzw"] = rig.base_quat.tolist()
             if marker.last_jump is not None:
                 row["latest_jump"] = marker.last_jump
@@ -52,6 +60,7 @@ def track(rig, gain, *, allow_slip=False):
                 topic="/spirob_natnet/pointCloud",
                 orientation_measured=False,
                 allow_slip=allow_slip,
+                kalman=kalman,
                 frame="world_minus_base",
             )
         )
@@ -67,6 +76,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--gain", type=Path, required=True)
     parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--kalman", action="store_true")
     parser.add_argument("--run-clear", action="store_true", required=True)
     args = parser.parse_args()
     gain = np.load(args.gain, allow_pickle=False)
@@ -78,7 +88,7 @@ if __name__ == "__main__":
 
     args.data.mkdir(exist_ok=True, parents=True)
     run_on_hardware(
-        lambda rig: track(rig, gain),
+        lambda rig: track(rig, gain, kalman=args.kalman),
         actions=np.full((1, 6), CAP - PRELOAD),
         mode="marker-circle-clear",
         data=args.data,
