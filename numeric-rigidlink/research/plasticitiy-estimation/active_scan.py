@@ -111,6 +111,8 @@ def correct(side, obs, cmd, obs2, coef):
 
 def experiment(out, mode, n, hz, seed):
     policies = {
+        "servo": ["late", "s2", "s3", "s4", "s5", "s6", "s7", "s8"],
+        "budget": ["b45", "b55", "b65", "b75", "b85", "b95", "b105", "b115"],
         "dev": ["fast", "mid", "slow", "blind", "open", "fixed", "disabled", "same"],
         "cap": [
             "short",
@@ -146,6 +148,9 @@ def experiment(out, mode, n, hz, seed):
     ]:
         if pol in policies:
             prep[pol] = plan(side, obs, C1, cap, price)
+    if mode == "budget":
+        for pol in policies:
+            prep[pol] = plan(side, obs, C1, int(pol[1:]), 0.003)
     basic = prep.get("mid", prep.get("late"))
     if "blind" in policies:
         prep["blind"] = plan(side, obs0, C1, 80, 0.05)
@@ -188,7 +193,25 @@ def experiment(out, mode, n, hz, seed):
     _, v = q.commands(h, post[:, 1], post[:, 3])
     end, _, rb = q.pulses(mid, f, v, post[:, 2].astype(int), flow, hz, 0)
     noise = rep(rng.normal(size=(2 * n, (LEAD + LAPS) * HZ, 6)) * SIGMA)
-    result = q.task(end, f, h, noise, hz, preview=0.16)
+    servo = None
+    if mode == "servo":
+        servo = np.repeat(
+            [
+                [0.16, 0.60, 0],
+                [0.16, 0.45, 0.35],
+                [0.16, 0.32, 0.35],
+                [0.12, 0.25, 0.35],
+                [0.20, 0.40, 0.45],
+                [0.13, 0.38, 0],
+                [0.10, 0.55, 0.3],
+                [0.0, 0.6, 0],
+            ],
+            2 * n,
+            axis=0,
+        )
+    elif mode == "budget":
+        servo = np.tile([0.16, 0.36, 0.35], (len(h), 1))
+    result = q.task(end, f, h, noise, hz, preview=0.16, servo=servo)
     score = q.metrics(result, h)
     elapsed = q.READ + MID + LEAD + post[:, 0] + post[:, 2]
     for i, p in enumerate(policies):
@@ -207,7 +230,7 @@ def experiment(out, mode, n, hz, seed):
             "frames",
             round(score["fraction"][jx].mean(), 4),
         )
-    if mode in ("dev", "cap"):
+    if mode in ("dev", "cap", "budget", "servo"):
         for key in ("pos", "axis"):
             result[key] = result[key][:, ::25]
     q.save(
@@ -243,5 +266,5 @@ if __name__ == "__main__":
         args.mode,
         args.n,
         args.hz,
-        q.DEV if args.mode in ("dev", "cap") else q.TEST,
+        q.DEV if args.mode in ("dev", "cap", "budget", "servo") else q.TEST,
     )
