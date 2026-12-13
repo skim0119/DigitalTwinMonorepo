@@ -4,3 +4,8 @@ __pycache__/
 build/
 !requirements.txt
 !fixtures.npz
+
+.env
+loihi_client.py
+loihi_protocol.py
+recordings/
