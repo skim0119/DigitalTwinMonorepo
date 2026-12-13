@@ -158,7 +158,7 @@ def ref(t, side, lead):
     return j.stack([side * (20 * r + 12 * spread * j.cos(a)), 12 * spread * j.sin(a)])
 
 
-def task(state, f, side, noise, hz, lead=LEAD):
+def task(state, f, side, noise, hz, lead=LEAD, preview=0.0):
     stride = hz // OUT
     count = OUT // HZ
 
@@ -173,8 +173,8 @@ def task(state, f, side, noise, hz, lead=LEAD):
             t = i / HZ - lead
             ac1, u1 = m.feedback(
                 l.observe(x)[-1] + w,
-                ref(t, side, lead),
-                ref(t + 0.2, side, lead),
+                ref(t + preview, side, lead),
+                ref(t + preview + 0.2, side, lead),
                 ac,
                 u,
                 0,
