@@ -19,10 +19,13 @@ def track(rig, gain):
         if sample is not None:
             rig.stamp, rig.base_quat, rig.pose = sample
         if marker.last is not None and time.monotonic() - marker.last > 0.25:
-            raise RuntimeError("Single marker lost")
+            raise RuntimeError(f"Single marker lost {dict(marker.stats)}")
 
     def record(row):
         nonlocal acquired
+        if row["kind"] == "sample":
+            row["base_xyzw"] = rig.base_quat.tolist()
+            row["marker_stats"] = dict(marker.stats)
         original_log(row)
         if row["kind"] == "sample":
             if row["acquired"] and acquired is None:
