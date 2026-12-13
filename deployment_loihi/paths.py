@@ -14,8 +14,8 @@ geom = np.ascontiguousarray(
         usecols=(1, 2, 3),
     )
 )
-run = ct.CDLL(str(root / "build/paths.so")).path_trial
-run.argtypes = [ct.c_void_p] * 3 + [ct.c_int] + [ct.c_void_p] * 5
+run = ct.CDLL(str(root / "build/paths.so")).path_trial_multi
+run.argtypes = [ct.c_void_p] * 3 + [ct.c_int] + [ct.c_void_p] * 6
 run.restype = ct.c_int
 
 
@@ -33,15 +33,22 @@ def weights(path):
     )
 
 
-def trial(w, balls, base=None, seed=0):
+def trial(w, balls, base=None, seed=0, *, full=False):
     balls = np.ascontiguousarray(balls, dtype=float)
     w = np.ascontiguousarray(w, dtype=float)
     if (
         geom.shape != (20, 3)
         or w.shape != (120, 2)
-        or balls.shape not in ((0, 3), (1, 3), (2, 3))
+        or balls.ndim != 2
+        or balls.shape[1] not in (3, 4)
+        or not np.isfinite(balls).all()
     ):
         raise ValueError("Invalid geometry or weights")
+    if balls.shape[1] == 3:
+        balls = np.column_stack((balls, np.full(len(balls), 14.0)))
+    if np.any(balls[:, 3] <= 0):
+        raise ValueError("Nonpositive radius")
+    loads = np.zeros((2400, len(balls)))
     if base is not None:
         base = np.ascontiguousarray(base, dtype=float)
         if base.shape != (600, 19):
@@ -60,10 +67,11 @@ def trial(w, balls, base=None, seed=0):
         rows.ctypes.data,
         nodes.ctypes.data,
         events.ctypes.data,
+        loads.ctypes.data,
     )
     if code or not np.isfinite(rows).all():
         raise ValueError(code)
-    return rows, nodes, events
+    return (rows, nodes, events, loads) if full else (rows, nodes, events)
 
 
 t = np.arange(120) * np.pi / 60

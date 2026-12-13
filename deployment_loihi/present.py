@@ -30,6 +30,10 @@ def font(size, bold):
 def scene(case, number):
     z = np.load("build/" + case + ".npz")
     dual = "loads" in z
+    field = "radii" in z
+    if field:
+        case = case.removeprefix("field_")
+        contacts = z["loads"] > 1e-8
     force, pay, spikes = z["force"], z["payout"], z["spikes"]
 
     # Camera above the mount, pitched toward the hanging arm. Top-view right
@@ -44,9 +48,8 @@ def scene(case, number):
     xyz = np.ascontiguousarray(z["shapes"][:, :, :, :3] @ cam.T)
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
     centers = np.atleast_2d(z["center"])
-    balls = np.ascontiguousarray(
-        np.column_stack((centers @ cam.T, np.full(len(centers), 14.0)))
-    )
+    radii = z["radii"] if field else np.full(len(centers), 14.0)
+    balls = np.ascontiguousarray(np.column_stack((centers @ cam.T, radii)))
     title_path = {"eight": "Figure eight", "loop": "Asymmetric loop"}.get(case)
     panels = (
         [
@@ -63,7 +66,10 @@ def scene(case, number):
     )
     peaks = force.max(axis=1)
     movement = np.argwhere(z["movement"])
-    if dual:
+    if field:
+        summary_text = f"Peak total load     {peaks[1]:.2f} N  →  {peaks[2]:.2f} N      •      {100 * (1 - peaks[2] / peaks[1]):.1f}% reduction with simulated LIF feedback"
+        subtitle = "Simulated LIF    •    Six spheres at five heights    •    Radii 9–16 mm    •    Red marks contact in the top view"
+    elif dual:
         pair = z["loads"].max(axis=1)
         a, b = 100 * (1 - pair[2] / pair[1])
         summary_text = f"Peak force reduction with feedback      Sphere A   {a:.1f}%       Sphere B   {b:.1f}%"
@@ -133,12 +139,34 @@ def scene(case, number):
         for h, sphere in enumerate(spheres):
             if dual and j == 0:
                 continue
-            disk(sphere, 14 * 2.14, "#ffb435", "#ae6516")
+            lit = field and contacts[j, k, h]
+            disk(
+                sphere,
+                radii[h] * 2.14,
+                "#eb5345" if lit else "#ffb435",
+                "#872225" if lit else "#ae6516",
+            )
             if dual:
                 draw.text(
-                    xy(sphere + np.array([-22, -16] if h == 0 else [21, 17])),
-                    "AB"[h],
-                    font=font(36, True),
+                    xy(
+                        sphere
+                        + np.array(
+                            [
+                                (-17, -16),
+                                (17, 16),
+                                (-18, 14),
+                                (17, -14),
+                                (-15, 17),
+                                (-5, -20),
+                            ][h]
+                            if field
+                            else [-22, -16]
+                            if h == 0
+                            else [21, 17]
+                        )
+                    ),
+                    "ABCDEF"[h],
+                    font=font(28 if field else 36, True),
                     fill=ink,
                     anchor="mm",
                     stroke_width=3,
@@ -180,7 +208,7 @@ def scene(case, number):
             shadow.ellipse((a - r, b - r, a + r, b + r), 44)
         for ball in balls[:count]:
             a, b = cast(ball)
-            r = sc * 14
+            r = sc * ball[3]
             shadow.ellipse((a - r, b - r, a + r, b + r), 68)
         base = Image.new("RGBA", (w, h), "white")
         base.paste(ink, (0, 0, w, h), mask.filter(ImageFilter.GaussianBlur(6)))
@@ -225,6 +253,15 @@ def scene(case, number):
             col = colors[j]
             d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
             label(x + 21, 140, title, 31, col, True)
+            if field and j:
+                names = " + ".join(
+                    name for name, hit in zip("ABCDEF", contacts[j, k]) if hit
+                )
+                desc = (
+                    ("Passive" if j == 1 else "Sensory LIF + E–I")
+                    + "   •   "
+                    + ("Contact  " + names if names else "No contact")
+                )
             label(x + 22, 174, desc, 23, muted)
             w, h = 260, 348
             sc = 1.09
@@ -307,9 +344,15 @@ def scene(case, number):
                 return left + 420 * i / 600
 
             def Y(a):
+                if field:
+                    return bot - (96 if case == "eight" else 48) * a
                 return bot - (120 if case == "eight" else 48 if dual else 38.4) * a
 
-            for a in [0, 0.4, 0.8] if case == "eight" else range(3):
+            for a in (
+                ([0, 0.5, 1] if field else [0, 0.4, 0.8])
+                if case == "eight"
+                else range(3)
+            ):
                 yy = Y(a)
                 d.line((left, yy, right, yy), "#dee6ea")
                 label(left - 10, yy, str(a), 19, muted, False, "rm")
@@ -377,9 +420,12 @@ def scene(case, number):
 
 
 if __name__ == "__main__":
+    field = "--field" in sys.argv
     dual = "--paths" in sys.argv
     scenes = (
-        [scene("eight", 1), scene("loop", 2)]
+        [scene("field_eight", 1), scene("field_loop", 2)]
+        if field
+        else [scene("eight", 1), scene("loop", 2)]
         if dual
         else [scene("distal_93", 1), scene("middle_42", 2)]
     )
@@ -412,7 +458,7 @@ if __name__ == "__main__":
                 "yuv420p",
                 "-movflags",
                 "+faststart",
-                "paths.mp4" if dual else "reactive.mp4",
+                "field.mp4" if field else "paths.mp4" if dual else "reactive.mp4",
             ],
             stdin=subprocess.PIPE,
         ) as proc:
