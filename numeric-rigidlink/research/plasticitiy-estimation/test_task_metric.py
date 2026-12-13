@@ -5,6 +5,7 @@ import unittest
 import jax
 import numpy as np
 import task_metric as tm
+import task_refine as tf
 import task_trials as tt
 
 
@@ -43,6 +44,19 @@ class Checks(unittest.TestCase):
             for first in [True, False]:
                 val, _ = tt.plan(*args, first=first)
                 self.assertEqual(val.shape, (len(tt.PLANNERS) * n, len(tt.A)))
+
+    def test_step_refinement(self):
+        np.testing.assert_allclose(
+            tf.commands(480)[:, 1::2], tm.sp.command(33), atol=1e-11
+        )
+        np.testing.assert_allclose(
+            tf.commands(960)[:, 3::4], tm.sp.command(33), atol=1e-11
+        )
+        init = tm.s.blank()
+        cmd = tm.j.asarray(tm.sp.command(33)[0])
+        expected = jax.jit(tm.response)(init, tm.j.zeros(57), cmd)
+        observed, _ = jax.jit(lambda st, u: tf.simulate(st, u, 240))(init, cmd)
+        np.testing.assert_allclose(observed, expected, atol=1e-9)
 
     def test_metric(self):
         rng = np.random.default_rng(29)
