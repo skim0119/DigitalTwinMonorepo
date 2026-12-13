@@ -34,6 +34,8 @@ def scene(case, number):
     c, s = np.cos(az), np.sin(az)
     u, v = np.cos(el), np.sin(el)
     cam = np.array([[c, s, 0], [-s * v, c * v, u], [s * u, -c * u, v]])
+    # Roll the view 180 degrees for the overhead mount, keeping scene depth.
+    cam[:2] *= -1
     xyz = np.ascontiguousarray(z["shapes"][:, :, :, :3] @ cam.T)
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
     ball = np.r_[cam @ z["center"], 14.0]
@@ -87,7 +89,7 @@ def scene(case, number):
             w, h = 496, 354
             arr = np.full((h, w, 4), 255, dtype=np.uint8)
             sc = 1.20
-            ox, oy = 233, 319
+            ox, oy = w - 233, h - 319
             render(
                 arr.ctypes.data,
                 4 * w,
