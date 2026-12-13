@@ -175,7 +175,7 @@ def experiment(out, mode, n, hz, seed):
     )
     u, _ = q.commands(h, commands[:, 1], commands[:, 3])
     mid, obs2, rw = q.pulses(x, f, u, commands[:, 0].astype(int), flow, hz, MID)
-    obs2 += rep(rng.normal(size=obs2[: 2 * n].shape) * SIGMA)
+    obs2 = obs2 + rep(rng.normal(size=obs2[: 2 * n].shape) * SIGMA)
     second = read(obs2, W2, h)
     post = correct(h, rep(obs), commands, second, C2)
     print("brake", time.time() - start, flush=True)
@@ -207,6 +207,9 @@ def experiment(out, mode, n, hz, seed):
             "frames",
             round(score["fraction"][jx].mean(), 4),
         )
+    if mode in ("dev", "cap"):
+        for key in ("pos", "axis"):
+            result[key] = result[key][:, ::25]
     q.save(
         out / f"{mode}{hz}.npz",
         **z,
