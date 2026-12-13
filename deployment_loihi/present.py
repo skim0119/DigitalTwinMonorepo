@@ -5,7 +5,7 @@ from functools import lru_cache
 import subprocess
 import sys
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 render = ct.CDLL("build/render.so").render
 P, Int, F = ct.c_void_p, ct.c_int, ct.c_double
@@ -40,6 +40,73 @@ def scene(case, number):
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
     ball = np.r_[cam @ z["center"], 14.0]
     peaks = force.max(axis=1)
+
+    # Top view from the mount. Keep the horizontal axis aligned with the 3D view.
+    top_cam = np.array([[-c, -s], [s, -c]])
+    shapes = z["shapes"]
+    plan = shapes[:, :, :, :2] @ top_cam.T
+    free = z["reference"][:, :2] @ top_cam.T
+    sphere = z["center"][:2] @ top_cam.T
+    deviation = np.linalg.norm(plan[:, :, -1] - free, axis=-1)
+
+    def top_view(j, k):
+        # Two-times supersampling keeps the trajectory legible at slide scale.
+        tile = Image.new("RGB", (480, 480), "white")
+        draw = ImageDraw.Draw(tile)
+
+        def xy(p):
+            return tuple(240 + 2.14 * p)
+
+        def disk(p, r, color, outline=None):
+            x, y = xy(p)
+            draw.ellipse(
+                (x - r, y - r, x + r, y + r), fill=color, outline=outline, width=3
+            )
+
+        disk(np.zeros(2), 231, "#f4f8fa")
+        for i in range(0, 600, 12):
+            draw.line([xy(p) for p in free[i : i + 8]], "#758898", 4)
+        arm = plan[j, k]
+        for i in range(20):
+            draw.line(
+                [xy(arm[i]), xy(arm[i + 1])],
+                "#c6d4df",
+                round(2.14 * (radius[i] + radius[i + 1])),
+            )
+            disk(arm[i], radius[i] * 2.14, "#c6d4df")
+        draw.line([xy(p) for p in arm], muted, 3)
+        disk(arm[0], 7, ink)
+        disk(sphere, 14 * 2.14, "#ffb435", "#ae6516")
+        draw.line([xy(p) for p in plan[j, : k + 1, -1]], colors[j], 7)
+        if deviation[j, k] > 5:
+            draw.line([xy(free[k]), xy(arm[-1])], muted, 3)
+            disk(free[k], 8, "white", muted)
+        disk(arm[-1], 13, colors[j], "white")
+        return tile.resize((240, 240), Image.Resampling.LANCZOS)
+
+    def backdrop(nodes, w, h, ox, oy, sc):
+        # Project both objects onto a diffuse backdrop behind the motion envelope.
+        mask = Image.new("L", (w, h))
+        shadow = ImageDraw.Draw(mask)
+
+        def cast(p):
+            return (
+                ox + sc * (p[0] + 0.18 * (115 + p[2])),
+                oy - sc * (p[1] - 0.15 * (115 + p[2])),
+            )
+
+        for i, p in enumerate(nodes):
+            a, b = cast(p)
+            r = sc * radius[i]
+            if i:
+                shadow.line([cast(nodes[i - 1]), (a, b)], 44, round(2 * r))
+            shadow.ellipse((a - r, b - r, a + r, b + r), 44)
+        a, b = cast(ball)
+        r = sc * 14
+        shadow.ellipse((a - r, b - r, a + r, b + r), 68)
+        base = Image.new("RGBA", (w, h), "white")
+        base.paste(ink, (0, 0, w, h), mask.filter(ImageFilter.GaussianBlur(6)))
+        return np.array(base)
 
     def frame(k, summary=False):
         img = Image.new("RGB", (1600, 900), "#edf2f5")
@@ -86,10 +153,10 @@ def scene(case, number):
             d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
             label(x + 21, 140, title, 31, col, True)
             label(x + 22, 174, desc, 23, muted)
-            w, h = 496, 354
-            arr = np.full((h, w, 4), 255, dtype=np.uint8)
-            sc = 1.20
-            ox, oy = w - 233, h - 319
+            w, h = 260, 348
+            sc = 1.09
+            ox, oy = 130, 30
+            arr = backdrop(xyz[j, k], w, h, ox, oy, sc)
             render(
                 arr.ctypes.data,
                 4 * w,
@@ -104,14 +171,23 @@ def scene(case, number):
                 1,
                 pigments[j].ctypes.data,
             )
-            tile = Image.fromarray(arr)
-            td = ImageDraw.Draw(tile)
-
-            def path(a):
-                return [(ox + sc * q[0], oy - sc * q[1]) for q in a]
-
-            td.line(path(xyz[j, : k + 1, -1]), fill=col, width=2)
-            img.paste(tile, (x + 5, 187))
+            img.paste(Image.fromarray(arr), (x + 5, 186))
+            img.paste(top_view(j, k), (x + 262, 218))
+            label(x + 382, 204, "Top view", 22, ink, True, "mm")
+            for i in range(3):
+                d.line((x + 280 + i * 10, 473, x + 285 + i * 10, 473), "#758898", 2)
+            label(x + 318, 473, "Unobstructed", 20, muted)
+            d.line((x + 280, 497, x + 305, 497), col, 3)
+            label(x + 318, 497, "Tip path", 20, col)
+            label(
+                x + 382,
+                524,
+                f"XY offset   {deviation[j, k]:.1f} mm",
+                20,
+                ink,
+                True,
+                "mm",
+            )
             label(x + 18, 551, f"Force   {force[j, k]:.2f} N", 25, ink, True)
             label(
                 x + 485,

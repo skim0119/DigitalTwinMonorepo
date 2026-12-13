@@ -67,6 +67,39 @@ extern "C" void render(uint8_t *rgba, int stride, int width, int height,
         double rim = 1 - std::clamp(u.z, 0., 1.);
         double brightness = .50 + .53 * lit - .16 * rim;
         double glint = 94 * pow(spec, 32) + 27 * rim * rim + 14 * lit;
+#ifdef PRESENTATION_LIGHT
+        // Soft visibility toward the key light. Test the opposite object
+        // along the light ray, using the tapered arm's interpolated radii.
+        P light{-.48, .57, .667}, point{a.x + X, a.y + Y, a.z + Z};
+        double visibility = 1;
+        auto shadow = [&](P delta, double radius) {
+          double t = dot(delta, light);
+          if (t <= 0)
+            return;
+          P off = delta - light * t;
+          double penumbra = 1.5 + .12 * t;
+          double f = std::clamp(
+              .5 + (sqrt(dot(off, off)) - radius) / (2 * penumbra), 0., 1.);
+          visibility = min(visibility, f * f * (3 - 2 * f));
+        };
+        if (material == 0) {
+          glint *= .16;
+          for (int l = 0; l < count; l++) {
+            auto row = balls + 4 * l;
+            shadow(P{row[0], row[1], row[2]} - point, row[3]);
+          }
+        } else if (material == 1) {
+          for (int j = 0; j < 20; j++) {
+            P v = nodes[j] - point, e = nodes[j + 1] - nodes[j];
+            P side = e - light * dot(e, light);
+            double f =
+                std::clamp(-dot(v, side) / max(1e-8, dot(side, side)), 0., 1.);
+            shadow(v + e * f, radii[j] + f * (radii[j + 1] - radii[j]));
+          }
+        }
+        brightness *= .55 + .45 * visibility;
+        glint *= visibility;
+#endif
         // Faint bands locate the simulated joints, without changing radii.
         if (material == 0) {
           double seam = sphere ? 0 : min(s, L - s);
@@ -74,7 +107,11 @@ extern "C" void render(uint8_t *rgba, int stride, int width, int height,
             brightness *= .73;
             glint *= .7;
           } else if (seam < .80)
+#ifdef PRESENTATION_LIGHT
+            glint += 6;
+#else
             glint += 33;
+#endif
           if (count) {
             P point = {a.x + X, a.y + Y, a.z + Z};
             double gap = 1e9;

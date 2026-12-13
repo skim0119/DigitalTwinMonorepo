@@ -33,9 +33,12 @@ def collect(folder, case):
             if key:
                 np.testing.assert_array_equal(rows[j], z[key])
     np.testing.assert_array_equal(shapes[:, :, -1, :3], rows[:, :, 7:10])
+    with plant() as free:
+        reference = np.array([free.step(i, 0, free.zero, None)[7:10] for i in range(N)])
     np.savez_compressed(
         "build/" + case + ".npz",
         shapes=shapes,
+        reference=reference,
         center=center,
         force=rows[:, :, 6],
         payout=rows[:, :, 16],
