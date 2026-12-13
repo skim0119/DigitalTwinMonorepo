@@ -13,6 +13,8 @@ lib.period.argtypes = [P, P]
 lib.period.restype = None
 lib.sweep.argtypes = [P, P, Int, P, Int, Int, P, P, P, Int, P]
 lib.sweep.restype = Int
+lib.sweep_record.argtypes = lib.sweep.argtypes + [P, P, P]
+lib.sweep_record.restype = Int
 lib.mean_load.argtypes = [ct.c_double, ct.c_double]
 lib.mean_load.restype = ct.c_double
 with (root / "sg_training.csv").open() as fp:
@@ -72,7 +74,7 @@ def resample(a, n):
     )
 
 
-def run(xy, balls=empty, mode="passive", reference=None, seed=0, sub=4):
+def run(xy, balls=empty, mode="passive", reference=None, seed=0, sub=4, record=False):
     n = len(xy)
     code, p = params[mode]
     xy = np.ascontiguousarray(xy, float)
@@ -94,7 +96,11 @@ def run(xy, balls=empty, mode="passive", reference=None, seed=0, sub=4):
         raise ValueError("reference")
     data = np.zeros((2 * n, 24))
     noise = np.random.default_rng(39134 + seed).normal(0, 0.04, (2 * n, 6))
-    status = lib.sweep(
+    if record:
+        poses = np.zeros((2 * n + 1, 21, 4))
+        loads = np.zeros((2 * n, len(balls)))
+        spikes = np.zeros((2 * n, 6))
+    status = lib.sweep_record(
         geom.ctypes.data,
         xy.ctypes.data,
         n,
@@ -106,10 +112,13 @@ def run(xy, balls=empty, mode="passive", reference=None, seed=0, sub=4):
         noise.ctypes.data,
         sub,
         data.ctypes.data,
+        poses.ctypes.data if record else None,
+        loads.ctypes.data if record else None,
+        spikes.ctypes.data if record else None,
     )
     if status or not np.isfinite(data).all():
         raise ArithmeticError(status)
-    return data
+    return (data, poses, loads, spikes) if record else data
 
 
 def metrics(d, target):

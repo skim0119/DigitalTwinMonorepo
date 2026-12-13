@@ -136,3 +136,7 @@ c++ -O3 -std=c++17 -shared -fPIC work_speed.cpp -o build/work_speed.so
 .venv/bin/python confirm_work.py
 MPLCONFIGDIR=$PWD/build/mpl /usr/bin/python3 work_report.py
 ```
+
+## Randomized follow-up
+
+[Random obstacle fields](RANDOM_FIELDS.md) compares the same five frozen controllers across 48 new layouts and includes a synchronized animation and fresh-noise checks.
