@@ -158,28 +158,37 @@ def ref(t, side, lead):
     return j.stack([side * (20 * r + 12 * spread * j.cos(a)), 12 * spread * j.sin(a)])
 
 
-def task(state, f, side, noise, hz, lead=LEAD, preview=0.0):
+def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None):
     stride = hz // OUT
     count = OUT // HZ
 
+    if servo is None:
+        servo = np.tile([preview, 0.6, 0.0], (len(side), 1))
+
     @jax.jit
     @jax.vmap
-    def run(st, f, side, noise):
+    def run(st, f, side, noise, servo):
+        preview, kp, boost = servo
+
+        def demand(t):
+            scale = 1 + boost / 12 * j.clip((t + 5) / 5, 0, 1)
+            center = j.array([side * 20.0, 0.0])
+            return center + scale * (ref(t + preview, side, lead) - center)
+
         c = l.model(f)
 
         def frame(carry, iw):
             x, u, ac = carry
             i, w = iw
             t = i / HZ - lead
-            ac1, u1 = m.feedback(
-                l.observe(x)[-1] + w,
-                ref(t + preview, side, lead),
-                ref(t + preview + 0.2, side, lead),
-                ac,
-                u,
-                0,
-                0,
-            )
+            now = demand(t)
+            measured = l.observe(x)[-1] + w
+            # During the last six seconds of approach and both laps change
+            # proportional gain only. Retain the original integral gain.
+            gain = j.where(t >= -6, kp, 0.6)
+            offset = (gain - 0.6) * (now - measured[:2])
+            ac1, u1 = m.feedback(measured, now, demand(t + 0.2), ac + offset, u, 0, 0)
+            ac1 = ac1 - offset
             ac1 = j.clip(ac1, -5, 5)
 
             def sample(x, n):
@@ -212,7 +221,7 @@ def task(state, f, side, noise, hz, lead=LEAD, preview=0.0):
             final=k.log(end[0][1]),
         )
 
-    return jax.tree.map(np.asarray, run(state, f, side, noise))
+    return jax.tree.map(np.asarray, run(state, f, side, noise, servo))
 
 
 def metrics(data, side):
