@@ -42,3 +42,31 @@ extern "C" void advance(Plant *p, int tick, int mode, double *err, double *cmd,
     out[9] = b.x[N].z;
   }
 }
+
+// Same projection and coincidence gate as mode 23, with external sensory spikes.
+// Follow with advance(mode=0) to run the original CPG, filters and mechanics.
+extern "C" void inject(Plant *p, int t, double *error, double *spikes) {
+  if (t < 2) return;
+  auto &f = p->driver.ctrl;
+  auto &a = f.sensor;
+  double r = 0, b = 0, x = p->driver.xy[t-2][0], y = p->driver.xy[t-2][1];
+  int count = 0;
+  bool any = false;
+  for (int i = 0; i < 6; i++) {
+    double c = cos(pi * i / 3), s = sin(pi * i / 3);
+    r += error[i] * (c * x + s * y) / 3;
+    b += error[i] * (c * (cos(.6)*x - sin(.6)*y) +
+                     s * (sin(.6)*x + cos(.6)*y)) / 3;
+    int &u = a.recent[i];
+    if (u > 0) --u;
+    if (spikes[i]) {
+      u = 5;
+      any = true;
+    }
+    count += u >= 3;
+  }
+  a.facilitation = any && count >= 2 ? 1. : .8 * a.facilitation;
+  a.suppression *= .95;
+  f.update(23, r*b < 0 ? r : b, 1.8, .04, exp(-.01/.38), .6, 0, .1,
+           nullptr, true, 3 * (a.facilitation * (1 - a.suppression)));
+}

@@ -1,0 +1,166 @@
+{
+  "network": {
+    "inputs": 6,
+    "weights": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "threshold": 32,
+    "voltage_decay": 1638,
+    "current_decay": 4095,
+    "refractory": 1,
+    "recurrent": 1,
+    "inhibition": 1
+  },
+  "offset_s": 0.30855321884155273,
+  "cases": {
+    "middle_42": {
+      "float_peak_N": 1.9283400335060557,
+      "float_spikes": 316,
+      "integer_vs_float": {
+        "peak_N": 1.9014505100920458,
+        "delta_peak_N": -0.026889523414009853,
+        "max_force_delta_N": 0.09450599506418178,
+        "max_tip_delta_mm": 3.1833550534673916,
+        "max_payout_delta_mm": 0.4617125923153189,
+        "spikes": 311,
+        "changed_bits": 293
+      },
+      "chip_vs_float": {
+        "peak_N": 1.9014505100920458,
+        "delta_peak_N": -0.026889523414009853,
+        "max_force_delta_N": 0.09450599506418178,
+        "max_tip_delta_mm": 3.1833550534673916,
+        "max_payout_delta_mm": 0.4617125923153189,
+        "spikes": 311,
+        "changed_bits": 293
+      },
+      "chip_vs_integer": {
+        "peak_N": 1.9014505100920458,
+        "delta_peak_N": 0.0,
+        "max_force_delta_N": 0.0,
+        "max_tip_delta_mm": 0.0,
+        "max_payout_delta_mm": 0.0,
+        "spikes": 311,
+        "changed_bits": 0
+      }
+    },
+    "distal_93": {
+      "float_peak_N": 0.5278020051473687,
+      "float_spikes": 154,
+      "integer_vs_float": {
+        "peak_N": 0.5216285764622618,
+        "delta_peak_N": -0.006173428685106952,
+        "max_force_delta_N": 0.052475496142255995,
+        "max_tip_delta_mm": 1.9524398649450299,
+        "max_payout_delta_mm": 0.3135904939372788,
+        "spikes": 124,
+        "changed_bits": 118
+      },
+      "chip_vs_float": {
+        "peak_N": 0.5216285764622618,
+        "delta_peak_N": -0.006173428685106952,
+        "max_force_delta_N": 0.052475496142255995,
+        "max_tip_delta_mm": 1.9524398649450299,
+        "max_payout_delta_mm": 0.3135904939372788,
+        "spikes": 124,
+        "changed_bits": 118
+      },
+      "chip_vs_integer": {
+        "peak_N": 0.5216285764622618,
+        "delta_peak_N": 0.0,
+        "max_force_delta_N": 0.0,
+        "max_tip_delta_mm": 0.0,
+        "max_payout_delta_mm": 0.0,
+        "spikes": 124,
+        "changed_bits": 0
+      }
+    },
+    "middle_157": {
+      "float_peak_N": 1.9307138870388678,
+      "float_spikes": 306,
+      "integer_vs_float": {
+        "peak_N": 1.9278034042568408,
+        "delta_peak_N": -0.0029104827820269907,
+        "max_force_delta_N": 0.03833090601036404,
+        "max_tip_delta_mm": 3.3715073284329318,
+        "max_payout_delta_mm": 0.5203480593643652,
+        "spikes": 306,
+        "changed_bits": 494
+      },
+      "chip_vs_float": {
+        "peak_N": 1.9278034042568408,
+        "delta_peak_N": -0.0029104827820269907,
+        "max_force_delta_N": 0.03833090601036404,
+        "max_tip_delta_mm": 3.3715073284329318,
+        "max_payout_delta_mm": 0.5203480593643652,
+        "spikes": 306,
+        "changed_bits": 494
+      },
+      "chip_vs_integer": {
+        "peak_N": 1.9278034042568408,
+        "delta_peak_N": 0.0,
+        "max_force_delta_N": 0.0,
+        "max_tip_delta_mm": 0.0,
+        "max_payout_delta_mm": 0.0,
+        "spikes": 306,
+        "changed_bits": 0
+      }
+    }
+  },
+  "recording": "experiment_a9e942c020ec43f8bdde406f418edf4e.h5",
+  "counts": {
+    "missing": 0,
+    "accepted": 1848,
+    "deadline_misses": 32
+  },
+  "steps": 1848,
+  "median_ms": 11.503458023071289,
+  "max_ms": 324.8754581436515
+}
