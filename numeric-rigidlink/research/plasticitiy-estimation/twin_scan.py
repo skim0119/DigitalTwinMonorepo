@@ -132,9 +132,38 @@ def models(d, mode):
     return out
 
 
-def run(folder, n, seed, hz, recent, old, tag, read, cap, sensors=False):
+CALIBRATE = [
+    "old_pose",
+    "old_plastic",
+    "old_task",
+    "set32",
+    "set2048",
+    "tip32",
+    "tip2048",
+    "known",
+]
+
+
+def calibrate_first(bank, d):
+    # Frozen downstream controller. Only release data enter the new fits.
+    (_, coef), second = bank["old_plastic"]
+    for n in (32, 2048):
+        y = d["clean"][:n]
+        ref = q.fit(y, d["rest"][:n])
+        tip = q.fit(y, np.degrees(d["future"][:n][:, [4, 3]]) * [-1, 1])
+        bank[f"set{n}"] = [(ref, coef), second]
+        bank[f"tip{n}"] = [(tip, coef), second]
+    bank["known"] = [(None, coef), second]
+
+
+def run(
+    folder, n, seed, hz, recent, old, tag, read, cap, sensors=False, transfer=False
+):
     start = time.time()
-    policies = CHECK if sensors else TRANSFER if old else MAIN
+    policies = (
+        CALIBRATE if transfer else CHECK if sensors else TRANSFER if old else MAIN
+    )
+    assert not transfer or (old and not sensors)
     assert not sensors or (old is None and read == 6)
     assert not old or read == 6
     x, z = twin_inputs(n, seed, hz, recent, read)
@@ -149,7 +178,10 @@ def run(folder, n, seed, hz, recent, old, tag, read, cap, sensors=False):
     if old:
         olddata = a.training(old)
         bank.update(old_pose=a.train(olddata, True), old_plastic=a.train(olddata))
-    mat = bank["plastic"][0][0]
+    if transfer:
+        bank["old_task"] = models(olddata, "task")
+        calibrate_first(bank, d)
+    mat = bank["set2048" if transfer else "plastic"][0][0]
     estimate = q.infer(z["sensed"], mat)
     print(
         "marker RMS",
@@ -166,12 +198,19 @@ def run(folder, n, seed, hz, recent, old, tag, read, cap, sensors=False):
     obs = {}
     plans = {}
     for name, ((M, C), _) in bank.items():
+        feature = name.removeprefix("old_")
+        if name.startswith("set"):
+            feature = "plastic"
+        elif name.startswith("tip"):
+            feature = "forecast"
+        elif name == "known":
+            feature = "oracle"
         obs[name] = observation(
-            name.removeprefix("old_"),
+            feature,
             z["sensed"],
             side,
             M,
-            z["rest"] if name == "oracle" else None,
+            z["rest"] if feature == "oracle" else None,
         )
         plans[name] = a.plan(side, obs[name], C, cap, 0.003)
     if sensors:
@@ -205,6 +244,8 @@ def run(folder, n, seed, hz, recent, old, tag, read, cap, sensors=False):
     post = first.copy()
     for name in obs:
         method = "plastic" if name == "late" else name
+        if transfer and name in CALIBRATE[3:]:
+            method = "old_plastic"
         M, C = bank[method][1]
         idx = sel(name)
         value = observation(
@@ -281,6 +322,7 @@ if __name__ == "__main__":
     ap.add_argument("--recent", action="store_true")
     ap.add_argument("--sensors", action="store_true")
     ap.add_argument("--old", type=Path)
+    ap.add_argument("--transfer", action="store_true")
     ap.add_argument("--seed", type=int, default=t.TEST)
     ap.add_argument("--read", type=int, choices=[1, 2, 6], default=6)
     ap.add_argument("--cap", type=int, default=75)
@@ -297,4 +339,5 @@ if __name__ == "__main__":
         args.read,
         args.cap,
         args.sensors,
+        args.transfer,
     )
