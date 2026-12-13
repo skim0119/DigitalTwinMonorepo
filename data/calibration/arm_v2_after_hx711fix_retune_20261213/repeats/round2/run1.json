@@ -1,0 +1,264 @@
+{
+  "started_at_utc": "2026-12-13T17:01:52.155989+00:00",
+  "controller": "retune-probe",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 7189,
+  "source": "retune-probe-20261213T170152.155989Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-probe"
+    },
+    {
+      "kind": "complete",
+      "t": 86.14054392400021
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.2565847522472528,
+      "max_step_deg": 0.5247283498697445,
+      "span_mm": [
+        0.15152990818023682,
+        0.34937262535095215,
+        0.20360946655273438
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 0.9291114538494987,
+      "max_step_deg": 3.435100135628141,
+      "span_mm": [
+        6.270959973335266,
+        4.1862428188323975,
+        1.6161203384399414
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 1.4536904785804514,
+      "max_step_deg": 1.1544592064490007,
+      "span_mm": [
+        29.93147075176239,
+        16.440153121948242,
+        18.663525581359863
+      ]
+    }
+  },
+  "duration_s": 86.14054392400021,
+  "unique_frames": 5684,
+  "max_gap_s": 0.02983284600031766,
+  "peak_kgf": [
+    0.4592090812729004,
+    0.4608768438714818,
+    0.44769655504680583,
+    0.45143823270155475,
+    0.46099065783678167,
+    0.4469723532572834
+  ],
+  "tracking_rmse_kgf": [
+    0.012289427719253471,
+    0.01218582514875412,
+    0.013764711575388824,
+    0.013713349826017332,
+    0.016271305333763305,
+    0.01588754910592794
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [],
+    "tip_quaternion": []
+  },
+  "provenance": {
+    "retune-probe-20261213T170152.155989Z.jsonl": "342f22de4673271a3b21d4bb9ef28bbe9c9a0cf8bf266dddf969133c4d2d0ff2",
+    "run1.csv": "4e855f520a9f1c90ca004704d737438fe75c60576045c060afc645d34eb6cce8"
+  },
+  "rotation_audit": {
+    "close_matches": 2802,
+    "max_tip_step_deg": 1.0956031610769705,
+    "max_l2_step_deg": 3.3996574045136025,
+    "matched_error_deg_p50_p95_max": [
+      0.6568187905622933,
+      3.3580912365189772,
+      5.022281211174751
+    ]
+  },
+  "observation_masks": {
+    "l2": {
+      "position": [
+        {
+          "start_ns": 1797181372243234005,
+          "end_inclusive_ns": 1797181372247917038,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181372256375957,
+          "end_inclusive_ns": 1797181372392816624,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181372397001047,
+          "end_inclusive_ns": 1797181372437712310,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384689266035,
+          "end_inclusive_ns": 1797181384729967668,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384738631439,
+          "end_inclusive_ns": 1797181384930048098,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181384935177779,
+          "end_inclusive_ns": 1797181384943702309,
+          "action": "downweight"
+        }
+      ],
+      "orientation": [
+        {
+          "start_ns": 1797181372243234005,
+          "end_inclusive_ns": 1797181372247917038,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181372256375957,
+          "end_inclusive_ns": 1797181372392816624,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181372397001047,
+          "end_inclusive_ns": 1797181372437712310,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384689266035,
+          "end_inclusive_ns": 1797181384729967668,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384738631439,
+          "end_inclusive_ns": 1797181384930048098,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181384935177779,
+          "end_inclusive_ns": 1797181384943702309,
+          "action": "downweight"
+        }
+      ]
+    },
+    "tip": {
+      "position": [
+        {
+          "start_ns": 1797181372243234005,
+          "end_inclusive_ns": 1797181372247917038,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181372256375957,
+          "end_inclusive_ns": 1797181372392816624,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181372397001047,
+          "end_inclusive_ns": 1797181372437712310,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384689266035,
+          "end_inclusive_ns": 1797181384729967668,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384738631439,
+          "end_inclusive_ns": 1797181384930048098,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181384935177779,
+          "end_inclusive_ns": 1797181384943702309,
+          "action": "downweight"
+        }
+      ],
+      "orientation": [
+        {
+          "start_ns": 1797181372243234005,
+          "end_inclusive_ns": 1797181372247917038,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181372256375957,
+          "end_inclusive_ns": 1797181372392816624,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181372397001047,
+          "end_inclusive_ns": 1797181372437712310,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384689266035,
+          "end_inclusive_ns": 1797181384729967668,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797181384738631439,
+          "end_inclusive_ns": 1797181384930048098,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797181384935177779,
+          "end_inclusive_ns": 1797181384943702309,
+          "action": "downweight"
+        }
+      ]
+    }
+  },
+  "tip_orientation_correction": {
+    "applied_to_csv": false,
+    "intervals": []
+  }
+}

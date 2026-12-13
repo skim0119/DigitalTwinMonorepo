@@ -1,0 +1,67 @@
+{
+  "status": "complete",
+  "rows": 6001,
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "tip_quaternion": []
+  },
+  "averaging": {
+    "hz": 30,
+    "reduced_weight": 0.25,
+    "quality": {
+      "l2_orientation": {
+        "no_observation": 200,
+        "excluded": 200,
+        "reduced": 4217,
+        "median_rms": 0.9391712688440454,
+        "p95_rms": 2.654674362363801
+      },
+      "l2_position": {
+        "no_observation": 200,
+        "excluded": 200,
+        "reduced": 4209,
+        "median_rms": 0.8840636023347284,
+        "p95_rms": 1.8873182998051696
+      },
+      "tip_orientation": {
+        "no_observation": 200,
+        "excluded": 200,
+        "reduced": 4453,
+        "median_rms": 8.102407513764804,
+        "p95_rms": 19.54872136315102
+      },
+      "tip_position": {
+        "no_observation": 200,
+        "excluded": 200,
+        "reduced": 4259,
+        "median_rms": 6.464287080840545,
+        "p95_rms": 11.010866557761105
+      }
+    },
+    "sources": [
+      {
+        "raw": "retune-pairs-20261213T173205.566857Z.jsonl",
+        "csv_sha256": "48455daf7f92008e8fd9658c05e2126327782e6c1d6e66720632ed9a39fe768b",
+        "json_sha256": "48b0222f688b4938797c08e4076910a9744a13286ccdcb9b20ed8e720880b563"
+      },
+      {
+        "raw": "retune-pairs-20261213T180234.557260Z.jsonl",
+        "csv_sha256": "b940cf3fe3aea4a15d704b653270430bfb74cdc7dd25f0377069e3e91477383b",
+        "json_sha256": "bd333a1f329f86b282fe898f51f904cdb15c40507563e5017cda8af1cb761c89"
+      },
+      {
+        "raw": "retune-pairs-20261213T183313.270937Z.jsonl",
+        "csv_sha256": "2b8e58c1e8309fa98890aa0f742fa1030c946d5d09d0326008ae7b71f716ecd0",
+        "json_sha256": "f166a08145b1aea0e2b7aaf6acc7c49ce6f24a11f3a455190b3c931fc899eb26"
+      }
+    ]
+  },
+  "sha256": "34eb98998d9544a487017b7d1b92d7c89a86bc0651608bd6be78291a34a2c8f3"
+}

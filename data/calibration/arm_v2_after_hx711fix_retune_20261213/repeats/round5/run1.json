@@ -1,0 +1,504 @@
+{
+  "started_at_utc": "2026-12-13T18:26:17.672692+00:00",
+  "controller": "retune-probe",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 7125,
+  "source": "retune-probe-20261213T182617.672692Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-probe"
+    },
+    {
+      "kind": "complete",
+      "t": 86.1344032550005
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.3224566940071707,
+      "max_step_deg": 0.7171414932002701,
+      "span_mm": [
+        0.25093555450439453,
+        0.37989020347595215,
+        0.28395652770996094
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 1.8549661268896374,
+      "max_step_deg": 4.04879743478071,
+      "span_mm": [
+        7.986515760421753,
+        5.448251962661743,
+        2.677321434020996
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 1.9986748001890629,
+      "max_step_deg": 5.619714491286549,
+      "span_mm": [
+        23.989439010620117,
+        13.80196213722229,
+        19.855618476867676
+      ]
+    }
+  },
+  "duration_s": 86.1344032550005,
+  "unique_frames": 5617,
+  "max_gap_s": 0.029777581999951508,
+  "peak_kgf": [
+    0.4584192438543106,
+    0.4629795565450481,
+    0.4459184145167796,
+    0.44764151726078255,
+    0.4542012784540124,
+    0.4558327083915266
+  ],
+  "tracking_rmse_kgf": [
+    0.012084380568598252,
+    0.012277621396800279,
+    0.013485786632135451,
+    0.015513644838354696,
+    0.01686073610542044,
+    0.01879938786738056
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [],
+    "tip_quaternion": []
+  },
+  "provenance": {
+    "retune-probe-20261213T182617.672692Z.jsonl": "e00b963edf257c4ce883b9d6ee05beac1d7c411a7632e15f5522f692433f0fb3",
+    "run1.csv": "a572e0cbb2c927a3a0945d82e26fee08d1343beb9766526b0dc755920a294cb5"
+  },
+  "rotation_audit": {
+    "close_matches": 4815,
+    "max_tip_step_deg": 5.5398141716156255,
+    "max_l2_step_deg": 4.054984413525537,
+    "matched_error_deg_p50_p95_max": [
+      7.3659694897829775,
+      12.439179475744101,
+      14.233974658597553
+    ]
+  },
+  "observation_masks": {
+    "l2": {
+      "position": [
+        {
+          "start_ns": 1797186381195284652,
+          "end_inclusive_ns": 1797186381206539401,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186381210252886,
+          "end_inclusive_ns": 1797186381331495581,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186381412920045,
+          "end_inclusive_ns": 1797186381456470816,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393249468405,
+          "end_inclusive_ns": 1797186393298479312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393400390017,
+          "end_inclusive_ns": 1797186393562943171,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186393567693573,
+          "end_inclusive_ns": 1797186393603405860,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408093806395,
+          "end_inclusive_ns": 1797186408135493665,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408143850774,
+          "end_inclusive_ns": 1797186408349827315,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186408395161904,
+          "end_inclusive_ns": 1797186408444084312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422941984579,
+          "end_inclusive_ns": 1797186422983272149,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422991200226,
+          "end_inclusive_ns": 1797186423170300271,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186423174348530,
+          "end_inclusive_ns": 1797186423197204527,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426244836177,
+          "end_inclusive_ns": 1797186426259246268,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426265765691,
+          "end_inclusive_ns": 1797186426397032706,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186426400601637,
+          "end_inclusive_ns": 1797186426441570414,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450690730951,
+          "end_inclusive_ns": 1797186450729093352,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450742997152,
+          "end_inclusive_ns": 1797186450918736137,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186450925838220,
+          "end_inclusive_ns": 1797186450946043745,
+          "action": "downweight"
+        }
+      ],
+      "orientation": [
+        {
+          "start_ns": 1797186381195284652,
+          "end_inclusive_ns": 1797186381206539401,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186381210252886,
+          "end_inclusive_ns": 1797186381331495581,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186381412920045,
+          "end_inclusive_ns": 1797186381456470816,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393249468405,
+          "end_inclusive_ns": 1797186393298479312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393400390017,
+          "end_inclusive_ns": 1797186393562943171,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186393567693573,
+          "end_inclusive_ns": 1797186393603405860,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408093806395,
+          "end_inclusive_ns": 1797186408135493665,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408143850774,
+          "end_inclusive_ns": 1797186408349827315,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186408395161904,
+          "end_inclusive_ns": 1797186408444084312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422941984579,
+          "end_inclusive_ns": 1797186422983272149,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422991200226,
+          "end_inclusive_ns": 1797186423170300271,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186423174348530,
+          "end_inclusive_ns": 1797186423197204527,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426244836177,
+          "end_inclusive_ns": 1797186426259246268,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426265765691,
+          "end_inclusive_ns": 1797186426397032706,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186426400601637,
+          "end_inclusive_ns": 1797186426441570414,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450690730951,
+          "end_inclusive_ns": 1797186450729093352,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450742997152,
+          "end_inclusive_ns": 1797186450918736137,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186450925838220,
+          "end_inclusive_ns": 1797186450946043745,
+          "action": "downweight"
+        }
+      ]
+    },
+    "tip": {
+      "position": [
+        {
+          "start_ns": 1797186381195284652,
+          "end_inclusive_ns": 1797186381206539401,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186381210252886,
+          "end_inclusive_ns": 1797186381331495581,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186381412920045,
+          "end_inclusive_ns": 1797186381456470816,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393249468405,
+          "end_inclusive_ns": 1797186393298479312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393400390017,
+          "end_inclusive_ns": 1797186393562943171,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186393567693573,
+          "end_inclusive_ns": 1797186393603405860,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408093806395,
+          "end_inclusive_ns": 1797186408135493665,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408143850774,
+          "end_inclusive_ns": 1797186408349827315,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186408395161904,
+          "end_inclusive_ns": 1797186408444084312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422941984579,
+          "end_inclusive_ns": 1797186422983272149,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422991200226,
+          "end_inclusive_ns": 1797186423170300271,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186423174348530,
+          "end_inclusive_ns": 1797186423197204527,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426244836177,
+          "end_inclusive_ns": 1797186426259246268,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426265765691,
+          "end_inclusive_ns": 1797186426397032706,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186426400601637,
+          "end_inclusive_ns": 1797186426441570414,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450690730951,
+          "end_inclusive_ns": 1797186450729093352,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450742997152,
+          "end_inclusive_ns": 1797186450918736137,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186450925838220,
+          "end_inclusive_ns": 1797186450946043745,
+          "action": "downweight"
+        }
+      ],
+      "orientation": [
+        {
+          "start_ns": 1797186381195284652,
+          "end_inclusive_ns": 1797186381206539401,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186381210252886,
+          "end_inclusive_ns": 1797186381331495581,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186381412920045,
+          "end_inclusive_ns": 1797186381456470816,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393249468405,
+          "end_inclusive_ns": 1797186393298479312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186393400390017,
+          "end_inclusive_ns": 1797186393562943171,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186393567693573,
+          "end_inclusive_ns": 1797186393603405860,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408093806395,
+          "end_inclusive_ns": 1797186408135493665,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186408143850774,
+          "end_inclusive_ns": 1797186408349827315,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186408395161904,
+          "end_inclusive_ns": 1797186408444084312,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422941984579,
+          "end_inclusive_ns": 1797186422983272149,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186422991200226,
+          "end_inclusive_ns": 1797186423170300271,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186423174348530,
+          "end_inclusive_ns": 1797186423197204527,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426244836177,
+          "end_inclusive_ns": 1797186426259246268,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186426265765691,
+          "end_inclusive_ns": 1797186426397032706,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186426400601637,
+          "end_inclusive_ns": 1797186426441570414,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450690730951,
+          "end_inclusive_ns": 1797186450729093352,
+          "action": "downweight"
+        },
+        {
+          "start_ns": 1797186450742997152,
+          "end_inclusive_ns": 1797186450918736137,
+          "action": "exclude"
+        },
+        {
+          "start_ns": 1797186450925838220,
+          "end_inclusive_ns": 1797186450946043745,
+          "action": "downweight"
+        }
+      ]
+    }
+  },
+  "tip_orientation_correction": {
+    "applied_to_csv": false,
+    "intervals": []
+  }
+}

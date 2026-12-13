@@ -1,12 +1,12 @@
 {
   "run6.csv": {
     "l2": {
-      "position_mm": 8.812244779344802,
-      "orientation_deg": 8.525726194374151
+      "position_mm": 8.817118827545677,
+      "orientation_deg": 8.52802713774376
     },
     "tip": {
-      "position_mm": 55.63350191997235,
-      "orientation_deg": 108.08200057397754
+      "position_mm": 55.56652240121126,
+      "orientation_deg": 108.4130863493414
     }
   }
 }
