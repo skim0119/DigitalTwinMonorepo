@@ -2,8 +2,13 @@
 
 [Play the comparison](reactive.mp4). Two deliberately quantization-sensitive
 trials from [the hardware tests](QUANT.md) show distal 93 and middle 42 at
-half simulation speed, with a 2.4 s summary hold after each. The colored line
-traces the projected tip. Each raster row represents one tendon sensor.
+half simulation speed, with a 2.4 s summary hold after each. The top view looks down from the mount. The colored line traces the actual
+tip and the dashed ring shows a separate obstacle-free run with the same
+command. XY offset is the planar distance between the two tips at the
+same instant. Above 5 mm the hollow marker shows the reference position.
+The orange disk is the projected sphere. Overlap in this projection can
+occur at different heights, so use the force trace to identify contact.
+The shadow backdrop is visual only. Each raster row represents one tendon sensor.
 The force plot uses the maximum contact force in each 10 ms simulation bin.
 The passive arm receives the same circular command without reactive payout.
 Percent reductions use the passive peak for the same obstacle. These are
@@ -21,7 +26,7 @@ in the macOS supplemental fonts directory.
 
 ```sh
 make build/plant.so
-c++ -O3 -std=c++17 -shared -fPIC ../numeric-rigidlink/research/adaptive-compliance/render.cpp -o build/render.so
+c++ -DPRESENTATION_LIGHT -O3 -std=c++17 -shared -fPIC ../numeric-rigidlink/research/adaptive-compliance/render.cpp -o build/render.so
 .venv/bin/python movie_data.py build/server/trial-izbn3jip
 /usr/bin/python3 present.py
 ```
