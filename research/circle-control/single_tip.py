@@ -30,8 +30,45 @@ def stamp(msg):
     return msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
 
 
-class Marker:
+class SlipGate:
+    """Confirm a short continuation of measured motion across a dropout (mm, ns)."""
+
     def __init__(self):
+        self.pending = []
+
+    def confirm(self, previous, anchor, stamp_ns, tip, t):
+        dt = (t - stamp_ns) / 1e9
+        displacement = tip - anchor
+        distance = np.linalg.norm(displacement)
+        speed_axis = anchor - previous
+        length = np.linalg.norm(speed_axis)
+        if not (
+            0 < dt <= 0.12
+            and 5 < distance <= min(20, 5 + 500 * dt)
+            and length >= 0.5
+            and displacement @ speed_axis >= 0.5 * distance * length
+        ):
+            self.pending.clear()
+            return False
+        if self.pending:
+            last_t, last_tip = self.pending[-1]
+            if not (
+                0 < t - last_t <= 30_000_000 and np.linalg.norm(tip - last_tip) <= 5
+            ):
+                self.pending.clear()
+                return False
+        self.pending.append((t, tip))
+        if len(self.pending) >= 5 and t - self.pending[0][0] >= 12_000_000:
+            self.pending.clear()
+            return True
+        return False
+
+
+class Marker:
+    def __init__(self, *, allow_slip=False):
+        self.slip = SlipGate() if allow_slip else None
+        self.previous = None
+        self.last_jump = None
         import rclpy
         from sensor_msgs.msg import PointCloud2
         from motion_capture_tracking_interfaces.msg import NamedPoseArray
@@ -72,6 +109,8 @@ class Marker:
             or self.frame != msg.header.frame_id
             or (self.stamp is not None and t <= self.stamp)
         ):
+            if self.slip:
+                self.slip.pending.clear()
             self.stats["base_or_timestamp_rejected"] += 1
             return
         if (
@@ -85,17 +124,35 @@ class Marker:
         points = np.frombuffer(msg.data, dtype="<f4", count=3 * msg.width).reshape(
             -1, 3
         )
-        tip = select(points * 1000, self.base, self.xyz)
+        tip = select(points * 1000, self.base)
         if tip is None:
-            self.stats[
-                "missing_or_ambiguous"
-                if select(points * 1000, self.base) is None
-                else "jump"
-            ] += 1
+            self.stats["missing_or_ambiguous"] += 1
             self.samples = 0
+            self.previous = None
+            if self.slip:
+                self.slip.pending.clear()
             return
+        recovered = False
+        if self.xyz is not None and np.linalg.norm(tip - self.xyz) > 5:
+            self.stats["jump"] += 1
+            self.last_jump = dict(stamp=t, xyz_mm=tip.tolist())
+            if (
+                self.slip
+                and self.previous is not None
+                and now - self.last <= 0.12
+                and self.slip.confirm(self.previous, self.xyz, self.stamp, tip, t)
+            ):
+                self.stats["slip_reacquired"] += 1
+                recovered = True
+                self.samples = 4
+            else:
+                self.samples = 0
+                return
+        elif self.slip:
+            self.slip.pending.clear()
         if self.last is not None and now - self.last > 0.25:
             self.samples = 0
+        self.previous = None if recovered else self.xyz
         self.stats["valid"] += 1
         self.samples += 1
         self.stamp, self.xyz, self.quat, self.last = t, tip, self.rotation, now
