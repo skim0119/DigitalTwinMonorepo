@@ -1,8 +1,9 @@
 // Standalone numerical study. Uses the same controller and joint solver.
 #include "plant.cpp"
-extern "C" int path_trial(double *geom, double *weights, double *balls,
-                          int count, double *baseline, double *noise,
-                          double *rows, double *nodes, unsigned char *events) {
+extern "C" int path_trial_multi(double *geom, double *weights, double *balls,
+                                int count, double *baseline, double *noise,
+                                double *rows, double *nodes,
+                                unsigned char *events, double *loads) {
   Plant p(geom);
   auto &b = p.body;
   auto &l = p.driver;
@@ -47,8 +48,8 @@ extern "C" int path_trial(double *geom, double *weights, double *balls,
       }
       for (int h = 0; h < count; h++) {
         auto &q = contacts[h];
-        auto v = balls + 3 * h;
-        q.gap = b.closest({v[0], v[1], v[2]}, 14, q.p, q.n, q.link);
+        auto v = balls + 4 * h;
+        q.gap = b.closest({v[0], v[1], v[2]}, v[3], q.p, q.n, q.link);
         if (!t && !m && q.gap <= 0)
           return 1;
       }
@@ -57,6 +58,9 @@ extern "C" int path_trial(double *geom, double *weights, double *balls,
         return 2;
       row[17] = max(row[17], total);
       for (int h = 0; h < count; h++) {
+        loads[(4 * t + m) * count + h] = contacts[h].load;
+        if (h >= 2)
+          continue; // Legacy columns reserved for A and B.
         row[6 + h] = max(row[6 + h], contacts[h].load);
         row[15 + h] += .0025 * contacts[h].load;
       }
