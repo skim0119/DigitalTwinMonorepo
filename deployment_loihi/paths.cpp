@@ -1,9 +1,13 @@
 // Standalone numerical study. Uses the same controller and joint solver.
 #include "plant.cpp"
-extern "C" int path_trial_multi(double *geom, double *weights, double *balls,
-                                int count, double *baseline, double *noise,
-                                double *rows, double *nodes,
-                                unsigned char *events, double *loads) {
+
+#include "local_ei.h"
+extern "C" int path_trial_record(double *geom, double *weights, double *balls,
+                                 int count, double *baseline, double *noise,
+                                 double *rows, double *nodes,
+                                 unsigned char *events, double *loads,
+                                 const double *par, double *trace) {
+  LocalEI local;
   Plant p(geom);
   auto &b = p.body;
   auto &l = p.driver;
@@ -24,11 +28,25 @@ extern "C" int path_trial_multi(double *geom, double *weights, double *balls,
         int k = 19 * (t - 2) + i;
         err[i] = rows[k] - baseline[k] + noise[6 * (t - 2) + i];
       }
-    for (int m = 0; m < 4; m++)
-      control(&l, 4 * t + m, baseline ? 23 : 0, err, cmd);
+    if (par && t >= 2)
+      local.tick(err, par, trace + 24 * t);
+    for (int m = 0; m < 4; m++) {
+      control(&l, 4 * t + m, baseline && !par ? 23 : 0, err, cmd);
+      if (par)
+        local.follow();
+    }
+    if (t >= 0)
+      for (int i = 0; i < 6; i++) {
+        if (par)
+          cmd[i] -= local.payout[i];
+        double c = cos(pi * i / 3) * l.xy[t][0] + sin(pi * i / 3) * l.xy[t][1];
+        trace[24 * t + 18 + i] = 2 + 13 * c - cmd[i];
+        if (!par)
+          trace[24 * t + i] = l.ctrl.sensor.recent[i] == 5;
+      }
     row[8] = cmd[6];
     for (int i = 0; i < 6; i++)
-      row[9 + i] = l.ctrl.sensor.recent[i] == 5;
+      row[9 + i] = t >= 0 ? trace[24 * t + i] : 0;
     for (int m = 0; m < 4; m++) {
       b.pose();
       V bend{}, moment{};
