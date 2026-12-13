@@ -29,6 +29,11 @@ def font(size, bold):
 
 def scene(case, number):
     z = np.load("build/" + case + ".npz")
+    local = "tendons" in z
+    if local:
+        case = case.removeprefix("local_")
+        tendons = z["tendons"]
+        ei = z["ei"]
     dual = "loads" in z
     field = "radii" in z
     if field:
@@ -66,7 +71,17 @@ def scene(case, number):
     )
     peaks = force.max(axis=1)
     movement = np.argwhere(z["movement"])
-    if field:
+    if local:
+        panels = [
+            ("Feedback off", "Passive"),
+            ("Shared E–I", "Directional mixer"),
+            ("Local E–I", "Tendon-specific"),
+        ]
+        subtitle = "Simulated LIF    •    Dashed path = free motion    •    Red spheres = contact    •    Bars = tendon release"
+        summary_text = "Peak summed load     " + "      ".join(
+            f"{n}  {p:.3f} N" for n, p in zip(("Off", "Shared", "Local"), peaks)
+        )
+    elif field:
         summary_text = f"Peak total load     {peaks[1]:.2f} N  →  {peaks[2]:.2f} N      •      {100 * (1 - peaks[2] / peaks[1]):.1f}% reduction with simulated LIF feedback"
         subtitle = "Simulated LIF    •    Six spheres at five heights    •    Radii 9–16 mm    •    Red marks contact in the top view"
     elif dual:
@@ -137,7 +152,7 @@ def scene(case, number):
         draw.line([xy(p) for p in arm], muted, 3)
 
         for h, sphere in enumerate(spheres):
-            if dual and j == 0:
+            if dual and not local and j == 0:
                 continue
             lit = field and contacts[j, k, h]
             disk(
@@ -253,12 +268,12 @@ def scene(case, number):
             col = colors[j]
             d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
             label(x + 21, 140, title, 31, col, True)
-            if field and j:
+            if field and (j or local):
                 names = " + ".join(
                     name for name, hit in zip("ABCDEF", contacts[j, k]) if hit
                 )
                 desc = (
-                    ("Passive" if j == 1 else "Sensory LIF + E–I")
+                    (desc if local else ("Passive" if j == 1 else "Sensory LIF + E–I"))
                     + "   •   "
                     + ("Contact  " + names if names else "No contact")
                 )
@@ -266,7 +281,7 @@ def scene(case, number):
             w, h = 260, 348
             sc = 1.09
             ox, oy = 130, 30
-            count = 0 if dual and j == 0 else len(balls)
+            count = 0 if dual and not local and j == 0 else len(balls)
             arr = backdrop(xyz[j, k], w, h, ox, oy, sc, count)
             render(
                 arr.ctypes.data,
@@ -313,20 +328,29 @@ def scene(case, number):
             d.ellipse((*tuple(base - 4), *tuple(base + 4)), fill=ink, outline="white")
             img.paste(top_view(j, k), (x + 262, 218))
             label(x + 382, 204, "Top view  ·  along +Z", 20, ink, True, "mm")
-            for i in range(3):
-                d.line((x + 280 + i * 10, 473, x + 285 + i * 10, 473), "#758898", 2)
-            label(x + 318, 473, "Unobstructed", 20, muted)
-            d.line((x + 280, 497, x + 305, 497), col, 3)
-            label(x + 318, 497, "Tip path", 20, col)
-            label(
-                x + 382,
-                524,
-                f"XY offset   {deviation[j, k]:.1f} mm",
-                20,
-                ink,
-                True,
-                "mm",
-            )
+            if local:
+                label(x + 382, 466, "Release (mm)   ·   T1–T6", 18, ink, True, "mm")
+                for i, p in enumerate(tendons[j, k]):
+                    xx = x + 284 + 39 * i
+                    d.rectangle((xx - 12, 481, xx + 12, 511), "#e4edf2")
+                    if p > 0.01:
+                        d.rectangle((xx - 12, 511 - 30 * p / 6, xx + 12, 511), col)
+                    label(xx, 524, f"{p:.1f}", 17, ink, False, "mm")
+            else:
+                for i in range(3):
+                    d.line((x + 280 + i * 10, 473, x + 285 + i * 10, 473), "#758898", 2)
+                label(x + 318, 473, "Unobstructed", 20, muted)
+                d.line((x + 280, 497, x + 305, 497), col, 3)
+                label(x + 318, 497, "Tip path", 20, col)
+                label(
+                    x + 382,
+                    524,
+                    f"XY offset   {deviation[j, k]:.1f} mm",
+                    20,
+                    ink,
+                    True,
+                    "mm",
+                )
             label(x + 18, 551, f"Force   {force[j, k]:.2f} N", 25, ink, True)
             label(
                 x + 485,
@@ -374,24 +398,63 @@ def scene(case, number):
             d.line([(X(i), Y(a)) for i, a in enumerate(force[j, : k + 1])], col, 3)
             d.rectangle((left, top, right, bot), outline=ink)
             d.line((X(k), top, X(k), bot), muted)
-            label(
-                x + 19,
-                732,
-                "Sensory spikes" if j == 2 or (j and not dual) else "Reflex disabled",
-                22,
-                muted,
-                True,
-            )
-            label(right, 732, f"Payout   {pay[j, k]:.2f} mm", 22, col, False, "rm")
-            if j == 2 or (j and not dual):
-                for r in range(6):
-                    yy = 756 + 9 * r
-                    d.line((left, yy, right, yy), "#dfe8ed")
-                    for i in np.flatnonzero(spikes[j - 1, : k + 1, r]):
-                        d.line((X(i), yy - 3, X(i), yy + 3), col, 2)
-                d.line((X(k), 752, X(k), 805), muted)
+            if local and j == 2:
+                for band, (name, train, color) in enumerate(
+                    [
+                        ("S", spikes[1], col),
+                        ("E", ei[:, :6], "#bd5120"),
+                        ("I", ei[:, 6:], "#623ea0"),
+                    ]
+                ):
+                    yy = 728 + 31 * band
+                    label(x + 22, yy, name, 21, color, True)
+                    for r in range(6):
+                        y = yy - 10 + 4 * r
+                        d.line((left, y, right, y), "#e2ebf0")
+                        for i in np.flatnonzero(train[: k + 1, r]):
+                            d.rectangle((X(i) - 2, y - 2, X(i) + 2, y + 2), color)
+                d.line((X(k), 714, X(k), 805), muted)
+            elif local and not j:
+                label(x + 20, 733, "Local raster key    ·    rows T1–T6", 22, ink, True)
+                for n, (name, color) in enumerate(
+                    [
+                        ("S   Sensory", "#007569"),
+                        ("E   Excitatory", "#bd5120"),
+                        ("I   Inhibitory", "#623ea0"),
+                    ]
+                ):
+                    label(x + 20 + 160 * n, 773, name, 21, color, True)
             else:
-                label(x + 20, 778, "No active tendon release", 23, muted)
+                label(
+                    x + 19,
+                    732,
+                    "Sensory spikes"
+                    if j == 2 or (j and (local or not dual))
+                    else "Reflex disabled",
+                    22,
+                    muted,
+                    True,
+                )
+                label(
+                    right,
+                    732,
+                    f"Max release   {pay[j, k]:.2f} mm"
+                    if local
+                    else f"Payout   {pay[j, k]:.2f} mm",
+                    22,
+                    col,
+                    False,
+                    "rm",
+                )
+                if j == 2 or (j and (local or not dual)):
+                    for r in range(6):
+                        yy = 756 + 9 * r
+                        d.line((left, yy, right, yy), "#dfe8ed")
+                        for i in np.flatnonzero(spikes[j - 1, : k + 1, r]):
+                            d.line((X(i), yy - 3, X(i), yy + 3), col, 2)
+                    d.line((X(k), 752, X(k), 805), muted)
+                else:
+                    label(x + 20, 778, "No active tendon release", 23, muted)
         # One shared 400 Hz raster. Include all four ticks of the current
         # 100 Hz command bin, matching the end-of-bin command convention.
         label(36, 843, "Movement spikes", 25, ink, True)
@@ -420,10 +483,13 @@ def scene(case, number):
 
 
 if __name__ == "__main__":
+    local = "--local" in sys.argv
     field = "--field" in sys.argv
     dual = "--paths" in sys.argv
     scenes = (
-        [scene("field_eight", 1), scene("field_loop", 2)]
+        [scene("local_eight", 1), scene("local_loop", 2)]
+        if local
+        else [scene("field_eight", 1), scene("field_loop", 2)]
         if field
         else [scene("eight", 1), scene("loop", 2)]
         if dual
@@ -458,7 +524,13 @@ if __name__ == "__main__":
                 "yuv420p",
                 "-movflags",
                 "+faststart",
-                "field.mp4" if field else "paths.mp4" if dual else "reactive.mp4",
+                "local.mp4"
+                if local
+                else "field.mp4"
+                if field
+                else "paths.mp4"
+                if dual
+                else "reactive.mp4",
             ],
             stdin=subprocess.PIPE,
         ) as proc:

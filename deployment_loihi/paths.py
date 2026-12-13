@@ -14,8 +14,8 @@ geom = np.ascontiguousarray(
         usecols=(1, 2, 3),
     )
 )
-run = ct.CDLL(str(root / "build/paths.so")).path_trial_multi
-run.argtypes = [ct.c_void_p] * 3 + [ct.c_int] + [ct.c_void_p] * 6
+run = ct.CDLL(str(root / "build/paths.so")).path_trial_record
+run.argtypes = [ct.c_void_p] * 3 + [ct.c_int] + [ct.c_void_p] * 8
 run.restype = ct.c_int
 
 
@@ -33,7 +33,7 @@ def weights(path):
     )
 
 
-def trial(w, balls, base=None, seed=0, *, full=False):
+def trial(w, balls, base=None, seed=0, *, full=False, local=None, record=False):
     balls = np.ascontiguousarray(balls, dtype=float)
     w = np.ascontiguousarray(w, dtype=float)
     if (
@@ -57,6 +57,18 @@ def trial(w, balls, base=None, seed=0, *, full=False):
     rows = np.zeros((600, 19))
     nodes = np.empty((600, 21, 4))
     events = np.empty((2400, 120), np.uint8)
+    trace = np.zeros((600, 24))
+    if local is not None:
+        local = np.ascontiguousarray(local, dtype=float)
+        if (
+            local.shape != (4,)
+            or base is None
+            or not np.isfinite(local).all()
+            or local[1] <= 0
+        ):
+            raise ValueError(
+                "Expected gain, decay, lateral weight and unsigned flag with a reference"
+            )
     code = run(
         geom.ctypes.data,
         w.ctypes.data,
@@ -68,9 +80,13 @@ def trial(w, balls, base=None, seed=0, *, full=False):
         nodes.ctypes.data,
         events.ctypes.data,
         loads.ctypes.data,
+        None if local is None else local.ctypes.data,
+        trace.ctypes.data,
     )
     if code or not np.isfinite(rows).all():
         raise ValueError(code)
+    if record:
+        return rows, nodes, events, loads, trace
     return (rows, nodes, events, loads) if full else (rows, nodes, events)
 
 
