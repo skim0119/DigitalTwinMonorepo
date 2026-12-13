@@ -153,18 +153,22 @@ def main():
     rows = {}
     for group, line in table_rows():
         rows.setdefault(group, []).append(line)
-    path = Path("main.tex")
-    original = doc = path.read_text()
-    for group, lines in rows.items():
-        begin = "% begin " + group + "\n"
-        end = "% end " + group + "\n"
-        assert doc.count(begin) == doc.count(end) == 1
-        i, j = doc.index(begin) + len(begin), doc.index(end)
-        doc = doc[:i] + "\n".join(lines) + "\n" + doc[j:]
-    if "--write" in sys.argv:
-        path.write_text(doc)
-    elif doc != original:
-        raise AssertionError("Paper tables differ from simulations")
+    for file, groups in [
+        ("main.tex", ["matched"]),
+        ("supplement.tex", ["ablation", "noise", "shapes"]),
+    ]:
+        path = Path(file)
+        original = doc = path.read_text()
+        for group in groups:
+            begin = "% begin " + group + "\n"
+            end = "% end " + group + "\n"
+            assert doc.count(begin) == doc.count(end) == 1
+            i, j = doc.index(begin) + len(begin), doc.index(end)
+            doc = doc[:i] + "\n".join(rows[group]) + "\n" + doc[j:]
+        if "--write" in sys.argv:
+            path.write_text(doc)
+        elif doc != original:
+            raise AssertionError(f"{file} tables differ from simulations")
     print("Verified", sum(map(len, rows.values())), "rows")
 
 
