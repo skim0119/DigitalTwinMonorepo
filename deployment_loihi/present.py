@@ -29,6 +29,7 @@ def font(size, bold):
 
 def scene(case, number):
     z = np.load("build/" + case + ".npz")
+    dual = "loads" in z
     force, pay, spikes = z["force"], z["payout"], z["spikes"]
 
     # Camera above the mount, pitched toward the hanging arm. Top-view right
@@ -37,21 +38,47 @@ def scene(case, number):
         u, v = np.cos(np.radians(pitch)), np.sin(np.radians(pitch))
         return np.array([[1, 0, 0], [0, -v, -u], [0, u, -v]])
 
-    c, s = np.cos(np.radians(30)), np.sin(np.radians(30))
+    angle = np.radians(-28 if dual else 30)
+    c, s = np.cos(angle), np.sin(angle)
     cam = camera(24) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     xyz = np.ascontiguousarray(z["shapes"][:, :, :, :3] @ cam.T)
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
-    ball = np.r_[cam @ z["center"], 14.0]
+    centers = np.atleast_2d(z["center"])
+    balls = np.ascontiguousarray(
+        np.column_stack((centers @ cam.T, np.full(len(centers), 14.0)))
+    )
+    title_path = {"eight": "Figure eight", "loop": "Asymmetric loop"}.get(case)
+    panels = (
+        [
+            ("Free motion", "Unobstructed reference"),
+            ("Feedback off", "Passive compliance"),
+            ("Feedback on", "Simulated sensory LIF + E–I"),
+        ]
+        if dual
+        else [
+            ("Feedback off", "Passive compliance"),
+            ("Feedback on", "Floating-point LIF"),
+            ("Feedback on  /  Loihi 1", "Recorded sensory spikes"),
+        ]
+    )
     peaks = force.max(axis=1)
     movement = np.argwhere(z["movement"])
-    reduction = 100 * (1 - peaks[1:] / peaks[0])
+    if dual:
+        pair = z["loads"].max(axis=1)
+        a, b = 100 * (1 - pair[2] / pair[1])
+        summary_text = f"Peak force reduction with feedback      Sphere A   {a:.1f}%       Sphere B   {b:.1f}%"
+        subtitle = "Simulation only    •    Two fixed spheres, radius 14 mm    •    Shared LIF rhythm and path-specific readout"
+    else:
+        reduction = 100 * (1 - peaks[1:] / peaks[0])
+        summary_text = f"Peak force reduction vs. feedback off      Software   {reduction[0]:.1f}%       Loihi-assisted   {reduction[1]:.1f}%"
+        subtitle = "Simulated arm    •    14 mm radius sphere    •    Host CPG and E–I reflex    •    Loihi 1 runs sensory cells only"
 
     # Top view from the mount. Keep the horizontal axis aligned with the 3D view.
     top_cam = np.diag([1, -1]) @ camera(90)[:2, :2]
     shapes = z["shapes"]
     plan = shapes[:, :, :, :2] @ top_cam.T
     free = z["reference"][:, :2] @ top_cam.T
-    sphere = z["center"][:2] @ top_cam.T
+    spheres = centers[:, :2] @ top_cam.T
     deviation = np.linalg.norm(plan[:, :, -1] - free, axis=-1)
 
     def top_view(j, k):
@@ -103,7 +130,20 @@ def scene(case, number):
             disk(arm[i], radius[i] * 2.14, "#c6d4df")
         draw.line([xy(p) for p in arm], muted, 3)
 
-        disk(sphere, 14 * 2.14, "#ffb435", "#ae6516")
+        for h, sphere in enumerate(spheres):
+            if dual and j == 0:
+                continue
+            disk(sphere, 14 * 2.14, "#ffb435", "#ae6516")
+            if dual:
+                draw.text(
+                    xy(sphere + np.array([-22, -16] if h == 0 else [21, 17])),
+                    "AB"[h],
+                    font=font(36, True),
+                    fill=ink,
+                    anchor="mm",
+                    stroke_width=3,
+                    stroke_fill="white",
+                )
         draw.line([xy(p) for p in plan[j, : k + 1, -1]], colors[j], 7)
         if deviation[j, k] > 5:
             draw.line([xy(free[k]), xy(arm[-1])], muted, 3)
@@ -121,7 +161,7 @@ def scene(case, number):
         disk(arm[-1], 13, colors[j], "white")
         return tile.resize((240, 240), Image.Resampling.LANCZOS)
 
-    def backdrop(nodes, w, h, ox, oy, sc):
+    def backdrop(nodes, w, h, ox, oy, sc, count):
         # Project both objects onto a diffuse backdrop behind the motion envelope.
         mask = Image.new("L", (w, h))
         shadow = ImageDraw.Draw(mask)
@@ -138,9 +178,10 @@ def scene(case, number):
             if i:
                 shadow.line([cast(nodes[i - 1]), (a, b)], 44, round(2 * r))
             shadow.ellipse((a - r, b - r, a + r, b + r), 44)
-        a, b = cast(ball)
-        r = sc * 14
-        shadow.ellipse((a - r, b - r, a + r, b + r), 68)
+        for ball in balls[:count]:
+            a, b = cast(ball)
+            r = sc * 14
+            shadow.ellipse((a - r, b - r, a + r, b + r), 68)
         base = Image.new("RGBA", (w, h), "white")
         base.paste(ink, (0, 0, w, h), mask.filter(ImageFilter.GaussianBlur(6)))
         return np.array(base)
@@ -156,7 +197,8 @@ def scene(case, number):
         label(
             36,
             32,
-            "Reactive compliance   /   " + case.split("_")[0].capitalize() + " contact",
+            "Reactive compliance   /   "
+            + (title_path or case.split("_")[0].capitalize() + " contact"),
             40,
             "white",
             True,
@@ -164,11 +206,7 @@ def scene(case, number):
         label(
             38,
             72,
-            (
-                f"Peak force reduction vs. feedback off      Software   {reduction[0]:.1f}%       Loihi-assisted   {reduction[1]:.1f}%"
-                if summary
-                else "Simulated arm    •    14 mm radius sphere    •    Host CPG and E–I reflex    •    Loihi 1 runs sensory cells only"
-            ),
+            summary_text if summary else subtitle,
             23,
             "#c5dae7",
         )
@@ -182,13 +220,7 @@ def scene(case, number):
             False,
             "rm",
         )
-        for j, (title, desc) in enumerate(
-            [
-                ("Feedback off", "Passive compliance"),
-                ("Feedback on", "Floating-point LIF"),
-                ("Feedback on  /  Loihi 1", "Recorded sensory spikes"),
-            ]
-        ):
+        for j, (title, desc) in enumerate(panels):
             x = 26 + j * 520
             col = colors[j]
             d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
@@ -197,7 +229,8 @@ def scene(case, number):
             w, h = 260, 348
             sc = 1.09
             ox, oy = 130, 30
-            arr = backdrop(xyz[j, k], w, h, ox, oy, sc)
+            count = 0 if dual and j == 0 else len(balls)
+            arr = backdrop(xyz[j, k], w, h, ox, oy, sc, count)
             render(
                 arr.ctypes.data,
                 4 * w,
@@ -208,8 +241,8 @@ def scene(case, number):
                 oy,
                 xyz[j, k].ctypes.data,
                 radius.ctypes.data,
-                ball.ctypes.data,
-                1,
+                balls.ctypes.data,
+                count,
                 pigments[j].ctypes.data,
             )
             img.paste(Image.fromarray(arr), (x + 5, 186))
@@ -274,9 +307,9 @@ def scene(case, number):
                 return left + 420 * i / 600
 
             def Y(a):
-                return bot - 38.4 * a
+                return bot - (120 if case == "eight" else 48 if dual else 38.4) * a
 
-            for a in range(3):
+            for a in [0, 0.4, 0.8] if case == "eight" else range(3):
                 yy = Y(a)
                 d.line((left, yy, right, yy), "#dee6ea")
                 label(left - 10, yy, str(a), 19, muted, False, "rm")
@@ -301,13 +334,13 @@ def scene(case, number):
             label(
                 x + 19,
                 732,
-                "Sensory spikes" if j else "Reflex disabled",
+                "Sensory spikes" if j == 2 or (j and not dual) else "Reflex disabled",
                 22,
                 muted,
                 True,
             )
             label(right, 732, f"Payout   {pay[j, k]:.2f} mm", 22, col, False, "rm")
-            if j:
+            if j == 2 or (j and not dual):
                 for r in range(6):
                     yy = 756 + 9 * r
                     d.line((left, yy, right, yy), "#dfe8ed")
@@ -344,7 +377,12 @@ def scene(case, number):
 
 
 if __name__ == "__main__":
-    scenes = [scene("distal_93", 1), scene("middle_42", 2)]
+    dual = "--paths" in sys.argv
+    scenes = (
+        [scene("eight", 1), scene("loop", 2)]
+        if dual
+        else [scene("distal_93", 1), scene("middle_42", 2)]
+    )
     if "--preview" in sys.argv:
         scenes[0](307).resize((960, 540)).save("build/check.png")
     else:
@@ -374,7 +412,7 @@ if __name__ == "__main__":
                 "yuv420p",
                 "-movflags",
                 "+faststart",
-                "reactive.mp4",
+                "paths.mp4" if dual else "reactive.mp4",
             ],
             stdin=subprocess.PIPE,
         ) as proc:
