@@ -48,6 +48,22 @@ def twin_inputs(n, seed, hz, recent, read=6):
     return x, z
 
 
+# Compare first reads at a common decision time. Use the task projection
+# after the pulse for all four sensor ablations.
+SENSORS = ("scaled", "rotation", "difference", "last", "tip")
+CHECK = ["pose", *SENSORS, "task", "plastic", "oracle", "swap", "off"]
+
+
+def mask(y, mode):
+    if mode == "last":
+        return y[:, -HZ:]
+    if mode == "tip":
+        out = np.zeros_like(y)
+        out[:, :, -1, 3:5] = y[:, :, -1, 3:5]
+        return out
+    return y
+
+
 def observation(mode, y, side, mat, rest=None):
     if mode == "pose":
         return a.poses(y, side)
@@ -55,8 +71,15 @@ def observation(mode, y, side, mat, rest=None):
         return a.read(y, mat, side)
     if mode == "oracle":
         value = q.product(rest)
+    elif mode == "scaled":
+        value = 12 * y[:, -HZ:, -1, :2].mean(1)
+    elif mode in ("rotation", "difference"):
+        v = y[:, -HZ:, -1, 3:5].mean(1)
+        if mode == "difference":
+            v = v - y[:, :HZ, -1, 3:5].mean(1)
+        value = 4 * np.degrees(v[:, ::-1]) * [-1.0, 1.0]
     else:
-        value = np.c_[q.features(y), np.ones(len(y))] @ mat
+        value = np.c_[q.features(mask(y, mode)), np.ones(len(y))] @ mat
     value = value * np.c_[side, np.ones(len(side))]
     measured = a.poses(y, side)
     return np.c_[value, measured[:, :2] + measured[:, 2:] - value]
@@ -77,23 +100,27 @@ def models(d, mode):
     h = d["side"]
     y = np.degrees(d["trajectory"][:, :, :2]) * np.c_[h, np.ones(len(h))][:, None, :]
     y = y.reshape(len(h), -1)
-    response = task_label(d) if mode == "task" else None
+    response = task_label(d) if mode in ("task", *SENSORS) else None
     out = []
     for stage, (key, label, end) in enumerate(
         [("clean", "rest", "future"), ("mid", "rest2", "future2")]
     ):
         clean = d[key]
         sensed = clean + rng.normal(size=clean.shape) * SIGMA
-        if mode in ("pose", "oracle"):
+        if stage and mode in SENSORS:
+            mode = "task"
+        if mode in ("pose", "oracle", "scaled", "rotation", "difference"):
             mat = None
         elif mode == "plastic":
             mat = q.fit(clean, d[label])
         else:
             target = (
-                response if mode == "task" else np.degrees(d[end][:, [4, 3]]) * [-1, 1]
+                response
+                if mode in ("task", "last", "tip")
+                else np.degrees(d[end][:, [4, 3]]) * [-1, 1]
             )
             target = target * (10.0 / np.std(target, axis=0))
-            mat = q.fit(clean, target)
+            mat = q.fit(mask(clean, mode), target)
         obs = observation(mode, sensed, h, mat, d[label] if mode == "oracle" else None)
         if stage == 0:
             z = np.c_[h, obs, d["write"], d["a"], d["brake"], d["beta"]]
@@ -105,15 +132,20 @@ def models(d, mode):
     return out
 
 
-def run(folder, n, seed, hz, recent, old, tag, read, cap):
+def run(folder, n, seed, hz, recent, old, tag, read, cap, sensors=False):
     start = time.time()
-    policies = TRANSFER if old else MAIN
+    policies = CHECK if sensors else TRANSFER if old else MAIN
+    assert not sensors or (old is None and read == 6)
     assert not old or read == 6
     x, z = twin_inputs(n, seed, hz, recent, read)
     d = training(folder)
     d["clean"] = d["clean"][:, : read * HZ]
     side = z["side"]
-    bank = {m: models(d, m) for m in ("pose", "forecast", "task", "plastic", "oracle")}
+    bank = {
+        m: models(d, m)
+        for m in policies
+        if m in ("pose", "forecast", "task", "plastic", "oracle", *SENSORS)
+    }
     if old:
         olddata = a.training(old)
         bank.update(old_pose=a.train(olddata, True), old_plastic=a.train(olddata))
@@ -142,7 +174,9 @@ def run(folder, n, seed, hz, recent, old, tag, read, cap):
             z["rest"] if name == "oracle" else None,
         )
         plans[name] = a.plan(side, obs[name], C, cap, 0.003)
-    if not old:
+    if sensors:
+        plans.update(swap=plans["plastic"][swap], off=plans["plastic"])
+    elif not old:
         # The predictor at the symmetric mean gives one common plan per side.
         obs["late"] = np.zeros((size, 4))
         plans["late"] = a.plan(side, obs["late"], bank["plastic"][0][1], cap, 0.003)
@@ -174,7 +208,7 @@ def run(folder, n, seed, hz, recent, old, tag, read, cap):
         M, C = bank[method][1]
         idx = sel(name)
         value = observation(
-            method.removeprefix("old_"),
+            "task" if method in SENSORS else method.removeprefix("old_"),
             sensed[idx],
             side,
             M,
@@ -245,6 +279,7 @@ if __name__ == "__main__":
     ap.add_argument("tag")
     ap.add_argument("--hz", type=int, default=240)
     ap.add_argument("--recent", action="store_true")
+    ap.add_argument("--sensors", action="store_true")
     ap.add_argument("--old", type=Path)
     ap.add_argument("--seed", type=int, default=t.TEST)
     ap.add_argument("--read", type=int, choices=[1, 2, 6], default=6)
@@ -261,4 +296,5 @@ if __name__ == "__main__":
         args.tag,
         args.read,
         args.cap,
+        args.sensors,
     )
