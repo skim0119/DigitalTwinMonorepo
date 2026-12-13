@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpiRob • Circle monitor</title>
+<style>
+*{box-sizing:border-box}body{background:#f1f4f6;color:#172d3c;margin:0;font:14px system-ui;font-variant-numeric:tabular-nums}main{max-width:1440px;margin:auto;padding:16px 3%}header,.row,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:14px}h1{font-size:20px;margin:0;letter-spacing:-.6px}h2{font-size:15px;margin:0}small,.sub,footer{font-size:12px;color:#546a79}b{font-weight:650}.pill,button,select{font:600 12px system-ui;border:1px solid #ccd7de;border-radius:7px;padding:8px 12px;background:white;color:inherit}button,select,input{cursor:pointer}button:hover{border-color:#047974}button:disabled{opacity:.45;cursor:auto}#play{background:#142f42;color:white;min-width:85px}.live{color:#006451;background:#cbf2df}.warn{color:#a03b16;background:#fff1e4}nav,article,.metrics{background:white;border:1px solid #dce3e7;border-radius:12px;padding:14px 18px}nav{margin-bottom:12px;padding:10px 14px}input{flex:1;min-width:130px;accent-color:#087e7c}.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}.metrics>div+div{border-left:1px solid #e0e6ea;padding-left:18px}.big{font-size:26px;letter-spacing:-1px;display:block;line-height:1.4}.grid{display:grid;grid-template-columns:1fr 1.1fr;gap:12px;margin:12px 0}.stack{display:grid;gap:12px}article{min-width:0}.plot{width:100%;height:clamp(350px,48vh,530px);display:block}.spark{height:105px;width:100%;display:block}.key{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:8px 0}.teal{color:#007974}.orange{color:#bd4a10}.purple{color:#7051af}.bars{display:grid;grid-template-columns:34px 1fr 64px 64px;align-items:center;gap:6px 10px;text-align:right;font-size:13px}.rail{position:relative;height:12px;background:#edf1f4;border-radius:2px}.rail i{display:block;background:#128782;height:100%;border-radius:2px}.rail em{position:absolute;height:18px;top:-3px;width:3px;background:#d75111}.rail:after{content:"";position:absolute;left:83.333%;border-left:1px dashed #4a6572;top:-1px;bottom:-1px}.note{padding:10px;background:#f2f6f8;border-radius:7px;line-height:1.5;margin-top:10px;font-size:13px}footer{overflow-wrap:anywhere}#state{margin-left:auto}#clock{min-width:125px}#timeline{cursor:crosshair}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.metrics>div+div{border:0;padding:0}.plot{height:380px}.big{font-size:22px}nav{gap:7px}}
+</style>
+<main>
+<header><div class="row"><h1>SpiRob / Circle monitor</h1><span class="pill" id="mode">Connecting</span></div><span class="sub" id="source">Read-only telemetry</span></header>
+<nav><button id="play">▶ Play</button><select id="rate" aria-label="Replay speed"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select><input id="seek" aria-label="Recording time" type="range" min="0" step=".01" value="0"><span id="clock">Waiting for data</span><button id="lap">Lap start</button><button id="event">First hold</button><button id="follow">Follow latest</button></nav>
+<section class="metrics">
+<div><small>Target speed · mm/s</small><b class="big orange" id="speed">—</b><small id="nom"></small></div>
+<div><small>XY error · mm</small><b class="big" id="err">—</b><small id="rad"></small></div>
+<div><small>Target progress</small><b class="big" id="phase">—</b><small id="theta"></small></div>
+<div><small>Tip speed · mm/s</small><b class="big teal" id="velocity">—</b><small id="height"></small></div>
+<div><small>Peak load · kgf</small><b class="big" id="peak">—</b><small id="age"></small></div>
+</section>
+<div class="grid">
+<article><div class="row"><h2>Top view</h2><span class="sub" id="radius"></span><b class="pill" id="state"></b></div>
+<div class="key"><b class="teal">● Measured tip</b><b class="orange">◆ Target</b><b class="purple">○ Nominal pace</b></div>
+<canvas class="plot" id="map"></canvas><div id="coords" class="sub"></div><div class="note" id="why">Waiting for experiment log</div>
+</article>
+<div class="stack">
+<article><div class="row"><h2>Target motion</h2><small>Trial seconds · click to inspect</small></div><div class="key"><b class="orange">Target speed · mm/s</b><b class="purple">Nominal speed</b></div><canvas id="timeline" class="spark"></canvas>
+<div class="key"><b class="teal">XY error · mm</b><span>Dashed line at 16 mm</span></div><canvas id="errors" class="spark"></canvas></article>
+<article><div class="row"><h2>Tendon actuation</h2><small>kgf · dashed line at 1.25 command cap</small></div>
+<div class="bars" style="margin-top:10px" id="bars"><small>ID</small><small>0 – 1.5 kgf</small><b class="orange">Target</b><b class="teal">Load</b></div>
+</article></div></div>
+<footer id="file"></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),tau=2*Math.PI,teal='#007974',orange='#d75111',purple='#7955c1';
+let rows=[],m={},watch=true,play=false,cursor=0,linked=false,live=false,last=performance.now(),firstHold=null,still=0,dirty=true,windowStart=0,windowEnd=0;
+const fmt=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—';
+for(let i=0;i<6;i++)$('bars').insertAdjacentHTML('beforeend','<b>T'+(i+1)+'</b><div class="rail"><i id="bar'+i+'"></i><em id="pin'+i+'"></em></div><span id="cmd'+i+'"></span><span id="load'+i+'"></span>');
+function find(t){
+ let l=0,h=rows.length;while(l<h){let k=(l+h)>>1;if(rows[k][0]<=t)l=k+1;else h=k}return Math.max(0,l-1)
+}
+function append(r){
+ let a=m.start*Math.PI/180+r[1];r.x=m.radius*Math.cos(a);r.y=m.radius*Math.sin(a);r.e=Math.hypot(r.x-r[2],r.y-r[3]);
+ let prev=rows.at(-1);if(!prev||prev[1]!==r[1]||(m.acquired!==null&&r[0]<=m.acquired))still=r[0];
+ if(firstHold===null&&m.acquired!==null&&r[0]>m.acquired&&r[0]-still>=1&&!r[18])firstHold=r[0];
+ let back=rows.length?rows[find(r[0]-.5)]:r; r.speed=r[0]>back[0]?m.radius*(r[1]-back[1])/(r[0]-back[0]):0;
+ rows.push(r);
+}
+async function poll(){
+ try{
+ let res=await fetch('/frames?name='+encodeURIComponent(m.name||'')+'&after='+rows.length,{signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error();
+ let data=await res.json();let changed=m.name!==data.meta.name;
+ if(changed||!data.offset&&rows.length){rows=[];firstHold=null;still=0;if(changed){watch=true;play=false}}
+ m=data.meta;linked=data.linked;data.rows.forEach(append);
+ live=linked&&!m.end&&data.age!==null&&data.age<1;
+ $('source').textContent=(linked?'SSH connected':'Offline')+'  /  '+(m.end?'Run ended · '+m.end:live?'Log age '+fmt(data.age*1000,0)+' ms':'Waiting for fresh samples');
+ if(rows.length&&watch)cursor=rows.at(-1)[0];
+ if(data.rows.length||changed)dirty=true;
+ }catch{linked=live=false;$('source').textContent='Connection lost · display frozen';dirty=true}
+ $('mode').textContent=watch&&live?'LIVE':play?'REPLAY':!rows.length?'WAITING':watch&&!m.end?'STALE':'REPLAY · PAUSED';
+ $('mode').className='pill '+(watch&&live?'live':watch&&!m.end?'warn':'');
+ setTimeout(poll,live?100:500)
+}
+function jump(t){play=watch=false;cursor=Math.max(0,Math.min(t,rows.at(-1)?.[0]||0));dirty=true}
+$('seek').oninput=e=>jump(+e.target.value);
+$('play').onclick=()=>{if(!rows.length)return;watch=false;play=!play;if(cursor>=rows.at(-1)[0]-.01)cursor=m.acquired||0;dirty=true};
+$('lap').onclick=()=>jump(m.acquired);$('event').onclick=()=>jump(firstHold);
+$('follow').onclick=()=>{watch=true;play=false;cursor=rows.at(-1)?.[0]||0;dirty=true};
+for(let id of ['timeline','errors'])$(id).onclick=e=>jump(windowStart+(windowEnd-windowStart)*Math.max(0,Math.min(1,(e.offsetX-33)/($(id).clientWidth-43))));
+function context(id){
+ let el=$(id),w=el.clientWidth,h=el.clientHeight,s=devicePixelRatio;
+ if(el.width!==Math.round(w*s)||el.height!==Math.round(h*s)){el.width=Math.round(w*s);el.height=Math.round(h*s)}
+ let c=el.getContext('2d');c.setTransform(s,0,0,s,0,0);c.clearRect(0,0,w,h);c.font='11px system-ui';c.fillStyle='#5a7080';return [c,w,h]
+}
+function line(c,x,y,u,v,color,width=1,dash=[]){c.beginPath();c.setLineDash(dash);c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=width;c.stroke();c.setLineDash([])}
+function map(r,k,lap){
+ let [c,w,h]=context('map'),s=Math.min(w-50,h-38)/250,X=x=>w/2+x*s,Y=y=>h/2-y*s;
+ c.textAlign='center';
+ for(let n=-100;n<=100;n+=25){
+ let color=n?'#e7edef':'#97aab6';line(c,X(n),Y(-120),X(n),Y(120),color);line(c,X(-120),Y(n),X(120),Y(n),color);
+ if(n%50===0){c.fillText(n,X(n),Y(-120)+13);c.fillText(n,X(-120)-16,Y(n)+4)}
+ }
+ c.fillText('+X',X(120)+10,Y(0)+3);c.fillText('+Y',X(0),Y(120)-6);
+ function dot(x,y,radius,color,outline=false){
+ c.beginPath();c.arc(X(x),Y(y),radius,0,tau);c.fillStyle=color;c.strokeStyle=color;c.lineWidth=2;if(outline)c.stroke();else c.fill()
+ }
+ c.setLineDash([5,4]);dot(0,0,m.radius*s,'#8296a4',true);c.setLineDash([]);
+ let from=find(Math.max(lap>=0?m.acquired:0,r[0]-20));
+ c.beginPath();for(let j=from;j<=k;j++){let v=rows[j];if(j===from||v[17]>.08)c.moveTo(X(v[2]),Y(v[3]));else c.lineTo(X(v[2]),Y(v[3]))}
+ c.lineWidth=2;c.strokeStyle='#50aba5';c.stroke();
+ if(lap>=0){let a=m.start*Math.PI/180+tau*lap/m.period;dot(m.radius*Math.cos(a),m.radius*Math.sin(a),8,purple,true)}
+ line(c,X(r.x),Y(r.y),X(r[2]),Y(r[3]),orange,1.6,[3,3]);dot(r[2],r[3],5,teal);
+ c.save();c.translate(X(r.x),Y(r.y));c.rotate(Math.PI/4);c.fillStyle=orange;c.fillRect(-5,-5,10,10);c.restore()
+}
+function chart(id,k,isSpeed){
+ let [c,w,h]=context(id),lo=find(windowStart),hi=find(windowEnd),max=isSpeed?Math.ceil(tau*m.radius/m.period*1.3):20;
+ if(!isSpeed)for(let i=lo;i<=hi;i++)max=Math.max(max,Math.ceil(rows[i].e/10)*10);
+ let X=t=>33+(w-43)*(t-windowStart)/(windowEnd-windowStart),Y=v=>h-19-(h-26)*v/max;
+ c.textAlign='right';for(let n of [0,max/2,max]){line(c,33,Y(n),w-10,Y(n),'#e3eaee');c.fillText(n,28,Y(n)+4)}
+ c.textAlign='center';for(let t=Math.ceil(windowStart/5)*5;t<=windowEnd;t+=5)c.fillText(t+'s',X(t),h-3);
+ let ref=isSpeed?tau*m.radius/m.period:16;line(c,33,Y(ref),w-10,Y(ref),isSpeed?purple:'#be5728',1.3,[5,4]);
+ c.beginPath();for(let j=lo;j<=hi;j++){let v=rows[j];if(v[0]<windowStart)continue;c.lineTo(X(v[0]),Y(isSpeed?v.speed:v.e))}
+ c.strokeStyle=isSpeed?orange:teal;c.lineWidth=1.7;c.stroke();
+ line(c,X(rows[k][0]),4,X(rows[k][0]),h-19,'#142f42',1.4)
+}
+function draw(){
+ if(!rows.length)return;
+ let end=rows.at(-1)[0],k=find(cursor),r=rows[k],t=r[0],lap=m.acquired===null?-1:t-m.acquired;
+ let p=rows[find(t-.2)],dt=t-p[0],v=dt>.05?Math.hypot(r[2]-p[2],r[3]-p[3])/dt:0;
+ let nominal=tau*m.radius/m.period;
+ $('seek').max=end;$('seek').value=cursor;$('play').textContent=play?'Ⅱ Pause':'▶ Play';
+ $('event').disabled=firstHold===null;$('lap').disabled=m.acquired===null;
+ $('clock').textContent=lap>=0?'Lap +'+fmt(lap)+' s':'Approach '+fmt(t)+' s';
+ $('speed').textContent=fmt(r.speed,2);$('nom').textContent='Nominal '+fmt(nominal,2)+' · 0.5 s mean';
+ $('err').textContent=fmt(r.e);$('rad').textContent='Radial error '+fmt(Math.hypot(r[2],r[3])-m.radius)+' mm';
+ $('phase').textContent=fmt(100*r[1]/tau)+'%';$('theta').textContent=fmt(r[1]*360/tau)+'° from start';
+ $('velocity').textContent=fmt(v);$('height').textContent='Z '+fmt(r[4])+' mm · 0.2 s mean';
+ $('peak').textContent=fmt(Math.max(...r.slice(11,17)),3);$('age').textContent='Pose age '+fmt(r[17]*1000,0)+' ms';
+ $('radius').textContent=m.radius+' mm radius · XY in mm';
+ let state=r[18]?'Return':lap<0?'Approach':r.speed<.01?'Holding':r.speed<.9*nominal?'Slowed':'Advancing';
+ $('state').textContent=state;$('state').className='pill '+(state==='Holding'?'warn':'');
+ $('coords').textContent='Target ('+fmt(r.x)+', '+fmt(r.y)+')    /    Tip ('+fmt(r[2])+', '+fmt(r[3])+')    /    20 s trail';
+ $('why').textContent=lap<0?'Approaching the start. The phase clock has not begun.':r[18]?'Lap complete. Unloading tendons.':(r.e>=16?'XY error exceeds the 16 mm threshold. The next phase update can hold here.':'XY error allows up to '+fmt(nominal*Math.max(0,1-r.e/16),2)+' mm/s before the lead limit.')+' The target can lead the tip by up to 15°. Purple shows the constant-speed comparison.';
+ for(let i=0;i<6;i++){
+ $('cmd'+i).textContent=fmt(r[5+i],3);$('load'+i).textContent=fmt(r[11+i],3);
+ $('pin'+i).style.left=100*r[i+5]/1.5+'%';$('bar'+i).style.width=Math.max(0,Math.min(100,100*r[i+11]/1.5))+'%'}
+ $('file').textContent=m.name+'  ·  Read only  ·  Trial time '+fmt(t)+' s  ·  Tension targets and gauge readings. No contact force measurement.';
+ windowEnd=Math.max(30,Math.min(end,t+(watch?0:5)));windowStart=windowEnd-30;
+ map(r,k,lap);chart('timeline',k,true);chart('errors',k,false)
+}
+function tick(now){
+ if(play&&rows.length){cursor+=Math.min(100,now-last)/1000*parseFloat($('rate').value);if(cursor>=rows.at(-1)[0]){cursor=rows.at(-1)[0];play=false}dirty=true}
+ last=now;if(dirty){draw();dirty=false}requestAnimationFrame(tick)
+}
+window.onresize=()=>dirty=true;poll();requestAnimationFrame(tick)
+</script></html>
