@@ -89,7 +89,7 @@ def predict(z, coef):
     return np.linalg.norm((features(z) @ coef).reshape(len(z), -1, 2), axis=2).max(1)
 
 
-def plan(side, obs, coef, cap, price):
+def plan(side, obs, coef, cap, price, threshold=0.0):
     # Search write directions and durations, initially assuming a collinear brake.
     a, w, b = np.meshgrid(
         np.linspace(-0.50, 0.50, 21), np.arange(10, cap + 1, 5), np.arange(6, 31, 2)
@@ -99,7 +99,7 @@ def plan(side, obs, coef, cap, price):
     for h, y in zip(side, obs):
         z = np.c_[np.tile(np.r_[h, y], (len(w), 1)), w, a, b, b * 0.0]
         peak = predict(z, coef)
-        obj = peak + price * (w + b) + 0.5 * a * a
+        obj = np.maximum(peak, threshold) + price * (w + b) + 0.5 * a * a
         i = np.argmin(obj)
         actions.append([w[i], a[i], b[i], 0.0])
     return np.array(actions)
@@ -119,7 +119,10 @@ def correct(side, obs, cmd, obs2, coef):
 
 
 def experiment(out, mode, n, hz, seed):
+    repeat = ["b65", "b75", "b95", "early75", "pose", "open", "disabled"]
     policies = {
+        "rep1": repeat,
+        "rep2": repeat,
         "test": [
             "b30",
             "b45",
@@ -178,8 +181,10 @@ def experiment(out, mode, n, hz, seed):
     if mode == "budget":
         for pol in policies:
             prep[pol] = plan(side, obs, C1, int(pol[1:]), 0.003)
-    if mode == "test":
-        for pol in policies[:6]:
+    if mode in ("test", "rep1", "rep2"):
+        if mode != "test":
+            prep["early75"] = plan(side, obs, C1, 75, 0.018, threshold=10.0)
+        for pol in [p for p in policies if p.startswith("b")]:
             prep[pol] = plan(side, obs, C1, int(pol[1:]), 0.003)
         (_, C1raw), (_, C2raw) = train(d, pose_only=True)
         raw = poses(duplicate(y), side)
@@ -248,7 +253,9 @@ def experiment(out, mode, n, hz, seed):
         elif pol == "shuffled":
             post[sl(i)] = np.roll(post[sl(policies.index("b75"))], 2, axis=0)
         elif pol == "disabled":
-            post[sl(i)] = post[sl(policies.index("b75" if mode == "test" else "mid"))]
+            post[sl(i)] = post[
+                sl(policies.index("b75" if "b75" in policies else "mid"))
+            ]
     _, v = q.commands(h, post[:, 1], post[:, 3])
     end, _, rb = q.pulses(mid, f, v, post[:, 2].astype(int), flow, hz, 0)
     noise = rep(rng.normal(size=(2 * n, (LEAD + LAPS) * HZ, 6)) * SIGMA)
@@ -270,8 +277,9 @@ def experiment(out, mode, n, hz, seed):
         )
     elif mode == "budget":
         servo = np.tile([0.16, 0.36, 0.35], (len(h), 1))
-    elif mode == "test":
+    elif mode in ("test", "rep1", "rep2"):
         servo = np.tile([0.13, 0.38, 0.0], (len(h), 1))
+    if mode == "test":
         servo[sl(policies.index("standard"))] = [0.0, 0.6, 0.0]
         assert np.array_equal(
             post[sl(policies.index("standard"))], post[sl(policies.index("b75"))]
@@ -298,6 +306,17 @@ def experiment(out, mode, n, hz, seed):
     if mode in ("dev", "cap", "budget", "servo"):
         for key in ("pos", "axis"):
             result[key] = result[key][:, ::25]
+    # The independent replications retain both complete error time series.
+    if mode in ("rep1", "rep2"):
+        t = np.arange(1, 801) * 2 * np.pi / 400
+        p = result.pop("pos")
+        axis = result.pop("axis")
+        result["lateral"] = np.hypot(
+            p[:, :, 0] - h[:, None] * (20 + 12 * np.cos(t)), p[:, :, 1] - 12 * np.sin(t)
+        ).astype(np.float32)
+        result["angle"] = np.degrees(
+            np.arctan2(np.linalg.norm(axis[:, :, :2], axis=-1), -axis[:, :, 2])
+        ).astype(np.float32)
     q.save(
         out / f"{mode}{hz}.npz",
         **z,
@@ -335,5 +354,7 @@ if __name__ == "__main__":
         args.mode,
         args.n,
         args.hz,
-        q.DEV if args.mode in ("dev", "cap", "budget", "servo") else q.TEST,
+        q.DEV
+        if args.mode in ("dev", "cap", "budget", "servo")
+        else {"test": q.TEST, "rep1": 96291, "rep2": 96292}[args.mode],
     )
