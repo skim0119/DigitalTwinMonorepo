@@ -36,3 +36,31 @@ class TestSingleTip(unittest.TestCase):
         self.assertFalse(check(9, 55))
         self.assertFalse(check(9, 55))
         self.assertEqual(gate.pending, [])
+
+    def test_continuous_slip(self):
+        from single_tip import SlipGate
+
+        def follow(samples):
+            gate = SlipGate()
+            return [
+                gate.confirm(
+                    np.array([-1.0, 0, 0]),
+                    np.zeros(3),
+                    0,
+                    np.array([x, 0.0, 0.0]),
+                    t * 1000000,
+                )
+                for t, x in samples
+            ]
+
+        self.assertEqual(
+            follow([(40, 10), (50, 13), (100, 16), (130, 32), (145, 39)]),
+            [False] * 4 + [True],
+        )
+        for bad in [
+            [(40, 10), (45, 11), (50, 12), (55, 13), (60, 35)],
+            [(40, 10), (45, 11), (50, 12), (55, 13), (60, 8)],
+            [(40, 10), (45, 11), (50, 12), (55, 13), (180, 17)],
+            [(40 + i * 5, 10) for i in range(8)],
+        ]:
+            self.assertFalse(any(follow(bad)))

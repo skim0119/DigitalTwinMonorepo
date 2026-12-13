@@ -1,6 +1,6 @@
 """Position-only NatNet input for progress_pi. Standalone mode never opens motors."""
 
-from collections import Counter
+from collections import Counter, deque
 import time
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -35,30 +35,46 @@ class SlipGate:
 
     def __init__(self):
         self.pending = []
+        self.confirmed = ()
 
     def confirm(self, previous, anchor, stamp_ns, tip, t):
+        # Only the first candidate must be near the last trusted position.
+        # Later points must form a continuous track. Never extrapolate a pose.
         dt = (t - stamp_ns) / 1e9
         displacement = tip - anchor
         distance = np.linalg.norm(displacement)
-        speed_axis = anchor - previous
-        length = np.linalg.norm(speed_axis)
-        if not (
-            0 < dt <= 0.12
-            and 5 < distance <= min(20, 5 + 500 * dt)
-            and length >= 0.5
-            and displacement @ speed_axis >= 0.5 * distance * length
-        ):
+        if not (0 < dt <= 0.18 and 5 < distance <= 5 + 700 * dt):
             self.pending.clear()
             return False
-        if self.pending:
+        if not self.pending:
+            axis = anchor - previous
+            length = np.linalg.norm(axis)
+            if (
+                dt > 0.12
+                or distance > min(20, 5 + 500 * dt)
+                or length < 0.5
+                or displacement @ axis < 0.5 * distance * length
+            ):
+                return False
+        else:
             last_t, last_tip = self.pending[-1]
-            if not (
-                0 < t - last_t <= 30_000_000 and np.linalg.norm(tip - last_tip) <= 5
+            gap = (t - last_t) / 1e9
+            step = tip - last_tip
+            heading = last_tip - anchor
+            if (
+                not 0 < gap <= 0.07
+                or np.linalg.norm(step) > min(20, 3 + 700 * gap)
+                or step @ heading < -2 * np.linalg.norm(heading)
             ):
                 self.pending.clear()
                 return False
         self.pending.append((t, tip))
-        if len(self.pending) >= 5 and t - self.pending[0][0] >= 12_000_000:
+        if (
+            len(self.pending) >= 5
+            and t - self.pending[0][0] >= 12_000_000
+            and np.linalg.norm(tip - self.pending[0][1]) >= 1
+        ):
+            self.confirmed = tuple(self.pending)
             self.pending.clear()
             return True
         return False
@@ -67,8 +83,9 @@ class SlipGate:
 class Marker:
     def __init__(self, *, allow_slip=False):
         self.slip = SlipGate() if allow_slip else None
-        self.previous = None
+        self.history = deque(maxlen=32)
         self.last_jump = None
+        self.jump_log = deque(maxlen=128)
         import rclpy
         from sensor_msgs.msg import PointCloud2
         from motion_capture_tracking_interfaces.msg import NamedPoseArray
@@ -128,7 +145,7 @@ class Marker:
         if tip is None:
             self.stats["missing_or_ambiguous"] += 1
             self.samples = 0
-            self.previous = None
+            self.history.clear()
             if self.slip:
                 self.slip.pending.clear()
             return
@@ -136,11 +153,12 @@ class Marker:
         if self.xyz is not None and np.linalg.norm(tip - self.xyz) > 5:
             self.stats["jump"] += 1
             self.last_jump = dict(stamp=t, xyz_mm=tip.tolist())
+            self.jump_log.append(self.last_jump)
             if (
                 self.slip
-                and self.previous is not None
-                and now - self.last <= 0.12
-                and self.slip.confirm(self.previous, self.xyz, self.stamp, tip, t)
+                and self.history
+                and now - self.last <= 0.18
+                and self.slip.confirm(self.history[0][1], self.xyz, self.stamp, tip, t)
             ):
                 self.stats["slip_reacquired"] += 1
                 recovered = True
@@ -152,7 +170,12 @@ class Marker:
             self.slip.pending.clear()
         if self.last is not None and now - self.last > 0.25:
             self.samples = 0
-        self.previous = None if recovered else self.xyz
+        if recovered:
+            self.history.clear()
+            self.history.extend(self.slip.confirmed[:-1])
+        self.history.append((t, tip))
+        while self.history and t - self.history[0][0] > 30_000_000:
+            self.history.popleft()
         self.stats["valid"] += 1
         self.samples += 1
         self.stamp, self.xyz, self.quat, self.last = t, tip, self.rotation, now
