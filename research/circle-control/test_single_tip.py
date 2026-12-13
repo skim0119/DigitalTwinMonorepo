@@ -64,3 +64,14 @@ class TestSingleTip(unittest.TestCase):
             [(40 + i * 5, 10) for i in range(8)],
         ]:
             self.assertFalse(any(follow(bad)))
+
+    def test_heading_gap(self):
+        from collections import deque
+        from single_tip import retain_heading
+
+        history = deque()
+        for ms in (0, 5, 10, 57):
+            retain_heading(history, ms * 1000000, None)
+        self.assertEqual([t for t, _ in history], [10000000, 57000000])
+        retain_heading(history, 130000000, None)
+        self.assertEqual(len(history), 1)
