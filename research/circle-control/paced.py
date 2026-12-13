@@ -10,7 +10,6 @@ from mpc_path import CAP, PRELOAD, RATE
 from progress_circle import ProgressFeedback, HEIGHT
 
 PERIOD = 40 * 50 / 35
-OMEGA = 2 * np.pi / PERIOD
 
 
 class Reflex:
@@ -101,7 +100,9 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-def cycle(rig, gain, laps, *, enabled):
+def cycle(rig, gain, laps, *, enabled, fast55=False):
+    radius, period = (55, 50.0) if fast55 else (50, PERIOD)
+    omega = 2 * np.pi / period
     rig.track_shape = True
     rig.record_arm_bodies = True
     start = time.monotonic()
@@ -109,11 +110,11 @@ def cycle(rig, gain, laps, *, enabled):
         rig.spin(0.025)
         if time.monotonic() - start > 4:
             raise RuntimeError("Missing starting pose or load")
-    control = ProgressFeedback(gain, acquisition_mm=1.0, closure_mm=1.0, period=PERIOD)
+    control = ProgressFeedback(gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
     rig.log(
         dict(
             kind="geometry",
-            radius_mm=50,
+            radius_mm=radius,
             start_deg=-90,
             phase_frame="relative_to_start",
         )
@@ -121,7 +122,7 @@ def cycle(rig, gain, laps, *, enabled):
     rig.log(
         dict(
             kind="protocol",
-            period_s=PERIOD,
+            period_s=period,
             laps=1,
             shape="circle",
             pace="fixed",
@@ -180,12 +181,12 @@ def cycle(rig, gain, laps, *, enabled):
             positions.append((fresh, xyz[:2].copy()))
         while len(positions) > 1 and positions[1][0] <= fresh - 1:
             positions.popleft()
-        if acquired is None and np.linalg.norm(xyz[:2] - [0, -50]) < 1:
+        if acquired is None and np.linalg.norm(xyz[:2] - [0, -radius]) < 1:
             acquired = now
-        phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * OMEGA)
+        phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * omega)
         theta = phase - np.pi / 2
         normal = np.array([np.cos(theta), np.sin(theta), 0.0])
-        ref = 50 * normal + np.array([0.0, 0.0, HEIGHT])
+        ref = radius * normal + np.array([0.0, 0.0, HEIGHT])
         if phase >= 2 * np.pi and returning is None:
             returning = now
         spikes = None
@@ -200,7 +201,7 @@ def cycle(rig, gain, laps, *, enabled):
             pending_xy = 1.70 * (control.gain[:2] @ (cmd - loads))
             if fresh - positions[0][0] >= 0.9:
                 pending_xy += 0.17 * (xyz[:2] - positions[0][1])
-            tangent = 50 * np.array([-np.sin(theta), np.cos(theta), 0.0])
+            tangent = radius * np.array([-np.sin(theta), np.cos(theta), 0.0])
             target = control.force_command(
                 xyz,
                 cmd,
@@ -208,7 +209,7 @@ def cycle(rig, gain, laps, *, enabled):
                 ref - xyz,
                 tangent,
                 normal,
-                OMEGA if acquired is not None else 0.0,
+                omega if acquired is not None else 0.0,
                 pending_xy,
             )
             updated = now
@@ -249,6 +250,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--lif", required=True, choices=["off", "on"])
+    parser.add_argument(
+        "--fast55", action="store_true", help="55 mm radius, 50 second period"
+    )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     gain = np.load(
@@ -265,10 +269,13 @@ if __name__ == "__main__":
 
     run_on_hardware(
         lambda rig: track(
-            rig, gain, kalman=True, run_trial=partial(cycle, enabled=args.lif == "on")
+            rig,
+            gain,
+            kalman=True,
+            run_trial=partial(cycle, enabled=args.lif == "on", fast55=args.fast55),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
-        mode="marker-paced50-" + args.lif,
+        mode=("marker-paced55-" if args.fast55 else "marker-paced50-") + args.lif,
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
         seed=0,
