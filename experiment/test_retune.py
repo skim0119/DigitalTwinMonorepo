@@ -1,0 +1,22 @@
+import unittest
+
+import numpy as np
+
+from experiment.retune import RUNS, program
+
+
+class RetuneTest(unittest.TestCase):
+    def test_all_linear_segments(self):
+        for name in RUNS:
+            previous = np.full(6, .1)
+            seen = set()
+            for phase, duration, end in program(name):
+                with self.subTest(run=name, phase=phase):
+                    self.assertGreater(duration, 0)
+                    self.assertTrue(np.all((.1 <= end) & (end <= 2.5)))
+                    self.assertLessEqual(np.max(abs(end - previous)) / duration, .5)
+                    self.assertLessEqual(np.count_nonzero((previous > .1) | (end > .1)), 2)
+                    seen.update(np.where(end > .1)[0])
+                    previous = end
+            self.assertEqual(seen, set(range(6)))
+            np.testing.assert_allclose(previous, .1)
