@@ -8,6 +8,17 @@ from fitting.arm_v2_data import tip_weights
 
 
 class ArmV2Tests(unittest.TestCase):
+    def test_repeat_masks_use_inclusive_ns_and_minimum(self):
+        from fitting.arm_v2_data import observation_weights
+
+        stamps = 1796706386406177356 + np.arange(5, dtype=np.int64)
+        windows = [
+            dict(start_ns=int(stamps[1]), end_inclusive_ns=int(stamps[3]), action="exclude"),
+            dict(start_ns=int(stamps[2]), end_inclusive_ns=int(stamps[4]), action="downweight"),
+        ]
+        np.testing.assert_array_equal(observation_weights(stamps, windows, .25),
+                                      [1., 0., 0., 0., .25])
+
     def test_independent_body_freeze(self):
         from fitting.arm_v2_data import body_updates
 

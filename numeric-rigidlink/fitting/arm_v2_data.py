@@ -37,6 +37,16 @@ def body_updates(position, quaternion):
     return np.r_[True, ~(same_position & same_rotation)]
 
 
+def observation_weights(stamps, windows, reduced):
+    weight = np.ones(len(stamps))
+    for w in windows:
+        start = np.searchsorted(stamps, w["start_ns"])
+        end = np.searchsorted(stamps, w["end_inclusive_ns"], side="right")
+        factor = {"downweight": reduced, "exclude": 0.0}[w["action"]]
+        weight[start:end] = np.minimum(weight[start:end], factor)
+    return weight
+
+
 def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
     meta = json.loads(path.with_suffix(".json").read_text())
     if meta["status"] != "complete":
@@ -88,20 +98,36 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
     markers = meta.get("markers", ["l1", "l3", "tip"])
     if markers not in (["l1", "l3", "tip"], ["l2", "tip"]):
         raise ValueError(f"{path}: unsupported marker layout")
-    if markers == ["l2", "tip"]:
+    raw_retune = markers == ["l2", "tip"] and "averaging" not in meta
+    if raw_retune:
         fresh &= body_updates(base, base_q.as_quat())
     for name in markers:
         pos, rot, valid = pose(name)
         observed = fresh
-        if markers == ["l2", "tip"]:
+        if raw_retune:
             observed = fresh & body_updates(pos, rot.as_quat())
+        if name == "tip" and "observation_masks" in meta:
+            correction = meta["tip_orientation_correction"]
+            if not correction["applied_to_csv"]:
+                for window in correction["intervals"]:
+                    active = (stamps >= window["start_ns"]) & (stamps < window["end_exclusive_ns"])
+                    rot[active] = rot[active] * Rotation.from_quat(window["right_multiplier_xyzw"])
         xyz = world_to_model.apply(pos - base)
         rot = world_to_model * rot
         pw = (base_ok & np.isfinite(xyz).all(1) & observed) * (
             wp if name == "tip" else 1.0
         )
         qw = (base_ok & valid & observed) * (wq if name == "tip" else 1.0)
-        if name == "l2":
+        if "observation_masks" in meta:
+            # Supersedes legacy jump-only masks. Each field is weighted once.
+            masks = meta["observation_masks"][name]
+            pw = (base_ok & np.isfinite(xyz).all(1) & observed) * observation_weights(
+                stamps, masks["position"], reduced
+            )
+            qw = (base_ok & valid & observed) * observation_weights(
+                stamps, masks["orientation"], reduced
+            )
+        elif name == "l2":
             for window in meta["fitting_masks"].get("l2_quaternion", []):
                 active = (stamps >= window["start_ns"]) & (stamps < window["end_exclusive_ns"])
                 qw[active] *= reduced

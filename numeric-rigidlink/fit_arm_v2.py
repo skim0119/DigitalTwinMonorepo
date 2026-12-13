@@ -67,6 +67,7 @@ def main():
         type=Path,
         default=ROOT.parent / "data/calibration/arm-v2-spiral-and-load",
     )
+    parser.add_argument("--include-repeats", action="store_true", help="Also replay repeats/round*/run*.csv independently")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument(
         "--geometry",
@@ -126,6 +127,8 @@ def main():
         parser.error(f"Available {args.platform} devices: {available}")
     devices = [available[i] for i in args.devices]
     paths = sorted(args.data.glob("run*.csv"))
+    if args.include_repeats:
+        paths.extend(sorted(args.data.glob("repeats/round*/run*.csv")))
     if not paths:
         parser.error(f"No run*.csv in {args.data}")
     cfg = load_config(CASE12)
@@ -173,7 +176,7 @@ def main():
     settings = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
     settings.update(
         geometry_used=cfg["robot"]["geometry_file"],
-        runs=[p.name for p in paths],
+        runs=[str(p.relative_to(args.data)) for p in paths],
         station_indices=[r["indices"].tolist() for r in runs],
         native_to_model=NATIVE_TO_MODEL,
         devices_used=list(map(str, devices)),
