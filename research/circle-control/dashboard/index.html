@@ -50,7 +50,7 @@ async function poll(){
  let res=await fetch('/frames?name='+encodeURIComponent(m.name||'')+'&after='+rows.length,{signal:AbortSignal.timeout(3000)});if(!res.ok)throw Error();
  let data=await res.json();let changed=m.name!==data.meta.name;
  if(changed||!data.offset&&rows.length){rows=[];firstHold=null;still=0;if(changed){watch=true;play=false}}
- m=data.meta;fixed=m.name.includes("marker-paced50-");linked=data.linked;data.rows.forEach(append);
+ m=data.meta;fixed=m.name.startsWith("marker-paced");linked=data.linked;data.rows.forEach(append);
  live=linked&&!m.end&&data.age!==null&&data.age<1;
  $('source').textContent=(linked?'SSH connected':'Offline')+'  /  '+(m.end?'Run ended · '+m.end:live?'Log age '+fmt(data.age*1000,0)+' ms':'Waiting for fresh samples');
  if(rows.length&&watch)cursor=rows.at(-1)[0];
