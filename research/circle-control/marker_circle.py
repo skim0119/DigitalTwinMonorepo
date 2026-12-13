@@ -27,6 +27,9 @@ def track(rig, gain, *, allow_slip=False):
             row["base_xyzw"] = rig.base_quat.tolist()
             if marker.last_jump is not None:
                 row["latest_jump"] = marker.last_jump
+            if marker.jump_log:
+                row["jump_candidates"] = list(marker.jump_log)
+                marker.jump_log.clear()
             row["marker_stats"] = dict(marker.stats)
         original_log(row)
         if row["kind"] == "sample":
