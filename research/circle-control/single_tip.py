@@ -80,6 +80,15 @@ class SlipGate:
         return False
 
 
+def retain_heading(history, t, tip):
+    """Keep 30 ms of motion, retaining one predecessor across gaps up to 70 ms."""
+    history.append((t, tip))
+    while len(history) > 2 and t - history[0][0] > 30_000_000:
+        history.popleft()
+    if t - history[0][0] > 70_000_000:
+        history.popleft()
+
+
 class Marker:
     def __init__(self, *, allow_slip=False):
         self.slip = SlipGate() if allow_slip else None
@@ -173,9 +182,7 @@ class Marker:
         if recovered:
             self.history.clear()
             self.history.extend(self.slip.confirmed[:-1])
-        self.history.append((t, tip))
-        while self.history and t - self.history[0][0] > 30_000_000:
-            self.history.popleft()
+        retain_heading(self.history, t, tip)
         self.stats["valid"] += 1
         self.samples += 1
         self.stamp, self.xyz, self.quat, self.last = t, tip, self.rotation, now
