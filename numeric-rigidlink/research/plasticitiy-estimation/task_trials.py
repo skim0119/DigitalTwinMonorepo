@@ -126,11 +126,20 @@ def candidates(st, f):
     return jax.vmap(one)(j.asarray(l.ACT[A]))
 
 
-def plan(points, reset, goal, weight, chain, raw):
+def plan(points, reset, goal, weight, chain, raw, first=False):
     mu = points.mean(1)
     st = ctrl.join(ad.decode(mu), reset)
-    f = np.vstack([mu[:, 228:], np.ones((N, 5))])
-    pred = np.asarray(candidates(st, f))
+    f = np.vstack([mu[:, 228:], np.ones((len(reset[0]), 5))])
+    assert f.shape == (len(PLANNERS) * N, 5) and len(st[0]) == len(f)
+    if first:
+        for z in (*st, f):
+            np.testing.assert_allclose(z, ctrl.repeat(z[:N], len(PLANNERS)), atol=1e-10)
+        pred = ctrl.repeat(
+            np.asarray(candidates(jax.tree.map(lambda z: z[:N], st), f[:N])),
+            len(PLANNERS),
+        )
+    else:
+        pred = np.asarray(candidates(st, f))
     rows = []
     for i, v in enumerate(np.split(pred, len(PLANNERS))):
         err = v - goal[:, None]
@@ -185,7 +194,7 @@ def run(root, labels, output, seed):
     log("initialized", POLICIES)
     for slot in range(4):
         reset = infer(obs[E * N : pc * N])
-        values, predictions = plan(points, reset, goal, W, C, raw)
+        values, predictions = plan(points, reset, goal, W, C, raw, first=not slot)
         map_value = map_scores(obs[pc * N :], maps, goal, target_pose[:, 3:], W, C)
         value = np.vstack([values, map_value])
         ids = A[np.argmin(value, 1)]
