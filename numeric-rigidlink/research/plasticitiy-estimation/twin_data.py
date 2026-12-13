@@ -67,7 +67,7 @@ def fixture(f, spec, hz, polarity, recent):
     return st, p, j.max(j.linalg.norm(p[:, :2], axis=1) / lower)
 
 
-def starts(f, spec, hz, sign, recent):
+def starts(f, spec, hz, sign, recent, read=READ):
     @jax.jit
     @jax.vmap
     def run(f, spec, sgn, r):
@@ -81,7 +81,7 @@ def starts(f, spec, hz, sign, recent):
             )
             return st, (l.observe(st), q.m.spacing(k.kinematics(st[0], c)[2]))
 
-        x, (obs, sep) = jax.lax.scan(step, st, None, length=READ * HZ)
+        x, (obs, sep) = jax.lax.scan(step, st, None, length=read * HZ)
         return x, dict(
             initial=st[0],
             p0=k.log(st[1]),
