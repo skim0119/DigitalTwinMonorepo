@@ -4,10 +4,9 @@ import argparse
 from pathlib import Path
 import time
 import jax
-import jax.numpy as j
 import numpy as np
 import quick_scan as q
-from quick_scan import HZ, SIGMA, LEAD, LAPS, MID, m, l, s, k
+from quick_scan import HZ, SIGMA, LEAD, LAPS, MID, m, s, k
 
 
 def training(out):
@@ -52,7 +51,17 @@ def features(z):
     ]
 
 
-def train(d):
+def poses(y, side):
+    # Paired pose-only comparator. Same four features and model order as read().
+    sgn = np.stack([side, np.ones(len(side))], 1)
+    tip = 0.15 * y[:, -5:, -1, :2].mean(1) * sgn
+    r = np.degrees(y[:, -5:, 1, 3:5].mean(1)[:, ::-1]) * np.stack(
+        [-side, np.ones(len(side))], 1
+    )
+    return np.c_[tip, r - tip]
+
+
+def train(d, pose_only=False):
     rng = np.random.default_rng(7371)
     side = d["side"]
     models = []
@@ -60,7 +69,7 @@ def train(d):
     for name, label in [("clean", "rest"), ("mid", "rest2")]:
         weights = q.fit(d[name], d[label])
         noisy = d[name] + rng.normal(size=d[name].shape) * SIGMA
-        obs.append(read(noisy, weights, side))
+        obs.append(poses(noisy, side) if pose_only else read(noisy, weights, side))
         z = np.c_[side, obs[0], d["write"], d["a"], d["brake"], d["beta"]]
         if len(obs) == 2:
             z = np.c_[z, obs[1]]
@@ -111,6 +120,21 @@ def correct(side, obs, cmd, obs2, coef):
 
 def experiment(out, mode, n, hz, seed):
     policies = {
+        "test": [
+            "b30",
+            "b45",
+            "b55",
+            "b65",
+            "b75",
+            "b95",
+            "fixed75",
+            "open",
+            "pose",
+            "disabled",
+            "shuffled",
+            "immediate",
+            "standard",
+        ],
         "servo": ["late", "s2", "s3", "s4", "s5", "s6", "s7", "s8"],
         "budget": ["b45", "b55", "b65", "b75", "b85", "b95", "b105", "b115"],
         "dev": ["fast", "mid", "slow", "blind", "open", "fixed", "disabled", "same"],
@@ -133,7 +157,10 @@ def experiment(out, mode, n, hz, seed):
     rng = np.random.default_rng(seed + 2000)
     y = z["clean"] + rng.normal(size=z["clean"].shape) * SIGMA
     side = np.tile([1.0, -1.0], n)
-    duplicate = lambda a: np.repeat(a, 2, axis=0)
+
+    def duplicate(a):
+        return np.repeat(a, 2, axis=0)
+
     obs = read(duplicate(y), W1, side)
     obs0 = np.zeros_like(obs)
     prep = {}
@@ -151,7 +178,15 @@ def experiment(out, mode, n, hz, seed):
     if mode == "budget":
         for pol in policies:
             prep[pol] = plan(side, obs, C1, int(pol[1:]), 0.003)
-    basic = prep.get("mid", prep.get("late"))
+    if mode == "test":
+        for pol in policies[:6]:
+            prep[pol] = plan(side, obs, C1, int(pol[1:]), 0.003)
+        (_, C1raw), (_, C2raw) = train(d, pose_only=True)
+        raw = poses(duplicate(y), side)
+        prep["pose"] = plan(side, raw, C1raw, 75, 0.003)
+        # Reassign by one whole history. The two task directions never mix.
+        prep["shuffled"] = np.roll(prep["b75"], 2, axis=0)
+    basic = prep.get("b75", prep.get("mid", prep.get("late")))
     if "blind" in policies:
         prep["blind"] = plan(side, obs0, C1, 80, 0.05)
     if "p_only" in policies:
@@ -163,6 +198,8 @@ def experiment(out, mode, n, hz, seed):
         return np.tile([w, 0.0, b, 0.0], (2 * n, 1))
 
     prep.update(
+        fixed75=fixed(75, 22),
+        immediate=fixed(0, 0),
         fixed=fixed(65, 21),
         same=fixed(80, 22),
         nominal=fixed(60, 20),
@@ -171,7 +208,10 @@ def experiment(out, mode, n, hz, seed):
     commands = np.concatenate([prep.get(p, basic) for p in policies])
     print("planning", time.time() - start, flush=True)
     count = len(policies)
-    rep = lambda v: np.concatenate([v] * count)
+
+    def rep(v):
+        return np.concatenate([v] * count)
+
     x = jax.tree.map(lambda a: rep(duplicate(a)), x)
     f = rep(duplicate(z["f"]))
     h = rep(side)
@@ -184,12 +224,31 @@ def experiment(out, mode, n, hz, seed):
     second = read(obs2, W2, h)
     post = correct(h, rep(obs), commands, second, C2)
     print("brake", time.time() - start, flush=True)
-    sl = lambda i: slice(i * 2 * n, (i + 1) * 2 * n)
+
+    def sl(i):
+        return slice(i * 2 * n, (i + 1) * 2 * n)
+
     for i, pol in enumerate(policies):
-        if pol in ("open", "blind", "fixed", "same", "p_only", "nominal", "raw"):
+        if pol in (
+            "open",
+            "blind",
+            "fixed",
+            "same",
+            "p_only",
+            "nominal",
+            "raw",
+            "fixed75",
+            "immediate",
+        ):
             post[sl(i)] = commands[sl(i)]
+        elif pol == "pose":
+            post[sl(i)] = correct(
+                side, raw, commands[sl(i)], poses(obs2[sl(i)], side), C2raw
+            )
+        elif pol == "shuffled":
+            post[sl(i)] = np.roll(post[sl(policies.index("b75"))], 2, axis=0)
         elif pol == "disabled":
-            post[sl(i)] = post[sl(policies.index("mid"))]
+            post[sl(i)] = post[sl(policies.index("b75" if mode == "test" else "mid"))]
     _, v = q.commands(h, post[:, 1], post[:, 3])
     end, _, rb = q.pulses(mid, f, v, post[:, 2].astype(int), flow, hz, 0)
     noise = rep(rng.normal(size=(2 * n, (LEAD + LAPS) * HZ, 6)) * SIGMA)
@@ -211,6 +270,12 @@ def experiment(out, mode, n, hz, seed):
         )
     elif mode == "budget":
         servo = np.tile([0.16, 0.36, 0.35], (len(h), 1))
+    elif mode == "test":
+        servo = np.tile([0.13, 0.38, 0.0], (len(h), 1))
+        servo[sl(policies.index("standard"))] = [0.0, 0.6, 0.0]
+        assert np.array_equal(
+            post[sl(policies.index("standard"))], post[sl(policies.index("b75"))]
+        )
     result = q.task(end, f, h, noise, hz, preview=0.16, servo=servo)
     score = q.metrics(result, h)
     elapsed = q.READ + MID + LEAD + post[:, 0] + post[:, 2]
@@ -250,6 +315,10 @@ def experiment(out, mode, n, hz, seed):
         commands=commands,
         post=post,
         elapsed=elapsed,
+        sensed=y,
+        reread=obs2,
+        seed=seed,
+        hz=hz,
     )
     print(time.time() - start)
 
