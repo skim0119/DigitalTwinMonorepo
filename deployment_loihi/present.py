@@ -30,19 +30,22 @@ def font(size, bold):
 def scene(case, number):
     z = np.load("build/" + case + ".npz")
     force, pay, spikes = z["force"], z["payout"], z["spikes"]
-    az, el = np.radians([28, 24])
-    c, s = np.cos(az), np.sin(az)
-    u, v = np.cos(el), np.sin(el)
-    cam = np.array([[c, s, 0], [-s * v, c * v, u], [s * u, -c * u, v]])
-    # Roll the view 180 degrees for the overhead mount, keeping scene depth.
-    cam[:2] *= -1
+
+    # Camera above the mount, pitched toward the hanging arm. Top-view right
+    # is +X. At 90 degrees the view is straight down the model's +Z axis.
+    def camera(pitch):
+        u, v = np.cos(np.radians(pitch)), np.sin(np.radians(pitch))
+        return np.array([[1, 0, 0], [0, -v, -u], [0, u, -v]])
+
+    c, s = np.cos(np.radians(30)), np.sin(np.radians(30))
+    cam = camera(24) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     xyz = np.ascontiguousarray(z["shapes"][:, :, :, :3] @ cam.T)
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
     ball = np.r_[cam @ z["center"], 14.0]
     peaks = force.max(axis=1)
 
     # Top view from the mount. Keep the horizontal axis aligned with the 3D view.
-    top_cam = np.array([[-c, -s], [s, -c]])
+    top_cam = np.diag([1, -1]) @ camera(90)[:2, :2]
     shapes = z["shapes"]
     plan = shapes[:, :, :, :2] @ top_cam.T
     free = z["reference"][:, :2] @ top_cam.T
@@ -64,6 +67,28 @@ def scene(case, number):
             )
 
         disk(np.zeros(2), 231, "#f4f8fa")
+        # Both axes use the same millimetre scale. Put the arrowheads
+        # beyond the tip trace so neither can be mistaken for the tip.
+        for axis, name in enumerate(("+X", "+Y")):
+
+            def pt(d, offset=0):
+                p = (240 + d, 240 + offset)
+                return p if axis == 0 else p[::-1]
+
+            draw.line([pt(-226), pt(0)], "#a1b2bf", 2)
+            draw.line([pt(0), pt(222)], muted, 3)
+            for tick in (-107, 107):
+                draw.line([pt(tick, -7), pt(tick, 7)], muted, 3)
+            draw.polygon([pt(231), pt(211, -9), pt(211, 9)], ink)
+            draw.text(
+                pt(212, -84),
+                name,
+                font=font(36, True),
+                fill=ink,
+                anchor="mm",
+                stroke_width=3,
+                stroke_fill="white",
+            )
         for i in range(0, 600, 12):
             draw.line([xy(p) for p in free[i : i + 8]], "#758898", 4)
         arm = plan[j, k]
@@ -75,12 +100,22 @@ def scene(case, number):
             )
             disk(arm[i], radius[i] * 2.14, "#c6d4df")
         draw.line([xy(p) for p in arm], muted, 3)
-        disk(arm[0], 7, ink)
+
         disk(sphere, 14 * 2.14, "#ffb435", "#ae6516")
         draw.line([xy(p) for p in plan[j, : k + 1, -1]], colors[j], 7)
         if deviation[j, k] > 5:
             draw.line([xy(free[k]), xy(arm[-1])], muted, 3)
             disk(free[k], 8, "white", muted)
+        disk(arm[0], 9, ink, "white")
+        draw.text(
+            (216, 211),
+            "O",
+            font=font(32, True),
+            fill=ink,
+            anchor="mm",
+            stroke_width=3,
+            stroke_fill="white",
+        )
         disk(arm[-1], 13, colors[j], "white")
         return tile.resize((240, 240), Image.Resampling.LANCZOS)
 
@@ -172,8 +207,36 @@ def scene(case, number):
                 pigments[j].ctypes.data,
             )
             img.paste(Image.fromarray(arr), (x + 5, 186))
+            # Project the world basis from the actual mounting point.
+            base = np.array([x + 5 + ox, 186 + oy])
+            for index, name in enumerate(("+X", "+Y", "+Z")):
+                vec = cam[:2, index] * [1, -1]
+                unit = vec / np.linalg.norm(vec)
+                normal = np.array([-unit[1], unit[0]])
+                end = base + vec * 72
+                d.line([tuple(base), tuple(end)], "white", 5)
+                d.line([tuple(base), tuple(end)], ink, 3)
+                d.polygon(
+                    [
+                        tuple(end),
+                        tuple(end - 9 * unit + 4 * normal),
+                        tuple(end - 9 * unit - 4 * normal),
+                    ],
+                    ink,
+                )
+                pos = end + 18 * unit if index != 2 else end + [24, 0]
+                d.text(
+                    tuple(pos),
+                    name,
+                    font=font(18, True),
+                    fill=ink,
+                    anchor="mm",
+                    stroke_width=2,
+                    stroke_fill="white",
+                )
+            d.ellipse((*tuple(base - 4), *tuple(base + 4)), fill=ink, outline="white")
             img.paste(top_view(j, k), (x + 262, 218))
-            label(x + 382, 204, "Top view", 22, ink, True, "mm")
+            label(x + 382, 204, "Top view  ·  along +Z", 20, ink, True, "mm")
             for i in range(3):
                 d.line((x + 280 + i * 10, 473, x + 285 + i * 10, 473), "#758898", 2)
             label(x + 318, 473, "Unobstructed", 20, muted)
