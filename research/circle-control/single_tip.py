@@ -1,5 +1,6 @@
 """Position-only NatNet input for progress_pi. Standalone mode never opens motors."""
 
+from collections import Counter
 import time
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -41,6 +42,7 @@ class Marker:
         self.base = self.xyz = self.quat = self.stamp = None
         self.since = self.last = self.base_time = None
         self.samples = 0
+        self.stats = Counter()
         self.node.create_subscription(NamedPoseArray, "/poses", self.reference, q)
         self.node.create_subscription(
             PointCloud2, "/spirob_natnet/pointCloud", self.cloud, q
@@ -61,6 +63,7 @@ class Marker:
 
     def cloud(self, msg):
         now = time.monotonic()
+        self.stats["clouds"] += 1
         t = stamp(msg)
         if (
             self.base is None
@@ -69,6 +72,7 @@ class Marker:
             or self.frame != msg.header.frame_id
             or (self.stamp is not None and t <= self.stamp)
         ):
+            self.stats["base_or_timestamp_rejected"] += 1
             return
         if (
             msg.height != 1
@@ -83,10 +87,16 @@ class Marker:
         )
         tip = select(points * 1000, self.base, self.xyz)
         if tip is None:
+            self.stats[
+                "missing_or_ambiguous"
+                if select(points * 1000, self.base) is None
+                else "jump"
+            ] += 1
             self.samples = 0
             return
         if self.last is not None and now - self.last > 0.25:
             self.samples = 0
+        self.stats["valid"] += 1
         self.samples += 1
         self.stamp, self.xyz, self.quat, self.last = t, tip, self.rotation, now
 
@@ -112,11 +122,17 @@ if __name__ == "__main__":
     rclpy.init()
     marker = Marker()
     positions = []
+    gaps = []
+    last = None
     start = time.monotonic()
     while time.monotonic() - start < 10:
         item = marker.poll()
-        if item:
+        if item and marker.last != last:
+            if last is not None:
+                gaps.append(marker.last - last)
+            last = marker.last
             positions.append(marker.xyz)
+    print(dict(marker.stats), "max gap s", max(gaps, default=None))
     if not positions:
         raise SystemExit("No usable tip")
     print(
