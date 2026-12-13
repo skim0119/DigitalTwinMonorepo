@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -114,6 +115,15 @@ class Rig:
 
     def receive(self, msg):
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        if getattr(self, 'record_arm_bodies', False):
+            bodies = []
+            for body in msg.poses:
+                if body.name.startswith('arm_'):
+                    p, q = body.pose.position, body.pose.orientation
+                    values = [value if math.isfinite(value) else None
+                              for value in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)]
+                    bodies.append(dict(name=body.name, position_m=values[:3], quaternion_xyzw=values[3:]))
+            self.log(dict(kind='arm_poses', stamp=stamp, frame_id=msg.header.frame_id, bodies=bodies))
         pose = tip_in_base(msg, world_translation=self.world_translation,
                            world_orientation=self.world_orientation)
         if pose is not None and (self.stamp is None or stamp > self.stamp):
