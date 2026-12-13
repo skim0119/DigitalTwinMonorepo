@@ -158,7 +158,13 @@ def ref(t, side, lead):
     return j.stack([side * (20 * r + 12 * spread * j.cos(a)), 12 * spread * j.sin(a)])
 
 
-def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None):
+def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None, targets=None):
+    """Optional sampled demands include preview and one next sample for feedforward."""
+    supplied = targets is not None
+    if supplied:
+        assert targets.shape == (len(side), noise.shape[1] + 1, 2)
+    else:
+        targets = np.zeros((len(side), 1, 2))
     stride = hz // OUT
     count = OUT // HZ
 
@@ -167,7 +173,7 @@ def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None):
 
     @jax.jit
     @jax.vmap
-    def run(st, f, side, noise, servo):
+    def run(st, f, side, noise, servo, targets):
         preview, kp, boost = servo
 
         def demand(t):
@@ -181,13 +187,14 @@ def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None):
             x, u, ac = carry
             i, w = iw
             t = i / HZ - lead
-            now = demand(t)
+            now = targets[i] if supplied else demand(t)
+            following = targets[i + 1] if supplied else demand(t + 0.2)
             measured = l.observe(x)[-1] + w
             # During the last six seconds of approach and both laps change
             # proportional gain only. Retain the original integral gain.
             gain = j.where(t >= -6, kp, 0.6)
             offset = (gain - 0.6) * (now - measured[:2])
-            ac1, u1 = m.feedback(measured, now, demand(t + 0.2), ac + offset, u, 0, 0)
+            ac1, u1 = m.feedback(measured, now, following, ac + offset, u, 0, 0)
             ac1 = ac1 - offset
             ac1 = j.clip(ac1, -5, 5)
 
@@ -221,7 +228,7 @@ def task(state, f, side, noise, hz, lead=LEAD, preview=0.0, servo=None):
             final=k.log(end[0][1]),
         )
 
-    return jax.tree.map(np.asarray, run(state, f, side, noise, servo))
+    return jax.tree.map(np.asarray, run(state, f, side, noise, servo, targets))
 
 
 def metrics(data, side):
