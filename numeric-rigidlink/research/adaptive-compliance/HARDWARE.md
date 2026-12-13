@@ -1,5 +1,7 @@
 # Proposed physical validation
 
+
+For the available single uninstrumented ball, use the [unknown-placement pilot](BALL_PILOT.md). The instrumented designs below remain separate future experiments.
 These are proposed experiments. The repository contains no new hardware measurements. The simulation constants are not motor, travel or load limits. Check that the physical tendon routing, six channel signs, rate limits, pretension and gauge bandwidth support the experiment. Use the lab's independent stop and overload procedures throughout. Log interventions as outcomes.
 
 The current simulation comparison uses smooth E–I in [primary.py](primary.py). Include it and the original held E–I in the physical comparison. Record actual tendon motion at sufficient bandwidth to resolve updates between gauge ticks. Compare force-rate variation on the same sampling grid. The integer single-cell and four-cell fixtures below describe earlier baselines. They do not implement the revised two-stage follower.
