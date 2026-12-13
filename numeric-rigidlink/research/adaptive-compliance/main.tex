@@ -21,13 +21,13 @@
 \thispagestyle{empty}
 \pagestyle{empty}
 \begin{abstract}
-A compliant arm can clear an obstacle while tensioned cables continue to load it. We use the first spatial harmonic of six tendon tensions to choose a release direction during a spiking rhythm. A 32-cell excitatory--inhibitory (E--I) reflex commands a two-stage payout filter. On 1,024 paired simulated encounters, median peak load fell 16.5\% from passive drive. Force-rate variation fell 90.0\% from an earlier E--I controller that held payout between samples. A motor-only ablation reproduced the smoothing. A simple accumulator achieved 17.0\% peak relief, but activated on every clear turn at 0.20 N independent gauge noise. Smooth E--I activated on 212 of 256 such turns and a single spiking cell on none. Against a five-lobed obstacle, smooth E--I increased successful passages from 78 to 95 of 128. On a twisted S it reduced load but lost two passages. These comparisons separate load relief, smoothness and recovery.
+How much can a soft arm unload an obstacle while still completing a prescribed motion? A directional excitatory--inhibitory (E--I) reflex adjusts tendon payout from six tension signals during rhythmic motion. In 1,024 simulated circular encounters, the median paired reduction in peak load was 16.5\% relative to passive drive. A leaky accumulator achieved 17.0\%. Adding six sensory cells advanced payout by a paired median 77.5 ms on 1,024 new placements. We then froze five controllers and tested two noncircular paths across 36 random obstacle fields. At six seconds per sweep, shared E--I reduced mean positive tendon work by 24.8\% across all attempts but by only 3.8\% on the 14 of 72 cases where shared and passive control both met force, rate and tracking limits. With infeasible cases scored zero, mean throughput was 4.45 versus 4.61 sweeps/min for passive drive. Separate Loihi 1 trials tested the sensory cells with a simulated arm. Load relief can coexist with little change in useful speed.
 \end{abstract}
 
 \section{Introduction}
-Prescribed cable lengths can stiffen a soft arm. Which tendons should yield as the arm bends around an obstacle?
+A soft arm may slide past an obstruction while its tendons continue to press it into the surface. Releasing cable can reduce this load, but abandoning the path can also save work. We ask how much tension feedback helps when the task requires both gentle contact and continued motion.
 
-Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. An obstacle appears in its path (Fig.~\ref{fig:hero}). A neural central pattern generator (CPG) sustains the sweep. Six tensions modulate payout downstream.
+Six tip-anchored tendons bend a tapered SpiRob arm \cite{spirob} (Fig.~\ref{fig:hero}). A spiking central pattern generator (CPG) drives the motion. Only the reflex receives tension feedback.
 
 \begin{figure}[b]
 \centering\includegraphics[width=.96\columnwidth]{encounter}
@@ -35,7 +35,7 @@ Six tip-anchored tendons drive a tapered SpiRob arm \cite{spirob} in a circle. A
 \label{fig:hero}
 \end{figure}
 
-Changing cable length abruptly at each 100 Hz update can disturb contact. We separate the effects of circuit design and motor response, then test whether unloading aids escape from concavities.
+We derive a release direction, separate the effects of spiking and motor dynamics, and measure work at matched periods alongside force-constrained throughput.
 
 \subsection{Related work}
 Tendon routing and displacement affect loaded stiffness \cite{stiff,rucker}. Actuation readings support contact estimation \cite{hu}, including on a spiral robot \cite{alsarraj}. Prior work compares predicted and observed signals \cite{expect}, locates contact over a moving horizon \cite{mhe} or regulates admittance with an observer \cite{adm}. Here a free sweep supplies the expected tensions. We seek only a release direction.
@@ -118,7 +118,7 @@ At 100 Hz both projections use the sampled CPG state with a synchronized free te
  r=\begin{cases}r_0,&r_0r_{0.6}<0,\\r_{0.6},&\text{otherwise}.\end{cases}
  \label{eq:gate}
 \end{equation}
-All reflex states start at zero. Gauge tick $k$ processes sample $k-2$, taken at the start of the last mechanical substep and thus 12.5 ms old. The signed drive is $b_r=\mathrm{sgn}(r)[|r|-\delta]_+$, with deadband $\delta=0.04$ N. Let $\mathcal C_a$ clip to $[-a,a]$. Once per 10 ms tick the reflex emits $e$ and updates its target in mm,
+All reflex states start at zero. In circular simulations, gauge tick $k$ processes sample $k-2$, taken at the start of the last mechanical substep and thus 12.5 ms old. The signed drive is $b_r=\mathrm{sgn}(r)[|r|-\delta]_+$, with deadband $\delta=0.04$ N. Let $\mathcal C_a$ clip to $[-a,a]$. Once per 10 ms tick the reflex emits $e$ and updates its target in mm,
 \begin{equation}
  w_c^+=\mathcal C_{12}(\exp(-0.01/T_d)w_c+Ge).
 \end{equation}
@@ -127,7 +127,7 @@ We use $T_d=0.38$ s. With $\alpha=1-\exp(-h/0.05)$ and $h$ in seconds, two succe
  x_m^+&=x_m+\alpha(w_c^+-x_m),\\
  y^+&=y+\mathcal C_{60h}\big(\alpha(x_m^+-y)\big).
 \end{align}
-The 60 mm/s bound applies to $y$, not the six phase-dependent commands. This causal follower alters future tensions and spikes. It never filters the recorded contact forces.
+This 60 mm/s bound applies only to $y$. This causal follower alters future tensions and spikes. It never filters the recorded contact forces.
 
 Original E--I uses $\delta=0.08$ N, $G=1.2$ and $T_d=0.25$ s. It applies $y^+=y+\mathcal C_{0.6}(0.18(w_c^+-y))$ at 100 Hz and holds $y$ between ticks. The CPG advances in both conditions. The primary settings were chosen during exploratory replays, including the illustrated sphere encounters. We retained the same neural weights throughout.
 
@@ -137,19 +137,19 @@ For each sign $s=\pm1$, the network has 12 excitatory (E) and four inhibitory (I
  J_{sj}^{E}&=[s b_r]_++0.18E_s-0.55I_{-s}-a_{sj},\\
  J_{sj}^{I}&=1.5E_s.
 \end{align*}
-Thresholds are $0.65+0.06j$ for E and $0.35+0.15j$ for I from index zero. Adaptation follows $a^+=0.93a+0.075 S$ for E spike indicator $S$. The new fraction difference $E_+^+-E_-^+$ gives $e$ with $G=1.8$. No weights are trained.
+Thresholds are $0.65+0.06j$ for E and $0.35+0.15j$ for I from index zero. Adaptation follows $a^+=0.93a+0.075 S$ for E spike indicator $S$. The new fraction difference $E_+^+-E_-^+$ gives $e$ with $G=1.8$. These directional weights stay fixed.
 
 A single signed leaky integrate-and-fire (LIF) cell uses $v^-=\mathrm{trunc}(218v/256)+\mathrm{round}(1000b_r)$, emits $e=\mathrm{sgn}(v^-)$ at $|v^-|\ge1000$ and resets. Otherwise it retains $v^-$ and emits zero.
 
 Four independent signed cells use $v^-=0.85v+b_r$ and thresholds $\theta_j=0.65+0.22j$, $0\le j<4$. They emit $\mathrm{sgn}(v^-)$ at $|v^-|\ge\theta_j$ and reset on firing. Their mean emission gives $e$.
 
 \subsection{Nonspiking controls}
-All alternatives share $b_r$ and the follower. Proportional control sets $w_c^+=\mathcal C_{12}(G b_r)$. A leaky accumulator (RC) uses $e=b_r$. A Schmitt relay sets $e$ to the input sign at $|b_r|\ge0.15$ N, otherwise retaining its previous value until $eb_r\le0.075$ N clears it. A static bank outputs the signed fraction of the 12 excitatory thresholds satisfying $|b_r|\ge0.15\theta_j$.
+The following alternatives share $b_r$ and the follower. Proportional control sets $w_c^+=\mathcal C_{12}(G b_r)$. A leaky accumulator (RC) uses $e=b_r$. A Schmitt relay sets $e$ to the input sign at $|b_r|\ge0.15$ N, otherwise retaining its previous value until $eb_r\le0.075$ N clears it. A static bank outputs the signed fraction of the 12 excitatory thresholds satisfying $|b_r|\ge0.15\theta_j$.
 
 A thresholded filter (RC+$\theta$) tests rejection without resets. It uses $u_f^+=0.85u_f+b_r$ and $e=\mathrm{sgn}(u_f^+)[|u_f^+|-0.65]_+$.
 
 \subsection{Spiking drive}
-The primary controller uses a directed ring of 120 LIF cells (Fig.~\ref{fig:cycle}). One initial spike seeds the warm-up. Every 2.5 ms each cell integrates the preceding cell's binary spike $S$ using integer synaptic current and voltage
+The circular drive uses a directed ring of 120 LIF cells (Fig.~\ref{fig:cycle}). One initial spike seeds the warm-up. Every 2.5 ms each cell integrates the preceding cell's binary spike $S$ using integer synaptic current and voltage
 \[
  I^+=\lfloor63I/64\rfloor+1024S,\quad
  v^-=\lfloor31v/32\rfloor+I^+.
@@ -163,18 +163,6 @@ At $v^-\ge12850$ it spikes and clears both states. The threshold is first reache
 \end{figure}
 
 Each spike injects a fixed two-component weight into $p=4$ cascaded filters $x^+=x+(d-x)/64$, with input $d$. To compensate filter lag and attenuation, cell $j=0,\ldots,119$ has complex weight $20H^p\exp[i(\phi_*-\pi+2\pi j/120)]$, where $H=1+63(1-\exp[-2\pi i/2400])$. Real and imaginary outputs replace $u$ in the drive and delayed sensory projections. Filtering remains floating point.
-
-\begin{figure*}[t]
-\centering\includegraphics[width=.99\textwidth]{maps}
-\caption{Smooth E--I peak relief on 1,186 admissible placements at zero phase with an exact template. Steps are 1 mm in radius and 2.5 percentage points in station. Gray cells fail insertion criteria. All panels use the same scale.}
-\label{fig:maps}
-\end{figure*}
-
-\section{Numerical Experiments}
-\subsection{Geometry and paired trials}
-After one warm-up turn, a stationary sphere appears at the start of the scored turn. The free circle has 90.0 mm radius and less than 0.02 mm radial range. We independently sample uniform station $\xi\in[0.4,1]$, radius $R\in[6,24]$ mm, offset $f\in[-0.75,0.75]$ and mid-turn phase $\phi_*\in[0,2\pi)$. The center is the mid-turn free point $x(\xi L)$ shifted by $f(R+r(\xi L))$ radially outward in the sweep plane. We require 3 mm initial clearance and a positive dot product of projected center and mid-turn tip. This excludes many proximal placements. Station specifies placement, not contact location.
-
-Controllers share initial conditions and noise draws. Passive drive sets $p_i=0$. Independent Gaussian gauge noise has nominal standard deviation (SD) 0.04 N per reading. We average four noisy free sweeps for the template unless noted.
 
 \begin{table*}[t]
 \centering\footnotesize
@@ -204,140 +192,96 @@ RC+$\theta$ & 0.2400 & 15.46 & 14.95 & 12.61 & 89.6 & 0.78 & 7.85 & 357.5 & 974 
 \par\smallskip
 \parbox{.98\textwidth}{\footnotesize First three gains fixed. Peak and impulse give median paired relief from passive drive. RMS and $V$ changes use the same reference. Positive $Q_h$ relief indicates less force-rate variation than original E--I. Delay measures time from first passive load to 0.10 mm payout. All active methods reached this threshold after contact.}
 \end{table*}
+
+\subsection{Fast sensory input}
+In the \emph{shared} controller, six additional sensory cells modulate smooth E--I. Each updates $v^-=0.6v+[|\Delta T_i|-0.09]_+$, fires at 0.16, resets and ignores the next four ticks. A new spike sets facilitation $a$ to one if a second channel fired in the current or previous two bins. Otherwise $a$ decays by a factor of 0.8. We multiply $b_r$ by $1+3a(1-s)$, where suppression $s$ decays by 0.95 before use and resets to one after any excitatory spike. Coincidence changes the gain while the projection still determines direction.
+
+\section{Circular Encounters}
+\subsection{Geometry and paired trials}
+After one warm-up turn, a stationary sphere appears at the start of the scored turn. The free circle has 90.0 mm radius and less than 0.02 mm radial range. We independently sample uniform station $\xi\in[0.4,1]$, radius $R\in[6,24]$ mm, offset $f\in[-0.75,0.75]$ and mid-turn phase $\phi_*\in[0,2\pi)$. The center is the mid-turn free point $x(\xi L)$ shifted by $f(R+r(\xi L))$ radially outward in the sweep plane. We require 3 mm initial clearance and a positive dot product of projected center and mid-turn tip. This excludes many proximal placements. Station specifies placement, not contact location.
+
+Controllers share initial conditions and noise draws. Passive drive sets $p_i=0$. Independent Gaussian gauge noise has nominal standard deviation (SD) 0.04 N per reading. We average four noisy free sweeps for the template unless noted.
+
 \emph{Comparison.} We reuse the earlier sphere benchmarks for direct comparison. After freezing smooth E--I, we matched each alternative to its median peak relief on 128 development placements (seed 61031). We tried 13 gains $G_0 2^{k/2}$, $k=-6,\ldots,6$. Anchors were 4 for proportional, 0.3 for relay and bank, 0.12 for RC+$\theta$ and 1.2 otherwise. We interpolated log gain at the first crossing or selected maximum relief if unattained. We retained a fixed single LIF alongside its retuned version. All fitted methods share the new follower, decay and deadband.
 
 We scored 1,024 placements (seed 61033) and ran separate circuit and motor ablations on 1,024 (72061). On 256 placements (61034) we varied noise, including a stationary lag-one autoregression with coefficient 0.8 at 0.20 N SD. We also evaluated 256 new placements (82909) with both spiking and rate drives. The two drives use the same physical positions fixed by the rate reference, with separate free templates.
 
-\emph{Irregular obstacles.} We placed a star, crescent and twisted S at the sphere center using 11 overlapping balls each. Their local horizontal axis has azimuth $\phi_*+0.94$ rad. The vertical axis follows the undeformed arm. The S curves out of this plane. At scale $R$, the star has five radial pairs at $0.91R$ and $1.48R$ around a hub. The crescent follows a $4.36$ rad arc with thinning ends. The S spans $3.44R$ vertically between end centers. We kept the first 128 placements (seed 54771) with 3 mm initial clearance for every shape and the sphere. Neither contact outcome nor controller success entered selection.
+We also compared the shared reflex with smooth E--I on 1,024 fresh placements (91673) and 256 clear turns per noise level (91674). A separate set of 128 matched positions tested a sphere and three compound surfaces (Supplement S1).
 
 \subsection{Endpoints}
 Peak relief is $100(1-F_{\rm peak}/F_{\rm passive})$. We integrate normal force at each mechanical step for impulse. A peak rise over 1\% is adverse. We measure 3-D tip RMS error from the time-matched free path and velocity variation $V=\sum_k\norm{v_{k+1}-v_k}$ using 10 ms tip differences divided by the sample interval. Higher $V$ indicates larger or more frequent velocity changes. Passage requires over 0.95 net turns in unwrapped azimuth, projected radius above 10 mm and a final 0.5 s free of contact within 5 mm of reference. Intervals use 10,000 whole-placement bootstrap resamples of paired medians (95\% percentile). Delay measures time from passive contact to $|y|\ge0.10$ mm at mechanical resolution. This threshold also defines an unsolicited release on a clear turn.
 
 Force-rate variation $Q_h=h^{-1}\sum_k|F_{k+1}-2F_k+F_{k-1}|$ measures changes in slope over the scored turn. We use raw 400 Hz samples and repeat at 100 Hz on bin maxima. We compare $Q_h$ with original E--I, retaining passive drive as the reference for peak and impulse relief.
 
-Positive spool work $W_+$ sums $[((T_i^+)^2-(T_i^-)^2)/(2k_t)]_+$ over cables and steps, with tensions before and after each command at the same pose.
+\subsection{What improved the response?}
+All methods passed the 1,024 test placements (Table~\ref{tab:matched}). Smooth E--I reduced peak load by a paired median 16.52\% (95\% interval 15.60--17.45\%) and impulse by 13.52\% from passive. Three peaks rose by over 1\%. The inward offset in Fig.~\ref{fig:response}C recruits the opposite pool. On 1,024 separate placements, removing the direction gate increased adverse peaks from zero to 49. Disconnecting cross-inhibition changed only 21 peaks at saved precision.
 
-\section{Results}
-\subsection{Smoothing and load relief}
-All controllers passed all 1,024 sphere trials (Table~\ref{tab:matched}). Smooth E--I reduced peak force by a median 16.52\% (95\% interval 15.60--17.45\%) and impulse by 13.52\% relative to passive drive. Three peaks exceeded passive by over 1\%, with a worst increase of 18.91\%. At the 90\% station in Fig.~\ref{fig:response}B, smooth E--I reduced the passive 1.38 N peak to 0.55 N. The original E--I peak was slightly lower at 0.53 N. The inner obstacle in panel C recruits the opposite pool.
+Smooth E--I reduced $Q_h$ by 89.98\% from original E--I at 400 Hz, but only 21.23\% on 100 Hz bin maxima. Changing the follower alone reduced $Q_h$ by 90.4\% in the ablations. A single LIF trailed smooth E--I by a paired median 0.42 percentage points in peak relief. Leaky RC exceeded it by 0.39 points and responded 76 ms earlier. At 0.20 N independent noise RC triggered on all 256 clear turns, smooth E--I on 212 and single LIF on none.
 
-Smooth E--I reduced $Q_h$ on every placement, by a median 89.98\% (89.66--90.27\%) from original E--I. At 100 Hz the reduction was 21.23\% (20.37--22.19\%). Bin maxima obscure rapid changes at command boundaries. Median $Q_h$ fell from 585 to 59 N/s, close to passive drive at 52 N/s. Peaks fell in 853 comparisons, while paired RMS error increased by 0.263 mm (0.243--0.282 mm). Feedback cannot prevent first touch.
-
-\subsection{Separating the motor and the circuit}
-Changing only the original follower recovered nearly all the smoothing with little change in peak relief (Table~\ref{tab:ei}). Conversely, holding payout between ticks with the new gain, decay and deadband gave more relief but higher $Q_h$ than original E--I.
-
-\begin{table}[t]
-\centering\footnotesize\setlength{\tabcolsep}{3pt}
-\caption{Ablations on 1,024 separate sphere placements}
-\label{tab:ei}
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-Controller & Peak & $Q_h$ relief & $\Delta V$ & Spikes & Adverse\\
-\midrule
-% begin ablation
-Smooth E--I & 16.78 & 89.9 & 4.0 & 70 & 0 \\
-Original E--I & 13.90 & 0.0 & 3.3 & 71 & 0 \\
-Follower alone & 13.69 & 90.4 & 0.1 & 82 & 1 \\
-Held follower & 17.57 & -21.6 & 9.2 & 54 & 0 \\
-Old gain & 15.91 & 90.3 & 0.6 & 84 & 1 \\
-Old deadband & 15.76 & 90.2 & 2.4 & 59 & 0 \\
-Old decay & 16.17 & 89.7 & 3.8 & 75 & 0 \\
-No cross-inhibition & 16.80 & 89.9 & 4.0 & 71 & 0 \\
-No adaptation & 17.30 & 89.2 & 10.5 & 94 & 2 \\
-No E recurrence & 16.82 & 90.2 & 2.3 & 63 & 0 \\
-Uniform thresholds & 15.99 & 89.5 & 7.2 & 64 & 0 \\
-No direction gate & 19.93 & 90.0 & 3.4 & 67 & 49 \\
-% end ablation
-\bottomrule
-\end{tabular}
-\par\smallskip
-\parbox{.97\columnwidth}{\footnotesize Percentages use the references in Table~\ref{tab:matched}. Follower alone changes the original controller's motor dynamics. Subsequent rows change one element of smooth E--I. Spikes count all reflex cells including disconnected interneurons.}
-\end{table}
-
-Removing the direction gate gave 49 adverse peaks versus zero with the gate. Equal thresholds synchronized recruitment and increased $V$. Without adaptation, the circuit emitted more spikes and failed one passage, the only failure in the ablations.
-
-With $b_r\ge0$ from rest, inhibition acts on a silent negative pool. The argument reverses for $b_r\le0$. Sign changes permit interaction. Disconnecting inhibition changed excitatory activity in 129 trials but only 21 peaks at saved precision, raising 13 and lowering eight. The largest change was 0.0242 N.
-
-\subsection{How much circuitry is needed?}
-Fixed single LIF gave 0.42 percentage points (pp) less paired relief than smooth E--I (0.34--0.52 pp), with four versus 63 median reflex spikes. Four cells narrowed the gap. Their paired advantage over smooth E--I was 0.05 pp ($-0.02$ to 0.13 pp) with 20 median spikes. A leaky accumulator exceeded smooth E--I by 0.39 pp (0.07--0.64 pp) and responded a paired median 76 ms earlier (69--85 ms). The smooth follower also benefited these simpler controls. Proportional feedback responded earliest but increased $V$ by 8.45\%.
-
-The response depends on placement (Fig.~\ref{fig:maps}). For stations $[0.4,0.6)$, $[0.6,0.8)$ and $[0.8,1]$ ($n=163,405,456$), smooth E--I median delays were 520, 420 and 190 ms. Median relief was 10.3\%, 15.9\% and 32.0\%. Relief was 13.8\% for radii below 12 mm and 17.1\% at or above 18 mm. Clearance selection couples size and station.
-
-\subsection{Noise and calibration}
-No method triggered on nominal clear turns. At 0.20 N independent noise smooth E--I triggered on 212 clear turns versus five for original E--I (Table~\ref{tab:noise}). In 112 contact trials it acted before passive contact, complicating interpretation of relief. Single LIF and thresholded RC rejected independent noise more consistently. With correlated noise smooth E--I acted early in every trial and failed seven passages.
-
-\begin{table}[t]
-\caption{Noise follow-up with 256 paired sweeps per condition}
-\label{tab:noise}
-\centering\footnotesize
-\setlength{\tabcolsep}{3.2pt}
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-&\multicolumn{2}{c}{Peak relief (\%)}&\multicolumn{3}{c}{Clear triggers (count)}\\
-\cmidrule(lr){2-3}\cmidrule(l){4-6}
-Controller&Nominal&High&High&Higher&AR\\
-\midrule
-% begin noise
-Smooth E--I & 15.82 & 16.75 & 212 & 256 & 256 \\
-Original E--I & 12.51 & 12.04 & 5 & 146 & 255 \\
-Single LIF & 15.62 & 15.92 & 0 & 5 & 244 \\
-Four cells & 16.04 & 16.45 & 83 & 245 & 256 \\
-Leaky RC & 17.28 & 16.64 & 256 & 256 & 256 \\
-RC+$\theta$ & 14.61 & 14.76 & 1 & 26 & 256 \\
-% end noise
-\bottomrule
-\end{tabular}
-\par\smallskip
-\parbox{.96\columnwidth}{\footnotesize Nominal, high and higher denote independent gauge SDs of 0.04, 0.20 and 0.24 N. AR has SD 0.20 N and lag-one correlation 0.8. A clear trigger means any $|y|\ge0.10$ mm in a turn without obstacles.}
-\end{table}
+On the fresh placements, adding sensory cells advanced payout by a paired median 77.5 ms (70--83.75 ms) and reduced peak load by 3.86\% (3.55--4.07\%) relative to smooth E--I. Both passed every trial. Payout was earlier in 1,022 trials, yet 83 peaks increased. The shared reflex triggered on 0/256 clear turns at 0.04 N noise and 13/256 at 0.08 N. Shape also mattered. Smooth E--I increased passages from 78 to 95 of 128 around a star but reduced them from 125 to 123 around a twisted S.
 
 \begin{figure*}[t]
-\centering\includegraphics[width=.95\textwidth]{shapes}
-\caption{Unfiltered mechanical samples. A, a 240 ms detail from the tip sphere in Fig.~\ref{fig:response}B. B--D, encounters at station 78\%, scale 15 mm and zero offset. Insets show projected lobes. The trace sums simultaneous normal loads. Smooth payout suppresses small oscillations while changes of contact surface remain visible.}
-\label{fig:shapes}
+\centering\includegraphics[width=.99\textwidth]{fields}
+\caption{Two random fields and the cost of yielding. A and B show simulated tip paths in the first sweep, viewed from the mount. Disks project spheres at different depths. C shows the corresponding loop loads. D compares work at 6 s across 72 random cases. Blue marks joint successes and gray all others. The dashed diagonal marks equality. E and F show mean fastest qualifying speed as the force limit varies. Local E--I and six sensory cells coincide at every plotted limit. Dotted lines mark 0.8 N.}
+\label{fig:fields}
 \end{figure*}
 
-\subsection{Passage around irregular surfaces}
-Smooth E--I converted 21 passive star failures to passes and four passes to failures (Fig.~\ref{fig:shapes}, Table~\ref{tab:shapes}). Original E--I also passed 95 star trials. The crescent exchanged four failures and four successes. On the twisted S, smooth E--I lost two passes despite the largest peak relief. Relief includes failures.
+\section{Work and Speed on Noncircular Paths}
+\subsection{Shared versus tendon-local control}
+The ring now encodes a figure eight or asymmetric loop (Fig.~\ref{fig:fields}A--B). We replace $u$ by the decoded two-component bend command, preserving its amplitude, and use its rotated copy for the phase lead. The free tension template distinguishes the two crossings of the figure eight. No controller receives the obstacle map or Cartesian error. The fixed-layout comparison holds each command for 10 ms.
 
-\begin{table}[t]
-\caption{Common placements, 128 trials per obstacle}
-\label{tab:shapes}
-\centering\footnotesize\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lrrrrrr@{}}
+Alongside passive and shared E--I, we tested three local reflexes. Each uses positive excess tension in six sensory cells. In the simplest, each spike adds 6 mm to its own payout target, capped at 12 mm with 0.22 s decay. Local E--I interposes six excitatory cells and six inhibitory cells acting on neighboring tendons. The trained variant adjusts five shared parameters by surrogate gradients, penalizing peak force, impulse, tracking error and tendon travel. All use hard spikes at test time.
+
+On a fixed six-sphere field with 32 test noise draws per path, the six sensory cells reproduced fixed local commands in all 64 comparisons. Training selected zero lateral inhibition. On the loop, trained local reduced median impulse from 1.145 to 0.831 N\,s versus shared E--I but increased RMS error from 12.41 to 15.44 mm and total travel from 265 to 311 mm. We froze all controllers before the speed tests. Supplement S3 gives the circuit and path definitions.
+
+\subsection{Measuring useful motion}
+We resampled the decoded ring output at 24 periods from 1 to 12 s. Each period had its own noise-free tension reference. We used a two-bin delay (20 ms) and 0.04 N gauge noise. We interpolated commands linearly between bin endpoints and evaluated moments at substep midpoint commands. After one clear warm-up, each trial scored two consecutive sweeps.
+
+Let $\ell_i=m_i-e_i\T Bq$ denote signed tendon extension. With linear interpolation between substep endpoints, positive mechanical work per sweep is
+\begin{equation}
+ W_+=\tfrac12\sum_{k,i}\left[\Delta m_{ik}\,k_t
+ \int_0^1[\ell_{ik}+\lambda\Delta\ell_{ik}]_+\,d\lambda\right]_+ .
+\end{equation}
+The factor of one half averages two sweeps. A slack cable contributes zero. This measures mechanical input and excludes holding current, transmission losses and regeneration.
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Frozen controllers on two paths per layout. Work and peak load include failed attempts at 6 s.}
+\label{tab:fields}
+\begin{tabular*}{.99\textwidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
 \toprule
-&\multicolumn{3}{c}{Relief (\%)}&&\multicolumn{2}{c}{Passes}\\
-\cmidrule(lr){2-4}\cmidrule(l){6-7}
-Shape & Peak & Impulse & $Q_h$ & Adverse & Passive & E--I\\
+&\multicolumn{5}{c}{Random placement (72 cases)}&\multicolumn{5}{c}{Shallow contact (24 cases)}\\
+\cmidrule(lr){2-6}\cmidrule(l){7-11}
+Controller & $W_+$ (mJ)& Peak (N)& Pass 6 s & Any & Sweeps/min & $W_+$ (mJ)& Peak (N)& Pass 6 s & Any & Sweeps/min\\
 \midrule
-% begin shapes
-Sphere & 18.38 & 16.7 & 89.8 & 1 & 128 & 128 \\
-Star & 24.54 & 36.7 & 83.5 & 1 & 78 & 95 \\
-Crescent & 23.16 & 22.6 & 79.6 & 9 & 121 & 121 \\
-Twisted S & 32.82 & 41.9 & 86.1 & 7 & 125 & 123 \\
-% end shapes
+\csname @@input\endcsname field_rows.tex
 \bottomrule
-\end{tabular}
+\end{tabular*}
 \par\smallskip
-\parbox{.96\columnwidth}{\footnotesize Smooth E--I versus passive drive for peak load, impulse and adverse peaks. $Q_h$ relief uses original E--I at the same shape and placement.}
-\end{table}
+\parbox{.98\textwidth}{\footnotesize Work and peak are means of within-case medians. Pass 6 s and Any count cases qualifying at 6 s or at any tested period. Throughput averages the fastest qualifying speeds, assigning zero to infeasible cases. The shallow set is an exploratory follow-up.}
+\end{table*}
 
-A single LIF passed 95, 122 and 123 trials on the star, crescent and twisted S, respectively. RC passed 94, 121 and 124. The small differences between controllers do not support a special ability of the E--I network to navigate concavities.
+We required peak summed normal load $\le0.8$ N and each full tendon command rate $\le50$ mm/s. In each cycle, the tip had to visit 12 ordered free-path midpoints within 40 mm in their respective time windows, keep 3-D RMS error within 20 mm, finish within 15 mm and unload. The target was the free six-second trajectory at matched phase. These illustrative limits score commands without clipping them. A speed qualified with at least 15 of 16 paired noise draws passing, or one deterministic passive pass. For each case we took $60/P$ at the shortest qualifying period $P$ in seconds, or zero if none passed. Throughput is the mean across cases. This estimates performance with advance speed selection.
 
-\subsection{Numerical sensitivity and implementation}
-In 256 new sphere trials both CPGs passed every placement. Smooth E--I reduced peak force by 18.91\% with the ring and 18.76\% with the rate oscillator. The median within-placement difference was below 0.01 pp. Force-rate variation fell 89.55\% (88.91--90.21\%) from original E--I on the spiking drive.
+\subsection{Does the fixed-field advantage transfer?}
+On the six-sphere figure eight, shared E--I qualified at 2.5 s versus 7 s for passive. Both reached 2.5 s at 0.9 N. We then sampled three layouts per sphere count from 1 to 12, with randomized azimuth, radial position, depth (130--245 mm) and radius (7--18 mm). We excluded overlap and initial contact. Each layout appeared on both paths. The 72 path--layout cases include 57 where no controller qualified (Table~\ref{tab:fields}).
 
-On the first 128 benchmark cases with the rate CPG, quartering $h$ changed smooth E--I peak force by a median absolute 0.30\% relative to the refined calculation. At $\mu=0.8$, passive and smooth E--I failed ten and nine passages. Increasing $E$ by 10\% after calibration triggered all 128 clear sweeps. Recalibration eliminated these responses.
+At 6 s, shared E--I used 24.8\% less mean positive work than passive across all attempts. Mean worst-cycle RMS error rose from 21.84 to 24.69 mm. In the 14 jointly successful cases, work fell only 3.8\% (600.1 to 577.5 mJ), peak load fell from 0.430 to 0.379 N and RMS rose from 3.39 to 3.73 mm. These cases describe an easier subset (Fig.~\ref{fig:fields}D).
 
-The median positive spool work was 651 mJ for passive drive and 611 mJ for smooth E--I. RC required a paired median 1.22 mJ less than smooth E--I (0.21--2.26 mJ). We did not measure electrical energy, processor power or hardware latency.
+Shared E--I was faster twice, tied 64 times and slower six times. Its mean difference from passive was $-0.16$ sweeps/min (95\% interval $-0.59$ to $+0.30$, 10,000 paired layout resamples within counts). Retesting the chosen periods on 32 fresh noise draws confirmed 14 of 15 shared cases at a 29/32 threshold. No replacement period was sought.
 
-\section{Discussion and Conclusion}
-Passive flexibility sufficed for nominal spheres. The direction gate limited adverse peaks and motor filtering suppressed rapid load changes. Simpler controllers also benefited from filtering. Spikes offer a common rhythm and reflex interface, with no demonstrated hardware advantage. Sensitivity to gauge noise, template drift, loss of the circulating spike and unmodeled backlash limits transfer. Decoding remains floating point.
+No layout with five or more spheres qualified in the first sample. We therefore sampled 12 additional layouts, one per count, limiting nominal intrusion into the free swept volume to 1--6 mm. Passive and shared both passed all 24 cases at 6 s. Shared saved 1.9\% in work and tied passive speed in 23 cases. All five methods met the force criterion at 6 s. The command-rate limit rejected 11 local and 18 trained cases. Removing that limit raised local passes from 13 to 24 and trained passes from six to 23.
 
-A physical test should randomize passive, original, smooth and RC trials on instrumented spheres and a star fixture with motion capture. A Loihi comparison should include sensing, communication and interpolation energy and latency against a microcontroller running the same algorithm.
+\section{Implementation and Discussion}
+We separately replaced only the six sensory LIF updates with Loihi 1 hardware. The host retained preprocessing, coincidence, directional feedback, the CPG and the simulated arm. The chip matched an integer predictor in all six trials. Three nominal trials matched floating point in all 10,800 channel-bins. In three trials selected for predicted quantization sensitivity, the chip and floating-point model differed in 118--494 channel-bins per trial. A changed spike can alter coincidence, subsequent tendon commands and later inputs. Closed-loop tip trajectories differed by up to 3.37 mm (Supplement S2). Median client times of 11.50--11.95 ms exceeded the 10 ms control period. Simulation waited for each reply.
+
+\subsection{What does spiking contribute?}
+In 256 additional circular placements, smooth E--I gave 18.91\% median peak relief with the ring and 18.76\% with a rate oscillator. Their median paired difference was below 0.01 percentage points. The ring provides a common event representation for motion and feedback. Floating-point decoding, host communication and partial deployment leave the electrical cost of that representation unresolved.
+
+The 149,760 field trials cover 48 layouts (Supplement S4). The ranking depends on both load and tendon-rate limits. The circular ablations favor directional release and smooth motor commands. Simple controls matched much of the E--I benefit on circles. The field tests omitted the analog baselines, so they cannot establish a spiking advantage over RC. Fast sensory gain reduced delay but sometimes increased load. Less work on a blocked sweep need not improve task performance. The randomized tests give no clear throughput advantage, and three layouts per count limit precision. The overdamped model and time-scaled replay cannot establish physical speed. Instrumented arm tests should measure gauge drift, motor rates, contact loads and electrical input separately.
 
 \section*{Acknowledgment}
-OpenAI Codex generated the simulation and analysis code, derived the controller, searched the literature, produced the figures and drafted all sections from the proposed research question. All encounter data are simulated.
+OpenAI Codex derived the controller, generated simulation and analysis code, searched the literature, produced figures and drafted the manuscript from the proposed question. All arm and contact trajectories are simulated.
 
 \input{references}
 \end{document}

@@ -1,12 +1,18 @@
 # How Much Feedback Does a Tendon-Driven Soft Arm Need to Yield?
 
-[Six-page paper](paper.pdf) · [LaTeX source](paper-source.zip) · [Before and after video](demo.mp4) · [Research log](PROGRESS.md) · [Hardware protocol](HARDWARE.md)
+[Six-page paper](paper.pdf) · [Four-page supplement](supplement.pdf) · [LaTeX source](paper-source.zip) · [Before and after video](demo.mp4) · [Research log](PROGRESS.md) · [Hardware protocol](HARDWARE.md)
+
+**Randomized study** · [Animation](../../../deployment_loihi/random.mp4) · [Field results and reproduction](../../../deployment_loihi/RANDOM_FIELDS.md) · [Mechanical work](../../../deployment_loihi/WORK_SPEED.md) · [Tendon-local comparison](../../../deployment_loihi/LOCAL.md) · [Surrogate training](../../../deployment_loihi/SURROGATE.md) · [Loihi 1 sensory substitution](../../../deployment_loihi/QUANT.md)
+
+**Which controller is which?** Smooth E–I is the 32-cell directional controller in the original circle benchmark. Shared E–I adds the six fast sensory cells and is the reference for the noncircular and speed experiments. Local E–I has a separate excitatory and inhibitory cell per tendon. The direct six-cell control omits those interneurons. Trained local uses the minimum-validation-loss checkpoint. Only the separate sensory substitution tests used the chip. All mechanics are simulated.
+
+At six seconds per sweep, shared E–I saved 24.8% in mean positive mechanical work over all 72 random cases and 3.8% where both it and passive control passed. The speed envelope showed no consistent shared advantage. The 24 shallow-contact cases are a separate follow-up. The paper's new Figure 4 and Table II use the same recorded two-cycle trials. The supplement preserves the full motor, noise and shape comparisons and adds timing, hardware, training and confirmation details.
 
 **Fast sensory extension** · [Results and protocol](SENSORY.md) · [Membrane potential animation](sensory.mp4) · [Comparison figure](figures/sensory.pdf)
 
-The primary controller is **smooth E–I**. A 120-cell spiking central pattern generator drives a six-second sweep. Six tendon gauges and a phase-indexed free template supply a 32-cell reflex with no obstacle coordinates or load measurements. Each 100 Hz reflex update changes a target. Two serial 50 ms motor filters evolve at 400 Hz with a 60 mm/s signed slew bound. The new deadband, gain and target decay are 0.04 N, 1.8 mm and 380 ms. [Primary settings and experiments](primary.py) define this configuration once. The earlier held controller is the explicit original comparator.
+The original circular controller is **smooth E–I**. A 120-cell spiking central pattern generator drives a six-second sweep. Six tendon gauges and a phase-indexed free template supply a 32-cell reflex with no obstacle coordinates or load measurements. Each 100 Hz reflex update changes a target. Two serial 50 ms motor filters evolve at 400 Hz with a 60 mm/s signed slew bound. The new deadband, gain and target decay are 0.04 N, 1.8 mm and 380 ms. [Primary settings and experiments](primary.py) define this configuration once. The earlier held controller is the explicit original comparator.
 
-The [main comparison](results/motor_test.csv) contains 1,024 placements. Smooth E–I reduced median paired peak load 16.52% from passive drive and force-rate variation 89.98% from original E–I. It added 0.263 mm median paired tracking error relative to original E–I. The [ablations](results/motor_ablation.csv) attribute most smoothing to the follower. A simple RC controller gave 17.03% peak relief with the same motor dynamics. Smooth E–I triggered in 212 of 256 [clear turns at 0.20 N gauge noise](results/motor_noise.csv), compared with none for the single LIF. Nominal gauge noise was 0.04 N. There are no new hardware measurements.
+The [main comparison](results/motor_test.csv) contains 1,024 placements. Smooth E–I reduced median paired peak load 16.52% from passive drive and force-rate variation 89.98% from original E–I. It added 0.263 mm median paired tracking error relative to original E–I. The [ablations](results/motor_ablation.csv) attribute most smoothing to the follower. A simple RC controller gave 17.03% peak relief with the same motor dynamics. Smooth E–I triggered in 212 of 256 [clear turns at 0.20 N gauge noise](results/motor_noise.csv), compared with none for the single LIF. Nominal gauge noise was 0.04 N. This circle benchmark used simulated neurons.
 
 ### Animation
 
@@ -59,15 +65,17 @@ From this directory, set `PYTHON` on the make command line if the repository vir
 
 ```sh
 make check                   # Native library, independent checks and summaries
-make paper                   # Refresh figures from stored cases, typeset six pages
+make paper                   # Refresh figures and typeset both documents
 make movie                   # Regenerate the side-by-side numerical video
 make package                 # Assemble the standalone LaTeX source ZIP
-make reproduce               # Replace all CSVs by rerunning the entire experiment
+make reproduce               # Rerun original circular studies, then rebuild with saved follow-ups
 ```
 
-`make check` writes `build/estimates.txt`, `build/comparisons.txt`, `build/host_trace.csv` and `build/integer_trace.csv`. `make reproduce` also runs the checks, typesetting, packaging and movie generation. The numerical and plotting code only needs NumPy and Matplotlib in Python. The TeX-only package can be built with `latexmk -pdf main.tex` in a clean directory containing the two TeX files, ieeeconf.cls and figures/. The class is the same one used for the previous local manuscript and retains its original licensing header.
+`make check` writes `build/estimates.txt`, `build/comparisons.txt`, `build/host_trace.csv` and `build/integer_trace.csv`. `make reproduce` also runs the checks, typesetting, packaging and movie generation. The numerical and plotting code only needs NumPy and Matplotlib in Python. Unzip the TeX package into a clean directory, then run `latexmk -pdf main.tex` and `latexmk -pdf supplement.tex` there. The source archive includes all required tables and plots. The class is the same one used for the previous local manuscript and retains its original licensing header.
 
-Run `make primary` to refresh just the new study, its checks, package and movie. Use `python check_tables.py --write` only when intentionally updating the printed data after new results. The default check fails on stale rows. Replaying the published reference also runs legacy regression checks.
+Run `make primary` to refresh the smooth circular study, its checks, package and movie. Use `python check_tables.py --write` only when intentionally updating the printed data after new results. The default check fails on stale rows. Replaying the published reference also runs legacy regression checks.
+
+Use `make sensory` or the experiment-specific reproduction sections linked above to rerun follow-up studies. The manuscript build reads the saved hardware summaries and never connects to the board. The field audit recalculates the speed envelopes from both NPZ archives, checks the trial summaries and confirmation counts, and verifies the tables against the records. To refresh Table II after deliberately changing the field study, run `python field_evidence.py --write`. The plotted examples are the first paired draws for layouts 20 and 8. Their peak loads and work are checked against the trial archives.
 
 ## Earlier experiments and shared code
 
@@ -98,7 +106,7 @@ In CSVs, s denotes the station fraction, R the sphere radius, f the signed offse
 
 ## Submission status
 
-The PDF is anonymous and includes an AI-use acknowledgment. [IEEE RAS lists March 1, 2027 for IROS submissions](https://www.ieee-ras.org/event/2027-ieee-rsj-international-conference-on-intelligent-robots-and-systems-iros-70525/). [RoboSoft 2027](https://robosoft27.com/call-for-papers/) has closed contributed papers. The specific IROS 2027 template, review anonymity, page allowance and submission PDF checks must be reconfirmed from the final author kit. Confirm authorship, affiliations, funding, data release and the [IEEE AI disclosure](https://open.ieee.org/author-guidelines-for-artificial-intelligence-ai-generated-text/) with the human authors. This is an unsubmitted numerical manuscript. No chip benchmarking or physical validation has been performed.
+The PDF is anonymous and includes an AI-use acknowledgment. [IEEE RAS lists March 1, 2027 for IROS submissions](https://www.ieee-ras.org/event/2027-ieee-rsj-international-conference-on-intelligent-robots-and-systems-iros-70525/). [RoboSoft 2027](https://robosoft27.com/call-for-papers/) has closed contributed papers. The specific IROS 2027 template, review anonymity, page allowance and submission PDF checks must be reconfirmed from the final author kit. Confirm authorship, affiliations, funding, data release and the [IEEE AI disclosure](https://open.ieee.org/author-guidelines-for-artificial-intelligence-ai-generated-text/) with the human authors. This manuscript remains unsubmitted. The sensory substitution uses Loihi 1 with a simulated plant. The physical arm and full controller on chip remain untested.
 
 ## Neural circuit extension
 
@@ -123,7 +131,7 @@ The short names below match the CSV records. Each controller uses the same calib
 | filtered | A leaky input stage and a second threshold before the RC accumulator, added after the clear trials |
 | fixed | C99 integer projection, gate, four cells, decoder and follower, with host-supplied phase weights |
 
-[compare.py](compare.py) runs the gain and noise studies with the alternatives in [circuits.h](circuits.h). [fixed_reflex.h](fixed_reflex.h) is self-contained. [competition.py](competition.py) replays full and disconnected circuits with matched disturbances. [verify_matched.py](verify_matched.py) independently checks all six command jumps at every step of a test trajectory and replays the integer policy. [check_tables.py](check_tables.py) checks all 145 numeric entries in the manuscript tables against the paired records at the displayed precision.
+[compare.py](compare.py) runs the gain and noise studies with the alternatives in [circuits.h](circuits.h). [fixed_reflex.h](fixed_reflex.h) is self-contained. [competition.py](competition.py) replays full and disconnected circuits with matched disturbances. [verify_matched.py](verify_matched.py) independently checks all six command jumps at every step of a test trajectory and replays the integer policy. [check_tables.py](check_tables.py) checks the original four circular tables across the paper and supplement. [field_evidence.py](field_evidence.py) checks the four additional tables.
 
 | Data | Design |
 | --- | --- |
