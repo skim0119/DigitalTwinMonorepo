@@ -4,19 +4,24 @@
 #include "local_ei.h"
 #include "surrogate.h"
 
-extern "C" void period(double *weights, double *xy) {
+extern "C" void period_record(double *weights, double *xy,
+                              unsigned char *events) {
   SpikeRing ring(0, 4);
   for (int i = 0; i < 120; ++i) {
     ring.wx[i] = weights[2 * i];
     ring.wy[i] = weights[2 * i + 1];
   }
   for (int i = -2400; i < 2400; ++i) {
-    ring.tick(nullptr);
+    ring.tick(i >= 0 && events ? events + i * SpikeRing::N : nullptr);
     if (i >= 0) {
       xy[2 * i] = ring.x[3];
       xy[2 * i + 1] = ring.y[3];
     }
   }
+}
+
+extern "C" void period(double *weights, double *xy) {
+  period_record(weights, xy, nullptr);
 }
 
 // Mean tension along a substep with linearly varying extension in mm.
@@ -41,9 +46,10 @@ static Six stretch(const Body &b, const Six &cmd, const Six &c, const Six &s) {
     z[i] = cmd[i] - x * c[i] - y * s[i];
   return z;
 }
-extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
-                     int mode, double *par, double *ref, double *noise, int sub,
-                     double *data) {
+extern "C" int sweep_record(double *geom, double *xy, int n, double *balls,
+                            int count, int mode, double *par, double *ref,
+                            double *noise, int sub, double *data, double *pose,
+                            double *load, double *spikes) {
   Body b(geom, 1.);
   Reflex shared;
   LocalEI local;
@@ -76,12 +82,16 @@ extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
                  3;
         }
         double boost = 3 * shared.sensor.tick(err, nullptr, false);
+        for (int i = 0; i < 6; i++)
+          trace[i] = shared.sensor.recent[i] == 5;
         shared.update(23, r * rot < 0 ? r : rot, 1.8, .04, exp(-.01 / .38), .6,
                       0, .1, nullptr, true, boost);
       } else if (mode == 2)
         local.tick(err.data(), par, trace);
       else
         trained.tick(err.data(), par, trace, anchor, false, mode == 3);
+      if (spikes)
+        copy_n(trace, 6, spikes + 6 * t);
     }
     for (int m = 0; m < 4; m++) {
       if (mode == 1) {
@@ -130,6 +140,9 @@ extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
         double f = b.compound(dt, .08, moment, 5., contacts);
         if (!isfinite(f))
           return 2;
+        if (load)
+          for (int j = 0; j < count; j++)
+            load[t * count + j] = max(load[t * count + j], contacts[j].load);
         row[9] = max(row[9], f);
         row[10] += dt * f;
       }
@@ -146,6 +159,16 @@ extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
       stretch0 = z1;
     }
     old = end;
+    if (pose && t >= -1) {
+      b.pose();
+      for (int j = 0; j <= N; j++) {
+        double *p = pose + 84 * (t + 1) + 4 * j;
+        p[0] = b.x[j].x;
+        p[1] = b.x[j].y;
+        p[2] = b.x[j].z;
+        p[3] = b.r[j];
+      }
+    }
     if (t >= 0) {
       b.pose();
       row[6] = b.x[N].x;
@@ -154,4 +177,11 @@ extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
     }
   }
   return 0;
+}
+
+extern "C" int sweep(double *geom, double *xy, int n, double *balls, int count,
+                     int mode, double *par, double *ref, double *noise, int sub,
+                     double *data) {
+  return sweep_record(geom, xy, n, balls, count, mode, par, ref, noise, sub,
+                      data, nullptr, nullptr, nullptr);
 }
