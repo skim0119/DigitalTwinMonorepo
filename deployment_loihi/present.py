@@ -1,0 +1,225 @@
+"""Render two 6 s trials at half speed with a peak summary hold."""
+
+import ctypes as ct
+from functools import lru_cache
+import subprocess
+import sys
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+render = ct.CDLL("build/render.so").render
+P, Int, F = ct.c_void_p, ct.c_int, ct.c_double
+render.argtypes = [P, Int, Int, Int, F, F, F, P, P, P, Int, P]
+render.restype = None
+ink = "#132e44"
+muted = "#435d70"
+colors = ["#a23c35", "#215ea4", "#007569"]
+pigments = np.array([[205, 87, 73], [52, 127, 205], [15, 153, 133]], float)
+
+
+@lru_cache(None)
+def font(size, bold):
+    return ImageFont.truetype(
+        "/System/Library/Fonts/Supplemental/Times New Roman"
+        + (" Bold" if bold else "")
+        + ".ttf",
+        size,
+    )
+
+
+def scene(case, number):
+    z = np.load("build/" + case + ".npz")
+    force, pay, spikes = z["force"], z["payout"], z["spikes"]
+    az, el = np.radians([28, 24])
+    c, s = np.cos(az), np.sin(az)
+    u, v = np.cos(el), np.sin(el)
+    cam = np.array([[c, s, 0], [-s * v, c * v, u], [s * u, -c * u, v]])
+    xyz = np.ascontiguousarray(z["shapes"][:, :, :, :3] @ cam.T)
+    radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
+    ball = np.r_[cam @ z["center"], 14.0]
+    peaks = force.max(axis=1)
+
+    def frame(k, summary=False):
+        img = Image.new("RGB", (1600, 900), "#edf2f5")
+        d = ImageDraw.Draw(img)
+
+        def label(x, y, a, n=24, col=ink, b=False, anchor="lm"):
+            d.text((x, y), a, font=font(n, b), fill=col, anchor=anchor)
+
+        d.rectangle((0, 0, 1600, 94), ink)
+        label(
+            36,
+            32,
+            "Reactive compliance   /   " + case.split("_")[0].capitalize() + " contact",
+            40,
+            "white",
+            True,
+        )
+        label(
+            38,
+            72,
+            "Simulated tendon-driven arm     •     14 mm radius sphere     •     Same circular command",
+            23,
+            "#c5dae7",
+        )
+        label(1562, 32, f"{k / 100:.2f} s   /   6.00 s", 30, "white", True, "rm")
+        label(
+            1562,
+            71,
+            f"Trial {number} of 2    •    Half speed",
+            22,
+            "#c5dae7",
+            False,
+            "rm",
+        )
+        for j, (title, desc) in enumerate(
+            [
+                ("Feedback off", "Passive compliance"),
+                ("Feedback on", "Floating-point LIF"),
+                ("Feedback on  /  Loihi 1", "Recorded sensory spikes"),
+            ]
+        ):
+            x = 26 + j * 520
+            col = colors[j]
+            d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
+            label(x + 21, 140, title, 31, col, True)
+            label(x + 22, 174, desc, 23, muted)
+            w, h = 496, 354
+            arr = np.full((h, w, 4), 255, dtype=np.uint8)
+            sc = 1.20
+            ox, oy = 233, 319
+            render(
+                arr.ctypes.data,
+                4 * w,
+                w,
+                h,
+                sc,
+                ox,
+                oy,
+                xyz[j, k].ctypes.data,
+                radius.ctypes.data,
+                ball.ctypes.data,
+                1,
+                pigments[j].ctypes.data,
+            )
+            tile = Image.fromarray(arr)
+            td = ImageDraw.Draw(tile)
+
+            def path(a):
+                return [(ox + sc * q[0], oy - sc * q[1]) for q in a]
+
+            td.line(path(xyz[j, : k + 1, -1]), fill=col, width=2)
+            img.paste(tile, (x + 5, 187))
+            label(x + 18, 551, f"Force   {force[j, k]:.2f} N", 25, ink, True)
+            label(
+                x + 485,
+                551,
+                f"Peak   {force[j, : k + 1].max():.2f} N",
+                25,
+                col,
+                True,
+                "rm",
+            )
+            left, right = x + 60, x + 480
+            top, bot = 583, 679
+
+            def X(i):
+                return left + 420 * i / 600
+
+            def Y(a):
+                return bot - 38.4 * a
+
+            for a in range(3):
+                yy = Y(a)
+                d.line((left, yy, right, yy), "#dee6ea")
+                label(left - 10, yy, str(a), 19, muted, False, "rm")
+                for xx, dx in [(left, 6), (right, -6)]:
+                    d.line((xx, yy, xx + dx, yy), ink)
+            for i in range(7):
+                xx = X(i * 100)
+                for yy, dy in [(top, 5), (bot, -5)]:
+                    d.line((xx, yy, xx, yy + dy), ink)
+                label(
+                    xx,
+                    bot + 16,
+                    str(i) + (" s" if i == 6 else ""),
+                    18,
+                    muted,
+                    False,
+                    "mm",
+                )
+            d.line([(X(i), Y(a)) for i, a in enumerate(force[j, : k + 1])], col, 3)
+            d.rectangle((left, top, right, bot), outline=ink)
+            d.line((X(k), top, X(k), bot), muted)
+            label(
+                x + 19,
+                732,
+                "Sensory spikes" if j else "Reflex disabled",
+                22,
+                muted,
+                True,
+            )
+            label(right, 732, f"Payout   {pay[j, k]:.2f} mm", 22, col, False, "rm")
+            if j:
+                for r in range(6):
+                    yy = 756 + 9 * r
+                    d.line((left, yy, right, yy), "#dfe8ed")
+                    for i in np.flatnonzero(spikes[j - 1, : k + 1, r]):
+                        d.line((X(i), yy - 3, X(i), yy + 3), col, 2)
+                d.line((X(k), 752, X(k), 805), muted)
+            else:
+                label(x + 20, 778, "No active tendon release", 23, muted)
+        if summary:
+            msg = f"Peak force reduction vs. feedback off       Software   {100 * (1 - peaks[1] / peaks[0]):.1f}%        Loihi-assisted   {100 * (1 - peaks[2] / peaks[0]):.1f}%"
+        else:
+            msg = "Loihi 1 runs six sensory LIF cells. The host runs the directional E–I circuit, spiking CPG and arm simulation."
+        label(800, 859, msg, 26, ink, True, "mm")
+        return img
+
+    return frame
+
+
+if __name__ == "__main__":
+    scenes = [scene("distal_93", 1), scene("middle_42", 2)]
+    if "--preview" in sys.argv:
+        scenes[0](307).resize((960, 540)).save("build/check.png")
+    else:
+        with subprocess.Popen(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s",
+                "1600x900",
+                "-r",
+                "25",
+                "-i",
+                "-",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "16",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                "reactive.mp4",
+            ],
+            stdin=subprocess.PIPE,
+        ) as proc:
+            for frame in scenes:
+                for k in range(0, 600, 2):
+                    proc.stdin.write(frame(k).tobytes())
+                hold = frame(599, True).tobytes()
+                for _ in range(60):
+                    proc.stdin.write(hold)
+            proc.stdin.close()
+            if proc.wait():
+                raise RuntimeError("Encoding failed")

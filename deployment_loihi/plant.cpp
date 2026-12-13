@@ -70,3 +70,14 @@ extern "C" void inject(Plant *p, int t, double *error, double *spikes) {
   f.update(23, r*b < 0 ? r : b, 1.8, .04, exp(-.01/.38), .6, 0, .1,
            nullptr, true, 3 * (a.facilitation * (1 - a.suppression)));
 }
+
+// Pose sampled at the same substep as the reported tip.
+extern "C" void shape(Plant *p, double *out) {
+  for (int i = 0; i <= N; ++i) {
+    V v = p->body.x[i];
+    out[4*i] = v.x;
+    out[4*i+1] = v.y;
+    out[4*i+2] = v.z;
+    out[4*i+3] = p->body.r[i];
+  }
+}
