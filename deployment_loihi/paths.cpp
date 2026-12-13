@@ -1,0 +1,70 @@
+// Standalone numerical study. Uses the same controller and joint solver.
+#include "plant.cpp"
+extern "C" int path_trial(double *geom, double *weights, double *balls,
+                          int count, double *baseline, double *noise,
+                          double *rows, double *nodes, unsigned char *events) {
+  Plant p(geom);
+  auto &b = p.body;
+  auto &l = p.driver;
+  for (int j = 0; j < 120; j++) {
+    l.ring.wx[j] = weights[2 * j];
+    l.ring.wy[j] = weights[2 * j + 1];
+  }
+  vector<Body::Contact> contacts(count);
+  for (int t = -600; t < 600; t++) {
+    double scratch[19]{}, err[6]{}, cmd[7]{};
+    double *row = t < 0 ? scratch : rows + 19 * t;
+    if (t == 0) {
+      double xy[1200];
+      movement(&p, events, xy);
+    }
+    if (baseline && t >= 2)
+      for (int i = 0; i < 6; i++) {
+        int k = 19 * (t - 2) + i;
+        err[i] = rows[k] - baseline[k] + noise[6 * (t - 2) + i];
+      }
+    for (int m = 0; m < 4; m++)
+      control(&l, 4 * t + m, baseline ? 23 : 0, err, cmd);
+    row[8] = cmd[6];
+    for (int i = 0; i < 6; i++)
+      row[9 + i] = l.ctrl.sensor.recent[i] == 5;
+    for (int m = 0; m < 4; m++) {
+      b.pose();
+      V bend{}, moment{};
+      for (int i = 0; i < D; i += 2) {
+        bend.x += b.arm[i] * b.q[i];
+        bend.y += b.arm[i + 1] * b.q[i + 1];
+      }
+      for (int i = 0; i < 6; i++) {
+        double c = cos(pi * i / 3), s = sin(pi * i / 3);
+        row[i] = 2 * max(0., cmd[i] - c * bend.x - s * bend.y);
+        moment.x += c * row[i];
+        moment.y += s * row[i];
+      }
+      if (t < 0) {
+        b.step(.0025, .08, moment, {}, {}, 0, 1e9, 5., 0., 0.);
+        continue;
+      }
+      for (int h = 0; h < count; h++) {
+        auto &q = contacts[h];
+        auto v = balls + 3 * h;
+        q.gap = b.closest({v[0], v[1], v[2]}, 14, q.p, q.n, q.link);
+        if (!t && !m && q.gap <= 0)
+          return 1;
+      }
+      double total = b.compound(.0025, .08, moment, 5., contacts);
+      if (!isfinite(total))
+        return 2;
+      row[17] = max(row[17], total);
+      for (int h = 0; h < count; h++) {
+        row[6 + h] = max(row[6 + h], contacts[h].load);
+        row[15 + h] += .0025 * contacts[h].load;
+      }
+      if (total > 0)
+        row[18] += .0025;
+    }
+    if (t >= 0)
+      shape(&p, nodes + 84 * t);
+  }
+  return 0;
+}
