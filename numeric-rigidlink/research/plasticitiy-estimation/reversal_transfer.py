@@ -39,13 +39,16 @@ STEPS = 100 * HZ
 MOTION = 40 * HZ
 
 
-def integrate(states, f, commands, hz):
+def integrate(states, f, commands, hz, plastic=None):
+    if plastic is None:
+        plastic = np.ones(len(f))
     stride = hz // HZ
 
     @jax.jit
     @jax.vmap
-    def run(st, f, cmd):
+    def run(st, f, cmd, plastic):
         c = q.l.model(f)
+        c = dict(c, rate=c["rate"] * plastic)
         ua, ub = cmd
 
         def frame(carry, i):
@@ -65,7 +68,7 @@ def integrate(states, f, commands, hz):
         )
         return rot, flow, ratio.min()
 
-    return jax.tree.map(np.asarray, run(states, f, commands))
+    return jax.tree.map(np.asarray, run(states, f, commands, plastic))
 
 
 def inputs():
@@ -99,13 +102,13 @@ def compose(rv, nom, world):
     return np.asarray(k.product(dq, nom) if world else k.product(nom, dq))
 
 
-def training(d, hz=240):
+def training(d, hz=240, command=0):
     n = len(d["f"])
     states, z = t.starts(d["f"], d["spec"], hz, np.ones(n), d["recent"])
     for key in ("clean", "rest", "z0"):
         np.testing.assert_allclose(z[key], d[key], atol=1e-9)
-    # Only the first motion is executed to generate supervised response labels.
-    cmd = np.tile(inputs()[0], (n + 1, 1, 1))
+    # Only the chosen motion is executed to generate supervised response labels.
+    cmd = np.tile(inputs()[command], (n + 1, 1, 1))
     stack = jax.tree.map(lambda v, b: j.concatenate([b[None], v]), states, t.s.blank())
     rot, flow, ratio = integrate(stack, np.vstack([np.ones(5), d["f"]]), cmd, hz)
     print("training", n, "flow", sum(flow[1:] > 1e-12), "spacing", ratio.min())
