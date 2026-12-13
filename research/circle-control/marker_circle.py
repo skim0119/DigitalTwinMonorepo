@@ -8,7 +8,7 @@ from progress_pi import trial, PRELOAD, CAP
 from single_tip import Marker
 
 
-def track(rig, gain, *, allow_slip=False, kalman=False):
+def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
     marker = Marker(allow_slip=allow_slip, kalman=kalman)
     original_spin, original_log = rig.spin, rig.log
     acquired = None
@@ -64,7 +64,7 @@ def track(rig, gain, *, allow_slip=False, kalman=False):
                 frame="world_minus_base",
             )
         )
-        trial(rig, gain, laps=1)
+        run_trial(rig, gain, laps=1)
     finally:
         rig.spin, rig.log = original_spin, original_log
         marker.node.destroy_node()

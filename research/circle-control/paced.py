@@ -1,0 +1,276 @@
+"""One timed reference cycle, with optional live software LIF unloading."""
+
+from collections import deque
+from pathlib import Path
+import sys
+import time
+import numpy as np
+from scipy.spatial.transform import Rotation
+from mpc_path import CAP, PRELOAD, RATE
+from progress_circle import ProgressFeedback, HEIGHT
+
+PERIOD = 40 * 50 / 35
+OMEGA = 2 * np.pi / PERIOD
+
+
+class Reflex:
+    def __init__(self):
+        self.v = np.zeros(6)
+        self.last = np.full(6, -100)
+        self.tick = 0
+        self.when = None
+        self.ve = np.zeros((2, 12))
+        self.vi = np.zeros((2, 4))
+        self.adapt = np.zeros_like(self.ve)
+        self.exc = np.zeros(2)
+        self.inh = np.zeros(2)
+        self.fac = self.supp = 0.0
+        self.activity = np.zeros(6)
+        self.release = np.zeros(6)
+        self.output = 0.0
+
+    def step(self, now, loads, cmd, theta, gain):
+        dt = 0.05 if self.when is None else now - self.when
+        if self.when is None or dt > 0.2:
+            self.__init__()
+            self.pred = loads.copy()
+        else:
+            self.pred += (-np.expm1(-dt / 0.3)) * (self.previous - self.pred)
+        self.previous = cmd.copy()
+        self.when = now
+        e = (loads - self.pred) * 9.80665
+        self.v = 0.6 * self.v + np.maximum(abs(e) - 0.45, 0) * (
+            self.tick - self.last >= 5
+        )
+        fired = self.v >= 0.16
+        self.v[fired] = 0
+        self.last[fired] = self.tick
+        trigger = fired.any() and (self.tick - self.last <= 2).sum() >= 2
+        self.tick += 1
+        axes = gain[:2].T.copy()
+        axes /= np.linalg.norm(axes, axis=1)[:, None]
+        z = np.linalg.pinv(np.column_stack([axes, np.ones(6)]))[:2] @ e
+        r, b = [z @ [np.cos(theta + h), np.sin(theta + h)] for h in [0, 0.6]]
+        r = r if r * b < 0 else b
+        self.fac = 1.0 if trigger else 0.8 * self.fac
+        self.supp *= 0.95
+        drive = (
+            np.sign(r) * max(abs(r) - 0.35, 0) * (1 + 3 * self.fac * (1 - self.supp))
+        )
+        self.ve = np.maximum(
+            0,
+            0.85 * self.ve
+            + np.maximum([drive, -drive], 0)[:, None]
+            + (0.18 * self.exc - 0.55 * self.inh[::-1])[:, None]
+            - self.adapt,
+        )
+        self.vi = 0.85 * self.vi + 1.5 * self.exc[:, None]
+        exc = self.ve >= 0.65 + 0.06 * np.arange(12)
+        inh = self.vi >= 0.35 + 0.15 * np.arange(4)
+        self.ve[exc] = 0
+        self.vi[inh] = 0
+        self.adapt = 0.93 * self.adapt + 0.075 * exc
+        self.exc = exc.mean(1)
+        self.inh = inh.mean(1)
+        if exc.any():
+            self.supp = 1.0
+        self.output = np.clip(
+            np.exp(-dt / 0.38) * self.output + 1.8 * (self.exc[0] - self.exc[1]),
+            -12,
+            12,
+        )
+        # Dimensionless E-I envelope gates release on recently active tendons.
+        self.activity = np.maximum(
+            fired.astype(float), self.activity * np.exp(-dt / 0.35)
+        )
+        self.release = 0.15 * min(1.0, abs(self.output) / 3) * self.activity
+        return dict(
+            sensory=fired.astype(int).tolist(),
+            exc=int(exc.sum()),
+            inh=int(inh.sum()),
+            residual_N=e.tolist(),
+        )
+
+
+def apply(cmd, target, release, dt):
+    nominal = cmd + np.clip(target - cmd, -RATE * dt, RATE * dt)
+    desired = np.maximum(PRELOAD, target - release)
+    out = np.clip(cmd + np.clip(desired - cmd, -RATE * dt, RATE * dt), PRELOAD, CAP)
+    if not np.isfinite(out).all() or np.any(out > nominal + 1e-8):
+        raise RuntimeError("Invalid release")
+    return out, nominal
+
+
+def cycle(rig, gain, laps, *, enabled):
+    rig.track_shape = True
+    rig.record_arm_bodies = True
+    start = time.monotonic()
+    while getattr(rig, "base_quat", None) is None or not rig.controller.ready():
+        rig.spin(0.025)
+        if time.monotonic() - start > 4:
+            raise RuntimeError("Missing starting pose or load")
+    control = ProgressFeedback(gain, acquisition_mm=1.0, closure_mm=1.0, period=PERIOD)
+    rig.log(
+        dict(
+            kind="geometry",
+            radius_mm=50,
+            start_deg=-90,
+            phase_frame="relative_to_start",
+        )
+    )
+    rig.log(
+        dict(
+            kind="protocol",
+            period_s=PERIOD,
+            laps=1,
+            shape="circle",
+            pace="fixed",
+            lif=enabled,
+        )
+    )
+    acquired = None
+    last_tick = -1.0
+    net = Reflex()
+    cmd = target = np.full(6, PRELOAD)
+    start = last = fresh = updated = time.monotonic()
+    stamp = rig.stamp
+    returning = None
+    last_ready = start
+    paused = False
+    positions = deque()
+    while True:
+        rig.spin(0.025)
+        now = time.monotonic()
+        elapsed, dt = now - start, now - last
+        last = now
+        if rig.stamp != stamp:
+            stamp, fresh = rig.stamp, now
+        if elapsed > 150:
+            raise RuntimeError("Shape trial exceeded its time limit")
+        if dt >= 0.20:
+            raise RuntimeError(f"Control loop gap of {dt:.3f} s")
+        if now - fresh > 0.25:
+            raise RuntimeError(f"No new tracked tip pose for {now - fresh:.3f} s")
+        if not rig.controller.ready():
+            if now - last_ready > 0.35:
+                raise RuntimeError("Persistent load feedback loss")
+            if not paused:
+                rig.log(dict(kind="load_pause", t=elapsed))
+            paused = True
+            rig.targets = np.full(6, None)
+            rig.refresh_command()
+            continue
+        last_ready = now
+        if paused:
+            rig.log(dict(kind="load_recovered", t=elapsed))
+            updated = now
+            control.last_xyz = None
+            target = cmd.copy()
+            paused = False
+        loads = np.array([r[0] for r in rig.controller.pid_status()])
+        if (
+            loads.shape != (6,)
+            or not np.isfinite(loads).all()
+            or max(abs(loads)) >= min(2.0, rig.limit)
+        ):
+            raise RuntimeError("Invalid or over-limit load")
+        base = Rotation.from_quat(rig.base_quat)
+        xyz = base.apply(rig.pose[:3])
+        if not positions or fresh > positions[-1][0]:
+            positions.append((fresh, xyz[:2].copy()))
+        while len(positions) > 1 and positions[1][0] <= fresh - 1:
+            positions.popleft()
+        if acquired is None and np.linalg.norm(xyz[:2] - [0, -50]) < 1:
+            acquired = now
+        phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * OMEGA)
+        theta = phase - np.pi / 2
+        normal = np.array([np.cos(theta), np.sin(theta), 0.0])
+        ref = 50 * normal + np.array([0.0, 0.0, HEIGHT])
+        if phase >= 2 * np.pi and returning is None:
+            returning = now
+        spikes = None
+        if acquired is not None and returning is None and now - last_tick >= 0.05:
+            spikes = net.step(now, loads, cmd, theta, base.apply(gain.T).T)
+            last_tick = now
+        if returning is not None:
+            target = np.full(6, PRELOAD)
+        elif now - updated >= 0.1 and fresh > updated:
+            control.gain = base.apply(gain.T).T
+            # One-second forecast fitted on the first tracked hardware circle.
+            pending_xy = 1.70 * (control.gain[:2] @ (cmd - loads))
+            if fresh - positions[0][0] >= 0.9:
+                pending_xy += 0.17 * (xyz[:2] - positions[0][1])
+            tangent = 50 * np.array([-np.sin(theta), np.cos(theta), 0.0])
+            target = control.force_command(
+                xyz,
+                cmd,
+                now - updated,
+                ref - xyz,
+                tangent,
+                normal,
+                OMEGA if acquired is not None else 0.0,
+                pending_xy,
+            )
+            updated = now
+        release = (
+            net.release
+            if enabled and returning is None and now - last_tick < 0.2
+            else np.zeros(6)
+        )
+        cmd, nominal = apply(cmd, target, release, dt)
+        rig.targets = cmd
+        rig.refresh_command()
+        rig.log(
+            dict(
+                kind="sample",
+                t=elapsed,
+                stamp=stamp,
+                world_xyz_mm=xyz.tolist(),
+                reference_xy=ref[:2].tolist(),
+                phase=phase,
+                acquired=acquired is not None,
+                laps=int(returning is not None),
+                command=cmd.tolist(),
+                load=loads.tolist(),
+                nominal=nominal.tolist(),
+                requested_release=release.tolist(),
+                neural=spikes,
+            )
+        )
+        if returning is not None and now - returning > 4:
+            rig.log(dict(kind="complete", t=elapsed))
+            return
+
+
+if __name__ == "__main__":
+    import argparse
+    from functools import partial
+    from marker_circle import track
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lif", required=True, choices=["off", "on"])
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    gain = np.load(
+        Path(__file__).with_name("progress-base-gain.npy"), allow_pickle=False
+    )
+    if (
+        gain.shape != (3, 6)
+        or not np.isfinite(gain).all()
+        or not np.all(np.linalg.norm(gain[:2], axis=0) > 0)
+    ):
+        raise ValueError("Invalid calibration")
+    sys.path.insert(0, str(root / "research/viscoelastic-balancing"))
+    from homing import run_on_hardware
+
+    run_on_hardware(
+        lambda rig: track(
+            rig, gain, kalman=True, run_trial=partial(cycle, enabled=args.lif == "on")
+        ),
+        actions=np.full((1, 6), CAP - PRELOAD),
+        mode="marker-paced50-" + args.lif,
+        data=Path.home() / "marker-pilot",
+        config=root / "pins.json",
+        seed=0,
+        force_cap=2.05,
+    )
