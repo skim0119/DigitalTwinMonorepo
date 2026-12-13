@@ -11,7 +11,10 @@ class QuickTests(unittest.TestCase):
         for cmd in (u, v):
             self.assertGreaterEqual(cmd.min(), -1e-12)
             self.assertLessEqual(cmd.sum(1).max(), 26.00001)
-        res = lambda x: (x * q.s.C["tendon_gains"]) @ q.m.D
+
+        def res(x):
+            return (x * q.s.C["tendon_gains"]) @ q.m.D
+
         np.testing.assert_allclose(
             res(v),
             -12.6 * res(u) / np.linalg.norm(res(u), axis=1, keepdims=True),
