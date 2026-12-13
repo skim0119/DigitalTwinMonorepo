@@ -22,3 +22,14 @@
 5. Replayed two placements, checked the per-lap integrals against the
    main dataset and generated the video and plots. No physical arm or
    Loihi server was used in this study.
+
+## Relocation and simultaneous contacts
+
+Compared an unchanged learning rule with local decay after an unsupported
+phase. Added a B-only history control so that loss of A could be distinguished
+from merely learning B. Tested 64 layouts each for relocation, three spaced
+spheres and a pair selected for simultaneous loading. The original memory
+survived the move. Local decay removed nearly all history dependence, with
+a cost in stationary impulse. Coupled pair 59 increased impulse even though
+peak force declined. See [relocation report](RELOCATION.md) for both videos,
+the failed example, checks and reproduction instructions.

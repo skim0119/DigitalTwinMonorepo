@@ -4,3 +4,9 @@ __pycache__/
 !calibration.csv
 !learning.pdf
 !learning.png
+!relocation.csv
+!sites.csv
+!cluster.csv
+!pairs.csv
+!relocation.png
+!relocation.pdf

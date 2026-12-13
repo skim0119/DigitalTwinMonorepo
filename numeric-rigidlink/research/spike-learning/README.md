@@ -167,3 +167,5 @@ In the main CSV, abs_events sums unsigned normalized opponent output for
 the new controllers. In analog mode it sums drive magnitude. In passive
 and original modes that diagnostic is unused. speed_variation is the
 velocity variation defined above. The clear controls have zero sphere radius.
+
+[Follow-up study on relocation, forgetting and multiple obstacles](RELOCATION.md)
