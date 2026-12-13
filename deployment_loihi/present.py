@@ -43,6 +43,8 @@ def scene(case, number):
     radius = np.ascontiguousarray(z["shapes"][0, 0, :, 3])
     ball = np.r_[cam @ z["center"], 14.0]
     peaks = force.max(axis=1)
+    movement = np.argwhere(z["movement"])
+    reduction = 100 * (1 - peaks[1:] / peaks[0])
 
     # Top view from the mount. Keep the horizontal axis aligned with the 3D view.
     top_cam = np.diag([1, -1]) @ camera(90)[:2, :2]
@@ -162,7 +164,11 @@ def scene(case, number):
         label(
             38,
             72,
-            "Simulated tendon-driven arm     •     14 mm radius sphere     •     Same circular command",
+            (
+                f"Peak force reduction vs. feedback off      Software   {reduction[0]:.1f}%       Loihi-assisted   {reduction[1]:.1f}%"
+                if summary
+                else "Simulated arm    •    14 mm radius sphere    •    Host CPG and E–I reflex    •    Loihi 1 runs sensory cells only"
+            ),
             23,
             "#c5dae7",
         )
@@ -310,11 +316,28 @@ def scene(case, number):
                 d.line((X(k), 752, X(k), 805), muted)
             else:
                 label(x + 20, 778, "No active tendon release", 23, muted)
-        if summary:
-            msg = f"Peak force reduction vs. feedback off       Software   {100 * (1 - peaks[1] / peaks[0]):.1f}%        Loihi-assisted   {100 * (1 - peaks[2] / peaks[0]):.1f}%"
-        else:
-            msg = "Loihi 1 runs six sensory LIF cells. The host runs the directional E–I circuit, spiking CPG and arm simulation."
-        label(800, 859, msg, 26, ink, True, "mm")
+        # One shared 400 Hz raster. Include all four ticks of the current
+        # 100 Hz command bin, matching the end-of-bin command convention.
+        label(36, 843, "Movement spikes", 25, ink, True)
+        label(36, 873, "Shared CPG  ·  120 cells", 21, muted)
+        left, right = 320, 1538
+        top, bot = 831, 879
+        d.rectangle((left, top, right, bot), fill="white", outline=muted)
+        for i in range(7):
+            x = left + (right - left) * i / 6
+            if i in range(1, 6):
+                d.line((x, top, x, bot), "#d1dce5")
+            label(x, 890, f"{i} s", 17, muted, False, "mm")
+        label(left - 10, top + 5, "120", 17, muted, False, "rm")
+        label(left - 10, bot - 5, "1", 17, muted, False, "rm")
+        for tick, cell in movement:
+            if tick >= 4 * (k + 1):
+                break
+            x = left + (right - left) * tick / 2400
+            y = bot - 4 - (bot - top - 8) * cell / 119
+            d.line((x, y - 3, x, y + 3), "#513797", 4)
+        cursor = left + (right - left) * (k + 1) / 600
+        d.line((cursor, top, cursor, bot), "#b3640b", 2)
         return img
 
     return frame

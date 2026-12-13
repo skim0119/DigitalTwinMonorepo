@@ -34,10 +34,24 @@ def collect(folder, case):
                 np.testing.assert_array_equal(rows[j], z[key])
     np.testing.assert_array_equal(shapes[:, :, -1, :3], rows[:, :, 7:10])
     with plant() as free:
+        events = np.empty((4 * N, 120), dtype=np.uint8)
+        xy = np.empty((N, 2))
+        movement = free.lib.movement
+        movement.argtypes = [ct.c_void_p] * 3
+        movement.restype = None
+        movement(free.p, events.ctypes.data, xy.ctypes.data)
         reference = np.array([free.step(i, 0, free.zero, None)[7:10] for i in range(N)])
+    # Check that the shared CPG and each recorded reflex payout recover
+    # all six tendon commands in each panel, including the hardware run.
+    angle = np.arange(6) * np.pi / 3
+    bend = xy @ np.stack([np.cos(angle), np.sin(angle)])
+    payout = rows[:, :, 16:17]
+    cmd = 2 + 13 * bend - 0.5 * (abs(payout) + payout * bend)
+    np.testing.assert_allclose(rows[:, :, 10:16], cmd, rtol=0, atol=1e-12)
     np.savez_compressed(
         "build/" + case + ".npz",
         shapes=shapes,
+        movement=events,
         reference=reference,
         center=center,
         force=rows[:, :, 6],

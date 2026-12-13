@@ -11,7 +11,21 @@ command. XY offset is the planar distance between the two tips at the
 same instant. Above 5 mm the hollow marker shows the reference position.
 The orange disk is the projected sphere. Overlap in this projection can
 occur at different heights, so use the force trace to identify contact.
-The shadow backdrop is visual only. Each raster row represents one tendon sensor.
+The shadow backdrop is visual only. Each panel's sensory raster has one row per tendon sensor.
+
+The bottom raster is shared across all three panels. It replays the
+host's 120-cell LIF central pattern generator (CPG) from a copy of the
+warmed-up state, recording all four 400 Hz ticks per 100 Hz command.
+The vertical axis is cell index. Each cell emits once per six-second cycle.
+The replay checks every tendon command against the decoded CPG and the
+corresponding payout to within 1e-12 mm.
+
+A single pulse starts the ring. No tip position or target error enters
+the CPG. The separate reflex uses measured minus unobstructed tendon
+tension at matching phase, with simulated gauge noise and 20 ms delay.
+Directional projection determines the reflex drive and sensory coincidence
+can boost its response. Payout modifies the command without resetting the
+ring. The XY offset and contact force are displayed for evaluation only.
 The force plot uses the maximum contact force in each 10 ms simulation bin.
 The passive arm receives the same circular command without reactive payout.
 Percent reductions use the passive peak for the same obstacle. These are
