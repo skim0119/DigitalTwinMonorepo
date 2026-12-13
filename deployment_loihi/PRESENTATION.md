@@ -2,7 +2,10 @@
 
 [Play the comparison](reactive.mp4). Two deliberately quantization-sensitive
 trials from [the hardware tests](QUANT.md) show distal 93 and middle 42 at
-half simulation speed, with a 2.4 s summary hold after each. The top view looks down from the mount. The colored line traces the actual
+half simulation speed, with a 2.4 s summary hold after each. The orthographic top view looks from the mount along +Z.
+The origin O is the fixed base, +X points right and +Y points down.
+Axis ticks mark 50 mm from O. The arrows on the oblique view show the
+same model axes projected at the mount. The colored line traces the actual
 tip and the dashed ring shows a separate obstacle-free run with the same
 command. XY offset is the planar distance between the two tips at the
 same instant. Above 5 mm the hollow marker shows the reference position.
