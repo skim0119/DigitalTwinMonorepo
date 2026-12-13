@@ -75,3 +75,39 @@ class TestSingleTip(unittest.TestCase):
         self.assertEqual([t for t, _ in history], [10000000, 57000000])
         retain_heading(history, 130000000, None)
         self.assertEqual(len(history), 1)
+
+
+class TestFilter(unittest.TestCase):
+    def test_dropout(self):
+        from tip_filter import TipFilter
+
+        f = TipFilter()
+        f.update(0, np.zeros(3))
+        self.assertIsNone(f.update(10_000_000, None))
+        for t in [100, 105, 110, 115]:
+            self.assertIsNone(f.update(t * 1000000, np.array([30.0, 0, 0])))
+            self.assertEqual(f.stamp, 0)
+        np.testing.assert_allclose(
+            f.update(120000000, np.array([30.0, 0, 0])), [30, 0, 0]
+        )
+        self.assertTrue(f.recovered)
+        self.assertIsNone(f.update(370000000, np.zeros(3)))
+        self.assertEqual(f.stamp, 120000000)
+
+    def test_outlier(self):
+        from tip_filter import TipFilter
+
+        f = TipFilter()
+        f.update(0, np.zeros(3))
+        self.assertIsNone(f.update(30000000, np.array([15.0, 0, 0])))
+        np.testing.assert_allclose(f.update(35000000, np.zeros(3)), 0)
+        self.assertIsNone(f.update(35000000, np.zeros(3)))
+        self.assertIsNone(f.update(40000000, np.full(3, np.nan)))
+
+    def test_constant_velocity(self):
+        from tip_filter import TipFilter
+
+        f = TipFilter()
+        for i in range(100):
+            y = f.update(i * 5000000, np.array([i * 1.5, 0.0, 0.0]))
+        np.testing.assert_allclose(y, [148.5, 0, 0], atol=0.1)

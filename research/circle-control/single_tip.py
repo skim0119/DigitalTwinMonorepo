@@ -4,6 +4,7 @@ from collections import Counter, deque
 import time
 import numpy as np
 from scipy.spatial.transform import Rotation
+from tip_filter import TipFilter
 
 
 def select(points, base, previous=None):
@@ -90,7 +91,9 @@ def retain_heading(history, t, tip):
 
 
 class Marker:
-    def __init__(self, *, allow_slip=False):
+    def __init__(self, *, allow_slip=False, kalman=False):
+        self.filter = TipFilter() if kalman else None
+        self.observations = deque(maxlen=256)
         self.slip = SlipGate() if allow_slip else None
         self.history = deque(maxlen=32)
         self.last_jump = None
@@ -137,6 +140,8 @@ class Marker:
         ):
             if self.slip:
                 self.slip.pending.clear()
+            if self.filter:
+                self.filter.missing()
             self.stats["base_or_timestamp_rejected"] += 1
             return
         if (
@@ -151,7 +156,13 @@ class Marker:
             -1, 3
         )
         tip = select(points * 1000, self.base)
+        if self.filter:
+            self.observations.append(
+                dict(stamp=t, raw_mm=None if tip is None else tip.tolist())
+            )
         if tip is None:
+            if self.filter:
+                self.filter.missing()
             self.stats["missing_or_ambiguous"] += 1
             self.samples = 0
             self.history.clear()
@@ -159,7 +170,18 @@ class Marker:
                 self.slip.pending.clear()
             return
         recovered = False
-        if self.xyz is not None and np.linalg.norm(tip - self.xyz) > 5:
+        if self.filter:
+            filtered = self.filter.update(t, tip)
+            if filtered is None:
+                self.stats["pending"] += 1
+                self.samples = 0
+                return
+            tip = filtered
+            self.observations[-1]["filtered_mm"] = tip.tolist()
+            if self.filter.recovered:
+                self.samples = 4
+                self.stats["kalman_reacquired"] += 1
+        elif self.xyz is not None and np.linalg.norm(tip - self.xyz) > 5:
             self.stats["jump"] += 1
             self.last_jump = dict(stamp=t, xyz_mm=tip.tolist())
             self.jump_log.append(self.last_jump)
@@ -194,7 +216,12 @@ class Marker:
         old = self.stamp
         while self.stamp == old and time.monotonic() < deadline:
             rclpy.spin_once(self.node, timeout_sec=max(0, deadline - time.monotonic()))
-        if self.last is None or time.monotonic() - self.last > 0.25 or self.samples < 5:
+        if (
+            self.stamp == old
+            or self.last is None
+            or time.monotonic() - self.last > 0.25
+            or self.samples < 5
+        ):
             return None
         return (
             self.stamp,
@@ -207,7 +234,11 @@ if __name__ == "__main__":
     import rclpy
 
     rclpy.init()
-    marker = Marker()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--kalman", action="store_true")
+    marker = Marker(kalman=parser.parse_args().kalman)
     positions = []
     gaps = []
     last = None
@@ -219,6 +250,7 @@ if __name__ == "__main__":
                 gaps.append(marker.last - last)
             last = marker.last
             positions.append(marker.xyz)
+        marker.observations.clear()
     print(dict(marker.stats), "max gap s", max(gaps, default=None))
     if not positions:
         raise SystemExit("No usable tip")
