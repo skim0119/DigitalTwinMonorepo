@@ -14,8 +14,13 @@ geom = np.ascontiguousarray(
         usecols=(1, 2, 3),
     )
 )
-run = ct.CDLL(str(root / "build/paths.so")).path_trial_record
-run.argtypes = [ct.c_void_p] * 3 + [ct.c_int] + [ct.c_void_p] * 8
+run = ct.CDLL(str(root / "build/paths.so")).path_trial_train
+run.argtypes = (
+    [ct.c_void_p] * 3
+    + [ct.c_int]
+    + [ct.c_void_p] * 8
+    + [ct.c_int, ct.c_void_p, ct.c_void_p]
+)
 run.restype = ct.c_int
 
 
@@ -33,7 +38,20 @@ def weights(path):
     )
 
 
-def trial(w, balls, base=None, seed=0, *, full=False, local=None, record=False):
+def trial(
+    w,
+    balls,
+    base=None,
+    seed=0,
+    *,
+    full=False,
+    local=None,
+    record=False,
+    training=None,
+    probe=None,
+    direct=False,
+    extended=False,
+):
     balls = np.ascontiguousarray(balls, dtype=float)
     w = np.ascontiguousarray(w, dtype=float)
     if (
@@ -69,6 +87,24 @@ def trial(w, balls, base=None, seed=0, *, full=False, local=None, record=False):
             raise ValueError(
                 "Expected gain, decay, lateral weight and unsigned flag with a reference"
             )
+    commands = np.empty((600, 6))
+    anchor = (
+        np.zeros((600, 18))
+        if probe is None
+        else np.ascontiguousarray(probe, dtype=float)
+    )
+    mode = 0
+    if training is not None:
+        if local is not None or base is None or anchor.shape != (600, 18):
+            raise ValueError("Invalid training inputs")
+        local = np.ascontiguousarray(training, dtype=float)
+        if (
+            local.shape != (5,)
+            or not np.isfinite(local).all()
+            or min(local[1], local[4]) <= 0
+        ):
+            raise ValueError("Invalid model")
+        mode = 3 if direct else 2 if probe is not None else 1
     code = run(
         geom.ctypes.data,
         w.ctypes.data,
@@ -82,9 +118,14 @@ def trial(w, balls, base=None, seed=0, *, full=False, local=None, record=False):
         loads.ctypes.data,
         None if local is None else local.ctypes.data,
         trace.ctypes.data,
+        mode,
+        anchor.ctypes.data,
+        commands.ctypes.data,
     )
     if code or not np.isfinite(rows).all():
         raise ValueError(code)
+    if extended:
+        return rows, nodes, events, loads, trace, anchor, commands
     if record:
         return rows, nodes, events, loads, trace
     return (rows, nodes, events, loads) if full else (rows, nodes, events)

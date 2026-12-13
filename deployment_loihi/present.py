@@ -13,8 +13,10 @@ render.argtypes = [P, Int, Int, Int, F, F, F, P, P, P, Int, P]
 render.restype = None
 ink = "#132e44"
 muted = "#435d70"
-colors = ["#a23c35", "#215ea4", "#007569"]
-pigments = np.array([[205, 87, 73], [52, 127, 205], [15, 153, 133]], float)
+colors = ["#a23c35", "#215ea4", "#007569", "#7448a8"]
+pigments = np.array(
+    [[205, 87, 73], [52, 127, 205], [15, 153, 133], [143, 95, 198]], float
+)
 
 
 @lru_cache(None)
@@ -29,6 +31,21 @@ def font(size, bold):
 
 def scene(case, number):
     z = np.load("build/" + case + ".npz")
+    sg = "commands" in z
+    width, height = (2112, 1188) if sg else (1600, 900)
+    if sg:
+        case = case.removeprefix("sg_")
+        commands = z["commands"]
+
+        def variation(values):
+            return np.cumsum(
+                abs(np.diff(values, axis=1, prepend=values[:, :1])).sum(2), axis=1
+            )
+
+        total = variation(commands)
+        correction = variation(z["tendons"])
+        errors = np.linalg.norm(z["shapes"][:, :, -1, :3] - z["reference"], axis=2)
+        rms = np.sqrt(np.cumsum(errors**2, axis=1) / np.arange(1, 601))
     local = "tendons" in z
     if local:
         case = case.removeprefix("local_")
@@ -71,7 +88,16 @@ def scene(case, number):
     )
     peaks = force.max(axis=1)
     movement = np.argwhere(z["movement"])
-    if local:
+    if sg:
+        panels = [
+            ("Shared E–I", "Directional mixer"),
+            ("Local E–I", "Fixed weights"),
+            ("Six sensory cells", "Direct release"),
+            ("Surrogate-trained E–I", "Inhibition = 0"),
+        ]
+        subtitle = "Simulation only    •    Six spheres    •    Dashed line = free motion    •    S  sensory     E  excitatory     I  inhibitory"
+        summary_text = "Cycle complete    •    Tracking is measured against free motion    •    Travel sums all six tendon commands"
+    elif local:
         panels = [
             ("Feedback off", "Passive"),
             ("Shared E–I", "Directional mixer"),
@@ -230,13 +256,13 @@ def scene(case, number):
         return np.array(base)
 
     def frame(k, summary=False):
-        img = Image.new("RGB", (1600, 900), "#edf2f5")
+        img = Image.new("RGB", (width, height), "#edf2f5")
         d = ImageDraw.Draw(img)
 
         def label(x, y, a, n=24, col=ink, b=False, anchor="lm"):
             d.text((x, y), a, font=font(n, b), fill=col, anchor=anchor)
 
-        d.rectangle((0, 0, 1600, 94), ink)
+        d.rectangle((0, 0, width, 94), ink)
         label(
             36,
             32,
@@ -253,9 +279,9 @@ def scene(case, number):
             23,
             "#c5dae7",
         )
-        label(1562, 32, f"{k / 100:.2f} s   /   6.00 s", 30, "white", True, "rm")
+        label(width - 38, 32, f"{k / 100:.2f} s   /   6.00 s", 30, "white", True, "rm")
         label(
-            1562,
+            width - 38,
             71,
             f"Trial {number} of 2    •    Half speed",
             22,
@@ -264,7 +290,7 @@ def scene(case, number):
             "rm",
         )
         for j, (title, desc) in enumerate(panels):
-            x = 26 + j * 520
+            x = (22 if sg else 26) + j * 520
             col = colors[j]
             d.rounded_rectangle((x, 110, x + 506, 819), 14, fill="white")
             label(x + 21, 140, title, 31, col, True)
@@ -398,12 +424,21 @@ def scene(case, number):
             d.line([(X(i), Y(a)) for i, a in enumerate(force[j, : k + 1])], col, 3)
             d.rectangle((left, top, right, bot), outline=ink)
             d.line((X(k), top, X(k), bot), muted)
-            if local and j == 2:
+            if sg and j in (0, 2):
+                label(x + 20, 731, "Sensory spikes", 22, muted, True)
+                for r in range(6):
+                    yy = 756 + 9 * r
+                    d.line((left, yy, right, yy), "#dfe8ed")
+                    for i in np.flatnonzero(spikes[j, : k + 1, r]):
+                        d.line((X(i), yy - 3, X(i), yy + 3), col, 2)
+                d.line((X(k), 752, X(k), 805), muted)
+            elif (sg and j in (1, 3)) or (not sg and local and j == 2):
+                eir = ei[j] if sg else ei
                 for band, (name, train, color) in enumerate(
                     [
-                        ("S", spikes[1], col),
-                        ("E", ei[:, :6], "#bd5120"),
-                        ("I", ei[:, 6:], "#623ea0"),
+                        ("S", spikes[j if sg else 1], col),
+                        ("E", eir[:, :6], "#bd5120"),
+                        ("I", eir[:, 6:], "#623ea0"),
                     ]
                 ):
                     yy = 728 + 31 * band
@@ -455,11 +490,30 @@ def scene(case, number):
                     d.line((X(k), 752, X(k), 805), muted)
                 else:
                     label(x + 20, 778, "No active tendon release", 23, muted)
+            if sg:
+                d.rounded_rectangle((x, 910, x + 506, 1165), 14, fill="white")
+                label(x + 18, 940, "Cumulative comparison", 26, ink, True)
+                for row, (name, values, limit) in enumerate(
+                    [
+                        ("Tendon travel", total, 400),
+                        ("Reflex travel", correction, 160),
+                        ("3D tracking RMS", rms, 30),
+                    ]
+                ):
+                    yy = 984 + row * 63
+                    val = values[j, k]
+                    label(x + 20, yy, name, 23, muted)
+                    label(x + 482, yy, f"{val:.2f} mm", 24, col, True, "rm")
+                    d.rectangle((x + 21, yy + 19, x + 482, yy + 29), "#edf2f5")
+                    d.rectangle(
+                        (x + 21, yy + 19, x + 21 + 461 * min(1, val / limit), yy + 29),
+                        col,
+                    )
         # One shared 400 Hz raster. Include all four ticks of the current
         # 100 Hz command bin, matching the end-of-bin command convention.
         label(36, 843, "Movement spikes", 25, ink, True)
         label(36, 873, "Shared CPG  ·  120 cells", 21, muted)
-        left, right = 320, 1538
+        left, right = 320, width - 62
         top, bot = 831, 879
         d.rectangle((left, top, right, bot), fill="white", outline=muted)
         for i in range(7):
@@ -483,11 +537,14 @@ def scene(case, number):
 
 
 if __name__ == "__main__":
+    sg = "--sg" in sys.argv
     local = "--local" in sys.argv
     field = "--field" in sys.argv
     dual = "--paths" in sys.argv
     scenes = (
-        [scene("local_eight", 1), scene("local_loop", 2)]
+        [scene("sg_eight", 1), scene("sg_loop", 2)]
+        if sg
+        else [scene("local_eight", 1), scene("local_loop", 2)]
         if local
         else [scene("field_eight", 1), scene("field_loop", 2)]
         if field
@@ -509,7 +566,7 @@ if __name__ == "__main__":
                 "-pix_fmt",
                 "rgb24",
                 "-s",
-                "1600x900",
+                "2112x1188" if sg else "1600x900",
                 "-r",
                 "25",
                 "-i",
@@ -524,7 +581,9 @@ if __name__ == "__main__":
                 "yuv420p",
                 "-movflags",
                 "+faststart",
-                "local.mp4"
+                "surrogate.mp4"
+                if sg
+                else "local.mp4"
                 if local
                 else "field.mp4"
                 if field
