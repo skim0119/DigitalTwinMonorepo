@@ -45,6 +45,14 @@ def program(run):
     yield 'final', 20, base
 
 
+def check_load(load, limit, previous, dt):
+    if (load.shape != (6,) or not np.isfinite(load).all()
+            or load.min() < -.15 or max(abs(load)) >= limit):
+        raise RuntimeError(f'Invalid or excessive load in kgf: {load.tolist()}')
+    if previous is not None and dt <= .04 and max(abs(load-previous)) > .35:
+        raise RuntimeError(f'Abrupt load change in kgf: {previous.tolist()} to {load.tolist()}')
+
+
 def trial(rig, run):
     rig.record_arm_bodies = True
     started = time.monotonic()
@@ -52,6 +60,23 @@ def trial(rig, run):
         rig.spin(.025)
         if time.monotonic() - started > 5:
             raise RuntimeError('No starting feedback')
+    # Observe feedback without issuing commands before enabling a trial.
+    previous = None
+    last_check = stable = fresh = time.monotonic()
+    stamp = rig.stamp
+    while time.monotonic() - stable < 2:
+        rig.spin(.025)
+        now = time.monotonic()
+        if stamp != rig.stamp:
+            stamp, fresh = rig.stamp, now
+        if now - started > 12:
+            raise RuntimeError('Unstable starting feedback')
+        if not rig.controller.ready() or now-fresh > .2:
+            stable = now
+            continue
+        load = np.array([r[0] for r in rig.controller.pid_status()])
+        check_load(load, rig.limit, previous, now-last_check)
+        previous, last_check = load, now
     cmd = np.full(6, .1)
     start = last = fresh = ready = time.monotonic()
     stamp = rig.stamp
@@ -82,8 +107,8 @@ def trial(rig, run):
                 paused = False
             ready = now
             load = np.array([r[0] for r in rig.controller.pid_status()])
-            if load.shape != (6,) or not np.isfinite(load).all() or max(abs(load)) >= rig.limit:
-                raise RuntimeError('Invalid or excessive load')
+            check_load(load, rig.limit, previous, now-last_check)
+            previous, last_check = load, now
             u = min(1., (now-phase_start)/duration)
             cmd = (1-u)*initial + u*end
             rig.targets = cmd
