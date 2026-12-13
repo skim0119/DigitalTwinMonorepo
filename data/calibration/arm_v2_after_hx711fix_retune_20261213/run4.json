@@ -1,0 +1,158 @@
+{
+  "started_at_utc": "2026-12-13T16:40:02.764296+00:00",
+  "controller": "retune-cycles",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 26098,
+  "source": "retune-cycles-20261213T164002.764296Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-cycles"
+    },
+    {
+      "kind": "complete",
+      "t": 320.8281513579998
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.782499590482017,
+      "max_step_deg": 0.5100199386132398,
+      "span_mm": [
+        0.3875941038131714,
+        0.7597804069519043,
+        1.015305519104004
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 9.998028810441935,
+      "max_step_deg": 20.70055719306644,
+      "span_mm": [
+        77.39408314228058,
+        77.21439003944397,
+        22.099971771240234
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 8.539112109432981,
+      "max_step_deg": 18.57551052588957,
+      "span_mm": [
+        213.1800353527069,
+        195.41391730308533,
+        124.68492984771729
+      ]
+    }
+  },
+  "duration_s": 320.8281513579998,
+  "unique_frames": 20251,
+  "max_gap_s": 0.03033270699984314,
+  "peak_kgf": [
+    2.3774532760016003,
+    2.348086786360978,
+    2.3957424702761094,
+    2.366159492451549,
+    2.356313779931057,
+    2.3814120018654403
+  ],
+  "tracking_rmse_kgf": [
+    0.056130235780964155,
+    0.052036247199313775,
+    0.05979896096414505,
+    0.05735502533379789,
+    0.06308627544052642,
+    0.06015362305105096
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [
+      {
+        "start_ns": 1797180147606668586,
+        "end_exclusive_ns": 1797180147912533216,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180148278244593,
+        "end_exclusive_ns": 1797180148674100385,
+        "action": "downweight"
+      }
+    ],
+    "tip_quaternion": [
+      {
+        "start_ns": 1797180162095015321,
+        "end_exclusive_ns": 1797180162404879081,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180171834158949,
+        "end_exclusive_ns": 1797180172143388543,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180233883363751,
+        "end_exclusive_ns": 1797180234409956370,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180248264563428,
+        "end_exclusive_ns": 1797180248628542788,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180252827749236,
+        "end_exclusive_ns": 1797180253222895867,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797180255509057065,
+        "end_exclusive_ns": 1797180255818157100,
+        "action": "downweight"
+      }
+    ]
+  },
+  "provenance": {
+    "retune-cycles-20261213T164002.764296Z.jsonl": "f4743e47e67bd37e2d1009e1d205b422045cebbaa69d8683d0349e9575127e4d",
+    "run4.csv": "911b2fdd684bcffb178801cbc1330d85c1f90487815d9cce46e18e8d0a6c789c"
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "started_at_utc": "2026-12-13T16:36:08.499947+00:00",
+  "controller": "retune-pairs",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 16157,
+  "source": "retune-pairs-20261213T163608.499947Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-pairs"
+    },
+    {
+      "kind": "complete",
+      "t": 200.38865646099998
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.34584832023828926,
+      "max_step_deg": 0.4537777446028178,
+      "span_mm": [
+        0.2256929874420166,
+        0.3917515277862549,
+        0.37741661071777344
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 4.183270541287212,
+      "max_step_deg": 12.148346847357026,
+      "span_mm": [
+        58.400556445121765,
+        53.405970335006714,
+        13.411402702331543
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 5.208717000730691,
+      "max_step_deg": 5.87491624538036,
+      "span_mm": [
+        226.90551728010178,
+        223.3673483133316,
+        116.951584815979
+      ]
+    }
+  },
+  "duration_s": 200.38865646099998,
+  "unique_frames": 12484,
+  "max_gap_s": 0.03009816700000556,
+  "peak_kgf": [
+    1.5814910109379707,
+    1.584466994822894,
+    1.5659912236287545,
+    1.549704820981857,
+    1.5607828758458433,
+    1.5668561585208354
+  ],
+  "tracking_rmse_kgf": [
+    0.04485349915482011,
+    0.042719426050563405,
+    0.047289611835289944,
+    0.0452643397892629,
+    0.05195253073976107,
+    0.049232491451893304
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [
+      {
+        "start_ns": 1797179803831036503,
+        "end_exclusive_ns": 1797179804144598598,
+        "action": "downweight"
+      },
+      {
+        "start_ns": 1797179946578573732,
+        "end_exclusive_ns": 1797179946887398892,
+        "action": "downweight"
+      }
+    ],
+    "tip_quaternion": []
+  },
+  "provenance": {
+    "retune-pairs-20261213T163608.499947Z.jsonl": "02dafff791066af1a532beb700ef139e0e2f343c2bc2d9b12b30ba27c34ced72",
+    "run3.csv": "1cdad2f1624e16cfa048cddbb4c11fe5c5fe8aa1583913ff1e17ce654f7f685c"
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "started_at_utc": "2026-12-13T16:45:42.228299+00:00",
+  "controller": "retune-creep",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 42288,
+  "source": "retune-creep-20261213T164542.228299Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-creep"
+    },
+    {
+      "kind": "complete",
+      "t": 524.2488618850002
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.24899416457416912,
+      "max_step_deg": 0.4994022935759138,
+      "span_mm": [
+        0.20432472229003906,
+        0.4311501979827881,
+        0.40900707244873047
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 3.069369881272024,
+      "max_step_deg": 6.250602816432883,
+      "span_mm": [
+        67.51330196857452,
+        66.24433398246765,
+        18.1044340133667
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 8.491995386460273,
+      "max_step_deg": 6.7609500911822895,
+      "span_mm": [
+        211.24736964702606,
+        233.99433493614197,
+        107.49411582946777
+      ]
+    }
+  },
+  "duration_s": 524.2488618850002,
+  "unique_frames": 32654,
+  "max_gap_s": 0.03367441099999269,
+  "peak_kgf": [
+    2.011004655162595,
+    2.033885157753156,
+    2.018123644518362,
+    2.0075930374738853,
+    2.0600832935400235,
+    2.014273226608673
+  ],
+  "tracking_rmse_kgf": [
+    0.022673433906228547,
+    0.02225767929315811,
+    0.025831691221261957,
+    0.026871871866434388,
+    0.028414915230121063,
+    0.027682816140923383
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [],
+    "tip_quaternion": []
+  },
+  "provenance": {
+    "retune-creep-20261213T164542.228299Z.jsonl": "2b4811740909332555c61775ec0402488b9d3af4071e65dcdcd42c82ab95cbad",
+    "run5.csv": "175c285fb4491cf9900926da5509b820358e7d86250ae12bcb32973284ee4e8e"
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "started_at_utc": "2026-12-13T16:28:47.960182+00:00",
+  "controller": "retune-probe",
+  "preload_kgf": [
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1,
+    0.1
+  ],
+  "measured_force_limit_kgf": 3.0,
+  "stop_reason": null,
+  "status": "complete",
+  "rows": 6717,
+  "source": "retune-probe-20261213T162847.960182Z.jsonl",
+  "events": [
+    {
+      "kind": "session",
+      "version": 1,
+      "frame": "arm_base/arm_tip",
+      "orientation_frame": "arm_base",
+      "translation_frame": "arm_base",
+      "pose_units": "mm, quaternion xyzw",
+      "baseline_kgf": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "force_limit_kgf": 3.0,
+      "increment_kgf_s": 0.5,
+      "decrement_kgf_s": 0.1,
+      "memory_seconds": [
+        1.0,
+        8.0
+      ],
+      "hold_s": 0.6,
+      "seed": 0,
+      "mode": "retune-probe"
+    },
+    {
+      "kind": "complete",
+      "t": 86.24110604999987
+    }
+  ],
+  "markers": [
+    "l2",
+    "tip"
+  ],
+  "tip_station_from_end": 2,
+  "pose_quality": {
+    "base": {
+      "coverage": 1.0,
+      "max_step_mm": 0.2351408373412503,
+      "max_step_deg": 0.4148874069879732,
+      "span_mm": [
+        0.23740530014038086,
+        0.24622678756713867,
+        0.20945072174072266
+      ]
+    },
+    "l2": {
+      "coverage": 1.0,
+      "max_step_mm": 0.4725736519044754,
+      "max_step_deg": 1.0917442829782837,
+      "span_mm": [
+        4.3215155601501465,
+        3.0699968338012695,
+        1.115560531616211
+      ]
+    },
+    "tip": {
+      "coverage": 1.0,
+      "max_step_mm": 1.8490807287651523,
+      "max_step_deg": 0.9844180842632204,
+      "span_mm": [
+        18.3107852935791,
+        15.833258628845215,
+        1.120924949645996
+      ]
+    }
+  },
+  "duration_s": 86.24110604999987,
+  "unique_frames": 5057,
+  "max_gap_s": 0.030108956000049147,
+  "peak_kgf": [
+    0.4586709200328411,
+    0.4628730003538327,
+    0.4523144763231276,
+    0.45436290852615785,
+    0.4541143544830158,
+    0.4522024334019688
+  ],
+  "tracking_rmse_kgf": [
+    0.013470084333879643,
+    0.01233413508573216,
+    0.012423686340727234,
+    0.0157498056816573,
+    0.016511182565894265,
+    0.013602419027120283
+  ],
+  "fitting_masks": {
+    "tip_position": {
+      "intervals": []
+    },
+    "l2_quaternion": [],
+    "tip_quaternion": []
+  },
+  "provenance": {
+    "retune-probe-20261213T162847.960182Z.jsonl": "86459b4ba4f7421710d84467f383e38343fb2e05619a537c3a87ca7376f99215",
+    "run1.csv": "7e8466f6a64f660870045bf45e246c5bdc1618c138776efe1840a701c97042ef"
+  }
+}
