@@ -1,0 +1,79 @@
+"""Run the existing force-controlled circle with position-only tip feedback."""
+
+from pathlib import Path
+import sys
+import time
+import numpy as np
+from progress_pi import trial, PRELOAD, CAP
+from single_tip import Marker
+
+
+def track(rig, gain):
+    marker = Marker()
+    original_spin, original_log = rig.spin, rig.log
+    acquired = None
+    start = time.monotonic()
+
+    def spin(timeout):
+        sample = marker.poll()
+        if sample is not None:
+            rig.stamp, rig.base_quat, rig.pose = sample
+        if marker.last is not None and time.monotonic() - marker.last > 0.25:
+            raise RuntimeError("Single marker lost")
+
+    def record(row):
+        nonlocal acquired
+        original_log(row)
+        if row["kind"] == "sample":
+            if row["acquired"] and acquired is None:
+                acquired = time.monotonic()
+            if acquired is None and time.monotonic() - start > 60:
+                raise RuntimeError("Acquisition deadline")
+            if (
+                acquired is not None
+                and not row["laps"]
+                and time.monotonic() - acquired > 80
+            ):
+                raise RuntimeError("Lap deadline")
+
+    try:
+        rig.spin, rig.log = spin, record
+        rig.log(
+            dict(
+                kind="position_source",
+                topic="/spirob_natnet/pointCloud",
+                orientation_measured=False,
+                frame="world_minus_base",
+            )
+        )
+        trial(rig, gain, laps=1)
+    finally:
+        rig.spin, rig.log = original_spin, original_log
+        marker.node.destroy_node()
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gain", type=Path, required=True)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--run-clear", action="store_true", required=True)
+    args = parser.parse_args()
+    gain = np.load(args.gain, allow_pickle=False)
+    if gain.shape != (3, 6) or not np.isfinite(gain).all():
+        parser.error("Invalid calibration")
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "research/viscoelastic-balancing"))
+    from homing import run_on_hardware
+
+    args.data.mkdir(exist_ok=True, parents=True)
+    run_on_hardware(
+        lambda rig: track(rig, gain),
+        actions=np.full((1, 6), CAP - PRELOAD),
+        mode="marker-circle-clear",
+        data=args.data,
+        config=root / "pins.json",
+        seed=0,
+        force_cap=2.05,
+    )
