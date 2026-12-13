@@ -81,3 +81,14 @@ extern "C" void shape(Plant *p, double *out) {
     out[4*i+3] = p->body.r[i];
   }
 }
+
+// Replay the warmed-up CPG on a copy. The autonomous ring has no reflex inputs.
+extern "C" void movement(Plant *p, unsigned char *events, double *xy) {
+  auto ring = p->driver.ring;
+  for (int i = 0; i < 600; ++i) {
+    for (int m = 0; m < 4; ++m)
+      ring.tick(events + (4 * i + m) * SpikeRing::N);
+    xy[2 * i] = ring.x[3];
+    xy[2 * i + 1] = ring.y[3];
+  }
+}
