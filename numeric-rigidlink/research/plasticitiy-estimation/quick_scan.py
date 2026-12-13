@@ -35,7 +35,7 @@ def inputs(seed, n):
     return factors, u, write, wait
 
 
-def histories(seed, n, hz):
+def histories(seed, n, hz, read=READ):
     @jax.jit
     @jax.vmap
     def one(f, u, d, w):
@@ -51,8 +51,8 @@ def histories(seed, n, hz):
             return x, (l.observe(x), m.spacing(k.kinematics(x[0], c)[2]))
 
         stride = hz // HZ
-        st, (obs, ratio) = jax.lax.scan(frame, s.blank(), j.arange((135 + READ) * HZ))
-        return st, obs[-READ * HZ :], ratio.min()
+        st, (obs, ratio) = jax.lax.scan(frame, s.blank(), j.arange((135 + read) * HZ))
+        return st, obs[-max(read, 1) * HZ :], ratio.min()
 
     f, u, d, w = inputs(seed, n)
     state, obs, ratio = one(f, u, d, w)
@@ -124,7 +124,7 @@ def pulses(state, f, u, d, flow, hz, tail):
 
         def frame(st, i):
             def tick(a, x):
-                t = (i + 1 - cap * HZ + d * HZ - 1) * stride + a + 1
+                t = (i - (cap - d) * HZ) * stride + a + 1
                 return k.advance(x, u * envelope(t / hz, d), 1 / hz, c)[0]
 
             new = jax.lax.fori_loop(0, stride, tick, st)

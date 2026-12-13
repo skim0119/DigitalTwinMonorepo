@@ -80,7 +80,7 @@ def spacing(centers):
     return j.min(j.linalg.norm(centers[cf.LEFT] - centers[cf.RIGHT], axis=1) / cf.MIN)
 
 
-def prepare(f, commands, flow, hz):
+def prepare(f, commands, flow, hz, initial=None):
     c = l.model(f)
     c = dict(c, rate=c["rate"] * flow)
     stride = hz // CONTROL
@@ -98,7 +98,8 @@ def prepare(f, commands, flow, hz):
         centers = k.kinematics(st[0], c)[2]
         return (st, j.minimum(ratio, spacing(centers))), None
 
-    return jax.lax.scan(sample, (s.blank(), j.array(j.inf)), j.arange(780 * CONTROL))[0]
+    initial = s.blank() if initial is None else initial
+    return jax.lax.scan(sample, (initial, j.array(j.inf)), j.arange(780 * CONTROL))[0]
 
 
 def feedback(measured, now, nxt, integral, u, gamma, preload):
