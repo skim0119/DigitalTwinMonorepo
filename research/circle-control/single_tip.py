@@ -33,6 +33,44 @@ def select(points, base, previous=None, *, extended=False, stats=None):
     return tip
 
 
+def tracked_tip(points, base, l3, tracker, t):
+    """Associate the unlabelled point with its NatNet marker-set copy, in mm."""
+    xyz = np.asarray(points, dtype=float).reshape(-1, 3) - base
+    xyz = xyz[(np.linalg.norm(xyz[:, :2], axis=1) < 155)
+              & (xyz[:, 2] > -300) & (xyz[:, 2] < -70)]
+    if len(xyz) < 2:
+        return None
+    # On this stream each free marker also occurs in the combined cloud.
+    # Body markers occur once. Never pick a link marker when the tip drops out.
+    d = xyz[:, None] - xyz[None, :]
+    dup = (np.sum(d*d, axis=-1) < .1**2).sum(axis=1) >= 2
+    pts = xyz[dup]
+    if l3 is not None:
+        radius = np.linalg.norm(pts - l3, axis=1)
+        pts = pts[(radius > 50) & (radius < 145)]
+    if not len(pts):
+        return None
+    if tracker.stamp is None:
+        if l3 is None:
+            return None
+        seed = pts[0]
+    else:
+        dt = (t - tracker.stamp) * 1e-9
+        if not 0 < dt < .25:
+            return None
+        position, velocity = tracker.state
+        prediction = position + min(dt, .05) * velocity
+        distance = np.linalg.norm(pts - prediction, axis=1)
+        best = np.argmin(distance)
+        seed = pts[best]
+        if np.linalg.norm(seed - position) > 5 + 700 * dt:
+            return None
+        pts = pts[distance <= distance[best] + 8]
+    if np.any(np.linalg.norm(pts - seed, axis=1) > 2):
+        return None
+    return pts.mean(axis=0)
+
+
 def stamp(msg):
     return msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
 
@@ -135,8 +173,14 @@ class Marker:
 
     def reference(self, msg):
         # Latch for this session, including frames where the body drops out.
-        if any(body.name == "arm_L3" for body in msg.poses):
-            self.has_l3 = True
+        self.l3 = None
+        for body in msg.poses:
+            if body.name == "arm_L3":
+                self.has_l3 = True
+                p = body.pose.position
+                pos = 1000 * np.array([p.x, p.y, p.z])
+                if np.isfinite(pos).all():
+                    self.l3 = pos
         if self.mocap_log is not None:
             self.mocap_log(pose_record(msg))
         self.base = None
@@ -184,10 +228,11 @@ class Marker:
                                 base_stamp=self.base_stamp, count=msg.width,
                                 xyz_m_f32le_b64=base64.b64encode(points.tobytes()).decode("ascii")))
         candidates = points * 1000
-        if self.has_l3:
-            # Keep the full cloud in the recording, including the L3 markers.
-            candidates = candidates[candidates[:, 2] < self.base[2] - 205]
-        tip = select(candidates, self.base, extended=self.filter is not None, stats=self.stats)
+        if self.has_l3 and self.filter is not None:
+            l3 = None if self.l3 is None else self.l3 - self.base
+            tip = tracked_tip(candidates, self.base, l3, self.filter, t)
+        else:
+            tip = select(candidates, self.base, extended=self.filter is not None, stats=self.stats)
         if self.filter:
             self.observations.append(
                 dict(stamp=t, raw_mm=None if tip is None else tip.tolist())
