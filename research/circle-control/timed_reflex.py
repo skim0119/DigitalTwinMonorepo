@@ -90,18 +90,27 @@ class Candidate:
 class TimedReflex:
     """Run one causal sensory update per fresh gauge sample at most every 50 ms."""
 
-    def __init__(self, amplitude=0.15, *, dual=False):
+    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None):
         self.dual = dual
         if not 0 <= amplitude <= 0.15:
             raise ValueError("Release exceeds pilot envelope")
         self.amplitude = amplitude
-        self.net = Candidate(dual=self.dual)
+        self.rise_N = rise_N
+        self.net = self.new_candidate()
         self.release = np.zeros(6)
         self.last = None
 
+    def new_candidate(self):
+        candidate = Candidate(dual=self.dual)
+        if self.rise_N is not None:
+            if not self.dual or not 1.25 <= self.rise_N <= 3.5:
+                raise ValueError("Invalid dual reflex rise threshold")
+            candidate.p = dict(candidate.p, rise_N=self.rise_N)
+        return candidate
+
     def step(self, now, loads, cmd, theta, gain):
         if self.last is not None and now - self.last > 0.2:
-            self.net = Candidate(dual=self.dual)
+            self.net = self.new_candidate()
         self.last = now
         drive, spikes, event, request = self.net.step(loads * 9.80665, cmd * 9.80665)
         self.release = request * (self.amplitude / 0.15)
