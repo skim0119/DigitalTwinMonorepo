@@ -6,6 +6,18 @@ from progress_circle import ProgressFeedback
 
 
 class SpikingTest(unittest.TestCase):
+    def test_static_trim_does_not_drive_lap(self):
+        control = Motor(np.eye(3, 6)*10, damped=True)
+        zero = np.zeros(3)
+        cmd = np.full(6, .35)
+        for _ in range(26):
+            control.force_command(zero, cmd, .11, np.array([50.,-50.,0.]),
+                                  zero, zero, 0., np.zeros(2))
+        np.testing.assert_allclose(control.start_trim, [12., -12.])
+        control.circling = True
+        control.force_command(zero, cmd, .11, zero, zero, zero, 0., np.zeros(2))
+        np.testing.assert_allclose(control.log['drive_mm_s'], zero)
+
     def test_lap(self):
         r = Ring()
         values = [r.reference((i + 0.001) / 60) for i in range(2401)]
