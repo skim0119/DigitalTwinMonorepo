@@ -45,9 +45,10 @@ def tracked_tip(points, base, l3, tracker, t):
     d = xyz[:, None] - xyz[None, :]
     dup = (np.sum(d*d, axis=-1) < .1**2).sum(axis=1) >= 2
     pts = xyz[dup]
-    if l3 is not None:
-        radius = np.linalg.norm(pts - l3, axis=1)
-        pts = pts[(radius > 50) & (radius < 145)]
+    # Use the body only to disambiguate initialization. A rigid body's
+    # reported origin can move far from its markers as the arm bends.
+    if tracker.stamp is None and l3 is not None:
+        pts = pts[np.linalg.norm(pts - l3, axis=1) > 50]
     if not len(pts):
         return None
     if tracker.stamp is None:

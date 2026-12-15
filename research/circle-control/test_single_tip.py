@@ -53,6 +53,9 @@ class TestSingleTip(unittest.TestCase):
         self.assertIsNone(tracked_tip([l3,tip],0,l3,tracker,t+5000000))
         result = tracked_tip([tip,tip,[8,-125,-240],[8,-125,-240]],0,None,tracker,t+5000000)
         np.testing.assert_allclose(result,tip)
+        result = tracked_tip([tip,tip,[10,0,-180],[10,0,-180]],0,
+                             np.array([-11,39,-175]),tracker,t+5000000)
+        np.testing.assert_allclose(result,tip)
 
     def test_gate(self):
         base = np.array([200, 300, 1274])
