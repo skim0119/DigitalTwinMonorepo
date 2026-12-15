@@ -100,7 +100,7 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-def cycle(rig, gain, laps, *, enabled, fast55=False):
+def cycle(rig, gain, laps, *, enabled, fast55=False, tuned=False, reset_y=False):
     radius, period = (55, 50.0) if fast55 else (50, PERIOD)
     omega = 2 * np.pi / period
     rig.track_shape = True
@@ -127,11 +127,19 @@ def cycle(rig, gain, laps, *, enabled, fast55=False):
             shape="circle",
             pace="fixed",
             lif=enabled,
+            tuned=tuned,
+            reset_y=reset_y,
         )
     )
     acquired = None
     last_tick = -1.0
-    net = Reflex()
+    if tuned:
+        from timed_reflex import TimedReflex
+
+        net = TimedReflex()
+    else:
+        net = Reflex()
+    reset_start = settle = unload = None
     cmd = target = np.full(6, PRELOAD)
     start = last = fresh = updated = time.monotonic()
     stamp = rig.stamp
@@ -189,11 +197,35 @@ def cycle(rig, gain, laps, *, enabled, fast55=False):
         ref = radius * normal + np.array([0.0, 0.0, HEIGHT])
         if phase >= 2 * np.pi and returning is None:
             returning = now
+            reset_start = xyz[:2].copy()
+        if returning is not None and reset_y:
+            # Slew the reset reference to +Y, then settle under native tension PID.
+            elapsed_reset = now - returning
+            duration = max(4.0, np.linalg.norm(reset_start - [0, radius]) / 9.0)
+            u = min(1.0, elapsed_reset / duration)
+            ref[:2] = reset_start + (np.array([0, radius]) - reset_start) * (
+                u * u * (3 - 2 * u)
+            )
+            if u == 1 and np.linalg.norm(xyz[:2] - ref[:2]) < 4 and now - fresh < 0.1:
+                if settle is None:
+                    settle = now
+                if now - settle > 0.5 and unload is None:
+                    unload = now
+                    rig.log(
+                        dict(kind="reset_reached", t=elapsed, world_xyz_mm=xyz.tolist())
+                    )
+            else:
+                settle = None
+            if elapsed_reset > duration + 12 and unload is None:
+                unload = now
+                rig.log(dict(kind="reset_timeout", t=elapsed))
+        elif returning is not None:
+            unload = returning
         spikes = None
         if acquired is not None and returning is None and now - last_tick >= 0.05:
             spikes = net.step(now, loads, cmd, theta, base.apply(gain.T).T)
             last_tick = now
-        if returning is not None:
+        if unload is not None:
             target = np.full(6, PRELOAD)
         elif now - updated >= 0.1 and fresh > updated:
             control.gain = base.apply(gain.T).T
@@ -209,7 +241,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False):
                 ref - xyz,
                 tangent,
                 normal,
-                omega if acquired is not None else 0.0,
+                omega if acquired is not None and returning is None else 0.0,
                 pending_xy,
             )
             updated = now
@@ -238,7 +270,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False):
                 neural=spikes,
             )
         )
-        if returning is not None and now - returning > 4:
+        if unload is not None and now - unload > 4:
             rig.log(dict(kind="complete", t=elapsed))
             return
 
@@ -253,6 +285,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--fast55", action="store_true", help="55 mm radius, 50 second period"
     )
+    parser.add_argument("--tuned", action="store_true")
+    parser.add_argument("--reset-y", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     gain = np.load(
@@ -272,10 +306,18 @@ if __name__ == "__main__":
             rig,
             gain,
             kalman=True,
-            run_trial=partial(cycle, enabled=args.lif == "on", fast55=args.fast55),
+            run_trial=partial(
+                cycle,
+                enabled=args.lif == "on",
+                fast55=args.fast55,
+                tuned=args.tuned,
+                reset_y=args.reset_y,
+            ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
-        mode=("marker-paced55-" if args.fast55 else "marker-paced50-") + args.lif,
+        mode=("marker-paced55-" if args.fast55 else "marker-paced50-")
+        + args.lif
+        + ("-timed" if args.tuned else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
         seed=0,
