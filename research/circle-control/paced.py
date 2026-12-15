@@ -132,7 +132,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
     if ring:
         rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=60, cpg_ticks=2400,
-                     damped=True, target_cap_kgf=.95, nominal_rate_limit=.24,
+                     damped=True, target_cap_kgf=.95, nominal_rate_limit=.24, start_window_mm=10.,
                      steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
                      raster="base64 little bit order [substep, sign (+,-), channel, cell]"))
     rig.log(
@@ -225,7 +225,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             approach = xyz[:2].copy()
             ramp = max(3.,np.linalg.norm(approach - [0,-radius])/8.)
         ready = not ring or elapsed >= ramp
-        if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (5 if ring else 1):
+        if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (10 if ring else 1):
             acquired = now
         events = []
         if ring and acquired is not None:
