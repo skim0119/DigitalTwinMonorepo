@@ -55,6 +55,21 @@ class SpikingTest(unittest.TestCase):
             self.assertLessEqual(np.max(abs(cmd - target)), 0.11 * RATE + 1e-9)
             np.testing.assert_allclose(analog.force_command(*args), target, atol=0.006)
 
+    def test_damped_motor(self):
+        gain = np.eye(3, 6) * 15
+        control = Motor(gain, damped=True)
+        zero = np.zeros(3)
+        cmd = np.full(6, PRELOAD)
+        for _ in range(40):
+            prev = cmd
+            cmd = control.force_command(zero, prev, .11, np.array([80.,0.,0.]),
+                                        zero, zero, 0., np.zeros(2))
+            self.assertLessEqual(np.max(abs(cmd-prev)), .11*(.24 + RATE/1024))
+            self.assertTrue(np.all((cmd >= PRELOAD) & (cmd <= .95)))
+        self.assertAlmostEqual(cmd[0], .95, places=3)
+        cmd = control.force_command(zero, cmd, .11, zero, zero, zero, 0., np.zeros(2))
+        self.assertLess(cmd[0], .95)
+
     def test_motion_depends_on_motor_spikes(self):
         control = Motor(np.eye(3, 6) * 50)
         zero = np.zeros(3)

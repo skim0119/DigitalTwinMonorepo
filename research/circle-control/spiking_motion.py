@@ -104,8 +104,9 @@ class Population:
 class Motor:
     """Spiking Cartesian feedback, bounded tendon allocation, spiking rate readout."""
 
-    def __init__(self, gain):
+    def __init__(self, gain, *, damped=False):
         self.gain = gain
+        self.damped = damped
         self.velocity = np.zeros(3)
         self.last_xyz = None
         self.cart = Population(3, 512.0, cells=256)
@@ -118,21 +119,23 @@ class Motor:
         if self.last_xyz is not None:
             self.velocity += 0.3 * ((xyz - self.last_xyz) / dt - self.velocity)
         self.last_xyz = xyz.copy()
-        drive = (
-            2 * corrected
-            + 3 * (normal @ corrected) * normal
-            + 2.4 * speed * tangent
-            - 1.4 * self.velocity
-        )
+        kp, kr, ff, kd = (.65, .22, 1.05, .60) if self.damped else (2, 3, 2.4, 1.4)
+        drive = (kp * corrected + kr * (normal @ corrected) * normal
+                 + ff * speed * tangent - kd * self.velocity)
         velocity, cart = self.cart.decode(drive)
         # Use the same calibrated gain, regularization and actuator bounds as the pilot.
         w = np.array([1.0, 1.0, 0.12])
         matrix = np.vstack((w[:, None] * self.gain, 7 * np.eye(6)))
         rhs = np.r_[w * velocity, -0.08 * (cmd - PRELOAD)]
-        bounds = (
-            np.maximum(-RATE, (PRELOAD - cmd) / dt),
-            np.minimum(RATE, (CAP - cmd) / dt),
-        )
+        limit, ceiling = RATE, CAP
+        if self.damped:
+            # Leak differential tension so errors cannot keep winding up
+            # during the measured delay between motor and tip motion.
+            bias = -.24 * (cmd - .35)
+            rhs += matrix @ bias
+            limit, ceiling = .24, .95
+        bounds = (np.maximum(-limit, (PRELOAD - cmd) / dt),
+                  np.minimum(limit, (ceiling - cmd) / dt))
         rate = lsq_linear(matrix, rhs, bounds=bounds).x
         decoded, motor = self.tendons.decode(rate)
         self.log = dict(
@@ -146,4 +149,4 @@ class Motor:
             dt_s=dt,
             previous_kgf=cmd.tolist(),
         )
-        return np.clip(cmd + decoded * dt, PRELOAD, CAP)
+        return np.clip(cmd + decoded * dt, PRELOAD, ceiling)

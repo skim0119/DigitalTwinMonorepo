@@ -128,10 +128,11 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         rig.spin(0.025)
         if time.monotonic() - start > 4:
             raise RuntimeError("Missing starting pose or load")
-    control = Motor(gain) if ring else ProgressFeedback(
+    control = Motor(gain, damped=True) if ring else ProgressFeedback(
         gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
     if ring:
         rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=60, cpg_ticks=2400,
+                     damped=True, target_cap_kgf=.95, nominal_rate_limit=.24,
                      steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
                      raster="base64 little bit order [substep, sign (+,-), channel, cell]"))
     rig.log(
@@ -177,6 +178,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     paused = False
     positions = deque()
     approach = None
+    abort_reason = None
     while True:
         rig.spin(0.025)
         now = time.monotonic()
@@ -223,7 +225,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             approach = xyz[:2].copy()
             ramp = max(3.,np.linalg.norm(approach - [0,-radius])/8.)
         ready = not ring or elapsed >= ramp
-        if acquired is None and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (2 if ring else 1):
+        if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (5 if ring else 1):
             acquired = now
         events = []
         if ring and acquired is not None:
@@ -236,8 +238,14 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if ring and acquired is None:
             u = min(elapsed/ramp, 1.)
             ref[:2] = approach + u*u*(3-2*u)*(ref[:2]-approach)
-            if elapsed > ramp+15:
-                raise RuntimeError("Unable to settle at circle start")
+            if elapsed > ramp+15 and unload is None:
+                abort_reason = "Unable to settle at circle start"
+        if ring and unload is None:
+            if np.linalg.norm(xyz[:2]) > 95 or np.linalg.norm(xyz[:2]-ref[:2]) > (38 if acquired is None else 65):
+                abort_reason = "Outside spiking motion envelope"
+            if abort_reason:
+                rig.log(dict(kind="early_unload", t=elapsed, reason=abort_reason))
+                unload = now
         if phase >= 2 * np.pi and returning is None:
             returning = now
             reset_start = xyz[:2].copy()
@@ -262,10 +270,10 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             if elapsed_reset > duration + 12 and unload is None:
                 unload = now
                 rig.log(dict(kind="reset_timeout", t=elapsed))
-        elif returning is not None:
+        elif returning is not None and unload is None:
             unload = returning
         spikes = None
-        if acquired is not None and returning is None and now - last_tick >= 0.05:
+        if acquired is not None and returning is None and unload is None and now - last_tick >= 0.05:
             spikes = net.step(now, loads, cmd, theta, base.apply(gain.T).T)
             last_tick = now
         motor = None
@@ -293,7 +301,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             updated = now
         release = (
             net.release
-            if enabled and returning is None and now - last_tick < 0.2
+            if enabled and returning is None and unload is None and now - last_tick < 0.2
             else np.zeros(6)
         )
         cmd, nominal = apply(cmd, target, release, dt)
@@ -319,6 +327,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             )
         )
         if unload is not None and now - unload > 4:
+            if abort_reason:
+                raise RuntimeError(abort_reason)
             rig.log(dict(kind="complete", t=elapsed))
             return
 
