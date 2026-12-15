@@ -107,6 +107,7 @@ class Motor:
     def __init__(self, gain, *, damped=False):
         self.gain = gain
         self.damped = damped
+        self.circling = False
         self.velocity = np.zeros(3)
         self.last_xyz = None
         self.cart = Population(3, 512.0, cells=256)
@@ -132,6 +133,9 @@ class Motor:
             # Leak differential tension so errors cannot keep winding up
             # during the measured delay between motor and tip motion.
             bias = -.55 * (cmd - .35)
+            if self.circling:
+                # Reduce stored tension while the tip is impeded in both modes.
+                bias -= 2.5 * np.maximum(cmd - .72, 0.)
             rhs += matrix @ bias
             limit, ceiling = .24, .95
         bounds = (np.maximum(-limit, (PRELOAD - cmd) / dt),

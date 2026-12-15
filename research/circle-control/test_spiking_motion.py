@@ -90,6 +90,14 @@ class SpikingTest(unittest.TestCase):
 
 
 class PairTest(unittest.TestCase):
+    def test_rise_is_per_trial_and_survives_tick_gap(self):
+        from timed_reflex import TimedReflex
+        net = TimedReflex(dual=True, rise_N=1.25)
+        for now in (1., 1.4):
+            net.step(now, np.full(6, .3), np.full(6, .3), 0., None)
+            self.assertEqual(net.net.p['rise_N'], 1.25)
+        self.assertEqual(TimedReflex(dual=True).net.p['rise_N'], 3.5)
+
     def test_closed_loop_routing(self):
         from unittest.mock import patch
         import paced
