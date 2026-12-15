@@ -119,7 +119,7 @@ class Motor:
         if self.last_xyz is not None:
             self.velocity += 0.3 * ((xyz - self.last_xyz) / dt - self.velocity)
         self.last_xyz = xyz.copy()
-        kp, kr, ff, kd = (.65, .22, 1.05, .60) if self.damped else (2, 3, 2.4, 1.4)
+        kp, kr, ff, kd = (.42, .08, .80, .18) if self.damped else (2, 3, 2.4, 1.4)
         drive = (kp * corrected + kr * (normal @ corrected) * normal
                  + ff * speed * tangent - kd * self.velocity)
         velocity, cart = self.cart.decode(drive)
@@ -131,7 +131,7 @@ class Motor:
         if self.damped:
             # Leak differential tension so errors cannot keep winding up
             # during the measured delay between motor and tip motion.
-            bias = -.24 * (cmd - .35)
+            bias = -.55 * (cmd - .35)
             rhs += matrix @ bias
             limit, ceiling = .24, .95
         bounds = (np.maximum(-limit, (PRELOAD - cmd) / dt),

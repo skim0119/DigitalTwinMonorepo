@@ -286,6 +286,11 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             if fresh - positions[0][0] >= 0.9:
                 pending_xy += 0.17 * (xyz[:2] - positions[0][1])
             tangent = radius * np.array([-np.sin(theta), np.cos(theta), 0.0])
+            speed = omega if acquired is not None and returning is None else 0.0
+            if ring and acquired is None:
+                # Track the moving smoothstep target during acquisition too.
+                tangent = np.r_[np.array([0., -radius]) - approach, 0.]
+                speed = 6*u*(1-u)/ramp
             target = control.force_command(
                 xyz,
                 cmd,
@@ -293,7 +298,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
                 ref - xyz,
                 tangent,
                 normal,
-                omega if acquired is not None and returning is None else 0.0,
+                speed,
                 pending_xy,
             )
             if ring:
