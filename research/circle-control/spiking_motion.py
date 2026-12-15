@@ -108,6 +108,7 @@ class Motor:
         self.gain = gain
         self.damped = damped
         self.circling = False
+        self.start_trim = np.zeros(2)
         self.velocity = np.zeros(3)
         self.last_xyz = None
         self.cart = Population(3, 512.0, cells=256)
@@ -126,6 +127,12 @@ class Motor:
             kp, kr, ff, kd = .42, .08, 1.04, .52
         drive = (kp * corrected + kr * (normal @ corrected) * normal
                  + ff * speed * tangent - kd * self.velocity)
+        if self.damped and not self.circling and speed == 0.:
+            # Integrate only once the approach reference has stopped. The
+            # trim is bounded and excluded from the subsequent orbit.
+            self.start_trim = np.clip(self.start_trim + .12 * dt * error[:2], -12., 12.)
+            self.start_trim[self.start_trim * error[:2] <= 0.] = 0.
+            drive[:2] += self.start_trim
         velocity, cart = self.cart.decode(drive)
         # Use the same calibrated gain, regularization and actuator bounds as the pilot.
         w = np.array([1.0, 1.0, 0.12])
