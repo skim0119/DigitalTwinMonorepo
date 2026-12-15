@@ -121,6 +121,9 @@ class Motor:
             self.velocity += 0.3 * ((xyz - self.last_xyz) / dt - self.velocity)
         self.last_xyz = xyz.copy()
         kp, kr, ff, kd = (.42, .08, .80, .18) if self.damped else (2, 3, 2.4, 1.4)
+        if self.damped and self.circling:
+            # Follow the CPG velocity and damp rapid excursions after slip.
+            kp, kr, ff, kd = .42, .08, 1.04, .52
         drive = (kp * corrected + kr * (normal @ corrected) * normal
                  + ff * speed * tangent - kd * self.velocity)
         velocity, cart = self.cart.decode(drive)
@@ -135,7 +138,7 @@ class Motor:
             bias = -.55 * (cmd - .35)
             if self.circling:
                 # Reduce stored tension while the tip is impeded in both modes.
-                bias -= 2.5 * np.maximum(cmd - .72, 0.)
+                bias = -.85 * (cmd - .39) - 2.5 * np.maximum(cmd - .72, 0.)
             rhs += matrix @ bias
             limit, ceiling = .24, .95
         bounds = (np.maximum(-limit, (PRELOAD - cmd) / dt),

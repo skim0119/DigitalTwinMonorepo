@@ -133,7 +133,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     if ring:
         rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=60, cpg_ticks=2400,
                      damped=True, target_cap_kgf=.95, nominal_rate_limit=.24, start_window_mm=10.,
-                     reflex_rise_N=1.25, soft_knee_kgf=.72,
+                     reflex_rise_N=1., soft_knee_kgf=.72, release_amplitude_kgf=.018,
                      steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
                      raster="base64 little bit order [substep, sign (+,-), channel, cell]"))
     rig.log(
@@ -167,7 +167,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     elif tuned or dual:
         from timed_reflex import TimedReflex
 
-        net = TimedReflex(dual=dual, rise_N=1.25 if ring else None)
+        net = TimedReflex(dual=dual, rise_N=1. if ring else None,
+                          amplitude=.018 if ring else .15)
     else:
         net = Reflex()
     reset_start = settle = unload = None

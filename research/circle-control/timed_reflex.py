@@ -103,7 +103,7 @@ class TimedReflex:
     def new_candidate(self):
         candidate = Candidate(dual=self.dual)
         if self.rise_N is not None:
-            if not self.dual or not 1.25 <= self.rise_N <= 3.5:
+            if not self.dual or not 1.0 <= self.rise_N <= 3.5:
                 raise ValueError("Invalid dual reflex rise threshold")
             candidate.p = dict(candidate.p, rise_N=self.rise_N)
         return candidate
