@@ -100,8 +100,17 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-def cycle(rig, gain, laps, *, enabled, fast55=False, tuned=False, dual=False, reset_y=False):
-    radius, period = (55, 50.0) if fast55 else (50, PERIOD)
+def circle_settings(fast55=False, period55=None):
+    if period55 is None:
+        return (55, 50.0) if fast55 else (50, PERIOD)
+    if fast55 or period55 not in (40, 35):
+        raise ValueError("Select one 55 mm pace")
+    return 55, float(period55)
+
+
+def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
+          tuned=False, dual=False, reset_y=False):
+    radius, period = circle_settings(fast55, period55)
     omega = 2 * np.pi / period
     rig.track_shape = True
     rig.record_arm_bodies = True
@@ -283,9 +292,12 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--lif", required=True, choices=["off", "on"])
-    parser.add_argument(
+    pace = parser.add_mutually_exclusive_group()
+    pace.add_argument(
         "--fast55", action="store_true", help="55 mm radius, 50 second period"
     )
+    pace.add_argument("--period55", type=int, choices=(40, 35),
+                      help="55 mm radius, reference period in seconds")
     detector = parser.add_mutually_exclusive_group()
     detector.add_argument("--tuned", action="store_true")
     detector.add_argument("--dual", action="store_true", help="Two compartments per tendon")
@@ -313,15 +325,17 @@ if __name__ == "__main__":
                 cycle,
                 enabled=args.lif == "on",
                 fast55=args.fast55,
+                period55=args.period55,
                 tuned=args.tuned,
                 dual=args.dual,
                 reset_y=args.reset_y,
             ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
-        mode=("marker-paced55-" if args.fast55 else "marker-paced50-")
+        mode=("marker-paced55-" if args.fast55 or args.period55 else "marker-paced50-")
         + args.lif
-        + ("-dual" if args.dual else "-timed" if args.tuned else ""),
+        + ("-dual" if args.dual else "-timed" if args.tuned else "")
+        + (f"-{args.period55}s" if args.period55 else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
         seed=0,

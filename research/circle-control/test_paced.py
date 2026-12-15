@@ -69,3 +69,18 @@ class TimedTest(unittest.TestCase):
             if i == 12:
                 self.assertAlmostEqual(net.release.max(), .15)
         self.assertFalse(net.release.any())
+
+
+class CircleSettingsTest(unittest.TestCase):
+    def test_paces(self):
+        from paced import PERIOD, circle_settings
+
+        self.assertEqual(circle_settings(), (50, PERIOD))
+        self.assertEqual(circle_settings(True), (55, 50.0))
+        for period in (40, 35):
+            self.assertEqual(circle_settings(period55=period), (55, period))
+        for period in (0, 25, float("nan"), 50):
+            with self.assertRaises(ValueError):
+                circle_settings(period55=period)
+        with self.assertRaises(ValueError):
+            circle_settings(True, 40)
