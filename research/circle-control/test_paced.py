@@ -26,3 +26,22 @@ class TestPace(unittest.TestCase):
         net.step(0.05, cmd + np.array([0.5, 0.3, 0, 0, 0, 0]), cmd, 0, gain)
         self.assertGreater(net.release.max(), 0)
         self.assertLessEqual(net.release.max(), 0.15)
+
+
+class TimedTest(unittest.TestCase):
+    def test_short_pulse(self):
+        from timed_reflex import TimedReflex
+
+        net = TimedReflex()
+        cmd = np.full(6, 0.55)
+        events = 0
+        peak = 0
+        for i in range(140):
+            loads = cmd.copy()
+            if 4 <= i <= 15:
+                loads[:2] += 0.25
+            events += int(net.step(i * 0.05, loads, cmd, 0, None)["event"])
+            peak = max(peak, net.release.max())
+        self.assertEqual(events, 1)
+        self.assertAlmostEqual(peak, 0.15)
+        self.assertEqual(net.release.max(), 0.0)
