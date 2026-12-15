@@ -1,0 +1,133 @@
+import base64
+import unittest
+import numpy as np
+from spiking_motion import Ring, Motor, RATE, PRELOAD, CAP
+from progress_circle import ProgressFeedback
+
+
+class SpikingTest(unittest.TestCase):
+    def test_lap(self):
+        r = Ring()
+        values = [r.reference((i + 0.001) / 60) for i in range(2401)]
+        phases = np.array([v[0] for v in values])
+        self.assertTrue((np.diff(phases) > 0).all())
+        np.testing.assert_allclose(phases, np.linspace(0, 2 * np.pi, 2401), atol=0.0001)
+        self.assertEqual(
+            [e for v in values for e in v[1]], [[20 * i, i] for i in range(120)]
+        )
+        self.assertEqual(r.reference(42.0), (2 * np.pi, []))
+
+    def test_dropped_wave(self):
+        r = Ring()
+        r.last[:] = 0
+        with self.assertRaises(RuntimeError):
+            r.reference(1.0)
+
+    def test_spiking_actuation(self):
+        rng = np.random.default_rng(43)
+        gain = rng.normal(size=(3, 6)) * 40
+        control = Motor(gain)
+        analog = ProgressFeedback(gain)
+        for i in range(120):
+            xyz = rng.normal(size=3) * 2
+            cmd = rng.uniform(PRELOAD, CAP, 6)
+            args = (
+                xyz,
+                cmd,
+                0.11,
+                10 * xyz,
+                np.array([55.0, 0.0, 0.0]),
+                np.array([0.0, -1.0, 0.0]),
+                np.pi / 20,
+                np.zeros(2),
+            )
+            target = control.force_command(*args)
+            for kind, n in [("motor", 6), ("cart", 3)]:
+                event = control.log[kind]
+                packed = np.frombuffer(base64.b64decode(event["bits"]), np.uint8)
+                raster = np.unpackbits(packed, bitorder="little").reshape(
+                    16, 2, n, 256 if kind == "cart" else 64
+                )
+                np.testing.assert_array_equal(event["count"], raster.sum((0, 3)))
+            a, b = np.array(control.log["motor"]["count"])
+            actual = np.clip(cmd + 0.11 * RATE * (a - b) / 1024, PRELOAD, CAP)
+            np.testing.assert_allclose(target, actual)
+            self.assertLessEqual(np.max(abs(cmd - target)), 0.11 * RATE + 1e-9)
+            np.testing.assert_allclose(analog.force_command(*args), target, atol=0.006)
+
+    def test_motion_depends_on_motor_spikes(self):
+        control = Motor(np.eye(3, 6) * 50)
+        zero = np.zeros(3)
+        cmd = np.full(6, 0.3)
+        args = (
+            zero,
+            cmd,
+            0.1,
+            np.array([15.0, 0.0, 0.0]),
+            zero,
+            zero,
+            0.0,
+            np.zeros(2),
+        )
+        self.assertGreater(control.force_command(*args)[0], 0.3)
+        control.tendons.decode = lambda rate: (np.zeros(6), {})
+        np.testing.assert_array_equal(control.force_command(*args), cmd)
+
+
+class PairTest(unittest.TestCase):
+    def test_closed_loop_routing(self):
+        from unittest.mock import patch
+        import paced
+
+        class Rig:
+            stamp = 0
+            base_quat = [0, 0, 0, 1]
+            limit = 2.05
+
+            def __init__(self):
+                self.rows = []
+                self.controller = self
+                self.pose = np.array([0.0, -55.0, -258.6])
+                self.targets = np.full(6, 0.1)
+
+            def ready(self):
+                return True
+
+            def spin(self, dt):
+                self.stamp += 1
+
+            def log(self, row):
+                self.rows.append(row)
+                if row["kind"] == "sample":
+                    self.pose[:2] = row["reference_xy"]
+
+            def refresh_command(self):
+                pass
+
+            def pid_status(self):
+                perturbation = 0.18 if 520 <= self.stamp < 536 else 0.0
+                return [(q + perturbation,) for q in self.targets]
+
+        angles = np.arange(6) * np.pi / 3
+        gain = np.array([np.sin(angles), np.cos(angles), np.zeros(6)]) * 18
+        for enable in [True, False]:
+            rig = Rig()
+            with patch.object(
+                paced.time, "monotonic", side_effect=lambda: rig.stamp * 0.025
+            ):
+                paced.cycle(
+                    rig,
+                    gain,
+                    1,
+                    enabled=enable,
+                    period55=40,
+                    dual=True,
+                    spiking_motion=True,
+                )
+            self.assertEqual(rig.rows[-1]["kind"], "complete")
+            samples = [r for r in rig.rows if r["kind"] == "sample"]
+            self.assertEqual(sum(len(r["cpg_events"]) for r in samples), 120)
+            self.assertTrue(any(r["motor_update"] for r in samples))
+            self.assertTrue(any(r["neural"] and r["neural"]["event"] for r in samples))
+            self.assertEqual(any(any(r["requested_release"]) for r in samples), enable)
+            np.testing.assert_allclose(samples[-1]["command"], 0.1)

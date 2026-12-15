@@ -1,0 +1,149 @@
+"""Local motion circuit. The ring and motor spikes are in the live command path."""
+
+import base64
+import numpy as np
+from scipy.optimize import lsq_linear
+from mpc_path import CAP, PRELOAD, RATE
+
+
+class Ring:
+    """Integer SpikeRing from adaptive-compliance/spiking.h, slowed to 60 ticks/s."""
+
+    n = 120
+    ticks = 2400
+
+    def __init__(self):
+        self.i = -1
+        self.v = np.zeros(self.n, dtype=np.int32)
+        self.current = self.v.copy()
+        self.last = self.v.copy()
+        self.last[0] = 1
+        self.filters = np.zeros(4, dtype=complex)
+        h = 1 + 63 * (1 - np.exp(-2j * np.pi / self.ticks))
+        self.weights = 20 * h**4 * np.exp(2j * np.pi * np.arange(self.n) / self.n)
+        # Settle the synapses before starting. Calibrate the decoded origin at -Y.
+        for _ in range(self.ticks):
+            self.tick()
+        self.tick()
+        self.origin = self.filters[-1] / abs(self.filters[-1])
+        # Restore the state immediately before cell zero fires.
+        for _ in range(self.ticks - 1):
+            self.tick()
+        self.i = -1
+
+    def tick(self):
+        self.i += 1
+        active = np.flatnonzero(self.last)
+        if len(active) > 1:
+            raise RuntimeError("Multiple waves in CPG")
+        syn = self.weights[active[0]] if len(active) else 0j
+        self.current *= 63
+        self.current //= 64
+        if len(active):
+            self.current[(active[0] + 1) % self.n] += 1024
+        self.v = self.v * 31 // 32 + self.current
+        self.last = self.v >= 12850
+        self.v[self.last] = 0
+        self.current[self.last] = 0
+        for k in range(4):
+            self.filters[k] += (syn - self.filters[k]) / 64
+            syn = self.filters[k]
+        return int(active[0]) if len(active) else None
+
+    def reference(self, elapsed):
+        stop = min(self.ticks, int(elapsed * 60))
+        events = []
+        while self.i < stop:
+            cell = self.tick()
+            if cell is not None and self.i < self.ticks:
+                events.append([self.i, cell])
+        z = self.filters[-1] / self.origin
+        if not 0.98 < abs(z) < 1.02:
+            raise RuntimeError("Invalid CPG readout")
+        phase = float(np.angle(z) % (2 * np.pi)) if self.i else 0.0
+        if self.i == self.ticks:
+            if abs(np.angle(z)) > 0.001:
+                raise RuntimeError("CPG failed to close")
+            phase = 2 * np.pi
+        if abs(phase - self.i * 2 * np.pi / self.ticks) > 0.001:
+            raise RuntimeError("CPG phase drift")
+        return phase, events
+
+
+class Population:
+    """Opponent LIF pools. A control update runs 16 internal integration steps."""
+
+    steps = 16
+    leak = 0.99995
+
+    def __init__(self, axes, scale, cells=64):
+        self.cells = cells
+        self.scale = scale
+        self.v = np.tile((np.arange(self.cells) + 0.5) / self.cells, (2, axes, 1))
+
+    def decode(self, drive):
+        if not np.isfinite(drive).all():
+            raise RuntimeError("Invalid motor drive")
+        current = np.clip(np.stack((drive, -drive)) / self.scale, 0, 1)
+        bits = np.empty((self.steps, *self.v.shape), bool)
+        for fired in bits:
+            self.v *= self.leak
+            self.v += current[..., None]
+            np.greater_equal(self.v, 1, out=fired)
+            self.v -= fired
+        counts = bits.sum(axis=(0, 3))
+        value = (counts[0] - counts[1]) * self.scale / (self.cells * self.steps)
+        return value, dict(
+            count=counts.tolist(),
+            bits=base64.b64encode(
+                np.packbits(bits, bitorder="little").tobytes()
+            ).decode("ascii"),
+        )
+
+
+class Motor:
+    """Spiking Cartesian feedback, bounded tendon allocation, spiking rate readout."""
+
+    def __init__(self, gain):
+        self.gain = gain
+        self.velocity = np.zeros(3)
+        self.last_xyz = None
+        self.cart = Population(3, 512.0, cells=256)
+        self.tendons = Population(6, RATE)
+        self.log = None
+
+    def force_command(self, xyz, cmd, dt, error, tangent, normal, speed, pending_xy):
+        corrected = error.copy()
+        corrected[:2] -= pending_xy
+        if self.last_xyz is not None:
+            self.velocity += 0.3 * ((xyz - self.last_xyz) / dt - self.velocity)
+        self.last_xyz = xyz.copy()
+        drive = (
+            2 * corrected
+            + 3 * (normal @ corrected) * normal
+            + 2.4 * speed * tangent
+            - 1.4 * self.velocity
+        )
+        velocity, cart = self.cart.decode(drive)
+        # Use the same calibrated gain, regularization and actuator bounds as the pilot.
+        w = np.array([1.0, 1.0, 0.12])
+        matrix = np.vstack((w[:, None] * self.gain, 7 * np.eye(6)))
+        rhs = np.r_[w * velocity, -0.08 * (cmd - PRELOAD)]
+        bounds = (
+            np.maximum(-RATE, (PRELOAD - cmd) / dt),
+            np.minimum(RATE, (CAP - cmd) / dt),
+        )
+        rate = lsq_linear(matrix, rhs, bounds=bounds).x
+        decoded, motor = self.tendons.decode(rate)
+        self.log = dict(
+            error_mm=error.tolist(),
+            drive_mm_s=drive.tolist(),
+            cart=cart,
+            velocity_mm_s=velocity.tolist(),
+            input_kgf_s=rate.tolist(),
+            motor=motor,
+            rate_kgf_s=decoded.tolist(),
+            dt_s=dt,
+            previous_kgf=cmd.tolist(),
+        )
+        return np.clip(cmd + decoded * dt, PRELOAD, CAP)

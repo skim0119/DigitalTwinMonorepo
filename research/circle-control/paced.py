@@ -112,8 +112,14 @@ def circle_settings(fast55=False, period55=None):
 
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
-          tuned=False, dual=False, reset_y=False, loihi_link=None):
+          tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False):
     radius, period = circle_settings(fast55, period55)
+    ring = None
+    if spiking_motion:
+        if (radius, period) != (55, 40) or not dual or reset_y or loihi_link is not None:
+            raise ValueError("Spiking motion requires the local dual 55 mm / 40 s pair")
+        from spiking_motion import Ring, Motor
+        ring = Ring()
     omega = 2 * np.pi / period
     rig.track_shape = True
     rig.record_arm_bodies = True
@@ -122,7 +128,12 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         rig.spin(0.025)
         if time.monotonic() - start > 4:
             raise RuntimeError("Missing starting pose or load")
-    control = ProgressFeedback(gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
+    control = Motor(gain) if ring else ProgressFeedback(
+        gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
+    if ring:
+        rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=60, cpg_ticks=2400,
+                     steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
+                     raster="base64 little bit order [substep, sign (+,-), channel, cell]"))
     rig.log(
         dict(
             kind="geometry",
@@ -165,6 +176,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     last_ready = start
     paused = False
     positions = deque()
+    approach = None
     while True:
         rig.spin(0.025)
         now = time.monotonic()
@@ -207,12 +219,25 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             positions.append((fresh, xyz[:2].copy()))
         while len(positions) > 1 and positions[1][0] <= fresh - 1:
             positions.popleft()
-        if acquired is None and np.linalg.norm(xyz[:2] - [0, -radius]) < 1:
+        if ring and approach is None:
+            approach = xyz[:2].copy()
+            ramp = max(3.,np.linalg.norm(approach - [0,-radius])/8.)
+        ready = not ring or elapsed >= ramp
+        if acquired is None and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (2 if ring else 1):
             acquired = now
-        phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * omega)
+        events = []
+        if ring and acquired is not None:
+            phase, events = ring.reference(now-acquired)
+        else:
+            phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * omega)
         theta = phase - np.pi / 2
         normal = np.array([np.cos(theta), np.sin(theta), 0.0])
         ref = radius * normal + np.array([0.0, 0.0, HEIGHT])
+        if ring and acquired is None:
+            u = min(elapsed/ramp, 1.)
+            ref[:2] = approach + u*u*(3-2*u)*(ref[:2]-approach)
+            if elapsed > ramp+15:
+                raise RuntimeError("Unable to settle at circle start")
         if phase >= 2 * np.pi and returning is None:
             returning = now
             reset_start = xyz[:2].copy()
@@ -243,6 +268,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if acquired is not None and returning is None and now - last_tick >= 0.05:
             spikes = net.step(now, loads, cmd, theta, base.apply(gain.T).T)
             last_tick = now
+        motor = None
         if unload is not None:
             target = np.full(6, PRELOAD)
         elif now - updated >= 0.1 and fresh > updated:
@@ -262,6 +288,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
                 omega if acquired is not None and returning is None else 0.0,
                 pending_xy,
             )
+            if ring:
+                motor = control.log
             updated = now
         release = (
             net.release
@@ -286,6 +314,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
                 nominal=nominal.tolist(),
                 requested_release=release.tolist(),
                 neural=spikes,
+                **(dict(cpg_events=events, cpg_tick=ring.i, motor_update=motor,
+                        target_kgf=target.tolist()) if ring else {}),
             )
         )
         if unload is not None and now - unload > 4:
@@ -311,7 +341,10 @@ if __name__ == "__main__":
     detector.add_argument("--dual", action="store_true", help="Two compartments per tendon")
     detector.add_argument("--loihi", action="store_true", help="Use the live dual ADD relay over SSH stdio")
     parser.add_argument("--reset-y", action="store_true")
+    parser.add_argument("--spiking-motion", action="store_true")
     args = parser.parse_args()
+    if args.spiking_motion and (args.period55 != 40 or not args.dual or args.reset_y):
+        parser.error("--spiking-motion requires --dual --period55 40 without reset")
     link = None
     if args.loihi:
         if args.period55 not in PERIODS_55_S or args.lif != "on" or args.reset_y:
@@ -346,12 +379,14 @@ if __name__ == "__main__":
                 dual=args.dual,
                 reset_y=args.reset_y,
                 loihi_link=link,
+                spiking_motion=args.spiking_motion,
             ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
         mode=("marker-paced55-" if args.fast55 or args.period55 else "marker-paced50-")
         + args.lif
         + ("-loihi" if args.loihi else "-dual" if args.dual else "-timed" if args.tuned else "")
+        + ("-cpg" if args.spiking_motion else "")
         + (f"-{args.period55}s" if args.period55 else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
