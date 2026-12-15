@@ -23,19 +23,36 @@ class TestSingleTip(unittest.TestCase):
             return NS(name=name, pose=NS(position=NS(x=0., y=0., z=z),
                                          orientation=NS(x=0., y=0., z=0., w=1.)))
         marker.reference(NS(header=header, poses=[body("arm_base",1.), body("arm_L3",.82)]))
-        marker.reference(NS(header=header, poses=[body("arm_base",1.), body("arm_L2",.88),
+        marker.reference(NS(header=header, poses=[body("arm_base",1.), body("arm_L2",.88),body("arm_L3",.82),
                                                 body("arm_cam1",np.nan),body("other",.5)]))
-        points = np.array([[0.,0.,.73],[0.,0.,.82]],dtype="<f4")
-        marker.cloud(NS(header=header, height=1, width=2, point_step=12, is_bigendian=False,
+        points = np.array([[0.,0.,.73],[0.,0.,.82],[0.,0.,.73]],dtype="<f4")
+        marker.cloud(NS(header=header, height=1, width=3, point_step=12, is_bigendian=False,
                         data=points.tobytes(), fields=[NS(name=k,offset=i*4,datatype=7)
                                                      for i,k in enumerate("xyz")]))
         first, poses, cloud = records
         self.assertEqual(first["bodies"][1]["name"], "arm_L3")
-        self.assertEqual([b["name"] for b in poses["bodies"]], ["arm_base","arm_L2","arm_cam1"])
-        self.assertIsNone(poses["bodies"][2]["position_m"][2])
+        self.assertEqual([b["name"] for b in poses["bodies"]], ["arm_base","arm_L2","arm_L3","arm_cam1"])
+        self.assertIsNone(poses["bodies"][3]["position_m"][2])
         self.assertEqual(poses["stamp"], cloud["base_stamp"])
         self.assertEqual(base64.b64decode(cloud["xyz_m_f32le_b64"]), points.tobytes())
         np.testing.assert_allclose(marker.xyz, [0,0,-270], atol=.001)
+
+    def test_tip_crosses_above_link(self):
+        from single_tip import tracked_tip
+        from tip_filter import TipFilter
+        tracker = TipFilter()
+        l3 = np.array([0., -40., -180.])
+        for i in range(100):
+            tip = np.array([0., -129., -200.+.45*i])
+            cloud = np.array([l3, tip, [5.,-20.,-190.], tip])
+            t = i*5000000
+            obs = tracked_tip(cloud, 0, l3, tracker, t)
+            np.testing.assert_allclose(obs, tip)
+            tracker.update(t,obs)
+        self.assertIsNone(tracked_tip([l3,l3],0,l3,tracker,t+5000000))
+        self.assertIsNone(tracked_tip([l3,tip],0,l3,tracker,t+5000000))
+        result = tracked_tip([tip,tip,[8,-125,-240],[8,-125,-240]],0,None,tracker,t+5000000)
+        np.testing.assert_allclose(result,tip)
 
     def test_gate(self):
         base = np.array([200, 300, 1274])
