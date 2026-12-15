@@ -9,8 +9,9 @@ from single_tip import Marker
 
 
 def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
-    marker = Marker(allow_slip=allow_slip, kalman=kalman)
     original_spin, original_log = rig.spin, rig.log
+    # The single-marker node replaces the normal rig subscriber during tracking.
+    marker = Marker(allow_slip=allow_slip, kalman=kalman, mocap_log=original_log)
     acquired = None
     start = time.monotonic()
 
