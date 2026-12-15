@@ -77,9 +77,9 @@ class CircleSettingsTest(unittest.TestCase):
 
         self.assertEqual(circle_settings(), (50, PERIOD))
         self.assertEqual(circle_settings(True), (55, 50.0))
-        for period in (40, 35, 22):
+        for period in (40, 35, 22, 20):
             self.assertEqual(circle_settings(period55=period), (55, period))
-        for period in (0, 20, 21, 23, 25, float("nan"), 50):
+        for period in (0, 19, 21, 23, 25, float("nan"), 50):
             with self.assertRaises(ValueError):
                 circle_settings(period55=period)
         with self.assertRaises(ValueError):

@@ -100,7 +100,7 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-PERIODS_55_S = (40, 35, 22)
+PERIODS_55_S = (40, 35, 22, 20)
 
 
 def circle_settings(fast55=False, period55=None):
