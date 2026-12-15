@@ -1,6 +1,8 @@
 """Position-only NatNet input for progress_pi. Standalone mode never opens motors."""
 
 from collections import Counter, deque
+import base64
+import math
 import time
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -33,6 +35,17 @@ def select(points, base, previous=None, *, extended=False, stats=None):
 
 def stamp(msg):
     return msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+
+
+def pose_record(msg):
+    bodies = []
+    for body in msg.poses:
+        if not body.name.startswith("arm_"):
+            continue
+        p, q = body.pose.position, body.pose.orientation
+        values = [x if math.isfinite(x) else None for x in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)]
+        bodies.append(dict(name=body.name, position_m=values[:3], quaternion_xyzw=values[3:]))
+    return dict(kind="arm_poses", stamp=stamp(msg), frame_id=msg.header.frame_id, bodies=bodies)
 
 
 class SlipGate:
@@ -95,7 +108,8 @@ def retain_heading(history, t, tip):
 
 
 class Marker:
-    def __init__(self, *, allow_slip=False, kalman=False):
+    def __init__(self, *, allow_slip=False, kalman=False, mocap_log=None):
+        self.mocap_log = mocap_log
         self.filter = TipFilter() if kalman else None
         self.observations = deque(maxlen=256)
         self.slip = SlipGate() if allow_slip else None
@@ -119,6 +133,8 @@ class Marker:
         )
 
     def reference(self, msg):
+        if self.mocap_log is not None:
+            self.mocap_log(pose_record(msg))
         self.base = None
         for body in msg.poses:
             if body.name == "arm_base":
@@ -159,6 +175,10 @@ class Marker:
         points = np.frombuffer(msg.data, dtype="<f4", count=3 * msg.width).reshape(
             -1, 3
         )
+        if self.mocap_log is not None:
+            self.mocap_log(dict(kind="marker_cloud", stamp=t, frame_id=msg.header.frame_id,
+                                base_stamp=self.base_stamp, count=msg.width,
+                                xyz_m_f32le_b64=base64.b64encode(points.tobytes()).decode("ascii")))
         tip = select(
             points * 1000, self.base, extended=self.filter is not None, stats=self.stats
         )

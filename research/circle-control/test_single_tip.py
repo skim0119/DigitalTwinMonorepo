@@ -4,6 +4,36 @@ from single_tip import select
 
 
 class TestSingleTip(unittest.TestCase):
+    def test_body_log_and_cloud(self):
+        import base64
+        from collections import Counter, deque
+        from types import SimpleNamespace as NS
+        from single_tip import Marker
+        from tip_filter import TipFilter
+
+        records = []
+        marker = Marker.__new__(Marker)
+        marker.mocap_log = records.append
+        marker.stats, marker.history, marker.observations = Counter(), deque(), deque()
+        marker.stamp = marker.last = marker.slip = None
+        marker.filter, marker.samples = TipFilter(), 0
+        header = NS(frame_id="world", stamp=NS(sec=7, nanosec=12))
+        def body(name, z):
+            return NS(name=name, pose=NS(position=NS(x=0., y=0., z=z),
+                                         orientation=NS(x=0., y=0., z=0., w=1.)))
+        marker.reference(NS(header=header, poses=[body("arm_base",1.), body("arm_L2",.88),
+                                                body("arm_cam1",np.nan),body("other",.5)]))
+        points = np.array([[0.,0.,.73],[0.,0.,.88]],dtype="<f4")
+        marker.cloud(NS(header=header, height=1, width=2, point_step=12, is_bigendian=False,
+                        data=points.tobytes(), fields=[NS(name=k,offset=i*4,datatype=7)
+                                                     for i,k in enumerate("xyz")]))
+        poses, cloud = records
+        self.assertEqual([b["name"] for b in poses["bodies"]], ["arm_base","arm_L2","arm_cam1"])
+        self.assertIsNone(poses["bodies"][2]["position_m"][2])
+        self.assertEqual(poses["stamp"], cloud["base_stamp"])
+        self.assertEqual(base64.b64decode(cloud["xyz_m_f32le_b64"]), points.tobytes())
+        np.testing.assert_allclose(marker.xyz, [0,0,-270], atol=.001)
+
     def test_gate(self):
         base = np.array([200, 300, 1274])
         tip = np.array([0, 37, -275])

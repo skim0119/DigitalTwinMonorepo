@@ -100,7 +100,7 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-PERIODS_55_S = (40, 35, 22, 20)
+PERIODS_55_S = (40, 35, 22, 20, 10)
 
 
 def circle_settings(fast55=False, period55=None):
@@ -314,8 +314,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     link = None
     if args.loihi:
-        if args.period55 != 40 or args.lif != "on" or args.reset_y:
-            parser.error("Use --loihi with --period55 40 --lif on")
+        if args.period55 not in PERIODS_55_S or args.lif != "on" or args.reset_y:
+            parser.error("Use --loihi with an explicit --period55 and --lif on, without reset")
         from loihi_reflex import open_link
 
         link = open_link()

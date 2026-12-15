@@ -115,7 +115,7 @@ class Rig:
 
     def receive(self, msg):
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        if getattr(self, 'record_arm_bodies', False):
+        if any(body.name.startswith('arm_') for body in msg.poses):
             bodies = []
             for body in msg.poses:
                 if body.name.startswith('arm_'):
