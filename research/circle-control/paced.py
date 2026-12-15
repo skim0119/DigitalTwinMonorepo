@@ -100,10 +100,13 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
+PERIODS_55_S = (40, 35, 22)
+
+
 def circle_settings(fast55=False, period55=None):
     if period55 is None:
         return (55, 50.0) if fast55 else (50, PERIOD)
-    if fast55 or period55 not in (40, 35):
+    if fast55 or period55 not in PERIODS_55_S:
         raise ValueError("Select one 55 mm pace")
     return 55, float(period55)
 
@@ -296,7 +299,7 @@ if __name__ == "__main__":
     pace.add_argument(
         "--fast55", action="store_true", help="55 mm radius, 50 second period"
     )
-    pace.add_argument("--period55", type=int, choices=(40, 35),
+    pace.add_argument("--period55", type=int, choices=PERIODS_55_S,
                       help="55 mm radius, reference period in seconds")
     detector = parser.add_mutually_exclusive_group()
     detector.add_argument("--tuned", action="store_true")
