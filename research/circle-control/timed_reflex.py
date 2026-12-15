@@ -8,7 +8,9 @@ CFG = json.loads(Path(__file__).with_name("timed_reflex.json").read_text())
 
 
 class Candidate:
-    def __init__(self):
+    def __init__(self, *, dual=False):
+        self.dual = dual
+        self.dendrite = np.zeros(6, dtype=int)
         self.p = CFG["host"]
         self.n = 0
         self.v = np.zeros(6, dtype=int)
@@ -37,7 +39,18 @@ class Candidate:
             i - self.last > p["blank_ticks"]
         )
         dr = np.clip(np.rint(x * p["counts_per_N"]), 0, 4095).astype(int)
-        if send is None:
+        if self.dual:
+            if send is not None:
+                raise ValueError("Dual requires a voltage ADD join, not recurrent_lif")
+            # One non-spiking dendrite per soma. Use integer cN input on both
+            # branches. The dendrite keeps integrating across somatic resets.
+            counts = np.rint(abs(load_N - self.pred) * 100).astype(int)
+            dr = np.clip(counts - 28, 0, 32) * (i - self.last > p["blank_ticks"])
+            self.dendrite = self.dendrite * 3072 // 4096 + 32 * dr
+            self.v = self.v * 512 // 4096 + 144 * dr + self.dendrite
+            fired = self.v > 2048
+            self.v[fired] = 0
+        elif send is None:
             self.v = (4096 - CFG["parameters"]["voltage_decay"]) * self.v // 4096 + dr
             fired = self.v > 2048
             self.v[fired] = 0
@@ -77,21 +90,24 @@ class Candidate:
 class TimedReflex:
     """Run one causal sensory update per fresh gauge sample at most every 50 ms."""
 
-    def __init__(self, amplitude=0.15):
+    def __init__(self, amplitude=0.15, *, dual=False):
+        self.dual = dual
         if not 0 <= amplitude <= 0.15:
             raise ValueError("Release exceeds pilot envelope")
         self.amplitude = amplitude
-        self.net = Candidate()
+        self.net = Candidate(dual=self.dual)
         self.release = np.zeros(6)
         self.last = None
 
     def step(self, now, loads, cmd, theta, gain):
         if self.last is not None and now - self.last > 0.2:
-            self.net = Candidate()
+            self.net = Candidate(dual=self.dual)
         self.last = now
         drive, spikes, event, request = self.net.step(loads * 9.80665, cmd * 9.80665)
         self.release = request * (self.amplitude / 0.15)
         return dict(
+            **(dict(dendrite=self.net.dendrite.tolist(), soma=self.net.v.tolist())
+               if self.dual else {}),
             sensory=spikes.astype(int).tolist(),
             event=event,
             drive=drive.tolist(),

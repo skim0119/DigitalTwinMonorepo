@@ -45,3 +45,27 @@ class TimedTest(unittest.TestCase):
         self.assertEqual(events, 1)
         self.assertAlmostEqual(peak, 0.15)
         self.assertEqual(net.release.max(), 0.0)
+
+    def test_dual_integer_join(self):
+        from timed_reflex import Candidate, TimedReflex
+
+        net = Candidate(dual=True)
+        cmd = np.full(6, 5.0)
+        net.step(cmd, cmd)
+        for k, voltage in enumerate([1760, 0]):
+            _, spikes, _, _ = net.step(cmd + 0.38, cmd)
+            np.testing.assert_array_equal(net.v, np.full(6, voltage))
+            self.assertEqual(spikes.sum(), 6 * k)
+        self.assertTrue((net.dendrite == 560).all())
+        self.assertFalse(net.step(cmd + 0.38, cmd)[0].any())
+        net = TimedReflex(dual=True)
+        with self.assertRaises(ValueError):
+            net.net.step(cmd, cmd, send=lambda x: x)
+        for i in range(160):
+            y = cmd / 9.80665
+            data = net.step(i * 0.05, y + (0.1 if 3 <= i <= 12 else 0), y, 0, None)
+            self.assertEqual(len(data["dendrite"]), 6)
+            self.assertTrue(np.all((net.release >= 0) & (net.release <= .15)))
+            if i == 12:
+                self.assertAlmostEqual(net.release.max(), .15)
+        self.assertFalse(net.release.any())
