@@ -112,7 +112,7 @@ def circle_settings(fast55=False, period55=None):
 
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
-          tuned=False, dual=False, reset_y=False):
+          tuned=False, dual=False, reset_y=False, loihi_link=None):
     radius, period = circle_settings(fast55, period55)
     omega = 2 * np.pi / period
     rig.track_shape = True
@@ -141,12 +141,17 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             lif=enabled,
             tuned=tuned,
             dual=dual,
+            loihi=loihi_link is not None,
             reset_y=reset_y,
         )
     )
     acquired = None
     last_tick = -1.0
-    if tuned or dual:
+    if loihi_link is not None:
+        from loihi_reflex import LoihiReflex
+
+        net = LoihiReflex(loihi_link)
+    elif tuned or dual:
         from timed_reflex import TimedReflex
 
         net = TimedReflex(dual=dual)
@@ -304,8 +309,16 @@ if __name__ == "__main__":
     detector = parser.add_mutually_exclusive_group()
     detector.add_argument("--tuned", action="store_true")
     detector.add_argument("--dual", action="store_true", help="Two compartments per tendon")
+    detector.add_argument("--loihi", action="store_true", help="Use the live dual ADD relay over SSH stdio")
     parser.add_argument("--reset-y", action="store_true")
     args = parser.parse_args()
+    link = None
+    if args.loihi:
+        if args.period55 != 40 or args.lif != "on" or args.reset_y:
+            parser.error("Use --loihi with --period55 40 --lif on")
+        from loihi_reflex import open_link
+
+        link = open_link()
     root = Path(__file__).resolve().parents[2]
     gain = np.load(
         Path(__file__).with_name("progress-base-gain.npy"), allow_pickle=False
@@ -332,12 +345,13 @@ if __name__ == "__main__":
                 tuned=args.tuned,
                 dual=args.dual,
                 reset_y=args.reset_y,
+                loihi_link=link,
             ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
         mode=("marker-paced55-" if args.fast55 or args.period55 else "marker-paced50-")
         + args.lif
-        + ("-dual" if args.dual else "-timed" if args.tuned else "")
+        + ("-loihi" if args.loihi else "-dual" if args.dual else "-timed" if args.tuned else "")
         + (f"-{args.period55}s" if args.period55 else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
