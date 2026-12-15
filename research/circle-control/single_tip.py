@@ -110,6 +110,7 @@ def retain_heading(history, t, tip):
 class Marker:
     def __init__(self, *, allow_slip=False, kalman=False, mocap_log=None):
         self.mocap_log = mocap_log
+        self.has_l3 = False
         self.filter = TipFilter() if kalman else None
         self.observations = deque(maxlen=256)
         self.slip = SlipGate() if allow_slip else None
@@ -133,6 +134,9 @@ class Marker:
         )
 
     def reference(self, msg):
+        # Latch for this session, including frames where the body drops out.
+        if any(body.name == "arm_L3" for body in msg.poses):
+            self.has_l3 = True
         if self.mocap_log is not None:
             self.mocap_log(pose_record(msg))
         self.base = None
@@ -179,9 +183,11 @@ class Marker:
             self.mocap_log(dict(kind="marker_cloud", stamp=t, frame_id=msg.header.frame_id,
                                 base_stamp=self.base_stamp, count=msg.width,
                                 xyz_m_f32le_b64=base64.b64encode(points.tobytes()).decode("ascii")))
-        tip = select(
-            points * 1000, self.base, extended=self.filter is not None, stats=self.stats
-        )
+        candidates = points * 1000
+        if self.has_l3:
+            # Keep the full cloud in the recording, including the L3 markers.
+            candidates = candidates[candidates[:, 2] < self.base[2] - 205]
+        tip = select(candidates, self.base, extended=self.filter is not None, stats=self.stats)
         if self.filter:
             self.observations.append(
                 dict(stamp=t, raw_mm=None if tip is None else tip.tolist())
