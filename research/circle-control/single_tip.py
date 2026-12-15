@@ -54,6 +54,13 @@ def tracked_tip(points, base, l3, tracker, t):
     if tracker.stamp is None:
         if l3 is None:
             return None
+        # When a body temporarily loses its label, several markers can occur
+        # twice. Only bootstrap from one isolated distal cluster in this case.
+        if np.any(np.linalg.norm(pts - pts[0], axis=1) > 2):
+            distal = pts[pts[:, 2] < -205]
+            if not len(distal) or np.any(pts[pts[:, 2] >= -205, 2] < -195):
+                return None
+            pts = distal
         seed = pts[0]
     else:
         dt = (t - tracker.stamp) * 1e-9
