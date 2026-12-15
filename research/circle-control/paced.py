@@ -100,7 +100,7 @@ def apply(cmd, target, release, dt):
     return out, nominal
 
 
-def cycle(rig, gain, laps, *, enabled, fast55=False, tuned=False, reset_y=False):
+def cycle(rig, gain, laps, *, enabled, fast55=False, tuned=False, dual=False, reset_y=False):
     radius, period = (55, 50.0) if fast55 else (50, PERIOD)
     omega = 2 * np.pi / period
     rig.track_shape = True
@@ -128,15 +128,16 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, tuned=False, reset_y=False)
             pace="fixed",
             lif=enabled,
             tuned=tuned,
+            dual=dual,
             reset_y=reset_y,
         )
     )
     acquired = None
     last_tick = -1.0
-    if tuned:
+    if tuned or dual:
         from timed_reflex import TimedReflex
 
-        net = TimedReflex()
+        net = TimedReflex(dual=dual)
     else:
         net = Reflex()
     reset_start = settle = unload = None
@@ -285,7 +286,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--fast55", action="store_true", help="55 mm radius, 50 second period"
     )
-    parser.add_argument("--tuned", action="store_true")
+    detector = parser.add_mutually_exclusive_group()
+    detector.add_argument("--tuned", action="store_true")
+    detector.add_argument("--dual", action="store_true", help="Two compartments per tendon")
     parser.add_argument("--reset-y", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -311,13 +314,14 @@ if __name__ == "__main__":
                 enabled=args.lif == "on",
                 fast55=args.fast55,
                 tuned=args.tuned,
+                dual=args.dual,
                 reset_y=args.reset_y,
             ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
         mode=("marker-paced55-" if args.fast55 else "marker-paced50-")
         + args.lif
-        + ("-timed" if args.tuned else ""),
+        + ("-dual" if args.dual else "-timed" if args.tuned else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
         seed=0,
