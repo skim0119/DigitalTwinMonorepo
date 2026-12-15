@@ -4,6 +4,15 @@ from single_tip import select
 
 
 class TestSingleTip(unittest.TestCase):
+    def test_dropped_body_label_at_start(self):
+        from single_tip import tracked_tip
+        from tip_filter import TipFilter
+        tip = [-9.,121.,-224.]
+        pts = [tip, [-30.,33.,-182.], [0.,42.,-158.], [-17.,73.,-141.]] * 2
+        l3 = np.array([-17.,29.,-118.])
+        np.testing.assert_allclose(tracked_tip(pts,0,l3,TipFilter(),1),tip)
+        self.assertIsNone(tracked_tip(pts+[[25.,0.,-221.]]*2,0,l3,TipFilter(),1))
+
     def test_body_log_and_cloud(self):
         import base64
         from collections import Counter, deque
