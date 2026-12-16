@@ -361,6 +361,7 @@ if __name__ == "__main__":
     detector.add_argument("--loihi", action="store_true", help="Use the live dual ADD relay over SSH stdio")
     parser.add_argument("--reset-y", action="store_true")
     parser.add_argument("--spiking-motion", action="store_true")
+    parser.add_argument("--rigid-tip", action="store_true", help="Use arm_tip and arm_base from /poses")
     args = parser.parse_args()
     if args.spiking_motion and (args.period55 != 40 or not args.dual or args.reset_y):
         parser.error("--spiking-motion requires --dual --period55 40 without reset")
@@ -389,6 +390,7 @@ if __name__ == "__main__":
             rig,
             gain,
             kalman=True,
+            rigid_tip=args.rigid_tip,
             run_trial=partial(
                 cycle,
                 enabled=args.lif == "on",
@@ -406,6 +408,7 @@ if __name__ == "__main__":
         + args.lif
         + ("-loihi" if args.loihi else "-dual" if args.dual else "-timed" if args.tuned else "")
         + ("-cpg" if args.spiking_motion else "")
+        + ("-rigid" if args.rigid_tip else "")
         + (f"-{args.period55}s" if args.period55 else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
