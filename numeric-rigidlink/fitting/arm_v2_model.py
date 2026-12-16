@@ -1,4 +1,4 @@
-"""Batched JAX replay of the specific two-Maxwell radial-plastic case12 law."""
+"""Batched two-Maxwell radial-plastic replay for Case 12 and Case 13."""
 
 import jax
 import jax.numpy as j
@@ -25,6 +25,16 @@ def constants(params):
         "tendon_gains",
     )
     c = {name: getattr(plant, name) for name in fields}
+    contact = plant.presliding
+    if contact is not None:
+        c["presliding"] = dict(
+            gains=contact.gains,
+            start=contact.start,
+            end=contact.end,
+            stiffness=contact.stiffness,
+            lever=contact.lever,
+            preload=contact.preload,
+        )
     for name in (
         "ratios",
         "yield_angle",
@@ -87,8 +97,10 @@ def kinematics(q, c):
     return orient, ends, ends - vectors / 2
 
 
-def initial_state(q):
+def initial_state(q, c=None):
     joints = len(q)
+    # In Case 13, append the two local contact moments to the slip signs.
+    columns = 4 if c is not None and "presliding" in c else 2
     # Relaxed material prior at the reconstructed joint rotations.
     return (
         q,
@@ -98,7 +110,7 @@ def initial_state(q):
         j.zeros(joints),
         j.zeros(joints),
         j.zeros(joints),
-        j.zeros((joints, 2)),
+        j.zeros((joints, columns)),
     )
 
 
@@ -106,6 +118,15 @@ def advance(state, forces_n, dt, c):
     q, ref, strain, z, soft_history, old_closure, stop_history, slip = state
     orient, ends, centers = kinematics(q, c)
     forces = forces_n * c["tendon_gains"]
+    contact = c.get("presliding")
+    if contact is not None:
+        u = j.clip(
+            (j.max(forces_n) - contact["start"]) / (contact["end"] - contact["start"]),
+            0.0,
+            1.0,
+        )
+        mix = u * u * (3 - 2 * u)
+        forces = (1 - mix) * forces_n * contact["gains"] + mix * forces
     weighted = centers * c["weight"][:, None]
     lever = j.cumsum(weighted[::-1], axis=0)[::-1][1:] - c["distal_weight"] * ends[:-1]
     gravity = j.stack((-lever[:, 1], lever[:, 0], j.zeros(len(q))), axis=1)
@@ -164,9 +185,19 @@ def advance(state, forces_n, dt, c):
     compliance = compliance.at[:, :2].divide(1 - compliance[:, :2] * lost)
     compression = j.maximum(direction[:, :, 2] @ forces, 0.0)
     bound = (c["breakaway_lever"] * compression)[:, None] * j.where(
-        net[:, :2] * slip > 0, c["sliding_threshold_ratio"], 1.0
+        net[:, :2] * slip[:, :2] > 0, c["sliding_threshold_ratio"], 1.0
     )
-    bend = net[:, :2] - j.clip(net[:, :2], -bound, bound)
+    sliding = j.clip(net[:, :2], -bound, bound)
+    history = j.sign(net[:, :2] - sliding)
+    if contact is not None:
+        limit = (contact["lever"] * j.hypot(compression, contact["preload"]))[:, None]
+        a = compliance[:, :2] * contact["stiffness"]
+        trial = (slip[:, 2:] + a * net[:, :2]) / (1 + a)
+        norm = j.linalg.norm(trial, axis=1, keepdims=True)
+        resisted = trial * j.minimum(1.0, limit / j.maximum(norm, 1e-15))
+        sliding = (1 - mix) * resisted + mix * sliding
+        history = j.concatenate((history, sliding), axis=1)
+    bend = net[:, :2] - sliding
     q = product(q, exp(compliance * net.at[:, :2].set(bend)))
     q /= j.linalg.norm(q, axis=1, keepdims=True)
     new_strain = log(product(inverse(ref), q))
@@ -178,7 +209,7 @@ def advance(state, forces_n, dt, c):
         soft_history,
         closure,
         stop_history,
-        j.sign(bend),
+        history,
     )
 
 
@@ -196,4 +227,4 @@ def simulate(c, initial, inputs, indices):
         orient, ends, _ = kinematics(state[0], c)
         return state, (ends[indices] * 1000, orient[indices])
 
-    return jax.lax.scan(frame, initial_state(initial), inputs)[1]
+    return jax.lax.scan(frame, initial_state(initial, c), inputs)[1]

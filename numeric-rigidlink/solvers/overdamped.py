@@ -43,6 +43,7 @@ class OverdampedSpiRob:
         tip_flow_exponent=None,
         preload_bend_gain=0.0,
         breakaway_gain=0.0,
+        presliding=None,
         distal_breakaway_ratio=1.0,
         fold_base_deg=None,
         fold_tip_deg=None,
@@ -236,6 +237,18 @@ class OverdampedSpiRob:
         if self.breakaway_lever is not None and distal_breakaway_ratio != 1:
             fraction = (station - station[0]) / (station[-1] - station[0])
             self.breakaway_lever *= distal_breakaway_ratio**fraction
+        self.presliding = None
+        if presliding is not None:
+            if not isinstance(presliding, dict) or self.breakaway_lever is None:
+                raise ValueError(
+                    "Presliding requires guide routing and positive breakaway"
+                )
+            self.presliding = Presliding(
+                radius=(outer[:-1] + outer[1:]) / 2,
+                station=station,
+                stiffness=self.k[:, :2],
+                **presliding,
+            )
         self.center_guides = center_guides
         if center_guides:
             if routing_friction or distal_moment_ratio != 1:
@@ -425,7 +438,10 @@ class OverdampedSpiRob:
         self.centers = self.ends - vectors / 2
 
     def advance_frame(self, tensions):
-        for forces in tensions * self.tendon_gains:
+        for measured in np.asarray(tensions):
+            forces = measured * self.tendon_gains
+            if self.presliding is not None:
+                forces = self.presliding.transmitted(measured, forces)
             angle = rotation_log(self.rotation)
             local_forces = forces
             if self.routing_friction:
@@ -483,6 +499,8 @@ class OverdampedSpiRob:
                         preload_stiffness = (self.preload_lever * compression)[:, None]
                     if self.breakaway_lever is not None:
                         breakaway_moment = (self.breakaway_lever * compression)[:, None]
+                        if self.presliding is not None:
+                            self.presliding.set_limit(compression)
                 tendon_local = np.einsum(
                     "jta,t->ja", np.cross(self.child_guides, direction), forces
                 )
@@ -522,13 +540,85 @@ class OverdampedSpiRob:
                 stop[:, :2] = axis * (torque / np.maximum(sine, 1e-12))[:, None]
             load -= stop
             self.rotation = integrate_material(
-                self.material, self.rotation, load, preload_stiffness, breakaway_moment
+                self.material,
+                self.rotation,
+                load,
+                preload_stiffness,
+                breakaway_moment,
+                self.presliding,
             )
             self.update_kinematics()
 
 
+class Presliding:
+    """Compliant, coupled sticking at low load with a smooth return to Case 12.
+
+    Store resisting moment in the local bending frame. The contact spring is
+    implicit in the same tangent used by the material. A radial projection
+    limits its magnitude. High loads use the existing two dry sliders.
+    """
+
+    def __init__(
+        self,
+        *,
+        radius,
+        station,
+        stiffness,
+        tendon_gains,
+        transition_n,
+        stiffness_ratio,
+        breakaway_gain,
+        preload_n,
+        distal_ratio=1.0,
+    ):
+        self.gains = np.asarray(tendon_gains, float)
+        limits = np.asarray(transition_n, float)
+        if self.gains.shape != (6,) or not np.all(
+            (self.gains > 0) & (self.gains <= 1.5)
+        ):
+            raise ValueError("Expected six presliding gains in (0, 1.5]")
+        if limits.shape != (2,) or not 0 <= limits[0] < limits[1] < np.inf:
+            raise ValueError("Provide increasing transition loads in N")
+        if not (
+            0 < stiffness_ratio < np.inf
+            and 0 < breakaway_gain < np.inf
+            and 0 <= preload_n < np.inf
+            and 0 < distal_ratio < np.inf
+        ):
+            raise ValueError("Invalid presliding stiffness, friction or preload")
+        self.start, self.end = limits
+        self.stiffness = stiffness * stiffness_ratio
+        self.lever = radius * breakaway_gain
+        if len(station) > 1:
+            fraction = (station - station[0]) / (station[-1] - station[0])
+            self.lever *= distal_ratio**fraction
+        self.preload = preload_n
+        self.moment = np.zeros_like(stiffness)
+
+    def transmitted(self, measured, sliding_forces):
+        u = np.clip((np.max(measured) - self.start) / (self.end - self.start), 0.0, 1.0)
+        self.mix = u * u * (3 - 2 * u)
+        return (1 - self.mix) * measured * self.gains + self.mix * sliding_forces
+
+    def set_limit(self, compression):
+        self.limit = (self.lever * np.hypot(compression, self.preload))[:, None]
+
+    def resist(self, bend, compliance, sliding):
+        a = compliance * self.stiffness
+        trial = (self.moment + a * bend) / (1 + a)
+        norm = np.linalg.norm(trial, axis=1, keepdims=True)
+        contact = trial * np.minimum(1.0, self.limit / np.maximum(norm, 1e-15))
+        self.moment = (1 - self.mix) * contact + self.mix * sliding
+        return self.moment
+
+
 def integrate_material(
-    material, rotation, moment, preload_stiffness=None, breakaway_moment=None
+    material,
+    rotation,
+    moment,
+    preload_stiffness=None,
+    breakaway_moment=None,
+    presliding=None,
 ):
     restoring, compliance = material.begin_step(rotation, preload_stiffness)
     # Solve the damping and spring balance with a local diagonal tangent.
@@ -552,9 +642,12 @@ def integrate_material(
                 material.sliding_threshold_ratio,
                 1.0,
             )
-        bend -= np.clip(bend, -threshold, threshold)
+        sliding = np.clip(bend, -threshold, threshold)
         if material.sliding_direction is not None:
-            material.sliding_direction[:] = np.sign(bend)
+            material.sliding_direction[:] = np.sign(bend - sliding)
+        if presliding is not None:
+            sliding = presliding.resist(bend, compliance[:, :2], sliding)
+        bend -= sliding
     rotation = product(rotation, rotation_exp(compliance * net_moment))
     rotation /= np.linalg.norm(rotation, axis=1, keepdims=True)
     material.commit_step(rotation)
