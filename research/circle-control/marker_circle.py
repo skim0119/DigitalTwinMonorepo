@@ -5,13 +5,14 @@ import sys
 import time
 import numpy as np
 from progress_pi import trial, PRELOAD, CAP
-from single_tip import Marker
+from single_tip import Marker, RigidTip
 
 
-def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
+def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_tip=False):
     original_spin, original_log = rig.spin, rig.log
     # The single-marker node replaces the normal rig subscriber during tracking.
-    marker = Marker(allow_slip=allow_slip, kalman=kalman, mocap_log=original_log)
+    source = RigidTip if rigid_tip else Marker
+    marker = source(allow_slip=allow_slip, kalman=kalman, mocap_log=original_log)
     acquired = None
     start = time.monotonic()
 
@@ -58,7 +59,8 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
         rig.log(
             dict(
                 kind="position_source",
-                topic="/spirob_natnet/pointCloud",
+                topic="/poses" if rigid_tip else "/spirob_natnet/pointCloud",
+                body="arm_tip" if rigid_tip else None,
                 orientation_measured=False,
                 allow_slip=allow_slip,
                 kalman=kalman,
