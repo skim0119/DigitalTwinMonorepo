@@ -53,7 +53,7 @@ def check_load(load, limit, previous, dt):
         raise RuntimeError(f'Abrupt load change in kgf: {previous.tolist()} to {load.tolist()}')
 
 
-def trial(rig, run):
+def trial(rig, run, *, sequence=None):
     rig.record_arm_bodies = True
     started = time.monotonic()
     while rig.pose is None or not rig.controller.ready():
@@ -81,7 +81,7 @@ def trial(rig, run):
     start = last = fresh = ready = time.monotonic()
     stamp = rig.stamp
     paused = False
-    for phase, duration, end in program(run):
+    for phase, duration, end in (program(run) if sequence is None else sequence):
         initial = cmd.copy()
         phase_start = last
         while True:
