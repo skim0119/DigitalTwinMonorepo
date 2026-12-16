@@ -17,6 +17,31 @@ def sequence(kind, peak):
         x[i] = peak
         return x
     yield 'initial', 18, base
+    if kind == 'stair':
+        # Approach the same intermediate load from below and above, then
+        # reload without fully releasing. Test each tendon independently.
+        for i in ORDER:
+            mid = base + .5 * (target(i) - base)
+            for label, duration, endpoint in [
+                ('lower', 2, mid), ('lower_hold', 2, mid),
+                ('upper', 2, target(i)), ('upper_hold', 3, target(i)),
+                ('reverse', 2, mid), ('reverse_hold', 2, mid),
+                ('reload', 1.5, target(i)), ('unload', 3, base),
+                ('rest', 6, base),
+            ]:
+                yield f'{label}_{i}', duration, endpoint
+    if kind == 'rates':
+        # Two identical paths with different ramp times. Reverse the speed
+        # order on the second path to reduce confounding with conditioning.
+        for j, (a, b) in enumerate([(2, 0), (4, 5)]):
+            for k, ramp in enumerate([(1.3, 4.), (4., 1.3)][j]):
+                pair = base + .35 * (target(a) + target(b) - 2 * base)
+                for label, duration, endpoint in [
+                    ('rise', ramp, target(a)), ('cross', ramp, pair),
+                    ('transfer', ramp, target(b)), ('hold', 3, target(b)),
+                    ('return', 3, base), ('rest', 10, base),
+                ]:
+                    yield f'{label}_{j}_{k}', duration, endpoint
     if kind == 'probe':
         for i in ORDER:
             yield f'rise_{i}', 2, target(i)
@@ -100,11 +125,13 @@ def collect(rig, steps):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', choices=['probe','orbit','memory'])
+    parser.add_argument('kind', choices=['probe','orbit','memory','stair','rates'])
     parser.add_argument('peak', type=float)
     args = parser.parse_args()
     if not .15 <= args.peak <= .55:
         parser.error('Peak must be 0.15 to 0.55 kgf')
+    if args.kind in ('stair', 'rates') and args.peak > .36:
+        parser.error('Reversal and rate tests are limited to 0.36 kgf')
     steps = list(sequence(args.kind, args.peak))
     sys.path.insert(0, str(ROOT/'research/viscoelastic-balancing'))
     from homing import run_on_hardware
