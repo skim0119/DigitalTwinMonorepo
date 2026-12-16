@@ -17,6 +17,30 @@ def sequence(kind, peak):
         x[i] = peak
         return x
     yield 'initial', 18, base
+    if kind == 'opposed':
+        # Opposite points in the routing order. Hold the same differential
+        # pull with and without additional common tension on the two tendons.
+        extra = (peak - .1) / 2
+        for j, (a, b) in enumerate(zip(ORDER[:3], ORDER[3:])):
+            for k in (0, 1) if j != 1 else (1, 0):
+                center = base.copy()
+                center[[a, b]] += k * extra
+                for i, channel in enumerate((None, a, None, b, None)):
+                    x = center.copy()
+                    if channel is not None:
+                        x[channel] += extra
+                    yield f'change_{j}_{k}_{i}', 1.8, x
+                    yield f'hold_{j}_{k}_{i}', 1.8, x
+                yield f'unload_{j}_{k}', 2, base
+                yield f'rest_{j}_{k}', 5, base
+    if kind == 'cycles':
+        # Nested minor loops from different peak tensions with full unloads.
+        for i in ORDER[::-1]:
+            for j, scale in enumerate((.4, .7, 1., .7, .4)):
+                x = base + scale * (target(i) - base)
+                yield f'up_{i}_{j}', 1.4, x
+                yield f'down_{i}_{j}', 2.8, base
+            yield f'rest_{i}', 6, base
     if kind == 'stair':
         # Approach the same intermediate load from below and above, then
         # reload without fully releasing. Test each tendon independently.
@@ -125,12 +149,12 @@ def collect(rig, steps):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', choices=['probe','orbit','memory','stair','rates'])
+    parser.add_argument('kind', choices=['probe','orbit','memory','stair','rates','opposed','cycles'])
     parser.add_argument('peak', type=float)
     args = parser.parse_args()
     if not .15 <= args.peak <= .55:
         parser.error('Peak must be 0.15 to 0.55 kgf')
-    if args.kind in ('stair', 'rates') and args.peak > .36:
+    if args.kind in ('stair', 'rates', 'opposed', 'cycles') and args.peak > .36:
         parser.error('Reversal and rate tests are limited to 0.36 kgf')
     steps = list(sequence(args.kind, args.peak))
     sys.path.insert(0, str(ROOT/'research/viscoelastic-balancing'))
