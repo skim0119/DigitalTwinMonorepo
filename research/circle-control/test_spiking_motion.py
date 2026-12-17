@@ -6,6 +6,19 @@ from progress_circle import ProgressFeedback
 
 
 class SpikingTest(unittest.TestCase):
+    def test_radial_trial_changes_only_orbit_normal_gain(self):
+        for circling in (False, True):
+            drives = []
+            for trial in (False, True):
+                m = Motor(np.eye(3, 6)*15, damped=True, radial_trial=trial)
+                m.circling = circling
+                u = np.full(6, .4)
+                z = m.force_command(np.zeros(3), u, .11, np.array([10.,5.,0.]),
+                                    np.zeros(3), np.array([1.,0.,0.]), .1, np.zeros(2))
+                self.assertLessEqual(max(abs(z-u)), .11*(.24+RATE/1024))
+                drives.append(np.array(m.log['drive_mm_s']))
+            np.testing.assert_allclose(drives[1]-drives[0], [2.4 if circling else 0.,0.,0.])
+
     def test_static_trim_does_not_drive_lap(self):
         control = Motor(np.eye(3, 6)*10, damped=True)
         zero = np.zeros(3)
