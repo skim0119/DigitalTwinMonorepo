@@ -361,6 +361,20 @@ def synthetic(link, teacher=False):
     events = sum(r["event"] for r in rows)
     if teacher:
         replies = [q for r in rows for q in r["teacher"]]
+        # Finish outstanding probes before closing SSH. Do not generate new ticks.
+        while net.history:
+            index, sent, phase, rise, issued = net.history.popleft()
+            packet = link.responses.get(timeout=1.5)
+            age = time.monotonic() - sent
+            if (
+                age > 1.5
+                or not packet
+                or packet[:2] != [index, index + 1]
+                or packet[2] != rows[index]["sensory"]
+            ):
+                raise RuntimeError("Incomplete Loihi teaching probe")
+            event = net.memory.observe(index, sent, phase, rise, issued, packet[2])
+            replies.append(dict(source=index, age_s=age, bits=packet[2], event=event))
         matched = sum(q["bits"] == rows[q["source"]]["sensory"] for q in replies)
         print(
             "Loihi teaching replies",
@@ -372,7 +386,7 @@ def synthetic(link, teacher=False):
         )
         if (
             matched != len(replies)
-            or matched < 190
+            or matched != 200
             or events != 2
             or sum(r["event"] for r in replies) != 2
         ):
