@@ -346,13 +346,15 @@ def synthetic(link, teacher=False):
     net = Teacher(link) if teacher else Adaptive(link)
     start = time.monotonic()
     rows = []
-    for i in range(200):
+    count = 2600 if teacher else 200
+    pulses = (200, 1000, 1800) if teacher else (20, 160)
+    for i in range(count):
         delay = start + i * 0.05 - time.monotonic()
         if delay > 0:
             time.sleep(delay)
         cmd = np.full(6, 0.4)
         load = cmd.copy()
-        if 20 <= i < 28 or 160 <= i < 168:
+        if any(start_tick <= i < start_tick + 8 for start_tick in pulses):
             load[:3] += 0.18
         rows.append(net.step(time.monotonic(), load, cmd, None, None))
         if net.fault:
@@ -386,9 +388,9 @@ def synthetic(link, teacher=False):
         )
         if (
             matched != len(replies)
-            or matched != 200
-            or events != 2
-            or sum(r["event"] for r in replies) != 2
+            or matched != count
+            or events != len(pulses)
+            or sum(r["event"] for r in replies) != len(pulses)
         ):
             raise RuntimeError("Teacher check failed")
         return

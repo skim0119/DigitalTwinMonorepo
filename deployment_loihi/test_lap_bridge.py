@@ -5,7 +5,7 @@ from lap_bridge import stream
 
 
 class RelayTest(unittest.TestCase):
-    def exercise(self, teacher, gap=None):
+    def exercise(self, teacher, gap=None, congested=False):
         now = 0.0
         arrivals = [i * 0.05 for i in range(200)]
         if gap is not None:
@@ -38,12 +38,17 @@ class RelayTest(unittest.TestCase):
                 ticks.append(i)
             else:
                 self.assertFalse(ticks)
-            now += 0.009
+            # Mean service 47 ms for a 50 ms source. Sleeping after
+            # the quick ticks used to let the outstanding queue grow.
+            now += (0.009 if i % 2 else 0.085) if congested and i is not None else 0.009
             return [0] * 6
 
         count = stream(poll, post, chip, teacher, lambda: now)
         self.assertEqual(count, (200, 200))
         self.assertLess(max(ages), 1.5 if teacher else 0.1)
+
+    def test_alternating_slow_and_fast_steps(self):
+        self.exercise(True, congested=True)
 
     def test_direct(self):
         self.exercise(False)
