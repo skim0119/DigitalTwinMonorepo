@@ -126,7 +126,18 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
     due = None
     while True:
         now = clock()
-        if waiting and now >= due:
+        # Replenish the reserve after a slow tick before deciding to sleep.
+        # Hardware service time counts towards pacing, including STALE retries.
+        if teacher and waiting:
+            while len(waiting) < 6:
+                extra = poll(0)
+                if extra is False:
+                    break
+                if extra is None:
+                    raise RuntimeError("Pi closed with queued frames")
+                waiting.append(extra)
+            now = clock()
+        if waiting and (now >= due or (teacher and len(waiting) >= 5)):
             i, q = waiting.popleft()
             if i != seq:
                 raise RuntimeError("Pi sequence gap")
@@ -144,12 +155,7 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
             post([i, accepted if bits is not None else None, bits])
             last = clock()
             # Drain bursts quickly and retain a small reserve for Wi-Fi gaps.
-            due = (
-                now
-                + (0.025 if len(waiting) > 6 else 0.065 if len(waiting) < 4 else 0.048)
-                if teacher
-                else last
-            )
+            due = now + 0.065 if teacher else last
             continue
         if not seq and now - started > 35:
             raise RuntimeError("No Pi samples")
@@ -237,8 +243,8 @@ def relay(kind, revision, folder, teacher=False):
                 )
 
             accepted, seq = stream(poll, post, step, teacher)
-            if teacher and kind == "check" and seq != 200:
-                raise RuntimeError(f"Teacher probe ended at {seq}/200 frames")
+            if teacher and kind == "check" and seq != 2600:
+                raise RuntimeError(f"Teacher probe ended at {seq}/2600 frames")
     finally:
         proc.stdin.close()
         for line in proc.stdout:

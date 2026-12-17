@@ -2,11 +2,11 @@
 
 The test asks whether tendon feedback on one pass can reduce load and command roughness and shorten the next passes without cutting the circle. No obstacle position, contact force, reward, or training dataset enters the controller. Use an independent contact switch or video to label encounters for analysis when available. Gauge readings alone cannot establish contact force.
 
-**Hold physical motion until the buffered relay passes the full no-motion check on the Pi and Loihi.** The unbuffered relay stopped after 199 requests on its last check. The new laptop queue starts with 250 ms of teaching history to absorb short network gaps. The 1.5 s age limit and immediate reflex are unchanged. Offline tests passed with 200 synthetic replies and injected 400 ms interruptions. The buffered version still needs hardware validation.
+**Hold motion until the full-duration no-motion check passes.** The initial 200-frame probe and clear lap passed. The reflex-only trial unloaded during lap 2 when a teaching reply exceeded 1.5 seconds. The revised relay reads queued messages after each slow board tick and drains a backlog without adding sleeps. The check now covers 130 seconds at 20 Hz. Keep all age limits unchanged. A repeat stall ends the session.
 
 ## Deployment choice
 
-Use **--teacher** for all runs below. Plain SSH latency spikes exceeded the direct reflex deadline in preparation. The Pi executes the validated integer dual LIF immediate reflex. The laptop pipelines the same six drives to Loihi 1. Only returned hardware spikes can teach the 120 by 6 phase weights. Every response carries its source index. It affects subsequent visits to that phase and cannot launch a delayed relief pulse. Reject missing, malformed, misordered or over-1.5-second-old teaching frames and unload on a stream fault. A synthetic two-event preflight checks chip equivalence. Keep the same split for the fixed comparison, with phase learning disabled. Do not switch modes within a pair.
+Use **--teacher** for all runs below. Plain SSH latency spikes exceeded the direct reflex deadline in preparation. The Pi executes the validated integer dual LIF immediate reflex. The laptop pipelines the same six drives to Loihi 1. Only returned hardware spikes can teach the 120 by 6 phase weights. Every response carries its source index. It affects subsequent visits to that phase and cannot launch a delayed relief pulse. Reject missing, malformed, misordered or over-1.5-second-old teaching frames and unload on a stream fault. A synthetic three-event preflight checks chip equivalence. Keep the same split for the fixed comparison, with phase learning disabled. Do not switch modes within a pair.
 
 ## Signal path
 
@@ -24,7 +24,7 @@ REV=$(git rev-parse origin/main)
 .venv/bin/python lap_bridge.py check --teacher --revision "$REV"
 ```
 
-This no-motion test requires two synthetic events and all 200 matching teaching replies. It opens neither ROS nor the controller. Resolve failures before motion. Once the operator confirms readiness, verify the stop control, clearance, tracking and preload. Keep hands out throughout motion. Run these individually, reviewing the printed checks between recordings.
+This no-motion test requires three synthetic events and all 2,600 matching teaching replies. It opens neither ROS nor the controller. Resolve failures before motion. Once the operator confirms readiness, verify the stop control, clearance, tracking and preload. Keep hands out throughout motion. Run these individually, reviewing the printed checks between recordings.
 
 * **Clear** — `.venv/bin/python lap_bridge.py clear --teacher --revision "$REV"` with no obstacle. One lap with shadow detection, no relief. Check for background triggers. After stop and preload, secure a soft, yielding breakaway obstacle for a shallow encounter on the observed distal sweep away from acquisition and the timing gate. The previous median tip radius was about 39 mm. Avoid occluding markers. Leave the obstacle unchanged for both runs.
 * **Fixed** — `.venv/bin/python lap_bridge.py fixed --teacher --revision "$REV"`. Three consecutive laps with immediate Pi reflex and shadow Loihi responses.
