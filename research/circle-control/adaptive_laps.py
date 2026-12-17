@@ -303,7 +303,7 @@ def run(rig, gain, net, kind):
             period55=40,
             dual=True,
             spiking_motion=True,
-            repeat=1 if kind == "clear" else 3,
+            repeat=getattr(net, "block", 1 if kind == "clear" else 3),
             adaptive=net,
         )
         loads = np.array([r[0] for r in rig.controller.pid_status()])
@@ -314,6 +314,14 @@ def run(rig, gain, net, kind):
             and np.isfinite(loads).all()
         ):
             raise RuntimeError("Verify final loads before release")
+        if hasattr(net, "block") and net.learning:
+            log(
+                dict(
+                    kind="phase_checkpoint",
+                    state=net.memory.encode(),
+                    updates=net.memory.updates,
+                )
+            )
         log(dict(kind="preload_checked", loads=loads.tolist()))
 
     body_frames = deque(maxlen=10)
@@ -405,7 +413,11 @@ if __name__ == "__main__":
     group.add_argument("--check", action="store_true")
     group.add_argument("--live", choices=["clear", "fixed", "adaptive"])
     parser.add_argument("--teacher", action="store_true")
+    parser.add_argument("--block", type=int, choices=[2, 3])
+    parser.add_argument("--state", default="zero")
     args = parser.parse_args()
+    if args.block and (not args.teacher or args.live not in ("clear", "adaptive")):
+        parser.error("Physical series requires teaching and clear or adaptive mode")
     from loihi_reflex import open_link
 
     if args.check:
@@ -433,6 +445,12 @@ if __name__ == "__main__":
         if args.teacher
         else Adaptive(open_link(), learning=args.live == "adaptive")
     )
+    if args.block:
+        from phase_memory import PhaseMemory
+
+        net.block = args.block
+        if net.learning:
+            net.memory = PhaseMemory(args.block, args.state)
     net.prepared_ring = ring
     run_on_hardware(
         lambda rig: run(rig, gain, net, args.live),

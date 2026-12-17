@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from collections import deque
+from pathlib import Path
 import argparse
 import json
 import select
@@ -180,7 +181,7 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
     return accepted, seq
 
 
-def relay(kind, revision, folder, teacher=False):
+def relay(kind, revision, folder, teacher=False, block=None, state="zero"):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Pass the full verified Pi commit")
     cmd = f'set -e\ncd ~/spirob_py_code\ntest "$(git rev-parse HEAD)" = {revision}\ngit diff --quiet HEAD -- research/circle-control research/viscoelastic-balancing control_core pins.json\n'
@@ -193,6 +194,10 @@ def relay(kind, revision, folder, teacher=False):
     )
     if teacher:
         cmd += " --teacher"
+    if block is not None:
+        if block not in (2, 3) or kind not in ("clear", "adaptive") or not teacher:
+            raise ValueError("Invalid physical block")
+        cmd += f" --block {block} --state " + shlex.quote(state)
     proc = subprocess.Popen(
         [
             "ssh",
@@ -323,13 +328,34 @@ if __name__ == "__main__":
     )
     parser.add_argument("--revision")
     parser.add_argument("--teacher", action="store_true")
+    parser.add_argument("--block", type=int, choices=[2, 3])
+    parser.add_argument("--resume", type=Path)
     args = parser.parse_args()
+    state = "zero"
+    if args.resume:
+        if not args.block or args.mode != "adaptive":
+            parser.error("Resume only adaptive series")
+        import sys
+
+        sys.path.insert(0, str(ROOT.parent / "research/circle-control"))
+        from lap_metrics import audit
+
+        prior = audit(args.resume)
+        if not prior["complete_and_valid"] or prior["condition"] != "adaptive":
+            raise ValueError("Invalid previous recording")
+        with args.resume.open() as f:
+            (state,) = [
+                r["state"]
+                for r in map(json.loads, f)
+                if r["kind"] == "phase_checkpoint"
+            ]
     dest = directory()
     if args.mode == "board":
         check_board(dest)
     elif args.revision:
         print(
-            "Accepted / submitted", relay(args.mode, args.revision, dest, args.teacher)
+            "Accepted / submitted",
+            relay(args.mode, args.revision, dest, args.teacher, args.block, state),
         )
     else:
         parser.error("Specify verified revision")
