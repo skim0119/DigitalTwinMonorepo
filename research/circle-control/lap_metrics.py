@@ -76,6 +76,9 @@ def audit(path):
     neural = [r["neural"] for r in records if r.get("neural")]
     laps = metrics(records)
     accepted = [r for r in neural if r.get("status") == "accepted"]
+    teacher = bool(neural and "teacher" in neural[0])
+    replies = [q for r in neural for q in r.get("teacher", [])]
+    count = len(replies) if teacher else len(accepted)
     faults = [
         r["kind"]
         for r in records
@@ -91,7 +94,7 @@ def audit(path):
         and np.all(abs(np.array(preload) - 0.1) < 0.065)
         and len(laps) == protocol["laps"]
         and not faults
-        and len(accepted) >= 0.9 * len(neural) > 0
+        and count >= 0.9 * len(neural) > 0
         and all(x["median_radius_mm"] >= 35 for x in laps)
     )
     # Report the direction of change independently of whether the trial passed.
@@ -126,7 +129,9 @@ def audit(path):
         meets_demo_target=improved,
         complete_and_valid=ok,
         laps=laps,
-        accepted=len(accepted),
+        teacher=teacher,
+        teaching_events=sum(q["event"] for q in replies),
+        accepted=count,
         updates=len(neural),
         events=sum(r["event"] for r in neural),
         faults=faults,
@@ -147,6 +152,8 @@ def compare(reports):
         clear_triggers=by_kind["clear"]["events"],
         passes_paired_demo=bool(
             a["meets_demo_target"]
+            and len({v["teacher"] for v in by_kind.values()}) == 1
+            and not by_kind["clear"]["teaching_events"]
             and not by_kind["clear"]["events"]
             and a["events"]
             and f["events"]

@@ -117,7 +117,7 @@ kill -0 "$rx"
 """
 
 
-def relay(kind, revision, folder):
+def relay(kind, revision, folder, teacher=False):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Pass the full verified Pi commit")
     cmd = f'set -e\ncd ~/spirob_py_code\ntest "$(git rev-parse HEAD)" = {revision}\ngit diff --quiet HEAD -- research/circle-control research/viscoelastic-balancing control_core pins.json\n'
@@ -128,6 +128,8 @@ def relay(kind, revision, folder):
         if kind == "check"
         else f"adaptive_laps.py --live {kind}"
     )
+    if teacher:
+        cmd += " --teacher"
     proc = subprocess.Popen(
         [
             "ssh",
@@ -191,6 +193,12 @@ def relay(kind, revision, folder):
                 if i != seq:
                     raise RuntimeError("Pi sequence gap")
                 bits = step(q, i)
+                # Only historical teaching frames can be resubmitted on explicit STALE.
+                if teacher:
+                    for _ in range(3):
+                        if bits is not None:
+                            break
+                        bits = step(q, i)
                 seq += 1
                 accepted += int(bits is not None)
                 post([i, accepted if bits is not None else None, bits])
@@ -202,7 +210,7 @@ def relay(kind, revision, folder):
                 print(line.decode().strip(), flush=True)
         print("Pi exit", proc.wait())
         if recording and re.fullmatch(
-            r"adaptive-loihi-[a-z]+-[0-9TZ.]+\.jsonl", recording
+            r"adaptive-loihi-[a-z-]+-[0-9TZ.]+\.jsonl", recording
         ):
             import hashlib
 
@@ -272,11 +280,14 @@ if __name__ == "__main__":
         "mode", choices=("board", "check", "clear", "fixed", "adaptive")
     )
     parser.add_argument("--revision")
+    parser.add_argument("--teacher", action="store_true")
     args = parser.parse_args()
     dest = directory()
     if args.mode == "board":
         check_board(dest)
     elif args.revision:
-        print("Accepted / submitted", relay(args.mode, args.revision, dest))
+        print(
+            "Accepted / submitted", relay(args.mode, args.revision, dest, args.teacher)
+        )
     else:
         parser.error("Specify verified revision")
