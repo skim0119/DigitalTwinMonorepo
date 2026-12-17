@@ -113,11 +113,15 @@ def circle_settings(fast55=False, period55=None):
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
           tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False,
-          oval=False, repeat=1, memory=False, adaptive=None, radial_trial=False):
+          oval=False, repeat=1, memory=False, adaptive=None, radial_trial=False, early_reflex=False):
     radius, period = circle_settings(fast55, period55)
+    if early_reflex and not radial_trial:
+        raise ValueError("Early reflex requires radial trial")
+    amplitude = .026 if early_reflex else .018
+    memory_s = 3.5 if early_reflex else (2.5 if memory or adaptive is not None else 0.)
     if radial_trial and (not spiking_motion or adaptive is not None or oval or
-                         period != 40 or not memory or repeat != 2):
-        raise ValueError("Radial trial requires paired 40 s spiking circles with rise memory")
+                         period != 40 or not memory or repeat != (1 if early_reflex else 2)):
+        raise ValueError("Radial trial requires matching lap count and 40 s spiking circles with rise memory")
     if adaptive is not None and (not spiking_motion or oval or memory or
                                  repeat != getattr(adaptive, "block", 3 if enabled else 1) or repeat not in (1, 2, 3)):
         raise ValueError("Unexpected adaptive protocol")
@@ -149,7 +153,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     if ring:
         rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=ring.hz, cpg_ticks=2400,
                      damped=True, orbit_kr=control.orbit_kr, target_cap_kgf=.95, nominal_rate_limit=.24, start_window_mm=10.,
-                     reflex_rise_N=1., soft_knee_kgf=.72, release_amplitude_kgf=.018,
+                     reflex_rise_N=1., soft_knee_kgf=.72, release_amplitude_kgf=amplitude,
+                     sensory_deadband_cN=18 if early_reflex else 28,
                      steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
                      raster="base64 little bit order [substep, sign (+,-), channel, cell]"))
     rig.log(
@@ -167,7 +172,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             laps=repeat,
             shape="ellipse" if oval else "circle",
             semiaxes_mm=[radius, vertical],
-            rise_memory_s=2.5 if memory or adaptive is not None else 0.,
+            rise_memory_s=memory_s,
             pace="bounded_lag" if adaptive is not None else "fixed",
             lif=enabled,
             tuned=tuned,
@@ -188,7 +193,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         from timed_reflex import TimedReflex
 
         net = TimedReflex(dual=dual, rise_N=1. if ring else None,
-                          amplitude=.018 if ring else .15, memory_s=2.5 if memory else 0.)
+                          amplitude=amplitude if ring else .15, memory_s=memory_s,
+                          early_reflex=early_reflex)
     else:
         net = Reflex()
     reset_start = settle = unload = None
@@ -411,10 +417,13 @@ if __name__ == "__main__":
     parser.add_argument("--repeat", type=int, choices=[1, 2], default=1)
     parser.add_argument("--rise-memory", action="store_true")
     parser.add_argument("--radial-trial", action="store_true")
+    parser.add_argument("--early-reflex", action="store_true")
     args = parser.parse_args()
+    if args.early_reflex and (not args.radial_trial or args.loihi):
+        parser.error("--early-reflex requires local --radial-trial")
     if args.radial_trial and (not args.spiking_motion or args.oval or args.period55 != 40
-                              or not args.rise_memory or args.repeat != 2):
-        parser.error("Radial trial requires paired 40 s spiking circles with rise memory")
+                              or not args.rise_memory or args.repeat != (1 if args.early_reflex else 2)):
+        parser.error("Radial trial requires matching lap count and 40 s spiking circles with rise memory")
     if (args.oval or args.repeat != 1 or args.rise_memory) and not args.spiking_motion:
         parser.error("These options require --spiking-motion")
     if args.period55 == 32 and (not args.spiking_motion or args.oval or not args.rise_memory):
@@ -458,7 +467,7 @@ if __name__ == "__main__":
                 reset_y=args.reset_y,
                 loihi_link=link,
                 spiking_motion=args.spiking_motion,
-                radial_trial=args.radial_trial,
+                radial_trial=args.radial_trial, early_reflex=args.early_reflex,
             ),
         ),
         actions=np.full((1, 6), CAP - PRELOAD),
@@ -466,6 +475,7 @@ if __name__ == "__main__":
         + args.lif
         + ("-loihi" if args.loihi else "-dual" if args.dual else "-timed" if args.tuned else "")
         + ("-cpg" if args.spiking_motion else "")
+        + ("-early" if args.early_reflex else "")
         + ("-radial" if args.radial_trial else "")
         + ("-oval" if args.oval else "")
         + ("-rigid" if args.rigid_tip else "")

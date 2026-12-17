@@ -10,6 +10,7 @@ CFG = json.loads(Path(__file__).with_name("timed_reflex.json").read_text())
 class Candidate:
     def __init__(self, *, dual=False):
         self.dual = dual
+        self.deadband_cn = 28
         self.dendrite = np.zeros(6, dtype=int)
         self.p = CFG["host"]
         self.n = 0
@@ -46,7 +47,7 @@ class Candidate:
             # One non-spiking dendrite per soma. Use integer cN input on both
             # branches. The dendrite keeps integrating across somatic resets.
             counts = np.rint(abs(load_N - self.pred) * 100).astype(int)
-            dr = np.clip(counts - 28, 0, 32) * (i - self.last > p["blank_ticks"])
+            dr = np.clip(counts - self.deadband_cn, 0, 32) * (i - self.last > p["blank_ticks"])
             self.dendrite = self.dendrite * 3072 // 4096 + 32 * dr
             self.v = self.v * 512 // 4096 + 144 * dr + self.dendrite
             fired = self.v > 2048
@@ -96,8 +97,11 @@ class Candidate:
 class TimedReflex:
     """Run one causal sensory update per fresh gauge sample at most every 50 ms."""
 
-    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None, memory_s=0.):
-        if memory_s not in (0., 2.5):
+    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None, memory_s=0., early_reflex=False):
+        if early_reflex and (not dual or memory_s != 3.5):
+            raise ValueError("Early reflex requires dual LIF with 3.5 s memory")
+        self.deadband_cn = 18 if early_reflex else 28
+        if not early_reflex and memory_s not in (0., 2.5):
             raise ValueError("Unsupported memory")
         self.memory_s = memory_s
         self.dual = dual
@@ -111,6 +115,7 @@ class TimedReflex:
 
     def new_candidate(self):
         candidate = Candidate(dual=self.dual)
+        candidate.deadband_cn = self.deadband_cn
         if self.rise_N is not None:
             if not self.dual or not 1.0 <= self.rise_N <= 3.5:
                 raise ValueError("Invalid dual reflex rise threshold")
