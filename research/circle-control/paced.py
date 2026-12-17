@@ -100,7 +100,7 @@ def apply(cmd, target, release, dt, rate=RATE):
     return out, nominal
 
 
-PERIODS_55_S = (40, 35, 22, 20, 10)
+PERIODS_55_S = (40, 35, 32, 22, 20, 10)
 
 
 def circle_settings(fast55=False, period55=None):
@@ -120,13 +120,15 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         raise ValueError("Unexpected adaptive protocol")
     if (adaptive is None and repeat not in (1, 2)) or ((repeat != 1 or oval or memory) and not spiking_motion):
         raise ValueError("Repeated or oval trials require spiking motion")
+    if period == 32 and (adaptive is not None or not spiking_motion or oval or not memory):
+        raise ValueError("32 s requires fixed spiking circles with rise memory")
     vertical = 40 if oval else radius
     ring = None
     if spiking_motion:
-        if (radius, period) != (55, 40) or not dual or reset_y or loihi_link is not None:
-            raise ValueError("Spiking motion requires the local dual 55 mm / 40 s pair")
+        if radius != 55 or period not in (32, 40) or not dual or reset_y or loihi_link is not None:
+            raise ValueError("Spiking motion requires the local dual 55 mm / 32 or 40 s pair")
         from spiking_motion import Ring, Motor
-        ring = Ring()
+        ring = Ring(period)
     omega = 2 * np.pi / period
     rig.track_shape = True
     rig.record_arm_bodies = True
@@ -138,7 +140,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
     control = Motor(gain, damped=True) if ring else ProgressFeedback(
         gain, acquisition_mm=1.0, closure_mm=1.0, period=period)
     if ring:
-        rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=60, cpg_ticks=2400,
+        rig.log(dict(kind="motion_circuit", cpg_cells=120, cpg_hz=ring.hz, cpg_ticks=2400,
                      damped=True, target_cap_kgf=.95, nominal_rate_limit=.24, start_window_mm=10.,
                      reflex_rise_N=1., soft_knee_kgf=.72, release_amplitude_kgf=.018,
                      steps=16, axis_cells=256, motor_cells=64, leak=.99995, axes_scale=512., motor_scale=RATE,
@@ -404,8 +406,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.oval or args.repeat != 1 or args.rise_memory) and not args.spiking_motion:
         parser.error("These options require --spiking-motion")
-    if args.spiking_motion and (args.period55 != 40 or not args.dual or args.reset_y):
-        parser.error("--spiking-motion requires --dual --period55 40 without reset")
+    if args.period55 == 32 and (not args.spiking_motion or args.oval or not args.rise_memory):
+        parser.error("32 s requires --spiking-motion --rise-memory on a circle")
+    if args.spiking_motion and (args.period55 not in (32, 40) or not args.dual or args.reset_y):
+        parser.error("--spiking-motion requires --dual --period55 32 or 40 without reset")
     link = None
     if args.loihi:
         if args.period55 not in PERIODS_55_S or args.lif != "on" or args.reset_y:
