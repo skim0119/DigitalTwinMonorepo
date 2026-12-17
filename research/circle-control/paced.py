@@ -91,10 +91,10 @@ class Reflex:
         )
 
 
-def apply(cmd, target, release, dt):
-    nominal = cmd + np.clip(target - cmd, -RATE * dt, RATE * dt)
+def apply(cmd, target, release, dt, rate=RATE):
+    nominal = cmd + np.clip(target - cmd, -rate * dt, rate * dt)
     desired = np.maximum(PRELOAD, target - release)
-    out = np.clip(cmd + np.clip(desired - cmd, -RATE * dt, RATE * dt), PRELOAD, CAP)
+    out = np.clip(cmd + np.clip(desired - cmd, -rate * dt, rate * dt), PRELOAD, CAP)
     if not np.isfinite(out).all() or np.any(out > nominal + 1e-8):
         raise RuntimeError("Invalid release")
     return out, nominal
@@ -113,9 +113,12 @@ def circle_settings(fast55=False, period55=None):
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
           tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False,
-          oval=False, repeat=1, memory=False):
+          oval=False, repeat=1, memory=False, adaptive=None):
     radius, period = circle_settings(fast55, period55)
-    if repeat not in (1, 2) or ((repeat != 1 or oval or memory) and not spiking_motion):
+    if adaptive is not None and (not spiking_motion or oval or memory or
+                                 repeat != (3 if enabled else 1)):
+        raise ValueError("Unexpected adaptive protocol")
+    if (adaptive is None and repeat not in (1, 2)) or ((repeat != 1 or oval or memory) and not spiking_motion):
         raise ValueError("Repeated or oval trials require spiking motion")
     vertical = 40 if oval else radius
     ring = None
@@ -155,18 +158,20 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             laps=repeat,
             shape="ellipse" if oval else "circle",
             semiaxes_mm=[radius, vertical],
-            rise_memory_s=2.5 if memory else 0.,
-            pace="fixed",
+            rise_memory_s=2.5 if memory or adaptive is not None else 0.,
+            pace="bounded_lag" if adaptive is not None else "fixed",
             lif=enabled,
             tuned=tuned,
             dual=dual,
-            loihi=loihi_link is not None,
+            loihi=loihi_link is not None or adaptive is not None,
             reset_y=reset_y,
         )
     )
     acquired = None
     last_tick = -1.0
-    if loihi_link is not None:
+    if adaptive is not None:
+        net = adaptive
+    elif loihi_link is not None:
         from loihi_reflex import LoihiReflex
 
         net = LoihiReflex(loihi_link)
@@ -236,7 +241,9 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -vertical]) < (10 if ring else 1):
             acquired = now
         events = []
-        if ring and acquired is not None:
+        if adaptive is not None and acquired is not None:
+            phase, events = adaptive.advance(now, xyz, loads, ring, repeat)
+        elif ring and acquired is not None:
             phase, events = ring.reference(now-acquired, cycles=repeat)
         else:
             phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * omega)
@@ -255,10 +262,17 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if ring and unload is None:
             if np.linalg.norm(xyz[:2]) > 95 or np.linalg.norm(xyz[:2]-ref[:2]) > (38 if acquired is None else 65):
                 abort_reason = "Outside spiking motion envelope"
+            if adaptive is not None:
+                if elapsed >= 144 or (acquired is None and elapsed >= 14):
+                    abort_reason = "Adaptive recording time budget"
+                if adaptive.fault:
+                    abort_reason = adaptive.fault
             if abort_reason:
                 rig.log(dict(kind="early_unload", t=elapsed, reason=abort_reason))
                 unload = now
-        if phase >= repeat * 2 * np.pi and returning is None:
+        # A short tail permits a physical crossing after the commanded lap.
+        finish = repeat + (0.10 if adaptive is not None else 0.)
+        if phase >= finish * 2 * np.pi and returning is None:
             returning = now
             reset_start = xyz[:2].copy()
         if returning is not None and reset_y:
@@ -300,6 +314,8 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             tangent = radius * np.array([-np.sin(theta), np.cos(theta), 0.0])
             tangent[1] = vertical * np.cos(theta)
             speed = omega if acquired is not None and returning is None else 0.0
+            if adaptive is not None:
+                speed *= adaptive.scale
             if ring and acquired is None:
                 # Track the moving smoothstep target during acquisition too.
                 tangent = np.r_[np.array([0., -vertical]) - approach, 0.]
@@ -324,7 +340,15 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             if enabled and returning is None and unload is None and now - last_tick < 0.2
             else np.zeros(6)
         )
-        cmd, nominal = apply(cmd, target, release, dt)
+        if adaptive is not None:
+            if adaptive.fault and unload is None:
+                abort_reason = adaptive.fault
+                rig.log(dict(kind="early_unload", t=elapsed, reason=abort_reason))
+                unload = now
+                target = np.full(6, PRELOAD)
+                release = np.zeros(6)
+        rate = .24 if adaptive is not None and unload is None else RATE
+        cmd, nominal = apply(cmd, target, release, dt, rate)
         rig.targets = cmd
         rig.refresh_command()
         rig.log(
@@ -341,6 +365,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
                 load=loads.tolist(),
                 nominal=nominal.tolist(),
                 requested_release=release.tolist(),
+                unloading=unload is not None,
                 neural=spikes,
                 **(dict(cpg_events=events, cpg_tick=ring.i, motor_update=motor,
                         target_kgf=target.tolist()) if ring else {}),
