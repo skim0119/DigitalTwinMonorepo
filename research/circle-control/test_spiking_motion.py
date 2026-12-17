@@ -18,6 +18,15 @@ class SpikingTest(unittest.TestCase):
         control.force_command(zero, cmd, .11, zero, zero, zero, 0., np.zeros(2))
         np.testing.assert_allclose(control.log['drive_mm_s'], zero)
 
+    def test_faster_pair(self):
+        ring = Ring(32)
+        events = []
+        for tick in range(4801):
+            phase, spikes = ring.reference((tick+.001)/75, cycles=2)
+            self.assertAlmostEqual(phase, tick*np.pi/1200, delta=.0001)
+            events.extend(spikes)
+        self.assertEqual(events, [[20*i, i%120] for i in range(240)])
+
     def test_lap(self):
         r = Ring()
         values = [r.reference((i + 0.001) / 60) for i in range(2401)]
@@ -145,7 +154,7 @@ class PairTest(unittest.TestCase):
 
         angles = np.arange(6) * np.pi / 3
         gain = np.array([np.sin(angles), np.cos(angles), np.zeros(6)]) * 18
-        for enable, oval, repeat in [(True, False, 1), (False, False, 2), (True, True, 2), (False, True, 2)]:
+        for enable, oval, repeat in [(True, False, 1), (True, False, 2), (False, False, 2), (True, True, 2), (False, True, 2)]:
             rig = Rig()
             with patch.object(
                 paced.time, "monotonic", side_effect=lambda: rig.stamp * 0.025
@@ -155,7 +164,7 @@ class PairTest(unittest.TestCase):
                     gain,
                     1,
                     enabled=enable, oval=oval, repeat=repeat, memory=repeat == 2,
-                    period55=40,
+                    period55=32 if repeat==2 and not oval else 40,
                     dual=True,
                     spiking_motion=True,
                 )

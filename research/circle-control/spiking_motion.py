@@ -7,12 +7,15 @@ from mpc_path import CAP, PRELOAD, RATE
 
 
 class Ring:
-    """Integer SpikeRing from adaptive-compliance/spiking.h, slowed to 60 ticks/s."""
+    """Integer SpikeRing from adaptive-compliance/spiking.h, clocked at 60 or 75 ticks/s."""
 
     n = 120
     ticks = 2400
 
-    def __init__(self):
+    def __init__(self, period=40):
+        if period not in (32, 40):
+            raise ValueError("Unsupported CPG period")
+        self.hz = self.ticks // int(period)
         self.i = -1
         self.v = np.zeros(self.n, dtype=np.int32)
         self.current = self.v.copy()
@@ -52,7 +55,7 @@ class Ring:
 
     def reference(self, elapsed, *, cycles=1):
         end = self.ticks * cycles
-        stop = min(end, int(elapsed * 60))
+        stop = min(end, int(elapsed * self.hz))
         events = []
         while self.i < stop:
             cell = self.tick()
