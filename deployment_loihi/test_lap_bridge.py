@@ -59,6 +59,26 @@ class RelayTest(unittest.TestCase):
     def test_final_frame(self):
         self.exercise(True, 199 * 0.05)
 
+    def test_stale_idle(self):
+        now = 0.0
+        starts = []
+
+        def poll(dt):
+            nonlocal now
+            now += dt
+            return False if len(starts) < 2 else None
+
+        def chip(q):
+            nonlocal now
+            starts.append(now)
+            if len(starts) == 1:
+                now += 0.304
+                return None
+            return [0] * 6
+
+        self.assertEqual(stream(poll, None, chip, True, lambda: now), (0, 0))
+        self.assertAlmostEqual(starts[1] - starts[0], 0.304)
+
     def test_missing_stream(self):
         now = 0.0
 

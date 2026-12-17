@@ -160,15 +160,21 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
             continue
         if not seq and now - started > 35:
             raise RuntimeError("No Pi samples")
-        if not seq and now - last >= 0.075:
-            if step([0] * 6) not in (None, [0] * 6):
-                raise RuntimeError("Unexpected idle spike")
+        if not seq and now - last >= 0.025:
+            # STALE did not refresh the hardware watchdog. Do not add
+            # another polling interval before the next silent keepalive.
+            for _ in range(3):
+                quiet = step([0] * 6)
+                if quiet is not None:
+                    break
+            if quiet != [0] * 6:
+                raise RuntimeError("Loihi idle stream failed")
             last = clock()
             continue
         if seq and not waiting and now - last > 0.30:
             break
         timeout = 0.075 if not waiting else min(0.075, max(0, due - now))
-        packet = poll(timeout)
+        packet = poll(min(timeout, 0.025) if not seq else timeout)
         if packet is None:
             if waiting:
                 raise RuntimeError("Pi closed with queued frames")
