@@ -116,7 +116,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
           oval=False, repeat=1, memory=False, adaptive=None):
     radius, period = circle_settings(fast55, period55)
     if adaptive is not None and (not spiking_motion or oval or memory or
-                                 repeat != (3 if enabled else 1)):
+                                 repeat != getattr(adaptive, "block", 3 if enabled else 1) or repeat not in (1, 2, 3)):
         raise ValueError("Unexpected adaptive protocol")
     if (adaptive is None and repeat not in (1, 2)) or ((repeat != 1 or oval or memory) and not spiking_motion):
         raise ValueError("Repeated or oval trials require spiking motion")
