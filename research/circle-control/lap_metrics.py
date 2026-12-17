@@ -45,9 +45,18 @@ def metrics(records):
         def rms(x):
             return float(np.sqrt(np.mean(x * x)))
 
+        # Report phase memory separately from the immediate event count.
+        neural = [
+            r["neural"]
+            for r in rows
+            if r.get("neural") and start <= (r["stamp"] - stamps[0]) * 1e-9 < stop
+        ]
+        learned = [max(a.get("learned_kgf", [0])) for a in neural]
         result.append(
             dict(
                 lap_s=stop - start,
+                peak_learned_relief_request_N=float(max(learned, default=0) * 9.80665),
+                reflex_events=sum(int(a["event"]) for a in neural),
                 load_slew_rms_N_s=rms(np.diff(load, axis=0) / 0.1),
                 command_slew_rms_N_s=rms(np.diff(cmd, axis=0) / 0.1),
                 peak_N=float(col("load")[(t >= start) & (t < stop)].max() * 9.80665),
@@ -79,6 +88,10 @@ def audit(path):
     teacher = bool(neural and "teacher" in neural[0])
     replies = [q for r in neural for q in r.get("teacher", [])]
     count = len(replies) if teacher else len(accepted)
+    matches = sum(
+        q["source"] == i and i < len(neural) and q["bits"] == neural[i]["sensory"]
+        for i, q in enumerate(replies)
+    )
     faults = [
         r["kind"]
         for r in records
@@ -94,6 +107,7 @@ def audit(path):
         and np.all(abs(np.array(preload) - 0.1) < 0.065)
         and len(laps) == protocol["laps"]
         and not faults
+        and matches == len(replies)
         and count >= 0.9 * len(neural) > 0
         and all(x["median_radius_mm"] >= 35 for x in laps)
     )
@@ -130,6 +144,8 @@ def audit(path):
         complete_and_valid=ok,
         laps=laps,
         teacher=teacher,
+        matched_teaching_replies=matches,
+        max_teaching_delay_s=max((q["age_s"] for q in replies), default=None),
         teaching_events=sum(q["event"] for q in replies),
         accepted=count,
         updates=len(neural),

@@ -112,7 +112,7 @@ p=$(ros2 pkg prefix motion_capture_tracking)
 "$p/lib/motion_capture_tracking/spirob_natnet_receiver" --ros-args --params-file "$p/share/motion_capture_tracking/config/natnet.yaml" -r __node:=spirob_natnet -r /poses:=/spirob_natnet/poses -r /tf:=/spirob_natnet/tf -r /tf_static:=/spirob_natnet/tf_static -r /pointCloud:=/spirob_natnet/pointCloud >/dev/null &
 rx=$!
 trap 'kill -INT "$rx" 2>/dev/null || true' EXIT
-sleep 2
+sleep 5
 kill -0 "$rx"
 """
 
