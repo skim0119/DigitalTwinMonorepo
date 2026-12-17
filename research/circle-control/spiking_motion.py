@@ -111,8 +111,9 @@ class Population:
 class Motor:
     """Spiking Cartesian feedback, bounded tendon allocation, spiking rate readout."""
 
-    def __init__(self, gain, *, damped=False):
+    def __init__(self, gain, *, damped=False, radial_trial=False):
         self.gain = gain
+        self.orbit_kr = .32 if radial_trial else .08
         self.damped = damped
         self.circling = False
         self.start_trim = np.zeros(2)
@@ -131,7 +132,7 @@ class Motor:
         kp, kr, ff, kd = (.42, .08, .80, .18) if self.damped else (2, 3, 2.4, 1.4)
         if self.damped and self.circling:
             # Follow the CPG velocity and damp rapid excursions after slip.
-            kp, kr, ff, kd = .42, .08, 1.04, .52
+            kp, kr, ff, kd = .42, self.orbit_kr, 1.04, .52
         drive = (kp * corrected + kr * (normal @ corrected) * normal
                  + ff * speed * tangent - kd * self.velocity)
         if self.damped and not self.circling and speed == 0.:
