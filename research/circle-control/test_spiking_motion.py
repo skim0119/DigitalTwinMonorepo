@@ -167,7 +167,11 @@ class PairTest(unittest.TestCase):
 
         angles = np.arange(6) * np.pi / 3
         gain = np.array([np.sin(angles), np.cos(angles), np.zeros(6)]) * 18
-        for enable, oval, repeat in [(True, False, 1), (True, False, 2), (False, False, 2), (True, True, 2), (False, True, 2)]:
+        cases = [(True, False, 1), (True, False, 2), (False, False, 2), (True, True, 2), (False, True, 2)]
+        for enable, oval, repeat, early in [
+            *((on, oval, n, False) for on, oval, n in cases),
+            (True, False, 1, True), (False, False, 1, True),
+        ]:
             rig = Rig()
             with patch.object(
                 paced.time, "monotonic", side_effect=lambda: rig.stamp * 0.025
@@ -176,7 +180,8 @@ class PairTest(unittest.TestCase):
                     rig,
                     gain,
                     1,
-                    enabled=enable, oval=oval, repeat=repeat, memory=repeat == 2,
+                    enabled=enable, oval=oval, repeat=repeat, memory=repeat == 2 or early,
+                    radial_trial=early, early_reflex=early,
                     period55=32 if repeat==2 and not oval else 40,
                     dual=True,
                     spiking_motion=True,
