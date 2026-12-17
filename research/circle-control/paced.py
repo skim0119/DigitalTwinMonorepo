@@ -128,7 +128,11 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if radius != 55 or period not in (32, 40) or not dual or reset_y or loihi_link is not None:
             raise ValueError("Spiking motion requires the local dual 55 mm / 32 or 40 s pair")
         from spiking_motion import Ring, Motor
-        ring = Ring(period)
+        ring = getattr(adaptive, "prepared_ring", None)
+        if ring is None:
+            ring = Ring(period)
+        elif ring.i != -1 or ring.hz != 2400 // period:
+            raise RuntimeError("Prepared CPG must be fresh and match the reference period")
     omega = 2 * np.pi / period
     rig.track_shape = True
     rig.record_arm_bodies = True
