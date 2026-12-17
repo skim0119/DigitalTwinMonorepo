@@ -58,6 +58,8 @@ class VirtualRig:
 
     def exercise(self, learning=True, model=Adaptive):
         net = model(self, learning=learning)
+        from spiking_motion import Ring
+        net.prepared_ring = Ring(40)
         with patch("paced.time.monotonic", side_effect=lambda: self.stamp / 1e9):
             cycle(
                 self,
@@ -70,6 +72,7 @@ class VirtualRig:
                 repeat=3,
                 adaptive=net,
             )
+        assert net.prepared_ring.i > 0
         return net
 
 

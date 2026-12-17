@@ -423,12 +423,17 @@ if __name__ == "__main__":
         raise ValueError("Invalid physical calibration")
     sys.path.insert(0, str(root / "research/viscoelastic-balancing"))
     from homing import run_on_hardware
+    from spiking_motion import Ring
+
+    # Warm-up can exceed the tracking deadline. Finish before opening the rig.
+    ring = Ring(40)
 
     net = (
         Teacher(TeachingLink(), learning=args.live == "adaptive")
         if args.teacher
         else Adaptive(open_link(), learning=args.live == "adaptive")
     )
+    net.prepared_ring = ring
     run_on_hardware(
         lambda rig: run(rig, gain, net, args.live),
         actions=np.full((1, 6), 0.95 - PRELOAD),
