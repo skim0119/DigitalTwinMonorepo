@@ -1,6 +1,7 @@
 """Private Pi stdio relay to a resident dual-compartment Loihi 1 network."""
 
 from contextlib import ExitStack, contextmanager
+from collections import deque
 import argparse
 import json
 import select
@@ -117,6 +118,62 @@ kill -0 "$rx"
 """
 
 
+def stream(poll, post, step, teacher, clock=time.monotonic):
+    """Buffer historical frames only. Never insert a tick inside a teaching trace."""
+    waiting = deque()
+    seq = accepted = 0
+    started = last = clock()
+    due = None
+    while True:
+        now = clock()
+        if waiting and now >= due:
+            i, q = waiting.popleft()
+            if i != seq:
+                raise RuntimeError("Pi sequence gap")
+            bits = step(q, i)
+            if teacher:
+                # STALE leaves the board tick and sequence unchanged.
+                for _ in range(3):
+                    if bits is not None:
+                        break
+                    bits = step(q, i)
+                if bits is None:
+                    raise RuntimeError("Teaching frame repeatedly rejected")
+            seq += 1
+            accepted += int(bits is not None)
+            post([i, accepted if bits is not None else None, bits])
+            last = clock()
+            # Drain bursts quickly and retain a small reserve for Wi-Fi gaps.
+            due = (
+                now
+                + (0.025 if len(waiting) > 6 else 0.065 if len(waiting) < 4 else 0.048)
+                if teacher
+                else last
+            )
+            continue
+        if not seq and now - started > 35:
+            raise RuntimeError("No Pi samples")
+        if not seq and now - last >= 0.075:
+            if step([0] * 6) not in (None, [0] * 6):
+                raise RuntimeError("Unexpected idle spike")
+            last = clock()
+            continue
+        if seq and not waiting and now - last > 0.30:
+            break
+        timeout = 0.075 if not waiting else min(0.075, max(0, due - now))
+        packet = poll(timeout)
+        if packet is None:
+            if waiting:
+                raise RuntimeError("Pi closed with queued frames")
+            break
+        if packet is False:
+            continue
+        if due is None:
+            due = clock() + (0.25 if teacher else 0.0)
+        waiting.append(packet)
+    return accepted, seq
+
+
 def relay(kind, revision, folder, teacher=False):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Pass the full verified Pi commit")
@@ -171,38 +228,17 @@ def relay(kind, revision, folder, teacher=False):
             raise RuntimeError("Pi handshake failed before motion")
         with board(folder) as step:
             post([-1, 0, [0] * 6])
-            seq = accepted = 0
-            last = time.monotonic()
-            while True:
-                if not select.select([proc.stdout], [], [], 0.075)[0]:
-                    if not seq:
-                        if time.monotonic() - last > 35:
-                            raise RuntimeError("No Pi samples")
-                        bits = step([0] * 6)
-                        if bits not in (None, [0] * 6):
-                            raise RuntimeError("Unexpected idle spike")
-                    elif time.monotonic() - last > 0.30:
-                        break
-                    continue
-                packet = read()
-                if packet is None:
-                    break
-                if packet is False:
-                    continue
-                i, q = packet
-                if i != seq:
-                    raise RuntimeError("Pi sequence gap")
-                bits = step(q, i)
-                # Only historical teaching frames can be resubmitted on explicit STALE.
-                if teacher:
-                    for _ in range(3):
-                        if bits is not None:
-                            break
-                        bits = step(q, i)
-                seq += 1
-                accepted += int(bits is not None)
-                post([i, accepted if bits is not None else None, bits])
-                last = time.monotonic()
+
+            def poll(timeout):
+                return (
+                    read()
+                    if select.select([proc.stdout], [], [], timeout)[0]
+                    else False
+                )
+
+            accepted, seq = stream(poll, post, step, teacher)
+            if teacher and kind == "check" and seq != 200:
+                raise RuntimeError(f"Teacher probe ended at {seq}/200 frames")
     finally:
         proc.stdin.close()
         for line in proc.stdout:
