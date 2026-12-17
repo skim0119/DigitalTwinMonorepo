@@ -1,6 +1,10 @@
 """Phase-linked relief for the damped physical circle. No motor API on import."""
 
 import argparse
+from collections import deque
+import os
+import queue
+import json
 from pathlib import Path
 import sys
 import time
@@ -140,6 +144,116 @@ class Adaptive:
         return row
 
 
+class TeachingLink:
+    """Pipeline Pi-to-laptop messages. Only worker threads touch the pipes."""
+
+    def __init__(self):
+        from loihi_reflex import exchange
+        import threading
+
+        if exchange(-1, [0] * 6) != [-1, 0, [0] * 6]:
+            raise RuntimeError("Teaching handshake failed")
+        self.requests = queue.Queue(32)
+        self.responses = queue.Queue(32)
+        for work in (self.transmit, self.receive):
+            threading.Thread(target=work, daemon=True).start()
+
+    def transmit(self):
+        while True:
+            data = ("LOIHI " + json.dumps(self.requests.get()) + "\n").encode()
+            if os.write(1, data) != len(data):
+                return
+
+    def receive(self):
+        try:
+            while True:
+                buf = bytearray()
+                while len(buf) < 256:
+                    c = os.read(0, 1)
+                    if not c:
+                        return
+                    if c == b"\n":
+                        break
+                    buf.extend(c)
+                self.responses.put(json.loads(buf))
+        finally:
+            self.responses.put(None)
+
+
+class Teacher(Adaptive):
+    """Local immediate reflex. Only chip spikes teach future phase visits."""
+
+    def __init__(self, link, *, learning=True):
+        from timed_reflex import TimedReflex
+
+        super().__init__(link, learning=learning)
+        self.link = link
+        self.local = TimedReflex(
+            dual=True, amplitude=CAP_RELEASE, rise_N=1.0, memory_s=2.5
+        )
+        self.history = deque()
+        self.sent = 0
+        self.totals = deque(maxlen=11)
+
+    def step(self, now, loads, cmd, theta, gain):
+        row = self.local.step(now, loads, cmd, theta, gain)
+        m = self.memory
+        results = []
+        while self.history:
+            try:
+                packet = self.link.responses.get_nowait()
+            except queue.Empty:
+                break
+            i, stamp, phase, rise, issued = self.history.popleft()
+            if (
+                not isinstance(packet, list)
+                or len(packet) != 3
+                or packet[:2] != [i, i + 1]
+                or not isinstance(packet[2], list)
+                or len(packet[2]) != 6
+                or any(type(z) is not int or z not in (0, 1) for z in packet[2])
+                or not 0 <= now - stamp <= 1.5
+            ):
+                self.fault = "Invalid Loihi teaching stream"
+                break
+            bits = packet[2]
+            event = m.observe(i, stamp, phase, rise, issued, bits)
+            if not self.learning:
+                m.pending.fill(0)
+            results.append(
+                dict(source=i, age_s=now - stamp, bits=bits, event=event, phase=phase)
+            )
+        if self.history and now - self.history[0][1] > 1.5:
+            self.fault = "Loihi teacher stalled"
+        self.totals.append(float(sum(loads) * 9.80665))
+        self.history.append(
+            (self.sent, now, self.phase, self.totals[-1] - self.totals[0], cmd.copy())
+        )
+        try:
+            self.link.requests.put_nowait((self.sent, row["drive"]))
+        except queue.Full:
+            self.fault = "Loihi teaching backlog"
+        self.sent += 1
+        # Never call m.request here. Late chip spikes must not cause a pulse.
+        desired = np.minimum(
+            np.maximum(cmd - PRELOAD, 0), np.maximum(self.local.release, m.current)
+        )
+        self.release += np.clip(desired - self.release, -0.003, 0.003)
+        row.update(
+            teacher=results,
+            request=self.sent - 1,
+            status="teaching",
+            commits=m.commits,
+            event_phase_rad=self.phase if row["event"] else None,
+            learned_kgf=m.current.tolist(),
+            pace=self.scale,
+            clock_s=self.clock,
+            link_fault=self.fault,
+        )
+        m.commits = []
+        return row
+
+
 def run(rig, gain, net, kind):
     from paced import cycle
     from marker_circle import track
@@ -223,9 +337,9 @@ def run(rig, gain, net, kind):
         rig.log = original
 
 
-def synthetic(link):
+def synthetic(link, teacher=False):
     """Exercise the real asynchronous path without importing the motor stack."""
-    net = Adaptive(link)
+    net = Teacher(link) if teacher else Adaptive(link)
     start = time.monotonic()
     rows = []
     for i in range(200):
@@ -241,6 +355,25 @@ def synthetic(link):
             raise RuntimeError(net.fault)
     fresh = sum(r["status"] == "accepted" for r in rows)
     events = sum(r["event"] for r in rows)
+    if teacher:
+        replies = [q for r in rows for q in r["teacher"]]
+        matched = sum(q["bits"] == rows[q["source"]]["sensory"] for q in replies)
+        print(
+            "Loihi teaching replies",
+            len(replies),
+            "matches",
+            matched,
+            "max age",
+            max((q["age_s"] for q in replies), default=0),
+        )
+        if (
+            matched != len(replies)
+            or matched < 190
+            or events != 2
+            or sum(r["event"] for r in replies) != 2
+        ):
+            raise RuntimeError("Teacher check failed")
+        return
     print("Fresh updates", fresh, "of", len(rows), "events", events)
     if fresh < 0.9 * len(rows) or events != 2:
         raise RuntimeError("Loihi preflight failed")
@@ -251,11 +384,12 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--check", action="store_true")
     group.add_argument("--live", choices=["clear", "fixed", "adaptive"])
+    parser.add_argument("--teacher", action="store_true")
     args = parser.parse_args()
     from loihi_reflex import open_link
 
     if args.check:
-        synthetic(open_link())
+        synthetic(TeachingLink() if args.teacher else open_link(), args.teacher)
         sys.exit(0)
     root = Path(__file__).resolve().parents[2]
     gain = np.load(
@@ -270,11 +404,15 @@ if __name__ == "__main__":
     sys.path.insert(0, str(root / "research/viscoelastic-balancing"))
     from homing import run_on_hardware
 
-    net = Adaptive(open_link(), learning=args.live == "adaptive")
+    net = (
+        Teacher(TeachingLink(), learning=args.live == "adaptive")
+        if args.teacher
+        else Adaptive(open_link(), learning=args.live == "adaptive")
+    )
     run_on_hardware(
         lambda rig: run(rig, gain, net, args.live),
         actions=np.full((1, 6), 0.95 - PRELOAD),
-        mode="adaptive-loihi-" + args.live,
+        mode="adaptive-loihi-" + ("teacher-" if args.teacher else "") + args.live,
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",
         seed=0,

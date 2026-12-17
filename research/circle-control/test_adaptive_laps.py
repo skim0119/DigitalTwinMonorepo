@@ -3,7 +3,7 @@ import queue
 import unittest
 from unittest.mock import patch
 import numpy as np
-from adaptive_laps import Adaptive, Memory
+from adaptive_laps import Adaptive, Memory, Teacher
 from lap_metrics import metrics
 from paced import cycle
 
@@ -56,8 +56,8 @@ class VirtualRig:
             self.pose[:2] = row["reference_xy"]
             self.phase = row["phase"]
 
-    def exercise(self, learning=True):
-        net = Adaptive(self, learning=learning)
+    def exercise(self, learning=True, model=Adaptive):
+        net = model(self, learning=learning)
         with patch("paced.time.monotonic", side_effect=lambda: self.stamp / 1e9):
             cycle(
                 self,
@@ -95,6 +95,32 @@ class TestLaps(unittest.TestCase):
             rig.exercise()
         np.testing.assert_allclose(rig.targets, 0.1)
         self.assertIn("early_unload", [r["kind"] for r in rig.rows])
+
+    def test_teacher(self):
+        rig = VirtualRig()
+        net = rig.exercise(model=Teacher)
+        self.assertTrue(net.memory.w.any())
+        self.assertEqual(len(metrics(rig.rows)), 3)
+        rows = [r["neural"] for r in rig.rows if r.get("neural")]
+        replies = [q for r in rows for q in r["teacher"]]
+        self.assertGreaterEqual(len(replies), len(rows) - 1)
+        self.assertTrue(all(q["bits"] == rows[q["source"]]["sensory"] for q in replies))
+        self.assertTrue(any(q["event"] for q in replies))
+
+    def test_late_teaching_no_reflex(self):
+        rig = VirtualRig()
+        net = Teacher(rig)
+        load = np.full(6, 0.4)
+        net.step(0, load, load, None, None)
+        rig.requests.get_nowait()
+        rig.responses.put_nowait([0, 1, [1, 1, 0, 0, 0, 0]])
+        net.history[0] = (0, 0.0, 0.2, 1.2, load.copy())
+        row = net.step(0.5, load, load, None, None)
+        self.assertTrue(row["teacher"][0]["event"])
+        self.assertTrue(net.memory.pending.any())
+        self.assertFalse(net.release.any())
+        net.step(2.1, load, load, None, None)
+        self.assertTrue(net.fault)
 
     def test_protocol(self):
         for learning in [True, False]:
