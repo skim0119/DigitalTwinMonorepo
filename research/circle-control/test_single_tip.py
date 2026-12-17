@@ -4,6 +4,37 @@ from single_tip import select
 
 
 class TestSingleTip(unittest.TestCase):
+    def test_rigid_requires_paired_named_bodies(self):
+        from collections import Counter, deque
+        from types import SimpleNamespace as NS
+        from single_tip import RigidTip
+        from tip_filter import TipFilter
+
+        m = RigidTip.__new__(RigidTip)
+        rows = []
+        m.mocap_log = rows.append
+        m.stats, m.history, m.observations = Counter(), deque(), deque()
+        m.stamp = m.last = m.slip = None
+        m.filter, m.samples = TipFilter(), 0
+        def body(name, z):
+            return NS(name=name, pose=NS(position=NS(x=.1, y=.22, z=z),
+                                         orientation=NS(x=0., y=0., z=0., w=1.)))
+        base, tip, link = body("arm_base", 1.), body("arm_tip", .737), body("arm_L3", .72)
+        def frame(i, bodies):
+            m.reference(NS(header=NS(frame_id="world", stamp=NS(sec=7, nanosec=i*16000000)),
+                           poses=bodies))
+        for i in range(5):
+            frame(i, [base, link, tip])
+        self.assertEqual(m.samples, 5)
+        self.assertEqual(len(rows[-1]["bodies"]), 3)
+        np.testing.assert_allclose(m.xyz, [0, 0, -263])
+        for i, bodies in enumerate(([base, link], [tip], [base, tip, tip],
+                                    [base, body("arm_tip", np.nan)]), 5):
+            frame(i, bodies)
+            self.assertIsNone(m.observations[-1]["raw_mm"])
+        self.assertEqual(m.stats["valid"], 5)
+        self.assertEqual(m.samples, 0)
+
     def test_dropped_body_label_at_start(self):
         from single_tip import tracked_tip
         from tip_filter import TipFilter

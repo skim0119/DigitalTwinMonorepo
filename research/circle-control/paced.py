@@ -112,8 +112,12 @@ def circle_settings(fast55=False, period55=None):
 
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
-          tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False):
+          tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False,
+          oval=False, repeat=1, memory=False):
     radius, period = circle_settings(fast55, period55)
+    if repeat not in (1, 2) or ((repeat != 1 or oval or memory) and not spiking_motion):
+        raise ValueError("Repeated or oval trials require spiking motion")
+    vertical = 40 if oval else radius
     ring = None
     if spiking_motion:
         if (radius, period) != (55, 40) or not dual or reset_y or loihi_link is not None:
@@ -148,8 +152,10 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         dict(
             kind="protocol",
             period_s=period,
-            laps=1,
-            shape="circle",
+            laps=repeat,
+            shape="ellipse" if oval else "circle",
+            semiaxes_mm=[radius, vertical],
+            rise_memory_s=2.5 if memory else 0.,
             pace="fixed",
             lif=enabled,
             tuned=tuned,
@@ -168,7 +174,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         from timed_reflex import TimedReflex
 
         net = TimedReflex(dual=dual, rise_N=1. if ring else None,
-                          amplitude=.018 if ring else .15)
+                          amplitude=.018 if ring else .15, memory_s=2.5 if memory else 0.)
     else:
         net = Reflex()
     reset_start = settle = unload = None
@@ -225,18 +231,22 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             positions.popleft()
         if ring and approach is None:
             approach = xyz[:2].copy()
-            ramp = max(3.,np.linalg.norm(approach - [0,-radius])/8.)
+            ramp = max(3.,np.linalg.norm(approach - [0,-vertical])/8.)
         ready = not ring or elapsed >= ramp
-        if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -radius]) < (10 if ring else 1):
+        if acquired is None and not abort_reason and ready and np.linalg.norm(xyz[:2] - [0, -vertical]) < (10 if ring else 1):
             acquired = now
         events = []
         if ring and acquired is not None:
-            phase, events = ring.reference(now-acquired)
+            phase, events = ring.reference(now-acquired, cycles=repeat)
         else:
             phase = 0.0 if acquired is None else min(2 * np.pi, (now - acquired) * omega)
         theta = phase - np.pi / 2
         normal = np.array([np.cos(theta), np.sin(theta), 0.0])
         ref = radius * normal + np.array([0.0, 0.0, HEIGHT])
+        if oval:
+            ref[1] = vertical * normal[1]
+            normal[1] *= radius / vertical
+            normal /= np.linalg.norm(normal)
         if ring and acquired is None:
             u = min(elapsed/ramp, 1.)
             ref[:2] = approach + u*u*(3-2*u)*(ref[:2]-approach)
@@ -248,7 +258,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             if abort_reason:
                 rig.log(dict(kind="early_unload", t=elapsed, reason=abort_reason))
                 unload = now
-        if phase >= 2 * np.pi and returning is None:
+        if phase >= repeat * 2 * np.pi and returning is None:
             returning = now
             reset_start = xyz[:2].copy()
         if returning is not None and reset_y:
@@ -288,10 +298,11 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
             if fresh - positions[0][0] >= 0.9:
                 pending_xy += 0.17 * (xyz[:2] - positions[0][1])
             tangent = radius * np.array([-np.sin(theta), np.cos(theta), 0.0])
+            tangent[1] = vertical * np.cos(theta)
             speed = omega if acquired is not None and returning is None else 0.0
             if ring and acquired is None:
                 # Track the moving smoothstep target during acquisition too.
-                tangent = np.r_[np.array([0., -radius]) - approach, 0.]
+                tangent = np.r_[np.array([0., -vertical]) - approach, 0.]
                 speed = 6*u*(1-u)/ramp
             if ring:
                 control.circling = acquired is not None
@@ -325,7 +336,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
                 reference_xy=ref[:2].tolist(),
                 phase=phase,
                 acquired=acquired is not None,
-                laps=int(returning is not None),
+                laps=int(phase / (2 * np.pi)),
                 command=cmd.tolist(),
                 load=loads.tolist(),
                 nominal=nominal.tolist(),
@@ -361,7 +372,13 @@ if __name__ == "__main__":
     detector.add_argument("--loihi", action="store_true", help="Use the live dual ADD relay over SSH stdio")
     parser.add_argument("--reset-y", action="store_true")
     parser.add_argument("--spiking-motion", action="store_true")
+    parser.add_argument("--rigid-tip", action="store_true", help="Use arm_tip and arm_base from /poses")
+    parser.add_argument("--oval", action="store_true")
+    parser.add_argument("--repeat", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--rise-memory", action="store_true")
     args = parser.parse_args()
+    if (args.oval or args.repeat != 1 or args.rise_memory) and not args.spiking_motion:
+        parser.error("These options require --spiking-motion")
     if args.spiking_motion and (args.period55 != 40 or not args.dual or args.reset_y):
         parser.error("--spiking-motion requires --dual --period55 40 without reset")
     link = None
@@ -389,8 +406,10 @@ if __name__ == "__main__":
             rig,
             gain,
             kalman=True,
+            rigid_tip=args.rigid_tip,
             run_trial=partial(
                 cycle,
+                oval=args.oval, repeat=args.repeat, memory=args.rise_memory,
                 enabled=args.lif == "on",
                 fast55=args.fast55,
                 period55=args.period55,
@@ -406,6 +425,8 @@ if __name__ == "__main__":
         + args.lif
         + ("-loihi" if args.loihi else "-dual" if args.dual else "-timed" if args.tuned else "")
         + ("-cpg" if args.spiking_motion else "")
+        + ("-oval" if args.oval else "")
+        + ("-rigid" if args.rigid_tip else "")
         + (f"-{args.period55}s" if args.period55 else ""),
         data=Path.home() / "marker-pilot",
         config=root / "pins.json",

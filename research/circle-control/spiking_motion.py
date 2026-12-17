@@ -50,21 +50,25 @@ class Ring:
             syn = self.filters[k]
         return int(active[0]) if len(active) else None
 
-    def reference(self, elapsed):
-        stop = min(self.ticks, int(elapsed * 60))
+    def reference(self, elapsed, *, cycles=1):
+        end = self.ticks * cycles
+        stop = min(end, int(elapsed * 60))
         events = []
         while self.i < stop:
             cell = self.tick()
-            if cell is not None and self.i < self.ticks:
+            if cell is not None and self.i < end:
                 events.append([self.i, cell])
         z = self.filters[-1] / self.origin
         if not 0.98 < abs(z) < 1.02:
             raise RuntimeError("Invalid CPG readout")
         phase = float(np.angle(z) % (2 * np.pi)) if self.i else 0.0
-        if self.i == self.ticks:
+        # Unwrap against the expected revolution while retaining the drift check.
+        expected = self.i * 2 * np.pi / self.ticks
+        phase += 2 * np.pi * round((expected - phase) / (2 * np.pi))
+        if self.i == end:
             if abs(np.angle(z)) > 0.001:
                 raise RuntimeError("CPG failed to close")
-            phase = 2 * np.pi
+            phase = 2 * np.pi * cycles
         if abs(phase - self.i * 2 * np.pi / self.ticks) > 0.001:
             raise RuntimeError("CPG phase drift")
         return phase, events

@@ -5,14 +5,16 @@ import sys
 import time
 import numpy as np
 from progress_pi import trial, PRELOAD, CAP
-from single_tip import Marker
+from single_tip import Marker, RigidTip
 
 
-def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
+def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_tip=False):
     original_spin, original_log = rig.spin, rig.log
     # The single-marker node replaces the normal rig subscriber during tracking.
-    marker = Marker(allow_slip=allow_slip, kalman=kalman, mocap_log=original_log)
+    source = RigidTip if rigid_tip else Marker
+    marker = source(allow_slip=allow_slip, kalman=kalman, mocap_log=original_log)
     acquired = None
+    completed = 0
     start = time.monotonic()
 
     last_feedback = None
@@ -27,7 +29,7 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
             raise RuntimeError(f"Single marker lost {dict(marker.stats)}")
 
     def record(row):
-        nonlocal acquired
+        nonlocal acquired, completed
         if row["kind"] == "sample":
             if kalman:
                 row["tip_observations"] = list(marker.observations)
@@ -44,11 +46,13 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
         if row["kind"] == "sample":
             if row["acquired"] and acquired is None:
                 acquired = time.monotonic()
+            if row["laps"] > completed:
+                completed = row["laps"]
+                acquired = time.monotonic()
             if acquired is None and time.monotonic() - start > 60:
                 raise RuntimeError("Acquisition deadline")
             if (
                 acquired is not None
-                and not row["laps"]
                 and time.monotonic() - acquired > 80
             ):
                 raise RuntimeError("Lap deadline")
@@ -58,7 +62,8 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial):
         rig.log(
             dict(
                 kind="position_source",
-                topic="/spirob_natnet/pointCloud",
+                topic="/poses" if rigid_tip else "/spirob_natnet/pointCloud",
+                body="arm_tip" if rigid_tip else None,
                 orientation_measured=False,
                 allow_slip=allow_slip,
                 kalman=kalman,
