@@ -145,7 +145,7 @@ class PairTest(unittest.TestCase):
 
         angles = np.arange(6) * np.pi / 3
         gain = np.array([np.sin(angles), np.cos(angles), np.zeros(6)]) * 18
-        for enable in [True, False]:
+        for enable, oval, repeat in [(True, False, 1), (False, False, 2), (True, True, 2), (False, True, 2)]:
             rig = Rig()
             with patch.object(
                 paced.time, "monotonic", side_effect=lambda: rig.stamp * 0.025
@@ -154,14 +154,17 @@ class PairTest(unittest.TestCase):
                     rig,
                     gain,
                     1,
-                    enabled=enable,
+                    enabled=enable, oval=oval, repeat=repeat, memory=repeat == 2,
                     period55=40,
                     dual=True,
                     spiking_motion=True,
                 )
             self.assertEqual(rig.rows[-1]["kind"], "complete")
             samples = [r for r in rig.rows if r["kind"] == "sample"]
-            self.assertEqual(sum(len(r["cpg_events"]) for r in samples), 120)
+            self.assertEqual(sum(len(r["cpg_events"]) for r in samples), 120 * repeat)
+            self.assertEqual(samples[-1]['laps'], repeat)
+            xy = np.array([r['reference_xy'] for r in samples if r['acquired']])
+            np.testing.assert_allclose(xy.max(0), [55, 40 if oval else 55], atol=.01)
             self.assertTrue(any(r["motor_update"] for r in samples))
             self.assertTrue(any(r["neural"] and r["neural"]["event"] for r in samples))
             self.assertEqual(any(any(r["requested_release"]) for r in samples), enable)

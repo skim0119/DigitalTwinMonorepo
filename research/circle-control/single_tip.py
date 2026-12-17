@@ -154,6 +154,8 @@ def retain_heading(history, t, tip):
 
 
 class Marker:
+    rigid_tip = False
+
     def __init__(self, *, allow_slip=False, kalman=False, mocap_log=None):
         self.mocap_log = mocap_log
         self.has_l3 = False
@@ -175,9 +177,10 @@ class Marker:
         self.samples = 0
         self.stats = Counter()
         self.node.create_subscription(NamedPoseArray, "/poses", self.reference, q)
-        self.node.create_subscription(
-            PointCloud2, "/spirob_natnet/pointCloud", self.cloud, q
-        )
+        if not self.rigid_tip:
+            self.node.create_subscription(
+                PointCloud2, "/spirob_natnet/pointCloud", self.cloud, q
+            )
 
     def reference(self, msg):
         # Latch for this session, including frames where the body drops out.
@@ -202,6 +205,25 @@ class Marker:
                     self.base_stamp = stamp(msg)
                     self.base_time = time.monotonic()
                     self.frame = msg.header.frame_id
+        if self.rigid_tip:
+            self.rigid_sample(msg)
+
+    def rigid_sample(self, msg):
+        t = stamp(msg)
+        if self.stamp is not None and t <= self.stamp:
+            self.stats["base_or_timestamp_rejected"] += 1
+            return
+        tips = [b for b in msg.poses if b.name == "arm_tip"]
+        bases = [b for b in msg.poses if b.name == "arm_base"]
+        tip = None
+        if self.base is not None and len(bases) == len(tips) == 1:
+            p, q = tips[0].pose.position, tips[0].pose.orientation
+            delta = 1000 * np.array([p.x, p.y, p.z]) - self.base
+            if (np.isfinite(delta).all() and np.linalg.norm(delta[:2]) < 155
+                    and -300 < delta[2] < -70
+                    and abs(np.linalg.norm([q.x, q.y, q.z, q.w]) - 1) < .01):
+                tip = delta
+        self.accept(t, tip, time.monotonic())
 
     def cloud(self, msg):
         now = time.monotonic()
@@ -241,6 +263,9 @@ class Marker:
             tip = tracked_tip(candidates, self.base, l3, self.filter, t)
         else:
             tip = select(candidates, self.base, extended=self.filter is not None, stats=self.stats)
+        self.accept(t, tip, now)
+
+    def accept(self, t, tip, now):
         if self.filter:
             self.observations.append(
                 dict(stamp=t, raw_mm=None if tip is None else tip.tolist())
@@ -313,6 +338,12 @@ class Marker:
             self.quat,
             Rotation.from_quat(self.quat).inv().apply(self.xyz),
         )
+
+
+class RigidTip(Marker):
+    """Only accept the named arm_tip and arm_base from a single /poses frame."""
+
+    rigid_tip = True
 
 
 if __name__ == "__main__":

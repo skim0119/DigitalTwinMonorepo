@@ -17,9 +17,10 @@ class Candidate:
         self.last = np.full(6, -1000)
         self.sums = []
         self.weights = np.zeros(6)
+        self.rise_until = -np.inf
         self.event = -1000
 
-    def step(self, load_N, command_N, send=None):
+    def step(self, load_N, command_N, send=None, *, now=None, memory_s=0.):
         p = self.p
         i = self.n
         load_N = np.asarray(load_N, float)
@@ -63,10 +64,15 @@ class Candidate:
         self.sums.append(load_N.sum())
         if len(self.sums) > 11:
             self.sums.pop(0)
+        rising = self.sums[-1] - self.sums[0] >= p["rise_N"]
+        if memory_s:
+            if rising:
+                self.rise_until = now + memory_s
+            rising = now <= self.rise_until
         hit = bool(
             fired.any()
             and (i - self.last < p["window_ticks"]).sum() >= p["quorum"]
-            and self.sums[-1] - self.sums[0] >= p["rise_N"]
+            and rising
             and i - self.event >= p["lockout_ticks"]
         )
         if hit:
@@ -90,7 +96,10 @@ class Candidate:
 class TimedReflex:
     """Run one causal sensory update per fresh gauge sample at most every 50 ms."""
 
-    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None):
+    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None, memory_s=0.):
+        if memory_s not in (0., 2.5):
+            raise ValueError("Unsupported memory")
+        self.memory_s = memory_s
         self.dual = dual
         if not 0 <= amplitude <= 0.15:
             raise ValueError("Release exceeds pilot envelope")
@@ -112,7 +121,8 @@ class TimedReflex:
         if self.last is not None and now - self.last > 0.2:
             self.net = self.new_candidate()
         self.last = now
-        drive, spikes, event, request = self.net.step(loads * 9.80665, cmd * 9.80665)
+        drive, spikes, event, request = self.net.step(
+            loads * 9.80665, cmd * 9.80665, now=now, memory_s=self.memory_s)
         self.release = request * (self.amplitude / 0.15)
         return dict(
             **(dict(dendrite=self.net.dendrite.tolist(), soma=self.net.v.tolist())
