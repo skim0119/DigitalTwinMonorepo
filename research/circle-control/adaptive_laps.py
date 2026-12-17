@@ -269,7 +269,11 @@ def run(rig, gain, net, kind):
             if getattr(rig, "base_quat", None) is None or not rig.controller.ready():
                 continue
             stamps.add(rig.stamp)
-            if len(stamps) >= 5 and len(set(body_frames)) >= 5:
+            if (
+                len(stamps) >= 5
+                and len(set(body_frames)) >= 5
+                and abs(rig.stamp - body_frames[-1]) <= 100_000_000
+            ):
                 break
         else:
             raise RuntimeError("Preflight needs updating base, L1, L3, tip and loads")
@@ -312,11 +316,11 @@ def run(rig, gain, net, kind):
             raise RuntimeError("Verify final loads before release")
         log(dict(kind="preload_checked", loads=loads.tolist()))
 
-    body_frames = []
+    body_frames = deque(maxlen=10)
     original = rig.log
 
     def monitor(row):
-        if row["kind"] == "arm_poses" and len(body_frames) < 100:
+        if row["kind"] == "arm_poses":
             b = {q["name"]: q["position_m"] for q in row["bodies"]}
             if all(b.get(name) for name in ("arm_base", "arm_L1", "arm_L3")):
                 pts = np.array([b[k] for k in ("arm_base", "arm_L1", "arm_L3")], float)
