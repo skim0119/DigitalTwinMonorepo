@@ -70,6 +70,17 @@ class NativeControllerTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "Native controller did not reach expected state")
             time.sleep(0.005)
 
+    def test_omitting_step_bounds_allows_motion_past_previous_bound(self):
+        self.controller.stop()
+        self.controller = open_controller(
+            Path(__file__).resolve().parents[2] / "pins.json",
+            port=self.port, max_force=1, max_rate=150, simulate=True, motor=0,
+        )
+        self.addCleanup(self.controller.stop)
+        self.wait_for(self.controller.ready)
+        self.controller.command([6, None, None, None, None, None], False, 0.35)
+        self.wait_for(lambda: self.controller.status()[0][1] == 6)
+
     def test_missing_force_target_idles_only_that_motor(self):
         self.controller.command([0.2, None, None, None, None, None], True, 0.25)
         self.wait_for(lambda: self.controller.status()[0][1] == 3)

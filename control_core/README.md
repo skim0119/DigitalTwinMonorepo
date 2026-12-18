@@ -89,7 +89,7 @@ Import the public helpers from `control_core`.
 
 ```text
 open_controller(
-    config_path, step_bounds, *, port=5050, max_force=None, max_rate=None,
+    config_path, step_bounds=None, *, port=5050, max_force=None, max_rate=None,
     simulate=False, motor=None, max_tightening_steps=0, manual_motion=False,
     skip_motor=None, allow_missing_sensors=False,
 )
@@ -99,9 +99,10 @@ safety_limits(config)
 
 - `config_path` accepts a path to a settings file or a loaded settings dict.
   Start with the repository's [`pins.json`](../pins.json).
-- `step_bounds` takes six `(low, high)` pairs in motor order, including
-  disabled channels. Each range must contain zero and have `low < high`.
-  Set the bounds to the verified travel available from the starting position.
+- `step_bounds=None` leaves session-relative travel uncapped up to the native
+  counter range. To cap travel, supply six `(low, high)` pairs in motor order,
+  including disabled channels. Each range must contain zero and have
+  `low < high`. The force, rate, and command-expiry checks still apply.
 - `port` selects the feedback socket and must match the streamer's port.
 - `max_force` (kgf) and `max_rate` (steps/s) default to the configured
   limits. Overrides must be positive and at or below those limits.
