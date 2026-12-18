@@ -75,7 +75,6 @@ class Mocap:
         self.sequence = 0
         self.next_sample = 0.0
         self.latest = {}
-        self.link_poses = []
         self.latest_received_s = 0.0
         self.frame_q = np.asarray(settings["rotation_xyzw"], dtype=float)
         self.frame_q /= np.linalg.norm(self.frame_q)
@@ -88,7 +87,6 @@ class Mocap:
         poses = self.robot.state_0.body_q.numpy()[self.robot.body_indices]
         if not np.isfinite(poses).all():
             raise RuntimeError("The numeric model produced a non-finite arm pose")
-        self.link_poses = poses.tolist()
         endpoints = self.robot.link_endpoints(poses)
         output = {}
         for name, index in self.settings["markers"].items():

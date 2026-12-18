@@ -129,12 +129,6 @@ def main():
             server = viser.ViserServer(host="0.0.0.0", port=args.port)
             stack.callback(server.stop)
         view = InteractiveView(robot, server, model_viewer=model_viewer, actuator=cfg.get("actuation"))
-        view.view_zoom.value = 1.5
-        view.reset_view()
-
-        @server.on_client_connect
-        def minimize_controls(client):
-            client.gui.main_panel.minimize()
         display = TwinDisplay(view, mocap, shared)
         original_reset = view.reset
 

@@ -1,7 +1,6 @@
 """Reuse the debug-board UI and send its commands to the shared controller."""
 from concurrent.futures import Future, TimeoutError
 from queue import Empty, SimpleQueue
-from pathlib import Path
 import secrets
 
 from board_http import Handler
@@ -21,25 +20,6 @@ class TwinBoardHandler(Handler):
         self.send_header("Content-Security-Policy", "frame-ancestors http://127.0.0.1:* http://localhost:* http://[::1]:*")
         self.end_headers()
         self.wfile.write(body)
-
-    def do_GET(self):
-        if self.path == "/?embed=1":
-            page = (Path(__file__).resolve().parents[2] / "debug-board" / "index.html").read_text()
-            page = page.replace('</style>', '''
-                .workspace{display:block!important}.workspace aside{display:none!important}
-                header h1,header strong,#runner{display:none!important}
-                main{padding:12px!important}#visual{margin-top:12px}
-                </style>''')
-            page = page.replace('<div id="runner"',
-                '<button id="twin-start" type="button">Start continuous control</button><div id="runner"')
-            page = page.replace('</html>', '''<script>
-                const twinStart=document.getElementById('twin-start');
-                twinStart.onclick=()=>action('/start',{tool:'continuous'});
-                setInterval(()=>{twinStart.disabled=!stopButton.disabled},300);
-                </script></html>''')
-            return self.reply(200, page.encode(), "text/html; charset=utf-8")
-        return super().do_GET()
-
 
 class Board:
     def __init__(self, actuator, shared):

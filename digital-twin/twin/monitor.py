@@ -20,8 +20,6 @@ def snapshot(shared, mocap, robot, settings):
             fault=shared.fault,
         )
     data.update(sim_time_s=robot.sim_time, poses=mocap.latest,
-                links=dict(poses=mocap.link_poses, radii=robot.radii.tolist(),
-                           half_lengths=robot.link_half_lengths.tolist()),
                 ports=settings.get("runtime", {}).get("ports"),
                 mocap_age_s=max(0.0, time.monotonic() - mocap.latest_received_s) if mocap.latest_received_s else None,
                 load_latency_s=settings["load_cell"]["latency_s"],
