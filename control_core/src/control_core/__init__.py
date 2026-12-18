@@ -6,21 +6,9 @@ import sys
 from pathlib import Path
 
 
-def safety_limits(config):
-    """Read the required rig-wide force and step-rate limits."""
-    try:
-        force = float(config["max_force_kgf"])
-        rate = float(config["max_step_rate"])
-    except KeyError as error:
-        raise ValueError(f"Missing rig safety limit: {error.args[0]}") from error
-    if not all(math.isfinite(value) and value > 0 for value in (force, rate)):
-        raise ValueError("Global force and step-rate limits must be finite and positive")
-    return force, rate
-
-
 def open_controller(*, step_bounds=None, port_stream_gpio=5050, motor=None,
                     skip_motor=None, allow_missing_sensors=False, tuning_deadband_g=None):
-    """Open a force or position controller using the rig limits in pins.json."""
+    """Open a force controller using the rig limits in pins.json."""
     return _open_trial_controller(
         step_bounds=step_bounds, port_stream_gpio=port_stream_gpio, motor=motor,
         skip_motor=skip_motor, allow_missing_sensors=allow_missing_sensors,
@@ -54,7 +42,10 @@ def _open_controller(config, step_bounds=None, *, port_stream_gpio=5050,
                      simulate=False, tuning_deadband_g=None):
     from ._native import Controller
 
-    force_limit, rate_limit = safety_limits(config)
+    force_limit = float(config["max_force_kgf"])
+    rate_limit = float(config["max_step_rate"])
+    if not all(math.isfinite(value) and value > 0 for value in (force_limit, rate_limit)):
+        raise ValueError("Rig force and step-rate limits must be finite and positive")
     max_force = force_limit if max_force is None else max_force
     max_rate = rate_limit if max_rate is None else max_rate
     if not (0 < max_force <= force_limit and 0 < max_rate <= rate_limit):

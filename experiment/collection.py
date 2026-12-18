@@ -49,7 +49,6 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
     import fcntl
 
     from control_core import _open_trial_controller as open_controller
-    from control_core import safety_limits
     from experiment_runner.hardware import Hardware
     from experiment_runner.runner import Experiments
     from experiment_runner.table import parse_table
@@ -61,7 +60,7 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
         tightening_limit = settings.get("max_tightening_steps")
     if type(tightening_limit) is not int or not 0 < tightening_limit <= sys.maxsize:
         raise ValueError("Set a positive integer max_tightening_steps in the pin config or pass --max-tightening-steps.")
-    force_limit, rate_limit = safety_limits(settings)
+    force_limit, rate_limit = (float(settings["max_force_kgf"]), float(settings["max_step_rate"]))
     max_force = force_limit if args.max_tension_kg is None else args.max_tension_kg
     if not 0 < max_force <= force_limit:
         raise ValueError(f"Tension limit must be positive and at most {force_limit:g} kgf.")

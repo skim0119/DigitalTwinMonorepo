@@ -13,7 +13,6 @@ import rclpy
 from motion_capture_tracking_interfaces.msg import NamedPoseArray
 from rclpy.qos import qos_profile_sensor_data
 from control_core import _open_trial_controller as open_controller
-from control_core import safety_limits
 
 import homing as h
 
@@ -36,7 +35,7 @@ plan.extend([{3:1.22},{4:1.23},{3:1.18,5:1.32},{4:1.40,5:1.11},
              {3:1.10,5:1.45},{4:1.30,5:1.35},{3:1.42},{4:1.41}])
 bodies = ("arm_base", "arm_L2", "arm_tip")
 settings = json.loads(Path("pins.json").read_text())
-force_limit, rate = safety_limits(settings)
+force_limit, rate = (float(settings["max_force_kgf"]), float(settings["max_step_rate"]))
 steps = settings["max_tightening_steps"]
 
 
@@ -89,7 +88,7 @@ def trial(index, node):
             if not ctrl.ready() or pose is None or now-pose[0]>.20:
                 held=None
                 if last is not None:
-                    ctrl.command([None]*6,True,.15)
+                    ctrl.command([None]*6, ttl=.15)
                     if now-last>.5:
                         raise RuntimeError("activation feedback lost")
                 continue
@@ -99,7 +98,7 @@ def trial(index, node):
             dt=.02 if last is None else min(now-last,.08)
             last=now
             cmd+=np.clip(targets-cmd,-h.RATE*dt,h.RATE*dt)
-            ctrl.command(cmd.tolist(),True,.15)
+            ctrl.command(cmd.tolist(), ttl=.15)
             controls.append([now-start,phase,*cmd,*loads])
             x,y = pose[1][:2]
             in_quadrant = index <= 8 or (y < -5 and (x < -5 if index % 2 else x > 5)

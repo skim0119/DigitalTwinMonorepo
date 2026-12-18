@@ -51,4 +51,4 @@ class ManualControllerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.manual_command(0, 400, 2**31)
         with self.assertRaises(RuntimeError):
-            self.controller.command([0] * 6, False, 0.2)
+            self.controller.command([0] * 6, ttl=0.2)

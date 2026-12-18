@@ -100,13 +100,13 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
             if last is not None:
                 if now - last[0] > 0.35:
                     return "lost force feedback", first, last
-                controller.command([None] * 6, True, min(0.15, deadline - now))
+                controller.command([None] * 6, ttl=min(0.15, deadline - now))
                 previous = None
                 velocity.fill(0)
             continue
         stamp, xyz = pose
         if stamp == previous_stamp or now - stamp > POSE_MAX_AGE_S:
-            controller.command([None] * 6, True, min(0.15, deadline - now))
+            controller.command([None] * 6, ttl=min(0.15, deadline - now))
             previous = None
             velocity.fill(0)
             continue
@@ -165,7 +165,7 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
                     pulse = np.clip(pulse - step * (gain.T @ residual + pulse), 0, CAP - PRELOAD)
             desired = PRELOAD + pulse
         cmd += np.clip(desired - cmd, -RATE * dt, RATE * dt)
-        controller.command(cmd.tolist(), True, min(0.15, deadline - now))
+        controller.command(cmd.tolist(), ttl=min(0.15, deadline - now))
         write_row((now - start, phase, x, y, z, lateral, tilt, *cmd, *loads))
         if centered and np.all(cmd == PRELOAD) and max(abs(loads - PRELOAD)) <= FORCE_TOL_KGF:
             if settled is None:
@@ -195,12 +195,11 @@ def main():
 
     import rclpy
     from control_core import _open_trial_controller as open_controller
-    from control_core import safety_limits
     from motion_capture_tracking_interfaces.msg import NamedPoseArray
     from rclpy.qos import qos_profile_sensor_data
 
     settings = json.loads(Path("pins.json").read_text())
-    force_limit, rate_limit = safety_limits(settings)
+    force_limit, rate_limit = (float(settings["max_force_kgf"]), float(settings["max_step_rate"]))
     soft_limit = min(args.max_tension_kg, SOFT_LIMIT_KGF, force_limit)
     # Keep a separate native fault limit for excursions beyond software backoff.
     force_limit = min(force_limit, soft_limit + BACKOFF_MARGIN_KGF)
