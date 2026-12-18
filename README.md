@@ -14,28 +14,22 @@ On Raspberry Pi OS, install the system packages from a terminal on the Pi.
 
 ```sh
 sudo apt update
-sudo apt install build-essential libboost-dev device-tree-compiler python3-dev python3-venv
+sudo apt install build-essential libboost-dev device-tree-compiler
 ```
 
-- `build-essential` and `libboost-dev` provide Make, a C++ compiler, and the Boost.Beast headers for the GPIO streamer.
-- `device-tree-compiler` provides `dtc` to build the HX711 overlay. The running kernel also needs the HX711 IIO driver.
-- `python3-dev` and `python3-venv` provide development headers and virtual environment support for the system Python.
+Python must be installed. Prefer Python 3.11 or newer and use the version
+compatible with your ROS 2 installation. Choose and manage your Python
+environment to suit that setup.
 
 Use the Pi account that owns the checkout. The mocap bridge needs a ROS 2
-workspace configured to publish on `/poses`. Use the system Python that
-matches your ROS 2 installation (Python 3.11 or newer).
+workspace configured to publish on `/poses`. The Pi kernel needs the HX711
+IIO driver.
 
 ```sh
 cd ~/spirob_py_code
 make setup-pi
 systemctl status "spirob-gpio@$USER.service" "spirob-mocap@$USER.service" "spirob-experiment@$USER.service"
 ```
-
-`make install` creates or reuses `.venv` and installs the local Python packages
-in editable mode. Pass `PYTHON=/path/to/python3` to choose the interpreter when
-creating a new environment. `make setup-pi` installs those packages into
-`.venv`, builds the streamer, and enables the GPIO, mocap, and experiment
-runner services at boot. Install the system packages before running it.
 
 Before setup, remove any process launch blocks from `~/.bashrc` and stop
 manually launched copies of the services. See the
