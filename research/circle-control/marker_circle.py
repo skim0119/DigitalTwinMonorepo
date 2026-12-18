@@ -25,7 +25,10 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_t
         if sample is not None:
             rig.stamp, rig.base_quat, rig.pose = sample
             last_feedback = marker.last
-        if marker.last is not None and time.monotonic() - marker.last > 0.25:
+        # RigidTip.poll withholds the pose until five frames qualify. A lone
+        # startup frame is not a pose. Never enter a trial during this warmup.
+        warming = rigid_tip and last_feedback is None
+        if not warming and marker.last is not None and time.monotonic() - marker.last > 0.25:
             raise RuntimeError(f"Single marker lost {dict(marker.stats)}")
 
     def record(row):
@@ -70,6 +73,12 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_t
                 frame="world_minus_base",
             )
         )
+        if rigid_tip:
+            deadline = time.monotonic() + 4.
+            while last_feedback is None:
+                spin(0.025)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Rigid tip startup timeout")
         run_trial(rig, gain, laps=1)
     finally:
         rig.spin, rig.log = original_spin, original_log
