@@ -1,4 +1,16 @@
 {
+  "runtime": {
+    "model_config": "configs/digital-twin.json",
+    "device": "cpu",
+    "bind_host": "127.0.0.1",
+    "ports": {
+      "experiment": 8000,
+      "debug_board": 8010,
+      "monitor": 8020,
+      "viewer": 8080
+    },
+    "recordings_dir": "data/digital-twin/runs"
+  },
   "seed": 17,
   "motor": {
     "command_delay_s": 0.025,

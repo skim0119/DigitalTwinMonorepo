@@ -14,7 +14,9 @@ all:
 	$(MAKE) -C stream-gpio all
 
 help:
-	@echo 'make create-digital-twin  Build and start the local Docker viewer'
+	@echo 'make create-digital-twin  Build and start the configured digital twin'
+	@echo 'make stop-digital-twin    Stop the digital twin'
+	@echo 'make digital-twin-logs    Follow digital twin logs'
 	@echo 'make           Build the GPIO streamer and HX711 diagnostic tools'
 	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
@@ -62,12 +64,13 @@ export HF_DATASET DATA_DIR REVISION RUN
 sync-data:
 	@sh scripts/sync-data.sh
 
-.PHONY: create-digital-twin stop-digital-twin
+.PHONY: create-digital-twin stop-digital-twin digital-twin-logs
 export TWIN_REVISION = $(shell git rev-parse HEAD)
-TWIN_COMPOSE = docker compose -f digital-twin/compose.yaml $(if $(filter cuda%,$(TWIN_DEVICE)),-f digital-twin/gpu.yaml)
 create-digital-twin:
-	$(TWIN_COMPOSE) up --build --wait
-	@echo 'Viewer http://127.0.0.1:8080/   Panel http://127.0.0.1:8010/   Monitor http://127.0.0.1:8020/'
+	$(PYTHON) digital-twin/manage.py start
 
 stop-digital-twin:
-	$(TWIN_COMPOSE) down
+	$(PYTHON) digital-twin/manage.py stop
+
+digital-twin-logs:
+	$(PYTHON) digital-twin/manage.py logs

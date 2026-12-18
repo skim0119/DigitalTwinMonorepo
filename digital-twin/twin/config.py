@@ -7,8 +7,8 @@ from pathlib import Path
 def load_settings(path):
     settings = json.loads(Path(path).read_text())
     motor, load, mocap = (settings[name] for name in ("motor", "load_cell", "mocap"))
-    if type(settings["seed"]) is not int:
-        raise ValueError("seed must be an integer")
+    if type(settings["seed"]) is not int or settings["seed"] < 0:
+        raise ValueError("seed must be a nonnegative integer")
     for obj, keys in (
         (motor, ("command_delay_s", "backlash_steps")),
         (load, ("latency_s", "noise_std_kgf")),

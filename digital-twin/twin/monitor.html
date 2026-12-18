@@ -15,7 +15,7 @@ th,td{text-align:right;padding:.55rem;border-bottom:1px solid #dce5e0}th:first-c
 <body>
 <h1>SpiRob digital twin monitor</h1>
 <p class="small" id="status">Connecting…</p>
-<p><a href="http://localhost:8080/">3D viewer</a> · <a href="http://localhost:8010/">Debug board</a></p>
+<p id="links" hidden><a id="viewer-link" href="/">3D viewer</a> · <a id="board-link" href="/">Debug board</a></p>
 <h2>Load cells and motors</h2>
 <p class="small">Motor order. Forces in kgf, rates in steps per second.</p>
 <table><thead><tr><th>Motor</th><th>Target</th><th>True load</th><th>Measured</th><th>Steps</th><th>Rate</th></tr></thead><tbody id="motors"></tbody></table>
@@ -37,6 +37,9 @@ function draw(){
 async function update(){
  try{
  const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
+ if(d.ports){for(const [id,port] of [['viewer-link',d.ports.viewer],['board-link',d.ports.debug_board]]){
+  const url=new URL(window.location.href);url.port=port;url.pathname='/';url.search='';url.hash='';
+  document.getElementById(id).href=url.href;}document.querySelector('#links').hidden=false;}
  document.querySelector('#status').textContent=(d.fault?'Simulation fault — '+d.fault+' · reset the arm in the viewer':'Simulation '+number(d.sim_time_s,1)+' s · '+(d.owner||'idle'))+
  ' · speed '+number(d.realtime_factor,2)+'× real time · load age '+number(d.sensor_age_s*1000,0)+
  ' ms · mocap age '+number(d.mocap_age_s*1000,0)+' ms';
