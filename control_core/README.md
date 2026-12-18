@@ -151,19 +151,49 @@ controller.command(
 ) -> None
 ```
 
-- **`targets`** has six entries indexed by motor. With `force_mode=True`,
-  use kgf from zero up to the force limit, exclusive. Use `None` to clear
-  a motor's force target. With `force_mode=False`, give each enabled
-  motor an integer-valued session-relative step target within its bounds.
-  Disabled entries are ignored.
-- **`ttl`** is the command lifetime in seconds, greater than zero and at most
-  0.35. Refresh the command before it expires. An expired command ends
-  the session.
-- **`gains`** is a three-item `(kp, ki, kd)` sequence of finite,
-  nonnegative values for a controller opened with one selected motor in
-  force mode.
-- **`target_rates`** is a six-item sequence of finite target slopes in
-  kgf/s for force feedforward. If omitted, target slopes are zero.
+**Pick what the target means.** The six entries in `targets` are indexed by
+motor. For a controller opened with `motor=0`, these calls target the same
+motor in different units:
+
+```python
+controller.command([0.2, None, None, None, None, None], force_mode=True, ttl=0.2)
+controller.command([120, None, None, None, None, None], force_mode=False, ttl=0.2)
+```
+
+- With **`force_mode=True`**, `0.2` means hold 0.2 kgf. The PID changes
+  the motor's step rate in response to the difference between target and
+  measured tension. Targets run from zero up to the force limit, exclusive.
+  Use `None` to clear an enabled motor's force target.
+- With **`force_mode=False`**, `120` means move to pulse count +120 relative
+  to where the controller session began. The controller drives toward that
+  count while monitoring load-cell feedback. Each enabled motor needs an
+  integer-valued target within its step bounds. In either mode, entries for
+  disabled motors are ignored.
+
+**Use `target_rates` for a planned force ramp.** It contains six finite rates
+in kgf/s. For the illustrated ramp from 0.2 to 0.5 kgf over one second,
+refresh motor 0's `targets[0]` with the current point on the ramp and pass
+`target_rates=[0.3, 0.0, 0.0, 0.0, 0.0, 0.0]` during the ramp. The rate
+feeds the motor's `pid.kff` term. The caller still sends each target. For a
+hold, omit `target_rates` or pass zeros. Position mode accepts no target rates.
+
+![Illustrative force ramp and position target](docs/command-targets.svg)
+
+**Refresh before `ttl` expires.** TTL is how long the current command remains
+valid, in seconds. It must be greater than zero and at most 0.35. To hold a
+target for one second, you can send it every 50 ms with `ttl=0.2`. Each
+send renews the deadline. If refreshes stop, the last command expires and
+the controller ends the session. The example below illustrates a 100 ms
+refresh interval and a 200 ms TTL.
+
+![Three command refreshes and the last command's expiration](docs/command-ttl.svg)
+
+**Leave `gains` omitted for normal runs.** The controller loads `kp`, `ki`,
+and `kd` from `pins.json` at startup. The optional three-item sequence
+exists for [live single-motor tuning](../debug/README.md#pid-tuning-and-single-motor-jog).
+It applies finite, nonnegative gains to the active controller without
+saving them. Later commands without `gains` retain the active gains until
+they are changed again or the session ends.
 
 ### Manual jog
 
@@ -177,6 +207,12 @@ an absolute pulse count within the current session. When omitted, motion
 is governed by the jog command and configured bounds. The return value is
 the motor's count at the time of the call. One motor jogs at a time, and an
 active jog must be refreshed within 200 ms.
+
+The illustration shows a jog at +100 steps/s from count 0 to count 50.
+Refresh the same command while moving. The count levels off when the
+controller reaches 50. The traces show the intended motion.
+
+![Illustrative manual jog rate and stopping count](docs/manual-jog.svg)
 
 ### Status and shutdown
 
