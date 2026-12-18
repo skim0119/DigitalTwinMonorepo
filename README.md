@@ -72,12 +72,42 @@ We developed and ran the Spirob experiments on a Raspberry Pi 4 Model B. The Pi 
 
 The GPIO streamer reads the HX711s and publishes telemetry for the monitor over WebSocket. Live experiments use the native PID and motor workers in `control_core`.
 
-The HX711 clock and data pins are configured in two files, both using BCM GPIO numbers.
+### Default signal wiring
 
-- [`pins.json`](pins.json) maps the pins to motors for the GPIO streamer and stores the load-cell calibration.
-- [`stream-gpio/spirob-hx711.dts`](stream-gpio/spirob-hx711.dts) defines the GPIO wiring for the Linux HX711 driver.
+Each of the six channels uses the same signal layout.
 
-If you rewire an HX711, update both files and rebuild and install the overlay with `make setup-pi`. Reboot when the rig is idle to apply the wiring change.
+```text
+Raspberry Pi 4                          Motor driver
+  STEP/PUL output --------------------> STEP/PUL input
+  DIR output -------------------------> DIR input
+
+Raspberry Pi 4                          HX711
+  PD_SCK output ----------------------> PD_SCK input
+  DOUT input <------------------------- DOUT output
+```
+
+The table lists the default **BCM GPIO numbers** for the signal lines. Use the
+BCM numbers when looking up the corresponding pins on the Pi header.
+
+| Motor | STEP/PUL | DIR | HX711 PD_SCK | HX711 DOUT |
+| --- | --- | --- | --- | --- |
+| 0 | 4 | 27 | 3 | 2 |
+| 1 | 10 | 9 | 6 | 5 |
+| 2 | 18 | 14 | 11 | 7 |
+| 3 | 23 | 1 | 13 | 21 |
+| 4 | 22 | 25 | 20 | 17 |
+| 5 | 26 | 0 | 19 | 12 |
+
+[`pins.json`](pins.json) is the master pin map. When a signal moves, update
+the corresponding motor's `pul`, `dir`, `sck`, or `dout` entry.
+
+Linux generates the HX711 clock pulses and reads DOUT through its HX711 driver.
+For HX711 wiring changes, also update the matching `spirob-hx711-N` node in
+[`stream-gpio/spirob-hx711.dts`](stream-gpio/spirob-hx711.dts). Its
+`sck-gpios` and `dout-gpios` must match `pins.json`. The default overlay
+disables SPI0 because motor 2's HX711 uses GPIO 11 and GPIO 7. Rebuild and
+install the overlay on the Pi with `make setup-pi`, then reboot when the rig is
+idle.
 
 For tool-specific hardware details, see the [GPIO streamer](stream-gpio/README.md), [control library](control_core/README.md), and [experiment runner](experiment-runner/README.md) READMEs.
 
