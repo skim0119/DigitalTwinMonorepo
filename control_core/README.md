@@ -26,6 +26,30 @@ make install
 Source installation needs a C++17 compiler. Use `uv build control_core --wheel`
 to build a wheel for the Pi's architecture and Python version.
 
+## Quick start: simulated jog
+
+Run from the repository root with the environment created by `make install`
+(`.venv/bin/python`). The example advances motor
+0's simulated step counter and reads it through the same API used on the Pi.
+
+```python
+from time import sleep
+
+from control_core import open_manual_controller
+
+controller = open_manual_controller("pins.json", max_rate=100, motor=0, simulate=True)
+try:
+    controller.manual_command(0, rate=100, target=5)
+    sleep(0.1)
+    print(controller.status()[0][1])  # Session-relative step count
+finally:
+    controller.stop()
+```
+
+For a live force-control loop, see [`debug/PID_multi.py`](../debug/PID_multi.py).
+For position commands and experiment integration, see the
+[experiment runner](../experiment-runner/README.md).
+
 ## Configuration on the Pi
 
 Keep one live rig configuration in [`pins.json`](../pins.json) at the root
@@ -119,29 +143,6 @@ The controller pauses a channel after 250 ms without usable feedback or
 after an invalid conversion. Recovery from an invalid conversion takes two
 valid samples. By default, one second without usable feedback ends the
 session. A force-limit fault or expired command also ends the session.
-
-### Try a simulated jog
-
-Run from the repository root after installation. The example advances motor
-0's simulated step counter and reads it through the same API used on the Pi.
-
-```python
-from time import sleep
-
-from control_core import open_manual_controller
-
-controller = open_manual_controller("pins.json", max_rate=100, motor=0, simulate=True)
-try:
-    controller.manual_command(0, rate=100, target=5)
-    sleep(0.1)
-    print(controller.status()[0][1])  # Session-relative step count
-finally:
-    controller.stop()
-```
-
-For a live force-control loop, see [`debug/PID_multi.py`](../debug/PID_multi.py).
-For position commands and experiment integration, see the
-[experiment runner](../experiment-runner/README.md).
 
 ## PID settings
 
