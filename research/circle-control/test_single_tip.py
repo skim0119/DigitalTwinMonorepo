@@ -213,3 +213,40 @@ class TestWindow(unittest.TestCase):
         self.assertIsNone(select(pts, 0))
         np.testing.assert_allclose(select(pts, 0, extended=True), tip)
         self.assertIsNone(select(pts + [[20, 0, -220]], 0, extended=True))
+
+
+class TestRigidStartup(unittest.TestCase):
+    def test_warmup_then_loss(self):
+        from unittest.mock import Mock, patch
+        import marker_circle as mc
+
+        marker = Mock(last=1., stats={})
+        def trial(rig, gain, laps):
+            self.assertEqual(rig.stamp, 12)
+            rig.spin(.025)
+        with patch.object(mc, 'RigidTip', return_value=marker), patch.object(
+            mc.time, 'monotonic', side_effect=[1., 1., 1.30, 1.31, 1.31, 1.60]
+        ):
+            # Fresh acquisition after an isolated first frame, then loss.
+            def poll():
+                if marker.poll.call_count == 2:
+                    marker.last = 1.31
+                    return 12, np.ones(4), np.zeros(3)
+                return None
+            marker.poll.side_effect = poll
+            with self.assertRaisesRegex(RuntimeError, "Single marker lost"):
+                mc.track(Mock(), None, rigid_tip=True, run_trial=trial)
+            self.assertEqual(marker.poll.call_count, 3)
+
+    def test_no_motion_on_startup_timeout(self):
+        from unittest.mock import Mock, patch
+        import marker_circle as mc
+
+        marker, trial = Mock(last=1.), Mock()
+        marker.poll.return_value = None
+        with patch.object(mc, 'RigidTip', return_value=marker), patch.object(
+            mc.time, 'monotonic', side_effect=[1., 1., 5.1]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "startup timeout"):
+                mc.track(Mock(), None, rigid_tip=True, run_trial=trial)
+        trial.assert_not_called()
