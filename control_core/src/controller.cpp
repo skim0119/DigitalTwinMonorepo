@@ -489,7 +489,7 @@ public:
         return !allow_missing_sensors;
     }
 
-    void command(const std::array<std::optional<double>, 6>& targets, double ttl,
+    void command(const std::array<std::optional<double>, 6>& targets, double command_timeout_s,
                  const std::optional<std::array<double, 3>>& gains,
                  const std::optional<std::array<double, 6>>& target_rates) {
         if (manual) throw std::logic_error("Use manual_command in manual mode");
@@ -499,7 +499,7 @@ public:
             for (double gain : *gains)
                 if (!std::isfinite(gain) || gain < 0) throw std::invalid_argument("Invalid PID gain");
         }
-        if (!(ttl > 0 && ttl <= 0.35)) throw std::invalid_argument("Invalid command lifetime");
+        if (!(command_timeout_s > 0 && command_timeout_s <= 0.35)) throw std::invalid_argument("Invalid command lifetime");
         for (size_t i = 0; i < targets.size(); ++i) {
             if (!enabled(i)) continue;
             if (!targets[i]) continue;
@@ -525,7 +525,7 @@ public:
                                 (channel.samples_to_recover || age >= pause_age))))
                 throw std::runtime_error("HX711 reading missing or stale");
         }
-        expires = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(ttl));
+        expires = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(command_timeout_s));
         for (size_t i = 0; i < channels.size(); ++i) {
             if (!enabled(i)) continue;
             auto& channel = channels[i];
@@ -613,7 +613,7 @@ PYBIND11_MODULE(_native, module) {
              py::arg("output_filter_ms") = 0, py::arg("allow_missing_sensors") = false)
         .def("ready", &Controller::ready, py::call_guard<py::gil_scoped_release>())
         .def("command", &Controller::command, py::arg("targets"), py::kw_only(),
-             py::arg("ttl"), py::arg("gains") = py::none(), py::arg("target_rates") = py::none(),
+             py::arg("command_timeout_s"), py::arg("gains") = py::none(), py::arg("target_rates") = py::none(),
              py::call_guard<py::gil_scoped_release>())
         .def("manual_command", &Controller::manual_command, py::arg("motor"), py::arg("rate"),
              py::arg("target") = py::none(), py::call_guard<py::gil_scoped_release>())

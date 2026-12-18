@@ -261,8 +261,8 @@ class TableTest(unittest.TestCase):
             def ready(self):
                 return True
 
-            def command(self, targets, *, ttl):
-                commands.append((targets, ttl))
+            def command(self, targets, *, command_timeout_s):
+                commands.append((targets, command_timeout_s))
 
             def status(self):
                 return [(0, 0, 0)] * 6

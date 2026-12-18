@@ -88,7 +88,7 @@ def trial(index, node):
             if not ctrl.ready() or pose is None or now-pose[0]>.20:
                 held=None
                 if last is not None:
-                    ctrl.command([None]*6, ttl=.15)
+                    ctrl.command([None]*6, command_timeout_s=.15)
                     if now-last>.5:
                         raise RuntimeError("activation feedback lost")
                 continue
@@ -98,7 +98,7 @@ def trial(index, node):
             dt=.02 if last is None else min(now-last,.08)
             last=now
             cmd+=np.clip(targets-cmd,-h.RATE*dt,h.RATE*dt)
-            ctrl.command(cmd.tolist(), ttl=.15)
+            ctrl.command(cmd.tolist(), command_timeout_s=.15)
             controls.append([now-start,phase,*cmd,*loads])
             x,y = pose[1][:2]
             in_quadrant = index <= 8 or (y < -5 and (x < -5 if index % 2 else x > 5)

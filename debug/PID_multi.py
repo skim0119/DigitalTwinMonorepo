@@ -264,7 +264,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=
                 live.update_targets(targets, tension_limit)
             active_targets = targets if live is None else live.command_targets(targets)
             controller.command(
-                active_targets, ttl=min(end - now, 2 * TELEMETRY_INTERVAL),
+                active_targets, command_timeout_s=min(end - now, 2 * TELEMETRY_INTERVAL),
                 gains=trial_gains,
             )
             status = controller.pid_status()

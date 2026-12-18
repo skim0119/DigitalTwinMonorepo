@@ -142,7 +142,7 @@ class LiveTuner:
             if self.running:
                 targets = [0.0] * 6
                 targets[self.motor] = self.target
-                self.controller.command(targets, ttl=0.2, gains=self.gains)
+                self.controller.command(targets, command_timeout_s=0.2, gains=self.gains)
             elif self.status.get_text() == "Waiting for live load readings…":
                 self.message("Load readings live. Press Start to enable motion.")
             force, _, _ = self.controller.status()[self.motor]
