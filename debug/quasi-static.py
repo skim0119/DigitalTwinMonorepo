@@ -2,9 +2,8 @@
 
 import argparse
 import math
-from pathlib import Path
 
-from PID_multi import DEFAULT_CONFIG, main as run_pid
+from PID_multi import main as run_pid
 from PID_tune_motor import BASE_TARGET_KG, nonnegative, report_performance
 
 
@@ -21,7 +20,6 @@ def staircase(peak, increment):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--motor", type=int, choices=range(6), required=True)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--target-kg", type=nonnegative, required=True, help="Peak tension in kgf.")
     parser.add_argument("--step-kg", type=nonnegative, required=True, help="Force increment in kgf.")
     parser.add_argument("-S", "--step-s", type=nonnegative, default=2.0,
@@ -44,7 +42,7 @@ def main():
     print(f"Motor {args.motor} | {len(schedule)} holds of {args.step_s:g} s | "
           f"{BASE_TARGET_KG:g} → {args.target_kg:g} → {BASE_TARGET_KG:g} kgf")
     channel, = run_pid(
-        args.motor, config=args.config, duration_s=len(schedule) * args.step_s,
+        args.motor, duration_s=len(schedule) * args.step_s,
         tuning=dict(
             setpoint_schedule=schedule,
             max_tension_kg=args.max_tension_kg,

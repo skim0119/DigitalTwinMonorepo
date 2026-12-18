@@ -89,6 +89,7 @@ open_controller(
     max_tightening_steps: int = 0,
     skip_motor: int | None = None,
     allow_missing_sensors: bool = False,
+    tuning_deadband_g: float | None = None,
 ) -> Controller
 
 open_manual_controller(
@@ -108,6 +109,7 @@ safety_limits(config: dict) -> tuple[float, float]
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
 | `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap in the controller. Homing and the force-only experiment server require a positive cap in the rig configuration. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
+| `tuning_deadband_g` | Optional temporary force deadband in grams for a tuning trial. Omit it to use `pid_deadband_g` from `pins.json`. |
 
 `safety_limits()` accepts the decoded rig settings and returns
 `(max_force_kgf, max_step_rate)`. Both keys must be present and have

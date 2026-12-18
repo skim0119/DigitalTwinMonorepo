@@ -179,7 +179,6 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "pins.json")
     parser.add_argument("--xy-tol-mm", type=positive_float, default=XY_TOL_MM)
     parser.add_argument("--max-tension-kg", type=positive_float, default=SOFT_LIMIT_KGF,
                         help="Soft measured-load ceiling in kgf (default 2.5).")
@@ -195,11 +194,11 @@ def main():
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
     import rclpy
-    from control_core import _open_controller, safety_limits
+    from control_core import open_controller, safety_limits
     from motion_capture_tracking_interfaces.msg import NamedPoseArray
     from rclpy.qos import qos_profile_sensor_data
 
-    settings = json.loads(args.config.read_text())
+    settings = json.loads(Path("pins.json").read_text())
     force_limit, rate_limit = safety_limits(settings)
     soft_limit = min(args.max_tension_kg, SOFT_LIMIT_KGF, force_limit)
     # Keep a separate native fault limit for excursions beyond software backoff.
@@ -248,8 +247,8 @@ def main():
                                  *(f"target_{i}_kgf" for i in range(1, 7)),
                                  *(f"tendon_{i}_kgf" for i in range(1, 7))))
                 deadline = time.monotonic() + MAX_RUN_S
-                controller = _open_controller(
-                    settings, [(-step_limit, step_limit)] * 6,
+                controller = open_controller(
+                    [(-step_limit, step_limit)] * 6,
                     port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
                     max_force=force_limit, max_rate=rate_limit,
                     max_tightening_steps=step_limit,

@@ -48,13 +48,13 @@ def export(path, run, poses, controls, tendons, cycle_duration, cycles):
 def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, required_bodies=(), run_id=None):
     import fcntl
 
-    from control_core import _open_controller, safety_limits
+    from control_core import open_controller, safety_limits
     from experiment_runner.hardware import Hardware
     from experiment_runner.runner import Experiments
     from experiment_runner.table import parse_table
 
     table = parse_table(raw, "force", "kgf")
-    settings = json.loads(args.config.read_text())
+    settings = json.loads(Path("pins.json").read_text())
     tightening_limit = args.max_tightening_steps
     if tightening_limit is None:
         tightening_limit = settings.get("max_tightening_steps")
@@ -74,8 +74,8 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
                 raise ValueError("Every commanded force must be below the tension limit.")
 
         def open(self, _table, cancel):
-            self.controller = _open_controller(
-                settings, [(-sys.maxsize, sys.maxsize)] * len(TENDONS),
+            self.controller = open_controller(
+                [(-sys.maxsize, sys.maxsize)] * len(TENDONS),
                 port_stream_gpio=int(os.environ.get("SPIROB_MONITOR_PORT", "5050")),
                 max_force=max_force, max_rate=rate_limit,
                 max_tightening_steps=tightening_limit,
@@ -164,8 +164,6 @@ def add_collection_arguments(parser):
     parser.add_argument("--name", help="Append a suffix to the experiment name")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "experiment",
                         help="Parent folder for the run directory and CSV")
-    parser.add_argument("--config", type=Path,
-                        default=Path(os.environ.get("SPIROB_PINS_CONFIG", ROOT / "pins.json")))
     parser.add_argument("--max-tension-kg", type=float, help="Lower the global tension limit (kgf)")
     parser.add_argument("--max-tightening-steps", type=int, help="Override the configured tightening pulse limit")
 
