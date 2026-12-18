@@ -29,7 +29,7 @@ def write_json(path, data):
 def file_manifest(root, exclude):
     manifest = {}
     for path in root.rglob("*"):
-        if not path.is_file() or exclude in path.parents:
+        if path.name == ".DS_Store" or not path.is_file() or exclude in path.parents:
             continue
         stat = path.stat()
         row = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
@@ -42,6 +42,8 @@ def file_manifest(root, exclude):
 def verify_manifest(manifest):
     for name, row in manifest.items():
         p = ROOT / name
+        if p.name == ".DS_Store":  # Older manifests included Finder metadata.
+            continue
         if (
             not p.exists()
             or p.stat().st_size != row["size"]

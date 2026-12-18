@@ -1,6 +1,6 @@
 // Use the existing rigid-link body and numerical controller directly.
-// The FEM backend is never called. No serial or physical motor interfaces.
-#include "../numeric-rigidlink/research/sofa-compliance/controller.cpp"
+// No serial or physical motor interfaces.
+#include "../numeric-rigidlink/research/adaptive-compliance/controller.cpp"
 struct Plant {
   Body body;
   Loop driver{0};

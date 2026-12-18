@@ -127,7 +127,13 @@ class SensitivityStudyTests(unittest.TestCase):
             root = Path(directory)
             p = root / "fit.json"
             p.write_text('{"value":1}')
+            metadata = root / ".DS_Store"
+            metadata.touch()
             manifest = study.file_manifest(root, root / "new-study")
+            key = str(metadata.relative_to(ROOT))
+            self.assertNotIn(key, manifest)
+            metadata.unlink()
+            study.verify_manifest({**manifest, key: {"size": 0, "mtime_ns": 0}})
             study.verify_manifest(manifest)
             p.write_text('{"value":2}')
             with self.assertRaises(RuntimeError):
