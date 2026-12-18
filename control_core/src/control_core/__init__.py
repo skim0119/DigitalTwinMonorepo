@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from pathlib import Path
 
 
@@ -17,7 +18,7 @@ def safety_limits(config):
     return force, rate
 
 
-def open_controller(config_path, step_bounds, *, port=5050, max_force=None, max_rate=None, simulate=False,
+def open_controller(config_path, step_bounds=None, *, port=5050, max_force=None, max_rate=None, simulate=False,
                     motor=None, max_tightening_steps=0, manual_motion=False, skip_motor=None,
                     allow_missing_sensors=False):
     """Open native workers from a settings file or a loaded settings dictionary."""
@@ -30,6 +31,8 @@ def open_controller(config_path, step_bounds, *, port=5050, max_force=None, max_
     if not (0 < max_force <= force_limit and 0 < max_rate <= rate_limit):
         raise ValueError("Requested force and step-rate limits must be positive and within global limits")
     motors = config["motors"]
+    if step_bounds is None:
+        step_bounds = [(-sys.maxsize - 1, sys.maxsize)] * 6
     if [motor["motor"] for motor in motors] != list(range(6)) or len(step_bounds) != 6:
         raise ValueError("Expected motors 0 through 5 and six step ranges")
     return Controller(
