@@ -9,6 +9,12 @@ C++ force and displacement control for the Raspberry Pi 4, exposed to Python
 through pybind11. The experiment runner sends targets and logs telemetry. Six
 native workers calculate motor commands and generate STEP/DIR edges.
 
+`control_core` drives the motor STEP and DIR pins. It reads their assignments
+(`pul`, `dir`), PID settings, and force and step-rate limits from
+[`pins.json`](../pins.json). The Linux HX711 driver reads the sensors, and
+`stream-gpio` uses the HX711 pin mapping and calibration from the same file
+to send calibrated load readings to `control_core`.
+
 From the repository root, install into the experiment environment:
 
 ```sh
