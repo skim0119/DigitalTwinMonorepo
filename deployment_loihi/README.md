@@ -1,5 +1,9 @@
 # SpiRob on Loihi 1
 
+![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Loihi 1 optional](https://img.shields.io/badge/Loihi_1_optional-475569?style=flat-square)
+
+**Related experiment tooling** [`experiment-runner`](../experiment-runner/README.md)
+
 This package runs a one-chip **offline replay** of the spiking circle generator and adaptive E–I tendon reflex. The same integer NengoLoihi model drives the emulator and the NxSDK hardware path. A board run reads probes and compares them with the emulator before accepting any result. No motor driver, serial port, or live gauge interface is opened.
 
 ## First run

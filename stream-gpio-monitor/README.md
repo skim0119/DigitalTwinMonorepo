@@ -1,5 +1,9 @@
 # Spirob GPIO monitor
 
+![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Stable](https://img.shields.io/badge/Stable-15803D?style=flat-square) ![Rust](https://img.shields.io/badge/Rust-475569?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square)
+
+**Reads telemetry from** [`stream-gpio`](../stream-gpio/README.md)
+
 ## How it connects to stream-gpio
 
 The Rust monitor opens a WebSocket to [`stream-gpio`](../stream-gpio/README.md)

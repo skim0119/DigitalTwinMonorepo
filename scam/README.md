@@ -1,5 +1,9 @@
 # **S**imultaneous re**C**onstruction **A**nd **M**apping
 
+![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![PyElastica](https://img.shields.io/badge/PyElastica-475569?style=flat-square)
+
+**Related rod modeling** [`numeric-elastica`](../numeric-elastica/README.md)
+
 This repository implements methods for detecting external contact applied to a Cosserat rod, built within [PyElastica](https://github.com/GazzolaLab/PyElastica) syntax. The goal is to predict contact labels (contact/no-contact) at each element dynamically.
 
 The project explores a range of approaches from simple physics-based baselines (threshold detection on strain/curvature, model-based residual detection) to classical supervised learning methods (per-segment classifiers) and more advanced sequence models (CNNs, LSTMs, Transformers) that capture spatial and temporal structure in contact patterns.

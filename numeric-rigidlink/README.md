@@ -1,5 +1,10 @@
 # Rigid-link SpiRob
 
+![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Simulation](https://img.shields.io/badge/Simulation-475569?style=flat-square)
+
+**Used by** [`debug-board`](../debug-board/README.md)<br>
+**Related rod modeling** [`numeric-elastica`](../numeric-elastica/README.md)
+
 Force-controlled rigid-link simulation with modular equilibrium elasticity,
 viscoelastic memory, and optional plasticity. Newton articulated and overdamped motion
 remain separate backends. Existing fitted results in `output/` remain in place.

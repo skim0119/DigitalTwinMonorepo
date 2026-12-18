@@ -1,5 +1,10 @@
 # SpiRob experiments
 
+![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
+
+**Uses** [`experiment-runner`](../experiment-runner/README.md)<br>
+**Recordings can be viewed in** [`motion-board`](../motion-board/README.md)
+
 | Experiment | Purpose |
 | --- | --- |
 | [Exp 1 · Single-tendon cycling](#exp-1-bending-collection) | Measure hysteresis and cycle-to-cycle shakedown under repeated loading and unloading. |
