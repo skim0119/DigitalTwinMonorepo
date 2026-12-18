@@ -40,9 +40,9 @@ export async function openLocalResult(entry: LocalResult) {
   ]);
   const run = JSON.parse(metadata) as Run;
   const poses = rows(poseCsv).flatMap<Pose>(fields => {
-    const [time, stamp, frame, body, ...values] = fields;
+    const [time, stamp, frame, body, ...values] = fields.slice(0, 11);
     const numbers = values.map(Number);
-    return fields.length === 11 && time.trim() && Number.isFinite(Number(time)) &&
+    return (fields.length === 11 || fields.length === 12) && time.trim() && Number.isFinite(Number(time)) &&
       frame && body && values.every(value => value.trim()) && numbers.every(Number.isFinite) &&
       Math.hypot(...numbers.slice(3)) ? [[Number(time), stamp, frame, body, ...numbers] as Pose] : [];
   });

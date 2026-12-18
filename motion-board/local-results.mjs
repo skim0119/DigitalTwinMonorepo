@@ -40,7 +40,8 @@ export function localResults(root) {
           if (terminal.has(run.status) && typeof run.label === 'string' && Number.isFinite(run.table?.duration)) {
             const assets = { 'run.json': metaPath };
             for (const name of ['poses.csv', 'controls.csv']) {
-              if (files.has(name) && await header(join(folder, name)) === headers[name]) {
+              const actual = files.has(name) ? await header(join(folder, name)) : '';
+              if (actual === headers[name] || (name === 'poses.csv' && actual === `${headers[name]},pose_sample_id`)) {
                 assets[name] = join(folder, name);
               }
             }
