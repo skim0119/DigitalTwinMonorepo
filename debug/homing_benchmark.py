@@ -74,7 +74,7 @@ def trial(index, node):
     for motor, force in plan[index-1].items():
         targets[motor] = force
     info = dict(run=index, activation=plan[index-1])
-    ctrl = open_controller(settings,[(-steps,steps)]*6,port=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
+    ctrl = open_controller(settings,[(-steps,steps)]*6,stream_gpio_port=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
                            max_force=min(force_limit,2.75),max_rate=rate,max_tightening_steps=steps)
     try:
         cmd = np.full(6,h.PRELOAD)

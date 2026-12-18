@@ -35,7 +35,7 @@ class NativeControllerTest(unittest.TestCase):
         self.addCleanup(self.streaming.clear)
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-3, 3)] * 6, port=self.port,
+            [(-3, 3)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True,
         )
         self.addCleanup(self.controller.stop)
@@ -74,7 +74,7 @@ class NativeControllerTest(unittest.TestCase):
         self.controller.stop()
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            port=self.port, max_force=1, max_rate=150, simulate=True, motor=0,
+            stream_gpio_port=self.port, max_force=1, max_rate=150, simulate=True, motor=0,
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
@@ -138,7 +138,7 @@ class NativeControllerTest(unittest.TestCase):
         self.motor_only = 2
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-10, 10)] * 6, port=self.port,
+            [(-10, 10)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2, max_tightening_steps=2,
         )
         self.addCleanup(self.controller.stop)
@@ -154,7 +154,7 @@ class NativeControllerTest(unittest.TestCase):
         self.missing_motor = 2
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-10, 10)] * 6, port=self.port,
+            [(-10, 10)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, skip_motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -169,7 +169,7 @@ class NativeControllerTest(unittest.TestCase):
         self.missing_motor = 2
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-10, 10)] * 6, port=self.port,
+            [(-10, 10)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, allow_missing_sensors=True,
         )
         self.addCleanup(self.controller.stop)
@@ -191,7 +191,7 @@ class NativeControllerTest(unittest.TestCase):
         self.controller.stop()
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-100, 100)] * 6, port=self.port,
+            [(-100, 100)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -238,7 +238,7 @@ class NativeControllerTest(unittest.TestCase):
         self.controller.stop()
         self.controller = open_controller(
             Path(__file__).resolve().parents[2] / "pins.json",
-            [(-100, 100)] * 6, port=self.port,
+            [(-100, 100)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)
@@ -268,7 +268,7 @@ class NativeControllerTest(unittest.TestCase):
         config["pid_max_acceleration_steps_s2"] = 600
         config["motors"][2]["pid"] = dict(kp=0, ki=0, kd=0, kff=100)
         self.controller = open_controller(
-            config, [(-100, 100)] * 6, port=self.port,
+            config, [(-100, 100)] * 6, stream_gpio_port=self.port,
             max_force=1, max_rate=150, simulate=True, motor=2,
         )
         self.addCleanup(self.controller.stop)

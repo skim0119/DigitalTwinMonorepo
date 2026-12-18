@@ -227,7 +227,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     port = int(os.getenv("SPIROB_MONITOR_PORT", "5050"))
     controller = open_controller(
         settings, [(-sys.maxsize, sys.maxsize)] * 6,
-        port=port, allow_missing_sensors=True,
+        stream_gpio_port=port, allow_missing_sensors=True,
         max_force=tension_limit,
         max_rate=max_rate, motor=motor, skip_motor=skip_motor,
         max_tightening_steps=0 if tightening_limit is None else tightening_limit,
