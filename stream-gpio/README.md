@@ -180,6 +180,15 @@ Save as `read_hx711.cpp`, then build with
 #include <sys/un.h>
 #include <unistd.h>
 
+// Binary frame sent by the GPIO streamer.
+struct Hx711Frame {
+    std::uint64_t motor_index;
+    std::int64_t timestamp_ns;
+    double force_kgf;
+};
+
+static_assert(sizeof(Hx711Frame) == 24);
+
 int main() {
     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) {
@@ -192,31 +201,25 @@ int main() {
     const auto name = "spirob-hx711-" + std::to_string(geteuid()) + "-5050";
     // The leading zero identifies a Linux abstract Unix socket.
     std::memcpy(address.sun_path + 1, name.data(), name.size());
-    const auto length = offsetof(sockaddr_un, sun_path) + 1 + name.size();
-    if (connect(fd, reinterpret_cast<sockaddr*>(&address), length) < 0) {
+    const auto address_length = offsetof(sockaddr_un, sun_path) + 1 + name.size();
+    if (connect(fd, reinterpret_cast<sockaddr*>(&address), address_length) < 0) {
         std::perror("connect");
         close(fd);
         return 1;
     }
 
-    struct Frame {
-        std::uint64_t motor;
-        std::int64_t ns;
-        double kgf;
-    } frame{};
-    static_assert(sizeof(Frame) == 24);
-
-    const auto received = recv(fd, &frame, sizeof(frame), MSG_WAITALL);
+    Hx711Frame frame{};
+    const auto bytes_read = recv(fd, &frame, sizeof(frame), MSG_WAITALL);
     close(fd);
-    if (received != sizeof(frame)) {
+    if (bytes_read != sizeof(frame)) {
         std::cerr << "Could not read a complete HX711 frame\n";
         return 1;
     }
-    if (frame.ns == 0) {
-        std::cout << "Motor " << frame.motor << ": reading unavailable\n";
+    if (frame.timestamp_ns == 0) {
+        std::cout << "Motor " << frame.motor_index << ": reading unavailable\n";
     } else {
-        std::cout << "Motor " << frame.motor << ": " << frame.kgf
-                  << " kgf at " << frame.ns << " ns\n";
+        std::cout << "Motor " << frame.motor_index << ": " << frame.force_kgf
+                  << " kgf at " << frame.timestamp_ns << " ns\n";
     }
 }
 ```
