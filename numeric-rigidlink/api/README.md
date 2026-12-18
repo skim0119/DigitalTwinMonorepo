@@ -1,5 +1,8 @@
 # SpiRob simulation API
 
+The [rigid-link simulator](../README.md) supplies the Newton force model and
+Warp material state for each prediction.
+
 From `numeric-rigidlink/`, install the API dependencies in your Python environment
 and start the headless force-driven model.
 
@@ -66,7 +69,9 @@ For this example the first trajectory has predicted ticks 9 and 12, and the
 second has tick 12. Commit the chosen first action with `POST /step` using
 `expected_tick: 6`. A stale base tick returns HTTP 409.
 
-Candidates run sequentially on a separate simulator on the configured device.
+Each candidate runs in an independent Newton world on the configured device.
+The worlds start with the live joint positions, velocities, material memory
+and tendon ramp state. Prediction leaves the live tick and state unchanged.
 The lockstep server processes other requests after the batch finishes.
 
 Run the CPU smoke test with `httpx` installed.

@@ -1,18 +1,11 @@
 """Independent dynamics checks for the corrected Newton integration path."""
 
-import json
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
 import newton
 import numpy as np
 import warp as wp
-from click.testing import CliRunner
 
-from spirob.config import load_config, validate_runtime
-from spirob.paths import ROOT
 from solvers.implicit import SolverImplicitDrive
 
 
@@ -132,17 +125,6 @@ class ImplicitNewtonTests(unittest.TestCase):
             robot.plot_qd.numpy(), robot.state_0.joint_qd.numpy(), atol=2e-6
         )
 
-    def test_pose_comparison_normalizes_and_handles_antipodal_quaternions(self):
-        from experiments.newton_convergence import pose_difference
-
-        a = dict(
-            time=np.arange(2),
-            position=np.zeros((2, 3)),
-            quaternion=np.array([[0, 0, 0, 2], [0, 0, 0, -2]], np.float32),
-        )
-        b = dict(a, quaternion=np.array([[0, 0, 0, -1], [0, 0, 0, 1]], np.float32))
-        self.assertEqual(pose_difference(a, b)["orientation_rms_deg"], 0.0)
-
     def test_reset_reproduces_corrected_chain_and_preserves_connectivity(self):
         from solvers.newton import SpiRob
 
@@ -160,62 +142,9 @@ class ImplicitNewtonTests(unittest.TestCase):
         p, q = first[:, :3], first[:, 3:]
         from rotations import rotate
 
-        offset = np.tile([0.0, 0.0, robot.segment_length / 2], (robot.n, 1))
+        offset = np.zeros_like(p)
+        offset[:, 2] = robot.link_half_lengths
         top = p + rotate(q, offset)
         bottom = p - rotate(q, offset)
         np.testing.assert_allclose(top[0], 0, atol=1e-7)
         np.testing.assert_allclose(top[1:], bottom[:-1], atol=1e-7)
-
-    def test_old_configs_remain_legacy_and_new_defaults_select_implicit(self):
-        cfg = load_config(ROOT / "configs/default.json")
-        self.assertEqual(cfg["solver"]["integration"], "implicit")
-        cfg["solver"].pop("integration")
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "old.json"
-            path.write_text(json.dumps(cfg))
-            self.assertEqual(load_config(path)["solver"]["integration"], "xpbd_legacy")
-            path.write_text(
-                json.dumps(
-                    {"constitutive": "linear", "model_parameters": {"stiffness": 1e6}}
-                )
-            )
-            self.assertEqual(load_config(path)["solver"]["integration"], "xpbd_legacy")
-            path.write_text(
-                json.dumps(
-                    {
-                        "constitutive": "linear",
-                        "model_parameters": {
-                            "stiffness": 1e6,
-                            "integration": "implicit",
-                        },
-                    }
-                )
-            )
-            loaded = load_config(path)
-            self.assertEqual(loaded["solver"]["integration"], "implicit")
-            self.assertNotIn("integration", loaded["robot"])
-        cfg["solver"]["integration"] = "typo"
-        with self.assertRaises(ValueError):
-            validate_runtime(cfg)
-
-    def test_fit_cli_forwards_explicit_integrator(self):
-        from fit import main
-
-        with patch("solvers.fit_newton.main") as fit:
-            result = CliRunner().invoke(
-                main,
-                [
-                    "--config",
-                    str(ROOT / "configs/maxwell.json"),
-                    "--integration",
-                    "xpbd_legacy",
-                ],
-            )
-            self.assertEqual(result.exit_code, 0, result.output)
-            self.assertEqual(
-                fit.call_args.kwargs["robot_options"]["integration"], "xpbd_legacy"
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()

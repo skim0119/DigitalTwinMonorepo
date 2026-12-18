@@ -9,15 +9,14 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-import numpy as np
 import newton
+import numpy as np
 import warp as wp
 
-from spirob.geometry import DEFAULT_GEOMETRY, read_link_geometry
-from actuation.force import joint_tendon_efforts
 from scene import register_objects
-from spirob.mechanics.limits import soft_targets
+from spirob.geometry import DEFAULT_GEOMETRY, read_link_geometry
 from spirob.materials.elastic import section_properties
+from spirob.materials.warp_joint import JointLaw
 
 
 @wp.kernel
@@ -32,13 +31,6 @@ def anneal_joint_velocities(velocity: wp.array(dtype=float), factor: float):
     velocity[i] = velocity[i] * factor
 
 
-# For experiment:
-# 21 links, tip radius is 0.7cm, base block radius is about 2.2cm, the full length 27cm, taper angle=3.18 degrees
-
-# Gym-softrobot:
-# 24 links, 30cm, root radius 2.3cm, tip radius 1.078cm
-
-
 class SpiRob:
     measured_link_layout = False
 
@@ -46,10 +38,7 @@ class SpiRob:
         self,
         *,
         links=20,
-        length=0.26243,
-        root_radius=0.01818,
-        tip_radius=0.006725,
-        stiffness=1e1,
+        stiffness=1e6,
         density=172.5,
         poisson_ratio=0.5,
         geometry_file=None,
@@ -60,13 +49,20 @@ class SpiRob:
         ramp_time=0.5,
         velocity_annealing_rate_s_inv=10.0,
         joint_damping=0.15,
-        integration="xpbd_legacy",
+        integration="implicit",
+        worlds=1,
+        config=None,
         scene_objects=(),
         joint_loads=None,
         apply_body_loads=None,
     ):
-        if integration not in ("implicit", "xpbd_legacy"):
-            raise ValueError("integration must be implicit or xpbd_legacy")
+        if integration != ("xpbd" if self.measured_link_layout else "implicit"):
+            raise ValueError("Use implicit force control or routed XPBD")
+        self.worlds = worlds
+        if worlds < 1 or (
+            worlds > 1 and (scene_objects or apply_body_loads or joint_loads)
+        ):
+            raise ValueError("Batched models require the built-in force actuator")
         if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
             raise ValueError("substeps must be a positive integer")
         self.integration = integration
@@ -142,10 +138,12 @@ class SpiRob:
         self.n = links
         self.tendon_angles = 2.0 * np.pi * np.arange(num_tendon) / num_tendon
         self.ramp_time = ramp_time
-        self.applied_tensions = np.zeros(num_tendon)
+        self.applied_tensions = np.zeros(
+            num_tendon if worlds == 1 else (worlds, num_tendon)
+        )
         self.ramp_start = self.applied_tensions.copy()
         self.ramp_target = self.applied_tensions.copy()
-        self.ramp_elapsed = np.zeros(num_tendon)
+        self.ramp_elapsed = np.zeros_like(self.applied_tensions)
         self.joint_limit = math.radians(joint_limit_deg)
         self.sim_time = 0.0
         self.fps = 60.0
@@ -156,20 +154,19 @@ class SpiRob:
         # Model coordinates in meters, +Z upward. The arm hangs from the origin.
         base_z = 0.0
         self.gravity_z = 0.0 if self.measured_link_layout else -9.81
-        builder = newton.ModelBuilder(up_axis=newton.Axis.Z, gravity=(0.0, 0.0, self.gravity_z))
+        builder = newton.ModelBuilder(
+            up_axis=newton.Axis.Z, gravity=(0.0, 0.0, self.gravity_z)
+        )
         if self.measured_link_layout:
             # Keep fixture and link indices in the order of the measured XPBD model.
             self.scene_handles = register_objects(builder, scene_objects)
         # The floor grid is visual only; the robot has a fixed base.
         joints = []
         bodies = []
-        self.link_half_lengths = (self.segment_lengths if self.measured_link_layout
-                                  else np.full(links, self.segment_length)) / 2
+        self.link_half_lengths = self.segment_lengths / 2
         for i in range(links):
             h = self.link_half_lengths[i]
-            z = base_z - (i + 0.5) * self.segment_length
-            if self.measured_link_layout:
-                z = base_z - np.sum(self.segment_lengths[:i]) - h
+            z = -np.sum(self.segment_lengths[:i]) - h
             r = float(self.radii[i])
             b = builder.add_link(
                 xform=wp.transform(p=wp.vec3(0.0, 0.0, z), q=wp.quat_identity()),
@@ -185,16 +182,42 @@ class SpiRob:
                 b,
                 radius=r,
                 half_height=h,
-                cfg=newton.ModelBuilder.ShapeConfig(density=density, is_visible=not self.measured_link_layout),
+                cfg=newton.ModelBuilder.ShapeConfig(
+                    density=density, is_visible=not self.measured_link_layout
+                ),
             )
             if self.measured_link_layout:
                 from visualization.routed import tapered_link_mesh
 
-                mesh = tapered_link_mesh(r, tip_shape=self.tip_shape if i == links - 1 else None)
-                builder.add_shape_mesh(b, mesh=mesh, color=(0.45, 0.43, 0.98),
-                                       cfg=newton.ModelBuilder.ShapeConfig(
-                                           density=0, has_shape_collision=False, has_particle_collision=False))
+                mesh = tapered_link_mesh(
+                    r, tip_shape=self.tip_shape if i == links - 1 else None
+                )
+                builder.add_shape_mesh(
+                    b,
+                    mesh=mesh,
+                    color=(0.45, 0.43, 0.98),
+                    cfg=newton.ModelBuilder.ShapeConfig(
+                        density=0,
+                        has_shape_collision=False,
+                        has_particle_collision=False,
+                    ),
+                )
             builder.body_mass[b] = mass
+            # Hollow cylinder about its COM. Replacing only the solid mass would
+            # give the wrong angular inertia for the measured wall thickness.
+            radial_sq = r * r + self.inner_radii[i] ** 2
+            side = mass * (3 * radial_sq + 4 * h * h) / 12
+            builder.body_inertia[b] = wp.mat33(
+                float(side),
+                0.0,
+                0.0,
+                0.0,
+                float(side),
+                0.0,
+                0.0,
+                0.0,
+                float(mass * radial_sq / 2),
+            )
             bodies.append(b)
             if i == 0:
                 joints.append(
@@ -249,7 +272,8 @@ class SpiRob:
                         linear_axes=[],
                         angular_axes=axes,
                         parent_xform=wp.transform(
-                            p=wp.vec3(0.0, 0.0, -self.link_half_lengths[i - 1]), q=wp.quat_identity()
+                            p=wp.vec3(0.0, 0.0, -self.link_half_lengths[i - 1]),
+                            q=wp.quat_identity(),
                         ),
                         child_xform=wp.transform(
                             p=wp.vec3(0.0, 0.0, h), q=wp.quat_identity()
@@ -265,39 +289,64 @@ class SpiRob:
         if not self.measured_link_layout:
             self.scene_handles = register_objects(builder, scene_objects)
         self.joint_loads = joint_loads
-        if joint_loads is None and apply_body_loads is None:
-            self.joint_loads = joint_tendon_efforts
         self.apply_body_loads = apply_body_loads
+        if worlds > 1:
+            batch = newton.ModelBuilder(gravity=(0.0, 0.0, self.gravity_z))
+            batch.replicate(builder, copy_count=worlds)
+            builder = batch
+            self.body_indices = np.arange(worlds * links)
+            joints = list(range(worlds * links))
+        # The terminal ring is only 0.4 mm high. Newton's general-purpose
+        # absolute inertia floor exceeds its physical transverse moment.
+        builder.inertia_absolute_tolerance = 1.0e-14
         self.model = builder.finalize()
         self.solver = self._make_solver()
         self.state_0 = self.model.state()
         self.state_1 = self.model.state()
         self.control = self.model.control()
-        self.collision_pipeline = newton.CollisionPipeline(self.model)
-        self.contacts = self.collision_pipeline.contacts()
+        self.collision_pipeline = (
+            newton.CollisionPipeline(self.model)
+            if scene_objects or self.measured_link_layout
+            else None
+        )
+        self.contacts = (
+            self.collision_pipeline.contacts() if self.collision_pipeline else None
+        )
         newton.eval_fk(
             self.model, self.model.joint_q, self.model.joint_qd, self.state_0
         )
         # Resolve DOF indices dynamically from the joint layout.
+        moving = np.asarray(joints).reshape(worlds, links)[:, 1:].ravel()
         qd_starts = self.model.joint_qd_start.numpy()
         self.dof_indices = np.array(
-            [int(qd_starts[j]) + axis for j in joints[1:] for axis in (0, 1)],
+            [int(qd_starts[j]) + axis for j in moving for axis in (0, 1)],
             dtype=np.int64,
         )
         q_starts = self.model.joint_q_start.numpy()
         self.q_indices = np.array(
-            [int(q_starts[j]) + axis for j in joints[1:] for axis in (0, 1)],
+            [int(q_starts[j]) + axis for j in moving for axis in (0, 1)],
             dtype=np.int64,
         )
         target_starts = self.model.joint_target_q_start.numpy()
         self.target_indices = np.array(
-            [int(target_starts[j]) + axis for j in joints[1:] for axis in (0, 1)],
+            [int(target_starts[j]) + axis for j in moving for axis in (0, 1)],
             dtype=np.int64,
         )
         self.plot_q = wp.clone(self.model.joint_q)
         self.plot_qd = wp.clone(self.model.joint_qd)
         self._original_q = self.model.joint_q.numpy().copy()
         self._original_qd = self.model.joint_qd.numpy().copy()
+
+        self.config = config or dict(
+            elasticity=dict(youngs_modulus_pa=stiffness, poisson_ratio=poisson_ratio),
+            mechanics={}
+            if twist_stiffness is None
+            else dict(twist_stiffness=twist_stiffness),
+            viscoelasticity={},
+            plasticity={},
+            solver=dict(joint_damping=joint_damping),
+        )
+        self.material = JointLaw(self, [self.config] * worlds)
 
     def _make_solver(self):
         if self.integration == "implicit":
@@ -320,7 +369,9 @@ class SpiRob:
             settings["method"] = "implicit-featherstone"
             settings["outer_joint_stop_method"] = "penalty"
         else:
-            settings.update(method="XPBD", iterations=24, outer_joint_stop_method="projection")
+            settings.update(
+                method="XPBD", iterations=24, outer_joint_stop_method="projection"
+            )
         return settings
 
     def reset(self):
@@ -329,8 +380,9 @@ class SpiRob:
         newton.eval_fk(
             self.model, self.state_0.joint_q, self.state_0.joint_qd, self.state_0
         )
-        self.state_1 = self.model.state()
-        self.solver = self._make_solver()
+        self.material.reset()
+        self.control.joint_target_q.zero_()
+        self.control.joint_f.zero_()
         self.sim_time = 0.0
         self.applied_tensions.fill(0.0)
         self.ramp_start.fill(0.0)
@@ -338,24 +390,17 @@ class SpiRob:
         self.ramp_elapsed.fill(0.0)
 
     def set_tendon_efforts(self):
-        # Tension in evenly spaced longitudinal tendons. Under the ideal
-        # small-angle constant-moment-arm approximation, each tendon produces
-        # joint moment T*r. For the downward arm, +X tension bends about -Y;
-        # +Y tension bends about +X. These are equivalent *generalized torques*
-        # (not literal Newton body-point forces).
         if self.joint_loads is None:
-            self.control.joint_f.zero_()
-            return
-        efforts = self.joint_loads(self)
-        self.control.joint_f.assign(efforts)
+            self.material.forces.assign(
+                np.asarray(self.applied_tensions, dtype=np.float32).reshape(
+                    self.worlds, -1
+                )
+            )
+        else:
+            self.material.external.assign(self.joint_loads(self))
 
     def update_soft_limits(self):
-        """Smoothly bias each joint drive inward near the nominal limit."""
-        newton.eval_ik(self.model, self.state_0, self.plot_q, self.plot_qd)
-        angles = self.plot_q.numpy()[self.q_indices]
-        targets = self.control.joint_target_q.numpy()
-        targets[self.target_indices] = soft_targets(angles, self.joint_limit)
-        self.control.joint_target_q.assign(targets)
+        self.material.apply(self.state_0.joint_q)
 
     def advance_frame(self, targets=None):
         if targets is not None:
@@ -373,87 +418,45 @@ class SpiRob:
                 self.ramp_target - self.ramp_start
             )
         self.set_tendon_efforts()
+        self.step_frame()
+        self.sim_time += self.frame_dt
+
+    def step_frame(self):
         # The same factor acts on linear and angular body velocities.
         annealing_factor = math.exp(-self.velocity_annealing_rate_s_inv * self.dt)
         for _ in range(self.substeps):
-            self.update_soft_limits()
-            self.state_0.clear_forces()
-            if self.apply_body_loads is not None:
-                self.apply_body_loads(self, self.state_0, self.dt)
+            self.substep(annealing_factor)
+
+    def substep(self, annealing_factor):
+        self.update_soft_limits()
+        self.state_0.clear_forces()
+        if self.apply_body_loads is not None:
+            self.apply_body_loads(self, self.state_0, self.dt)
+        if self.collision_pipeline:
             self.collision_pipeline.collide(self.state_0, self.contacts)
-            self.solver.step(
-                self.state_0, self.state_1, self.control, self.contacts, self.dt
+        self.solver.step(
+            self.state_0, self.state_1, self.control, self.contacts, self.dt
+        )
+        if self.integration == "implicit":
+            # Articulated dynamics evolve joint velocities. Rebuild body
+            # velocities from them so damping also respects connectivity.
+            wp.launch(
+                anneal_joint_velocities,
+                dim=self.model.joint_dof_count,
+                inputs=[self.state_1.joint_qd, annealing_factor],
+                device=self.model.device,
             )
-            if self.integration == "implicit":
-                # Articulated dynamics evolve joint velocities. Rebuild body
-                # velocities from them so damping also respects connectivity.
-                wp.launch(
-                    anneal_joint_velocities,
-                    dim=self.model.joint_dof_count,
-                    inputs=[self.state_1.joint_qd, annealing_factor],
-                    device=self.model.device,
-                )
-                newton.eval_fk(
-                    self.model,
-                    self.state_1.joint_q,
-                    self.state_1.joint_qd,
-                    self.state_1,
-                )
-            else:
-                wp.launch(
-                    anneal_body_velocities,
-                    dim=self.model.body_count,
-                    inputs=[self.state_1.body_qd, annealing_factor],
-                    device=self.model.device,
-                )
-            self.state_0, self.state_1 = self.state_1, self.state_0
-        self.sim_time += self.frame_dt
-
-
-class ViscoelasticSpiRob(SpiRob):
-    def __init__(self, *, material_factory, plasticity=None, **kwargs):
-        super().__init__(**kwargs)
-        self.material = material_factory((self.n - 1, 2), self.dt)
-        self.plasticity = plasticity((self.n - 1, 3), self.dt) if plasticity else None
-        if self.plasticity is not None:
-            self.all_q_indices = self.q_indices.reshape(-1, 2)[:, :1] + np.arange(3)
-            self.all_target_indices = self.target_indices.reshape(-1, 2)[
-                :, :1
-            ] + np.arange(3)
-        self._tendon_forces = np.zeros(self.model.joint_dof_count, dtype=np.float32)
-
-    def reset(self):
-        super().reset()
-        self.material.reset()
-        if self.plasticity is not None:
-            self.plasticity.reset()
-        self._tendon_forces.fill(0.0)
-
-    def set_tendon_efforts(self):
-        super().set_tendon_efforts()
-        self._tendon_forces = self.control.joint_f.numpy().copy()
-
-    def update_soft_limits(self):
-        super().update_soft_limits()
-        # The base class recovers D6 joint angles via eval_ik. Apply the
-        # constitutive history torque opposite to positive bending rotation.
-        angles = self.plot_q.numpy()[self.q_indices].reshape(-1, 2)
-        if self.plasticity is not None:
-            full_angles = self.plot_q.numpy()[self.all_q_indices]
-            strain = self.plasticity.update(full_angles)
-            angles = strain[:, :2]
-            targets = self.control.joint_target_q.numpy()
-            targets[self.all_target_indices] += self.plasticity.reference
-            # The base soft-stop update touches bending only; torsion has no soft target.
-            targets[self.all_target_indices[:, 2]] = self.plasticity.reference[:, 2]
-            self.control.joint_target_q.assign(targets)
-        viscous_moment = self.material.update(angles)
-        efforts = self._tendon_forces.copy()
-        efforts[self.dof_indices] -= viscous_moment.ravel()
-        self.control.joint_f.assign(efforts)
-
-
-def main():
-    from run import main as run
-
-    run()
+            newton.eval_fk(
+                self.model,
+                self.state_1.joint_q,
+                self.state_1.joint_qd,
+                self.state_1,
+            )
+        else:
+            wp.launch(
+                anneal_body_velocities,
+                dim=self.model.body_count,
+                inputs=[self.state_1.body_qd, annealing_factor],
+                device=self.model.device,
+            )
+        self.state_0, self.state_1 = self.state_1, self.state_0
