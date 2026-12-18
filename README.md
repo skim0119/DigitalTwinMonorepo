@@ -72,7 +72,14 @@ We developed and ran the Spirob experiments on a Raspberry Pi 4 Model B. The Pi 
 
 The GPIO streamer reads the HX711s and publishes telemetry for the monitor over WebSocket. Live experiments use the native PID and motor workers in `control_core`.
 
-This is a reference for the lab setup we used during development. The [BCM pin map](pins.json) records our GPIO assignments. For tool-specific hardware details, see the [GPIO streamer](stream-gpio/README.md), [control library](control_core/README.md), and [experiment runner](experiment-runner/README.md) READMEs.
+The HX711 clock and data pins are configured in two files, both using BCM GPIO numbers.
+
+- [`pins.json`](pins.json) maps the pins to motors for the GPIO streamer and stores the load-cell calibration.
+- [`stream-gpio/spirob-hx711.dts`](stream-gpio/spirob-hx711.dts) defines the GPIO wiring for the Linux HX711 driver.
+
+If you rewire an HX711, update both files and rebuild and install the overlay with `make setup-pi`. Reboot when the rig is idle to apply the wiring change.
+
+For tool-specific hardware details, see the [GPIO streamer](stream-gpio/README.md), [control library](control_core/README.md), and [experiment runner](experiment-runner/README.md) READMEs.
 
 ## Shared experiment and simulation data
 
