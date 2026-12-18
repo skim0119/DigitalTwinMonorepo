@@ -80,8 +80,9 @@ safety_limits(config)
 - `max_force` (kgf) and `max_rate` (steps/s) default to the configured
   limits. Overrides must be positive and at or below those limits.
   `safety_limits(config)` returns the pair `(max_force_kgf, max_step_rate)`
-  and validates both values. If keys are missing, it fills them from
-  `pins.json` in the current working directory.
+  and validates both values. Both keys must be present in the supplied rig
+  settings. The repository launchers use the limits in root `pins.json` as
+  ceilings. Per-run caps can only reduce those limits.
 - `motor` selects one motor and `skip_motor` excludes one. Both use indices
   0–5 and are mutually exclusive. By default all six are enabled.
 - `max_tightening_steps` caps cumulative tightening pulses per motor.

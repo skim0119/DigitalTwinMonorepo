@@ -219,14 +219,14 @@ class Controller {
     void run(size_t i) {
         const auto [step_pin, dir_pin, kp, ki, kd, low, high] = motors[i];
         auto& channel = channels[i];
-        Clock::time_point sample{}, last_step{}, rise_ready{}, rate_update = Clock::now();
+        Clock::time_point last_sample_stamp{}, last_step{}, earliest_step_edge{}, rate_update = Clock::now();
         double integral = 0, filtered = 0, output = 0, force_rate = 0, applied_rate = 0;
-        int active_direction = 0, pin_direction = 0;
+        int active_direction = 0, dir_pin_direction = 0;
         bool sensor_paused = false;
         std::unique_lock lock(channel.mutex);
         while (!stopping) {
             const auto now = Clock::now();
-            const double rate_dt = std::chrono::duration<double>(now - rate_update).count();
+            const double rate_interval_s = std::chrono::duration<double>(now - rate_update).count();
             rate_update = now;
             const auto reading = channel.reading;
             if (channel.pending) {
@@ -266,14 +266,14 @@ class Controller {
                 }
             }
             const bool fresh = reading.stamp != Clock::time_point{} && now - reading.stamp < pause_age;
-            const bool new_sample = fresh && reading.stamp != sample;
+            const bool new_sample = fresh && reading.stamp != last_sample_stamp;
             if (new_sample) {
-                const double dt = sensor_paused || sample == Clock::time_point{} ? 0 :
-                    std::chrono::duration<double>(reading.stamp - sample).count();
+                const double dt = sensor_paused || last_sample_stamp == Clock::time_point{} ? 0 :
+                    std::chrono::duration<double>(reading.stamp - last_sample_stamp).count();
                 sensor_paused = false;
                 const double previous_measured = std::max(0.0, filtered);
                 filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
-                sample = reading.stamp;
+                last_sample_stamp = reading.stamp;
                 channel.force = filtered;
                 if (channel.has_target && channel.force_mode && expires != Clock::time_point{}) {
                     force_rate = alpha * channel.target_rate + (1 - alpha) * force_rate;
@@ -324,7 +324,7 @@ class Controller {
             }
             const double remaining = channel.target - channel.steps;
             double speed;
-            auto next = manual ? expires : std::min(expires, channel.last_usable + pause_age);
+            auto wake_deadline = manual ? expires : std::min(expires, channel.last_usable + pause_age);
             if (manual) {
                 speed = channel.manual_rate;
             } else if (channel.force_mode) {
@@ -336,9 +336,9 @@ class Controller {
                 speed = std::clamp(speed, -max_rate, max_rate);
                 if (max_acceleration > 0) {
                     const double goal = applied_rate * speed < 0 ? 0 : speed;
-                    const double delta = max_acceleration * std::min(rate_dt, 0.005);
+                    const double delta = max_acceleration * std::min(rate_interval_s, 0.005);
                     applied_rate += std::clamp(goal - applied_rate, -delta, delta);
-                    if (applied_rate != speed) next = std::min(next, now + 5ms);
+                    if (applied_rate != speed) wake_deadline = std::min(wake_deadline, now + 5ms);
                     speed = applied_rate;
                 }
             } else {
@@ -351,22 +351,22 @@ class Controller {
                 (direction > 0 ? channel.steps < high : channel.steps > low)) {
                 auto step_time = last_step + std::chrono::duration_cast<Clock::duration>(
                     std::chrono::duration<double>(1 / std::abs(speed)));
-                step_time = std::max(step_time, rise_ready);
+                step_time = std::max(step_time, earliest_step_edge);
                 channel.speed = speed;
                 if (now >= step_time) {
-                    if (pin_direction != direction) {
+                    if (dir_pin_direction != direction) {
                         gpio->write(dir_pin, direction > 0);
-                        pin_direction = direction;
-                        rise_ready = Clock::now() + edge_guard;
+                        dir_pin_direction = direction;
+                        earliest_step_edge = Clock::now() + edge_guard;
                         continue;
                     }
-                    if (stopping || Clock::now() >= next) continue;
+                    if (stopping || Clock::now() >= wake_deadline) continue;
                     gpio->write(step_pin, true);
                     last_step = Clock::now();
                     while (Clock::now() - last_step < edge_guard) {}
                     gpio->write(step_pin, false);
                     // A preempted high pulse can outlast the requested step period.
-                    rise_ready = Clock::now() + edge_guard;
+                    earliest_step_edge = Clock::now() + edge_guard;
                     channel.steps += direction;
                     if (manual && channel.steps == channel.target) {
                         channel.manual_rate = 0;
@@ -378,9 +378,9 @@ class Controller {
                     }
                     continue;
                 }
-                next = std::min(next, step_time);
+                wake_deadline = std::min(wake_deadline, step_time);
             }
-            channel.wake.wait_until(lock, next);
+            channel.wake.wait_until(lock, wake_deadline);
         }
         channel.speed = 0;
         gpio->write(step_pin, false);

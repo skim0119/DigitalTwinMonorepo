@@ -6,12 +6,12 @@ from pathlib import Path
 
 
 def safety_limits(config):
-    """Read global limits, allowing older alternate pin maps to omit them."""
-    keys = ("max_force_kgf", "max_step_rate")
-    if not all(key in config for key in keys):
-        defaults = json.loads(Path("pins.json").read_text())
-        config = {**defaults, **config}
-    force, rate = (float(config[key]) for key in keys)
+    """Read the required rig-wide force and step-rate limits."""
+    try:
+        force = float(config["max_force_kgf"])
+        rate = float(config["max_step_rate"])
+    except KeyError as error:
+        raise ValueError(f"Missing rig safety limit: {error.args[0]}") from error
     if not all(math.isfinite(value) and value > 0 for value in (force, rate)):
         raise ValueError("Global force and step-rate limits must be finite and positive")
     return force, rate
