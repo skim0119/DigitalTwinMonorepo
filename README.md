@@ -49,18 +49,18 @@ There are a few exceptions. Simple standalone Python scripts are included in `de
 
 The main repository contains shared configurations and support scripts that may be needed during initial setup. Installation instructions are in the tool READMEs.
 
-| Tool | Purpose | Where it runs or is used |
-| --- | --- | --- |
-| [`debug/`](debug/) | Standalone hardware debugging scripts. Lightweight dependencies in `requirements.txt` | Raspberry Pi for hardware checks |
-| [`control_core/`](control_core/README.md) | Installable motor control library. | |
-| [`experiment-runner/`](experiment-runner/README.md) | Shared playback and recording library for the direct experiment scripts. | Raspberry Pi |
-| [`motion-board/`](motion-board/README.md) | Local viewer for inspecting and cleaning saved experiment recordings. | Local computer (Node.js), used in a browser |
-| [`stream-gpio/`](stream-gpio/README.md) | C++ service on the Pi that streams GPIO levels and can read HX711 load cells for monitoring and force control. | Raspberry Pi |
-| [`stream-gpio-monitor/`](stream-gpio-monitor/README.md) | Rust monitor that connects to the Pi over SSH and serves a browser dashboard. | Local computer (Rust), used in a browser |
-| [`debug-board/`](debug-board/README.md) | Browser panel for live tendon control and force feedback. | Raspberry Pi or rigid-link simulation host |
-| [`experiment/`](experiment/README.md) | Scripts and protocols for collecting SpiRob measurements. | Raspberry Pi |
-| [`numeric-rigidlink/`](numeric-rigidlink/README.md) | Rigid-link SpiRob simulation with interactive control and experiment replay. | Simulation host |
-| [`scam/`](scam/README.md) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation |
+| Tool | Purpose | Where it runs or is used | Status |
+| --- | --- | --- | --- |
+| [`debug/`](debug/) | Standalone hardware debugging scripts. Lightweight dependencies in `requirements.txt` | Raspberry Pi for hardware checks | Work in progress |
+| [`control_core/`](control_core/README.md) | Installable motor control library. | | Work in progress |
+| [`experiment-runner/`](experiment-runner/README.md) | Shared playback and recording library for the direct experiment scripts. | Raspberry Pi | Work in progress |
+| [`motion-board/`](motion-board/README.md) | Local viewer for inspecting and cleaning saved experiment recordings. | Local computer (Node.js), used in a browser | Work in progress |
+| [`stream-gpio/`](stream-gpio/README.md) | C++ service on the Pi that streams GPIO levels and can read HX711 load cells for monitoring and force control. | Raspberry Pi | **Stable** |
+| [`stream-gpio-monitor/`](stream-gpio-monitor/README.md) | Rust monitor that connects to the Pi over SSH and serves a browser dashboard. | Local computer (Rust), used in a browser | Work in progress |
+| [`debug-board/`](debug-board/README.md) | Browser panel for live tendon control and force feedback. | Raspberry Pi or rigid-link simulation host | Work in progress |
+| [`experiment/`](experiment/README.md) | Scripts and protocols for collecting SpiRob measurements. | Raspberry Pi | Work in progress |
+| [`numeric-rigidlink/`](numeric-rigidlink/README.md) | Rigid-link SpiRob simulation with interactive control and experiment replay. | Simulation host | Work in progress |
+| [`scam/`](scam/README.md) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation | Work in progress |
 
 See the [debug tools README](debug/README.md) for Xbox jogging and PID tuning.
 
