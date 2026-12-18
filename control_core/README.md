@@ -70,11 +70,17 @@ the rig is idle.
 
 ## Choose a control mode
 
-- **Force control** takes a tension target in kgf for each enabled motor.
-- **Position control** takes an integer STEP pulse count relative to the start
-  of the controller session. The count tracks commanded pulses.
-- **Manual jog** takes a signed step rate and an optional session-relative
-  stopping position. This mode runs without HX711 feedback or measured tension protection.
+Both helpers return the same native controller type. The helper you choose
+determines which motion command to use and whether the controller requires
+load-cell feedback.
+
+| Open with | Motion command | HX711 feedback |
+| --- | --- | --- |
+| `open_controller()` | `command(..., force_mode=True, ttl=...)` for a tension target in kgf, or `command(..., force_mode=False, ttl=...)` for a session-relative STEP pulse target. | Required in both modes. In position mode, the pulse count determines when the move completes and the load reading enforces the force limit. |
+| `open_manual_controller()` | `manual_command(motor, rate, target=None)` for a signed jog rate and optional session-relative stopping count. | Runs without HX711 feedback or measured tension protection. |
+
+Both modes support `ready()`, `status()`, and `stop()`. Step counts track
+commanded pulses from the start of the session.
 
 Force and position control both require the Pi streamer running under the
 same user as the controller. It sends calibrated HX711 conversions over a
