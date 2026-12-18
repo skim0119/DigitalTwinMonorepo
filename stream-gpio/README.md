@@ -51,8 +51,9 @@ of BCM GPIO N (0–27). The streamer samples the Pi 4’s GPIO level
 register at about 20 Hz.
 Short motor and HX711 pulses may fall between snapshots.
 
-The streamer drives all six HX711 clocks, selects channel A at gain 64, and applies
-the per-motor calibration to each conversion and five-conversion average.
+The kernel HX711 driver clocks the sensors. The streamer selects channel A at
+gain 64 and applies the per-motor calibration to each conversion and
+five-conversion average.
 At startup it reads `dout`, `sck`, `hx711.offset_counts`, and `hx711.counts_per_kg`
 from the repository's [pins.json](../pins.json). Restart after editing calibration.
 Pass `--config PATH` to the streamer to select another rig file. Changes to
@@ -98,6 +99,32 @@ The overlay uses the six pin pairs in this repository, references the Pi's 3.3 V
 regulator for IIO scale metadata, and disables SPI0 because sensor 2 uses GPIO7
 and GPIO11. Use this configuration on rigs where those pins are dedicated to
 the load cells.
+
+Commit `72fae0c` (December 10, 2026) moved the clock pulses from the C++
+streamer to the kernel driver. The original userspace code drove the GPIOs
+directly. If Linux paused the process during a high pulse, the HX711 could
+interpret the extended pulse as a power-down signal. With the kernel driver,
+the streamer reads raw counts through Linux IIO and converts them to loads.
+
+[`spirob-hx711.dts`](spirob-hx711.dts) is the editable Device Tree Source.
+It declares six `avia,hx711` devices and their GPIO wiring so Linux can bind
+the driver at boot. The streamer reads [`pins.json`](../pins.json) for its
+GPIO mapping and load calibration. Calibration changes only require editing
+`pins.json` and restarting the streamer. Wiring changes require updating both
+files, rebuilding and installing the overlay, and rebooting when the rig is idle.
+
+The Device Tree Compiler (`dtc`) builds the overlay with this command:
+
+```sh
+dtc -@ -I dts -O dtb -o spirob-hx711.dtbo spirob-hx711.dts
+```
+
+`-I dts` reads the text source, and `-O dtb` writes the binary Device Tree
+format to the file named by `-o`. The `.dtbo` extension identifies a compiled
+overlay. `-@` enables symbol metadata. At boot, the Pi firmware resolves
+references such as `&gpio` and `&spi0` against the base Device Tree and passes
+the merged tree to Linux.
+[Raspberry Pi Device Tree documentation](https://www.raspberrypi.com/documentation/computers/configuration.html)
 
 Run `make setup-pi` from the repository root on the Pi. It builds the streamer
 and overlay, installs the overlay and udev rule, and enables the overlay in
