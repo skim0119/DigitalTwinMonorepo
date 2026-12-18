@@ -57,7 +57,7 @@ load-cell feedback.
 
 | Open with | Motion command | HX711 feedback |
 | --- | --- | --- |
-| `open_controller()` | `command(..., force_mode=True, ttl=...)` for a tension target in kgf, or `command(..., force_mode=False, ttl=...)` for a session-relative STEP pulse target. | Required in both modes. In position mode, the pulse count determines when the move completes and the load reading enforces the force limit. |
+| `open_controller()` | `command(..., ttl=...)` for a tension target in kgf, or `command(..., force_mode=False, ttl=...)` for a session-relative STEP pulse target. | Required in both modes. In position mode, the pulse count determines when the move completes and the load reading enforces the force limit. |
 | `open_manual_controller()` | `manual_command(motor, rate, target=None)` for a signed jog rate and optional session-relative stopping count. | Runs without HX711 feedback or measured tension protection. |
 
 Both modes support `ready()`, `status()`, and `stop()`. The step count starts
@@ -120,8 +120,9 @@ finite, positive values.
 ```text
 controller.command(
     targets: Sequence[float | None],
-    force_mode: bool,
+    *,
     ttl: float,
+    force_mode: bool = True,
     gains: Sequence[float] | None = None,
     target_rates: Sequence[float] | None = None,
 ) -> None
@@ -132,11 +133,11 @@ motor. For a controller opened with `motor=0`, these calls target the same
 motor in different units:
 
 ```python
-controller.command([0.2, None, None, None, None, None], force_mode=True, ttl=0.2)
+controller.command([0.2, None, None, None, None, None], ttl=0.2)
 controller.command([120, None, None, None, None, None], force_mode=False, ttl=0.2)
 ```
 
-- With **`force_mode=True`**, `0.2` means hold 0.2 kgf. The PID changes
+- In **force mode** (the default), `0.2` means hold 0.2 kgf. The PID changes
   the motor's step rate in response to the difference between target and
   measured tension. Targets run from zero up to the force limit, exclusive.
   Use `None` to clear an enabled motor's force target.
@@ -226,7 +227,7 @@ try:
     targets = [0.1, None, None, None, None, None]
     end = monotonic() + 1.0
     while monotonic() < end:
-        controller.command(targets, force_mode=True, ttl=0.2)
+        controller.command(targets, ttl=0.2)
         load_kgf, steps, rate = controller.status()[0]
         print(f"{load_kgf:.3f} kgf, {steps} steps, {rate:.1f} steps/s")
         sleep(0.05)

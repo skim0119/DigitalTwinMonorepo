@@ -626,7 +626,7 @@ PYBIND11_MODULE(_native, module) {
              py::arg("max_acceleration") = 0, py::arg("feedforward") = std::array<double, 6>{},
              py::arg("output_filter_ms") = 0, py::arg("allow_missing_sensors") = false)
         .def("ready", &Controller::ready, py::call_guard<py::gil_scoped_release>())
-        .def("command", &Controller::command, py::arg("targets"), py::arg("force_mode"),
+        .def("command", &Controller::command, py::arg("targets"), py::arg("force_mode") = true,
              py::arg("ttl"), py::arg("gains") = py::none(), py::arg("target_rates") = py::none(),
              py::call_guard<py::gil_scoped_release>())
         .def("manual_command", &Controller::manual_command, py::arg("motor"), py::arg("rate"),
