@@ -101,7 +101,7 @@ safety_limits(config: dict) -> tuple[float, float]
 | `port_stream_gpio` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. |
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
-| `tuning_deadband_g` | Optional temporary force deadband in grams for a tuning trial. Omit it to use `pid_deadband_g` from `pins.json`. |
+| `tuning_deadband_g` | Optional trial-only override of the PID force deadband in grams. With the default `None`, the controller reads `pid_deadband_g` from `pins.json`. |
 
 The factories read the rig force ceiling, step-rate limit, and cumulative
 tightening cap from `pins.json`. A zero `max_tightening_steps` disables the
@@ -125,6 +125,10 @@ controller.command(
     target_rates: Sequence[float] | None = None,
 ) -> None
 ```
+
+Every force or position command requires `ttl` in seconds. `force_mode`
+defaults to `True`, so a force command can omit the mode flag and pass
+`ttl` by name.
 
 **Pick what the target means.** The six entries in `targets` are indexed by
 motor. For a controller opened with `motor=0`, these calls target the same
@@ -154,12 +158,12 @@ hold, omit `target_rates` or pass zeros. Position mode accepts no target rates.
 
 ![Illustrative force ramp and position target](docs/command-targets.svg)
 
-**Refresh before `ttl` expires.** TTL is how long the current command remains
-valid, in seconds. It must be greater than zero and at most 0.35. To hold a
+**Refresh before the command expires.** The `ttl` parameter is the command's
+time to live in seconds. It must be greater than zero and at most 0.35. To hold a
 target for one second, you can send it every 50 ms with `ttl=0.2`. Each
 send renews the deadline. If refreshes stop, the last command expires and
 the controller ends the session. The example below illustrates a 100 ms
-refresh interval and a 200 ms TTL.
+refresh interval with `ttl=0.2` (200 ms).
 
 ![Three command refreshes and the last command's expiration](docs/command-ttl.svg)
 
@@ -242,7 +246,7 @@ session. A force-limit fault or expired command also ends the session.
 
 Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
 `pins.json`. Shared settings include the force deadband in grams
-(`pid_deadband_g`), force smoothing (`pid_filter_alpha`), output filter
+(`pid_deadband_g`, overridden for one trial by `tuning_deadband_g`), force smoothing (`pid_filter_alpha`), output filter
 time constant in milliseconds (`pid_output_filter_ms`), and maximum
 step-rate acceleration in steps/s² (`pid_max_acceleration_steps_s2`).
 Set the output filter or acceleration limit to zero to disable it.
