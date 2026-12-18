@@ -30,6 +30,8 @@ make create-digital-twin
 - [Monitor](http://127.0.0.1:8020/) shows the live sensor, motor and pose
   values. `GET /api/status` returns JSON and `GET /api/stream` streams the
   same state as server-sent events every 100 ms.
+- [Motion Board](../motion-board/README.md) can show the live 3D arm and
+  continuous controls together, with a simulation speed indicator.
 - The experiment server listens at `http://127.0.0.1:8000`.
 
 These are the default ports and they bind to local loopback. On a workstation,

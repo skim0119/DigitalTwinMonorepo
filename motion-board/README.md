@@ -2,9 +2,13 @@
 
 ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Node.js](https://img.shields.io/badge/Node.js-475569?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square)
 
-**Views recordings from** [`experiment`](../experiment/README.md)
+**Views recordings from** [`experiment`](../experiment/README.md) · **Live simulation** [`digital-twin`](../digital-twin/README.md)
 
 Motion Board is a local viewer for saved experiment recordings. Run experiments separately using the experiment scripts.
+
+With the digital twin running, choose **Live twin** to show its continuous
+controls and 3D arm together. The speed indicator reports simulation time
+divided by elapsed real time. The controls operate the simulated arm only.
 
 ```sh
 npm ci
