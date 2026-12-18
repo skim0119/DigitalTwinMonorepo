@@ -3,21 +3,27 @@ services:
     build:
       context: ..
       dockerfile: digital-twin/Dockerfile
-    command: ["--device", "${TWIN_DEVICE:-cpu}", "--config", "${TWIN_CONFIG:-configs/digital-twin.json}", "--settings", "${TWIN_SETTINGS:-/repo/digital-twin/settings.json}"]
+    command: ["--device", "${TWIN_MODEL_DEVICE}", "--config", "${TWIN_MODEL_CONFIG}", "--settings", "/repo/twin-config/settings.json"]
     environment:
       TWIN_REVISION: "${TWIN_REVISION:-unknown}"
     ports:
-      - "127.0.0.1:8000:8000"
-      - "127.0.0.1:8010:8010"
-      - "127.0.0.1:8020:8020"
-      - "127.0.0.1:8080:8080"
+      - "${TWIN_BIND_HOST}:${TWIN_PORT_EXPERIMENT}:8000"
+      - "${TWIN_BIND_HOST}:${TWIN_PORT_DEBUG_BOARD}:8010"
+      - "${TWIN_BIND_HOST}:${TWIN_PORT_MONITOR}:8020"
+      - "${TWIN_BIND_HOST}:${TWIN_PORT_VIEWER}:8080"
     volumes:
       - ../numeric-rigidlink:/repo/numeric-rigidlink:ro
       - .:/repo/digital-twin:ro
       - ../debug-board:/repo/debug-board:ro
       - ../experiment-runner:/repo/experiment-runner:ro
       - ../pins.json:/repo/pins.json:ro
-      - ../data/digital-twin:/repo/data/digital-twin
+      - type: bind
+        source: "${TWIN_SETTINGS_SOURCE}"
+        target: /repo/twin-config/settings.json
+        read_only: true
+      - type: bind
+        source: "${TWIN_RUNS_SOURCE}"
+        target: /repo/data/digital-twin/runs
       - cache:/root/.cache
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/', timeout=3); u.urlopen('http://127.0.0.1:8020/api/status', timeout=3)"]
