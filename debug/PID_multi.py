@@ -158,7 +158,8 @@ def save_combined_plot(channels, plot_path):
 
 def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=False, live=None, initial_target=0.1,
          use_configured_tightening_limit=False, step_test=False):
-    from control_core import open_controller, safety_limits
+    from control_core import _open_trial_controller as open_controller
+    from control_core import safety_limits
 
     if step_test:
         if tuning is not None or live is not None:

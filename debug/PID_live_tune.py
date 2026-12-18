@@ -175,7 +175,7 @@ def main():
         parser.error("Set a finite tension limit above the target and a positive tightening pulse limit.")
 
     import matplotlib.pyplot as plt
-    from control_core import open_controller
+    from control_core import _open_trial_controller as open_controller
 
     settings = json.loads(Path("pins.json").read_text())
     figure = plt.figure(figsize=(10.5, 6.2))

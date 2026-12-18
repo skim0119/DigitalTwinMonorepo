@@ -84,7 +84,7 @@ class Hardware:
 
     def open_at_position(self, cancel):
         if self.open_controller is None:
-            from control_core import open_controller
+            from control_core import _open_trial_controller as open_controller
             self.open_controller = open_controller
         config = self.calibration
         if config.step_limit is not None:
