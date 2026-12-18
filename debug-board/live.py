@@ -88,7 +88,7 @@ if __name__ == "__main__":
         else:
             from control_core import open_manual_controller
             from xbox_controller_6motors import MAX_STEP_RATE
-            motors = open_manual_controller(ROOT / "pins.json", max_rate=MAX_STEP_RATE)
+            motors = open_manual_controller(max_rate=MAX_STEP_RATE)
             try:
                 Live(channel).jog(motors)
             except KeyboardInterrupt:

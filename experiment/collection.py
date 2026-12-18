@@ -48,7 +48,7 @@ def export(path, run, poses, controls, tendons, cycle_duration, cycles):
 def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, required_bodies=(), run_id=None):
     import fcntl
 
-    from control_core import open_controller, safety_limits
+    from control_core import _open_controller, safety_limits
     from experiment_runner.hardware import Hardware
     from experiment_runner.runner import Experiments
     from experiment_runner.table import parse_table
@@ -74,7 +74,7 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
                 raise ValueError("Every commanded force must be below the tension limit.")
 
         def open(self, _table, cancel):
-            self.controller = open_controller(
+            self.controller = _open_controller(
                 settings, [(-sys.maxsize, sys.maxsize)] * len(TENDONS),
                 port_stream_gpio=int(os.environ.get("SPIROB_MONITOR_PORT", "5050")),
                 max_force=max_force, max_rate=rate_limit,

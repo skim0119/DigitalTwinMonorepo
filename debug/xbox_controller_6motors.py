@@ -126,8 +126,7 @@ def main(recording=None):
     instance_id = joy.get_instance_id()
     from control_core import open_manual_controller
 
-    motors = open_manual_controller(Path(__file__).resolve().parents[1] / "pins.json",
-                                    max_rate=MAX_STEP_RATE)
+    motors = open_manual_controller(max_rate=MAX_STEP_RATE)
     if gamepad is None:
         print("SDL controller mapping unavailable; RT return mode is disabled.")
     returned_button = None

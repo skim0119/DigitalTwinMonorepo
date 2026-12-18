@@ -195,7 +195,7 @@ def main():
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
     import rclpy
-    from control_core import open_controller, safety_limits
+    from control_core import _open_controller, safety_limits
     from motion_capture_tracking_interfaces.msg import NamedPoseArray
     from rclpy.qos import qos_profile_sensor_data
 
@@ -248,7 +248,7 @@ def main():
                                  *(f"target_{i}_kgf" for i in range(1, 7)),
                                  *(f"tendon_{i}_kgf" for i in range(1, 7))))
                 deadline = time.monotonic() + MAX_RUN_S
-                controller = open_controller(
+                controller = _open_controller(
                     settings, [(-step_limit, step_limit)] * 6,
                     port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
                     max_force=force_limit, max_rate=rate_limit,

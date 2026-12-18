@@ -1,3 +1,4 @@
+import json
 import time
 import unittest
 from pathlib import Path
@@ -8,7 +9,7 @@ from control_core import _open_controller
 class ManualControllerTest(unittest.TestCase):
     def setUp(self):
         self.controller = _open_controller(
-            Path(__file__).resolve().parents[2] / "pins.json",
+            json.loads((Path(__file__).resolve().parents[2] / "pins.json").read_text()),
             [(-2**31, 2**31 - 1)] * 6, max_rate=800, manual_motion=True, simulate=True,
         )
         self.addCleanup(self.controller.stop)

@@ -40,10 +40,9 @@ The launchers use the checkout's pin map in place. The experiment service
 runs from the repo root, and the streamer locates the file relative to
 its executable.
 
-If you install `control_core` from a wheel, pass the absolute path to the
-rig's existing `pins.json` when opening a controller. The wheel contains
-the library. Keep the live pin map with the rig so the controller and
-streamer use the same settings.
+Run callers from the rig checkout root, including when `control_core`
+is installed from a wheel. The public factories read `pins.json` from the
+working directory.
 
 For a load calibration change, edit `pins.json` and restart the streamer.
 For an HX711 pin change, also update and reinstall the
@@ -81,7 +80,6 @@ returned by either factory.
 
 ```text
 open_controller(
-    config_path: str | Path | dict,
     step_bounds: Sequence[tuple[int, int]] | None = None,
     *,
     port_stream_gpio: int = 5050,
@@ -94,7 +92,6 @@ open_controller(
 ) -> Controller
 
 open_manual_controller(
-    config_path: str | Path | dict,
     *,
     max_rate: float = 800,
     motor: int | None = None,
@@ -105,7 +102,6 @@ safety_limits(config: dict) -> tuple[float, float]
 
 | Parameter | What to pass |
 | --- | --- |
-| `config_path` | A settings path such as `"pins.json"` from the checkout root, a `pathlib.Path`, or the decoded JSON dictionary. |
 | `step_bounds` | Six integer `(low, high)` pairs in motor order, including disabled motors. Each pair must contain zero and satisfy `low < high`. For example, `[(-200, 500)] * 6` gives each motor the same session-relative range. `None` leaves travel uncapped up to the native counter range. |
 | `port_stream_gpio` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. |
 | `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
@@ -217,7 +213,7 @@ from time import monotonic, sleep
 
 from control_core import open_controller
 
-controller = open_controller("pins.json", motor=0)
+controller = open_controller(motor=0)
 try:
     startup_deadline = monotonic() + 5.0
     while not controller.ready():

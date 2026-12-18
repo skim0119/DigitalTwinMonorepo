@@ -12,7 +12,7 @@ import numpy as np
 import rclpy
 from motion_capture_tracking_interfaces.msg import NamedPoseArray
 from rclpy.qos import qos_profile_sensor_data
-from control_core import open_controller, safety_limits
+from control_core import _open_controller, safety_limits
 
 import homing as h
 
@@ -74,7 +74,7 @@ def trial(index, node):
     for motor, force in plan[index-1].items():
         targets[motor] = force
     info = dict(run=index, activation=plan[index-1])
-    ctrl = open_controller(settings,[(-steps,steps)]*6,port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
+    ctrl = _open_controller(settings,[(-steps,steps)]*6,port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
                            max_force=min(force_limit,2.75),max_rate=rate,max_tightening_steps=steps)
     try:
         cmd = np.full(6,h.PRELOAD)

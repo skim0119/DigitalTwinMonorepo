@@ -159,7 +159,7 @@ def save_combined_plot(channels, plot_path):
 
 def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DEFAULT_CONFIG, terminal=False, live=None, initial_target=0.1,
          use_configured_tightening_limit=False, step_test=False):
-    from control_core import open_controller, safety_limits
+    from control_core import _open_controller, safety_limits
 
     if step_test:
         if tuning is not None or live is not None:
@@ -225,7 +225,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     print(f"Run output: {run_dir}")
 
     port = int(os.getenv("SPIROB_MONITOR_PORT", "5050"))
-    controller = open_controller(
+    controller = _open_controller(
         settings, [(-sys.maxsize, sys.maxsize)] * 6,
         port_stream_gpio=port, allow_missing_sensors=True,
         max_force=tension_limit,

@@ -179,14 +179,14 @@ def main():
         parser.error("Set a finite tension limit above the target and a positive tightening pulse limit.")
 
     import matplotlib.pyplot as plt
-    from control_core import open_controller
+    from control_core import _open_controller
 
     settings = json.loads(args.config.read_text())
     figure = plt.figure(figsize=(10.5, 6.2))
     if figure.canvas.required_interactive_framework is None:
         parser.exit(1, "A graphical Matplotlib backend is required. Run from a desktop session.\n")
     app = LiveTuner(figure, settings, args.motor, args.target_kg,
-                    args.max_tension_kg, args.max_tightening_steps, open_controller)
+                    args.max_tension_kg, args.max_tightening_steps, _open_controller)
     try:
         app.connect()
         plt.show()

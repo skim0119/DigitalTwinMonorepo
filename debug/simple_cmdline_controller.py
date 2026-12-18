@@ -50,7 +50,7 @@ def main():
 
     from control_core import open_manual_controller
 
-    motors = open_manual_controller(ROOT / "pins.json", motor=args.motor)
+    motors = open_manual_controller(motor=args.motor)
     started = time.monotonic()
     result = "Complete"
     try:
