@@ -6,7 +6,6 @@ import json
 import math
 import os
 import socket
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -157,9 +156,9 @@ def save_combined_plot(channels, plot_path):
     print(f"Saved plot to {plot_path}")
 
 
-def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DEFAULT_CONFIG, terminal=False, live=None, initial_target=0.1,
+def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=False, live=None, initial_target=0.1,
          use_configured_tightening_limit=False, step_test=False):
-    from control_core import _open_controller, safety_limits
+    from control_core import open_controller, safety_limits
 
     if step_test:
         if tuning is not None or live is not None:
@@ -174,7 +173,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     if duration_s is not None and (not math.isfinite(duration_s) or duration_s <= 0):
         raise ValueError("Trial duration must be positive and finite")
 
-    settings = json.loads(Path(config).read_text())
+    settings = json.loads(Path("pins.json").read_text())
     force_limit, max_rate = safety_limits(settings)
     overrides = tuning or {}
     selected = tuple(index for index in range(6) if index != skip_motor) if motor is None else (motor,)
@@ -203,13 +202,16 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
         gains.update({key: overrides[key] for key in ("kp", "ki", "kd") if key in overrides})
         channels.append(ChannelLog(f"motor{index}", *(gains[key] for key in ("kp", "ki", "kd"))))
 
-    settings.setdefault("pid_filter_alpha", 0.4)
+    trial_gains = (
+        tuple(settings["motors"][motor]["pid"][key] for key in ("kp", "ki", "kd"))
+        if tuning is not None else None
+    )
     timestamp = datetime.now(timezone.utc)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     run_dir = Path(mkdtemp(prefix=timestamp.strftime("%Y%m%dT%H%M%S.%fZ-"), dir=OUTPUT_DIR))
     metadata = {
         "started_at_utc": timestamp.isoformat(),
-        "config_file": str(Path(config).resolve()),
+        "config_file": str(Path("pins.json").resolve()),
         "motors": selected,
         "target_kg": target,
         "setpoint_schedule_kg": schedule,
@@ -225,8 +227,8 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
     print(f"Run output: {run_dir}")
 
     port = int(os.getenv("SPIROB_MONITOR_PORT", "5050"))
-    controller = _open_controller(
-        settings, [(-sys.maxsize, sys.maxsize)] * 6,
+    controller = open_controller(
+        tuning_deadband_g=overrides.get("deadband_g"),
         port_stream_gpio=port, allow_missing_sensors=True,
         max_force=tension_limit,
         max_rate=max_rate, motor=motor, skip_motor=skip_motor,
@@ -261,7 +263,10 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
             if live is not None:
                 live.update_targets(targets, tension_limit)
             active_targets = targets if live is None else live.command_targets(targets)
-            controller.command(active_targets, True, min(end - now, 2 * TELEMETRY_INTERVAL))
+            controller.command(
+                active_targets, True, min(end - now, 2 * TELEMETRY_INTERVAL),
+                gains=trial_gains,
+            )
             status = controller.pid_status()
             if live is not None:
                 live.publish(targets, status)

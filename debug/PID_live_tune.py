@@ -4,12 +4,10 @@ import argparse
 import json
 import math
 import os
-import sys
 import time
 from collections import deque
 from pathlib import Path
 
-from PID_multi import DEFAULT_CONFIG
 
 REFRESH_MS = 50
 WINDOW_S = 15
@@ -25,7 +23,6 @@ class LiveTuner:
         self.motor = motor
         self.max_tension = max_tension
         self.connect_controller = lambda: open_controller(
-            settings, [(-sys.maxsize, sys.maxsize)] * 6,
             port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
             max_force=max_tension,
             motor=motor, max_tightening_steps=max_steps,
@@ -169,7 +166,6 @@ class LiveTuner:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--motor", type=int, choices=range(6), required=True)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--target-kg", type=float, default=0.1)
     parser.add_argument("--max-tension-kg", type=float, required=True)
     parser.add_argument("--max-tightening-steps", type=int, required=True)
@@ -179,14 +175,14 @@ def main():
         parser.error("Set a finite tension limit above the target and a positive tightening pulse limit.")
 
     import matplotlib.pyplot as plt
-    from control_core import _open_controller
+    from control_core import open_controller
 
-    settings = json.loads(args.config.read_text())
+    settings = json.loads(Path("pins.json").read_text())
     figure = plt.figure(figsize=(10.5, 6.2))
     if figure.canvas.required_interactive_framework is None:
         parser.exit(1, "A graphical Matplotlib backend is required. Run from a desktop session.\n")
     app = LiveTuner(figure, settings, args.motor, args.target_kg,
-                    args.max_tension_kg, args.max_tightening_steps, _open_controller)
+                    args.max_tension_kg, args.max_tightening_steps, open_controller)
     try:
         app.connect()
         plt.show()

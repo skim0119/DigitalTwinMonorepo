@@ -20,20 +20,20 @@ def safety_limits(config):
 
 def open_controller(step_bounds=None, *, port_stream_gpio=5050,
                     max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
-                    skip_motor=None, allow_missing_sensors=False):
+                    skip_motor=None, allow_missing_sensors=False, tuning_deadband_g=None):
     """Open a controller for force or position commands."""
     return _open_controller(
         json.loads(Path("pins.json").read_text()), step_bounds, port_stream_gpio=port_stream_gpio,
         max_force=max_force, max_rate=max_rate, motor=motor,
         max_tightening_steps=max_tightening_steps, skip_motor=skip_motor,
-        allow_missing_sensors=allow_missing_sensors,
+        allow_missing_sensors=allow_missing_sensors, tuning_deadband_g=tuning_deadband_g,
     )
 
 
 def _open_controller(config, step_bounds=None, *, port_stream_gpio=5050,
                      max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
                      skip_motor=None, allow_missing_sensors=False, manual_motion=False,
-                     simulate=False):
+                     simulate=False, tuning_deadband_g=None):
     from ._native import Controller
 
     force_limit, rate_limit = safety_limits(config)
@@ -51,7 +51,8 @@ def _open_controller(config, step_bounds=None, *, port_stream_gpio=5050,
             (motor["pul"], motor["dir"], *(motor["pid"][key] for key in ("kp", "ki", "kd")), *bounds)
             for motor, bounds in zip(motors, step_bounds)
         ],
-        port_stream_gpio, max_force, max_rate, config["pid_deadband_g"],
+        port_stream_gpio, max_force, max_rate,
+        config["pid_deadband_g"] if tuning_deadband_g is None else tuning_deadband_g,
         config.get("pid_filter_alpha", 0.4), simulate,
         -1 if motor is None else motor, max_tightening_steps, manual_motion,
         -1 if skip_motor is None else skip_motor,

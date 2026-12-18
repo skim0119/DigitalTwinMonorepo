@@ -12,7 +12,7 @@ import numpy as np
 import rclpy
 from motion_capture_tracking_interfaces.msg import NamedPoseArray
 from rclpy.qos import qos_profile_sensor_data
-from control_core import _open_controller, safety_limits
+from control_core import open_controller, safety_limits
 
 import homing as h
 
@@ -34,7 +34,7 @@ plan = [{i: round(rng.uniform(1.1, 1.5), 2) for i in rng.sample(range(6), n)} fo
 plan.extend([{3:1.22},{4:1.23},{3:1.18,5:1.32},{4:1.40,5:1.11},
              {3:1.10,5:1.45},{4:1.30,5:1.35},{3:1.42},{4:1.41}])
 bodies = ("arm_base", "arm_L2", "arm_tip")
-settings = json.loads((h.ROOT / "pins.json").read_text())
+settings = json.loads(Path("pins.json").read_text())
 force_limit, rate = safety_limits(settings)
 steps = settings["max_tightening_steps"]
 
@@ -74,7 +74,7 @@ def trial(index, node):
     for motor, force in plan[index-1].items():
         targets[motor] = force
     info = dict(run=index, activation=plan[index-1])
-    ctrl = _open_controller(settings,[(-steps,steps)]*6,port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
+    ctrl = open_controller([(-steps,steps)]*6,port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT","5050")),
                            max_force=min(force_limit,2.75),max_rate=rate,max_tightening_steps=steps)
     try:
         cmd = np.full(6,h.PRELOAD)

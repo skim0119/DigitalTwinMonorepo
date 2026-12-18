@@ -4,7 +4,6 @@ import argparse
 import json
 import math
 from itertools import groupby
-from pathlib import Path
 from statistics import fmean
 
 
@@ -62,8 +61,6 @@ def report_hold(times, readings, target, previous):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--motor", type=int, choices=range(6), required=True)
-    parser.add_argument("--config", type=Path, default=Path(__file__).resolve().parents[1] / "pins.json",
-                        help="Use an alternate pins.json-format file.")
     parser.add_argument("--target-kg", type=nonnegative, action="append", required=True,
                         help="Target tension in kg. Repeat to test targets in order.")
     for gain in ("kp", "ki", "kd"):
@@ -109,7 +106,6 @@ def main():
             max_tension_kg=args.max_tension_kg, max_tightening_steps=args.max_tightening_steps,
         ),
         duration_s=duration,
-        config=args.config,
     )
     channel = channels[0]
     report_performance(channel, schedule, args.seconds)
