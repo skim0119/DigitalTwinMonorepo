@@ -83,10 +83,7 @@ open_controller(
     *,
     step_bounds: Sequence[tuple[int, int]] | None = None,
     port_stream_gpio: int = 5050,
-    max_force: float | None = None,
-    max_rate: float | None = None,
     motor: int | None = None,
-    max_tightening_steps: int = 0,
     skip_motor: int | None = None,
     allow_missing_sensors: bool = False,
     tuning_deadband_g: float | None = None,
@@ -94,7 +91,6 @@ open_controller(
 
 open_manual_controller(
     *,
-    max_rate: float = 800,
     motor: int | None = None,
 ) -> Controller
 
@@ -105,11 +101,15 @@ safety_limits(config: dict) -> tuple[float, float]
 | --- | --- |
 | `step_bounds` | Six integer `(low, high)` pairs in motor order, including disabled motors. Each pair must contain zero and satisfy `low < high`. For example, `[(-200, 500)] * 6` gives each motor the same session-relative range. `None` leaves travel uncapped up to the native counter range. |
 | `port_stream_gpio` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. |
-| `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
-| `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap in the controller. Homing and the force-only experiment server require a positive cap in the rig configuration. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
 | `tuning_deadband_g` | Optional temporary force deadband in grams for a tuning trial. Omit it to use `pid_deadband_g` from `pins.json`. |
+
+The factories read the rig force ceiling, step-rate limit, and cumulative
+tightening cap from `pins.json`. A zero `max_tightening_steps` disables the
+cumulative cap in the controller. Homing and force-only experiments currently
+require a positive cap. The repository's trial tools can apply stricter limits
+for an individual run.
 
 `safety_limits()` accepts the decoded rig settings and returns
 `(max_force_kgf, max_step_rate)`. Both keys must be present and have

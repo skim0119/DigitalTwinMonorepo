@@ -194,7 +194,8 @@ def main():
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
     import rclpy
-    from control_core import open_controller, safety_limits
+    from control_core import _open_trial_controller as open_controller
+    from control_core import safety_limits
     from motion_capture_tracking_interfaces.msg import NamedPoseArray
     from rclpy.qos import qos_profile_sensor_data
 

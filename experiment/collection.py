@@ -48,7 +48,8 @@ def export(path, run, poses, controls, tendons, cycle_duration, cycles):
 def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, required_bodies=(), run_id=None):
     import fcntl
 
-    from control_core import open_controller, safety_limits
+    from control_core import _open_trial_controller as open_controller
+    from control_core import safety_limits
     from experiment_runner.hardware import Hardware
     from experiment_runner.runner import Experiments
     from experiment_runner.table import parse_table

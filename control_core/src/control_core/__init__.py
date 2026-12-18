@@ -18,14 +18,32 @@ def safety_limits(config):
     return force, rate
 
 
-def open_controller(*, step_bounds=None, port_stream_gpio=5050,
-                    max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
+def open_controller(*, step_bounds=None, port_stream_gpio=5050, motor=None,
                     skip_motor=None, allow_missing_sensors=False, tuning_deadband_g=None):
-    """Open a controller for force or position commands."""
+    """Open a force or position controller using the rig limits in pins.json."""
+    return _open_trial_controller(
+        step_bounds=step_bounds, port_stream_gpio=port_stream_gpio, motor=motor,
+        skip_motor=skip_motor, allow_missing_sensors=allow_missing_sensors,
+        tuning_deadband_g=tuning_deadband_g,
+    )
+
+
+def _open_trial_controller(*, step_bounds=None, port_stream_gpio=5050,
+                           max_force=None, max_rate=None, max_tightening_steps=None,
+                           motor=None, skip_motor=None, allow_missing_sensors=False,
+                           tuning_deadband_g=None):
+    config = json.loads(Path("pins.json").read_text())
+    tightening_limit = config["max_tightening_steps"]
+    if max_tightening_steps is not None:
+        if max_tightening_steps < 0:
+            raise ValueError("Trial tightening cap must be nonnegative")
+        if max_tightening_steps > 0:
+            tightening_limit = (min(tightening_limit, max_tightening_steps)
+                                if tightening_limit else max_tightening_steps)
     return _open_controller(
-        json.loads(Path("pins.json").read_text()), step_bounds, port_stream_gpio=port_stream_gpio,
+        config, step_bounds, port_stream_gpio=port_stream_gpio,
         max_force=max_force, max_rate=max_rate, motor=motor,
-        max_tightening_steps=max_tightening_steps, skip_motor=skip_motor,
+        max_tightening_steps=tightening_limit, skip_motor=skip_motor,
         allow_missing_sensors=allow_missing_sensors, tuning_deadband_g=tuning_deadband_g,
     )
 
@@ -62,9 +80,14 @@ def _open_controller(config, step_bounds=None, *, port_stream_gpio=5050,
     )
 
 
-def open_manual_controller(*, max_rate=800, motor=None):
-    """Open a bench controller with session-relative pulse counts and no HX711 input."""
+def open_manual_controller(*, motor=None):
+    """Open a bench controller using the rig step-rate limit in pins.json."""
+    return _open_manual_controller(motor=motor)
+
+
+def _open_manual_controller(*, max_rate=None, motor=None):
     # The bench tools have no calibrated arm reference. These are counter bounds.
     bounds = [(-2**31, 2**31 - 1)] * 6
-    return _open_controller(json.loads(Path("pins.json").read_text()), bounds, max_rate=max_rate,
-                            motor=motor, manual_motion=True)
+    config = json.loads(Path("pins.json").read_text())
+    return _open_controller(config, bounds, max_rate=max_rate, motor=motor,
+                            max_tightening_steps=config["max_tightening_steps"], manual_motion=True)
