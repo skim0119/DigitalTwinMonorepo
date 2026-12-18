@@ -91,9 +91,9 @@ gain 64 and applies the per-motor calibration to each conversion and
 five-conversion average.
 At startup it reads `dout`, `sck`, `hx711.offset_counts`, and `hx711.counts_per_kg`
 from the repository's [pins.json](../pins.json). Restart after editing calibration.
-Pass `--config PATH` to the streamer to select another rig file. Changes to
-kernel-driven sensor wiring also require updating the device-tree overlay. Stop other HX711 readers before starting
-the streamer with HX711 enabled, including in dry-run mode. The dashboard
+Changes to kernel-driven sensor wiring also require updating the device-tree
+overlay. Stop other HX711 readers before starting the streamer, including in
+dry-run mode. The dashboard
 works with the PID stopped.
 
 For force control, install [control_core](../control_core/README.md) and run
