@@ -162,6 +162,8 @@ class RefactorRegressionTests(unittest.TestCase):
         manifest = json.loads((FIXTURE / "original_outputs.json").read_text())
         for name, stats in manifest.items():
             path = ROOT / name
+            if path.name == ".DS_Store":
+                continue
             self.assertTrue(path.exists(), name)
             self.assertEqual(path.stat().st_size, stats["size"], name)
             self.assertEqual(path.stat().st_mtime_ns, stats["mtime_ns"], name)

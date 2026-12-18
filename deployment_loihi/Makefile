@@ -1,7 +1,7 @@
 PYTHON ?= .venv/bin/python
 STUDY = ../numeric-rigidlink/research/adaptive-compliance
 .PHONY: arm check-server clients
-build/plant.so: plant.cpp ../numeric-rigidlink/research/sofa-compliance/controller.cpp $(STUDY)/arm.cpp $(wildcard $(STUDY)/*.h)
+build/plant.so: plant.cpp $(STUDY)/controller.cpp $(STUDY)/arm.cpp $(wildcard $(STUDY)/*.h)
 	mkdir -p build
 	$(CXX) -O3 -std=c++17 -shared -fPIC plant.cpp -o $@
 arm: build/plant.so
@@ -11,7 +11,7 @@ check-server: build/plant.so
 clients:
 	scp loihi:~/github/kapohobay-server/loihi_client.py loihi:~/github/kapohobay-server/loihi_protocol.py .
 
-build/async/arm.so: async_arm.cpp plant.cpp ../numeric-rigidlink/research/sofa-compliance/controller.cpp $(STUDY)/arm.cpp $(wildcard $(STUDY)/*.h)
+build/async/arm.so: async_arm.cpp plant.cpp $(STUDY)/controller.cpp $(STUDY)/arm.cpp $(wildcard $(STUDY)/*.h)
 	mkdir -p build/async
 	$(CXX) -O3 -std=c++17 -shared -fPIC async_arm.cpp -o $@
 
