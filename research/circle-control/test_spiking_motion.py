@@ -182,6 +182,7 @@ class PairTest(unittest.TestCase):
                     1,
                     enabled=enable, oval=oval, repeat=repeat, memory=repeat == 2 or early,
                     radial_trial=early, early_reflex=early,
+                    prepared_ring=Ring(40) if early else None,
                     period55=32 if repeat==2 and not oval else 40,
                     dual=True,
                     spiking_motion=True,

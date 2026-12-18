@@ -113,7 +113,8 @@ def circle_settings(fast55=False, period55=None):
 
 def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
           tuned=False, dual=False, reset_y=False, loihi_link=None, spiking_motion=False,
-          oval=False, repeat=1, memory=False, adaptive=None, radial_trial=False, early_reflex=False):
+          oval=False, repeat=1, memory=False, adaptive=None, radial_trial=False, early_reflex=False,
+          prepared_ring=None):
     radius, period = circle_settings(fast55, period55)
     if early_reflex and not radial_trial:
         raise ValueError("Early reflex requires radial trial")
@@ -135,7 +136,7 @@ def cycle(rig, gain, laps, *, enabled, fast55=False, period55=None,
         if radius != 55 or period not in (32, 40) or not dual or reset_y or loihi_link is not None:
             raise ValueError("Spiking motion requires the local dual 55 mm / 32 or 40 s pair")
         from spiking_motion import Ring, Motor
-        ring = getattr(adaptive, "prepared_ring", None)
+        ring = getattr(adaptive, "prepared_ring", prepared_ring)
         if ring is None:
             ring = Ring(period)
         elif ring.i != -1 or ring.hz != 2400 // period:
@@ -450,6 +451,13 @@ if __name__ == "__main__":
     sys.path.insert(0, str(root / "research/viscoelastic-balancing"))
     from homing import run_on_hardware
 
+    # Ring initialization integrates 4800 ticks. Finish before the first
+    # mocap frame so it cannot block the live 250 ms pose watchdog.
+    prepared_ring = None
+    if args.spiking_motion:
+        from spiking_motion import Ring
+        prepared_ring = Ring(args.period55)
+
     run_on_hardware(
         lambda rig: track(
             rig,
@@ -467,6 +475,7 @@ if __name__ == "__main__":
                 reset_y=args.reset_y,
                 loihi_link=link,
                 spiking_motion=args.spiking_motion,
+                prepared_ring=prepared_ring,
                 radial_trial=args.radial_trial, early_reflex=args.early_reflex,
             ),
         ),
