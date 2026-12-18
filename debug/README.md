@@ -20,6 +20,17 @@ python3 debug/xbox_controller_6motors.py
 This uses Pygame for input and the native controller for STEP/DIR output. To identify the controller's
 button indices without driving the motors, append `--list-buttons`.
 
+## Multi-motor PID control
+
+[`PID_multi.py`](PID_multi.py) reads the repository's [`pins.json`](../pins.json).
+Use `--motor 0` to run only motor 0, or `--skip-motor 2` to run all motors
+except motor 2. The controller ignores a skipped motor's HX711 readings and
+leaves its STEP and DIR pins alone.
+
+The native controller receives HX711 conversions from the streamer over a Unix
+stream socket and stops if those readings go stale. If the streamer was started
+with `-p 5051`, set `SPIROB_MONITOR_PORT=5051` when launching `PID_multi.py`.
+
 ## PID tuning and single-motor jog
 
 [pins.json](../pins.json) contains the BCM pin map, each motor's PID gains,
