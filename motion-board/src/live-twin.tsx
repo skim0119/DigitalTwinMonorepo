@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
+import { LiveArm } from './live-arm';
+import type { LiveLinks } from './live-arm';
 
 type TwinState = {
   realtime_factor: number | null;
   sim_time_s: number;
   owner: string | null;
   fault: string | null;
+  links: LiveLinks;
   ports: { viewer: number; debug_board: number } | null;
 };
 
@@ -22,7 +25,7 @@ export function LiveTwin({ onRecordings }: { onRecordings: () => void }) {
       } catch {
         if (!stopped) setState(null);
       }
-      if (!stopped) timer = window.setTimeout(update, 500);
+      if (!stopped) timer = window.setTimeout(update, 100);
     }
     void update();
     return () => { stopped = true; window.clearTimeout(timer); };
@@ -54,8 +57,8 @@ export function LiveTwin({ onRecordings }: { onRecordings: () => void }) {
     {state?.ports && <div className="live-layout">
       <section><h3>Continuous control</h3>
         <iframe title="Twin continuous control" src={url(state.ports.debug_board) + '?embed=1'} /></section>
-      <section><h3>Simulated arm</h3>
-        <iframe title="Live 3D arm" src={url(state.ports.viewer)} /></section>
+      <section><h3>Simulated arm <a className="detailed-view" href={url(state.ports.viewer)} target="_blank" rel="noreferrer">Detailed viewer</a></h3>
+        <LiveArm links={state.links} /></section>
     </div>}
   </>;
 }
