@@ -82,7 +82,7 @@ class NativeControllerTest(unittest.TestCase):
         self.wait_for(lambda: self.controller.status()[0][1] == 6)
 
     def test_missing_force_target_idles_only_that_motor(self):
-        self.controller.command([0.2, None, None, None, None, None], True, 0.25)
+        self.controller.command([0.2, None, None, None, None, None], ttl=0.25)
         self.wait_for(lambda: self.controller.status()[0][1] == 3)
         self.assertEqual(self.controller.status()[1][1:], (0, 0))
         self.controller.command([None, 0.2, None, None, None, None], True, 0.25)
