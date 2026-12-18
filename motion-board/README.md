@@ -1,5 +1,9 @@
 # Motion Board
 
+![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Node.js](https://img.shields.io/badge/Node.js-475569?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square)
+
+**Views recordings from** [`experiment`](../experiment/README.md)
+
 Motion Board is a local viewer for saved experiment recordings. Run experiments separately using the experiment scripts.
 
 ```sh

@@ -1,5 +1,10 @@
 # SpiRob experiment runner
 
+![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![HTTP API](https://img.shields.io/badge/HTTP_API-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
+
+**Uses on the Pi** [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
+**Used by** [`experiment`](../experiment/README.md) · [`debug`](../debug/README.md)
+
 The direct experiment scripts use this Python library to play actuation
 tables, record load-cell and ROS 2 pose data, and generate diagnostics after
 motion stops. Run the collectors from the Pi checkout or through an SSH shell.

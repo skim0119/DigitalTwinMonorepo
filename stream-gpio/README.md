@@ -1,5 +1,9 @@
 # GPIO Stream for HX711 and Motor Pulses
 
+![Service](https://img.shields.io/badge/Service-1D4ED8?style=flat-square) ![Stable](https://img.shields.io/badge/Stable-15803D?style=flat-square) ![C++](https://img.shields.io/badge/C++-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square) ![systemd optional](https://img.shields.io/badge/systemd_optional-475569?style=flat-square)
+
+**Used by** [`stream-gpio-monitor`](../stream-gpio-monitor/README.md) · [`control_core`](../control_core/README.md)
+
 The streamer publishes GPIO levels and HX711 loads from the Pi.
 [`stream-gpio-monitor`](../stream-gpio-monitor/README.md) displays the WebSocket
 feed in a browser, and [`control_core`](../control_core/README.md) receives

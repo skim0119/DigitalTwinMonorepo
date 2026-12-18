@@ -1,5 +1,10 @@
 # Spirob control core
 
+![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
+
+**Live force feedback from** [`stream-gpio`](../stream-gpio/README.md)<br>
+**Used by** [`experiment-runner`](../experiment-runner/README.md) · [`debug`](../debug/README.md) · [`debug-board`](../debug-board/README.md)
+
 C++ force and displacement control for the Raspberry Pi 4, exposed to Python
 through pybind11. The experiment runner sends targets and logs telemetry. Six
 native workers calculate motor commands and generate STEP/DIR edges.

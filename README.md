@@ -48,7 +48,7 @@ The main repository contains shared configurations and support scripts that may 
 | [`numeric-rigidlink/`](numeric-rigidlink/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Rigid-link SpiRob simulation with interactive control and experiment replay. | Simulation host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`scam/`](scam/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`deployment_loihi/`](deployment_loihi/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Offline replay of the spiking tendon controller on an emulator or Loihi 1. | Emulator or Loihi 1 host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`numeric-elastica/`](numeric-elastica/) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Package scaffold for Elastica-based rod modeling. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
+| [`numeric-elastica/`](numeric-elastica/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Package scaffold for Elastica-based rod modeling. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 
 See the [debug tools README](debug/README.md) for Xbox jogging and PID tuning.
 

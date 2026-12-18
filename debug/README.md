@@ -1,5 +1,10 @@
 # Debug tools
 
+![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
+
+**Uses** [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
+**Launched by** [`debug-board`](../debug-board/README.md)
+
 From the repository root, install the debug scripts' dependencies in the shared `.venv`:
 
 ```sh
