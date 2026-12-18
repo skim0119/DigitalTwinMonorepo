@@ -128,6 +128,99 @@ Call `socket.recv()` in a loop on the same connection to read continuously.
 To run the example from your workstation, first open an SSH tunnel with
 `ssh -N -L 5050:127.0.0.1:5050 spirob` in a separate terminal.
 
+### Read PID feedback from Python with control_core
+
+Run the local examples on the Pi as the same user as the streamer. The Unix
+socket has one receiver slot. Use either example while the rig is idle and
+the PID controller is stopped. A new receiver replaces the current one.
+
+For the Python example, run from the repository root using the environment
+created by `make install`. This uses the same feedback path as
+[`PID_multi.py`](../debug/PID_multi.py), with simulated motor GPIO and live
+HX711 feedback. It reads motor 0's filtered load without sending a motion
+command.
+
+```python
+from time import monotonic, sleep
+
+from control_core import open_controller
+
+controller = open_controller("pins.json", [(0, 0)] * 6, motor=0, simulate=True)
+try:
+    deadline = monotonic() + 5
+    while not controller.ready():
+        if monotonic() >= deadline:
+            raise TimeoutError("No fresh reading for motor 0")
+        sleep(0.02)
+    load_kgf, steps, step_rate = controller.status()[0]
+    print(f"Motor 0 load: {load_kgf:.3f} kgf")
+finally:
+    controller.stop()
+```
+
+### Read one conversion directly from C++ on Linux
+
+This example uses the same local socket as
+[`Controller::receive()`](../control_core/src/controller.cpp). The streamer
+pushes one binary frame per conversion, before the dashboard averaging. Each
+frame contains a motor index, a monotonic timestamp in nanoseconds, and the
+calibrated load in kgf. These examples use the default streamer port, `5050`.
+
+Save as `read_hx711.cpp`, then build with
+`c++ -std=c++17 read_hx711.cpp -o read_hx711` and run `./read_hx711`.
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+int main() {
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        std::perror("socket");
+        return 1;
+    }
+
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    const auto name = "spirob-hx711-" + std::to_string(geteuid()) + "-5050";
+    // The leading zero identifies a Linux abstract Unix socket.
+    std::memcpy(address.sun_path + 1, name.data(), name.size());
+    const auto length = offsetof(sockaddr_un, sun_path) + 1 + name.size();
+    if (connect(fd, reinterpret_cast<sockaddr*>(&address), length) < 0) {
+        std::perror("connect");
+        close(fd);
+        return 1;
+    }
+
+    struct Frame {
+        std::uint64_t motor;
+        std::int64_t ns;
+        double kgf;
+    } frame{};
+    static_assert(sizeof(Frame) == 24);
+
+    const auto received = recv(fd, &frame, sizeof(frame), MSG_WAITALL);
+    close(fd);
+    if (received != sizeof(frame)) {
+        std::cerr << "Could not read a complete HX711 frame\n";
+        return 1;
+    }
+    if (frame.ns == 0) {
+        std::cout << "Motor " << frame.motor << ": reading unavailable\n";
+    } else {
+        std::cout << "Motor " << frame.motor << ": " << frame.kgf
+                  << " kgf at " << frame.ns << " ns\n";
+    }
+}
+```
+
 ### HX711 frequency histogram
 
 Stop the streamer before running this standalone test on the Pi so only one
