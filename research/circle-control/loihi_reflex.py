@@ -1,6 +1,6 @@
 """One outstanding chip query over private SSH stdio. Motor control never waits."""
 import json
-import os
+import io
 import queue
 import threading
 import time
@@ -9,18 +9,24 @@ import numpy as np
 from timed_reflex import CFG
 
 
-def exchange(seq, q):
+def read_reply(stream):
+    """Bound one newline-framed reply while preserving any queued replies."""
+    line = stream.readline(256)
+    if not line:
+        raise EOFError("Loihi relay disconnected")
+    if not line.endswith(b"\n"):
+        raise ValueError("Truncated or oversize reply")
+    return json.loads(line)
+
+
+def exchange(seq, q, stream=None):
     payload = json.dumps([seq, q], separators=(",", ":"))
     print("LOIHI " + payload, flush=True)
-    response = bytearray()
-    while len(response) < 256:
-        c = os.read(0, 1)
-        if not c:
-            raise EOFError("Loihi relay disconnected")
-        if c == b"\n":
-            return json.loads(response)
-        response.extend(c)
-    raise ValueError("Oversize reply")
+    if stream is not None:
+        return read_reply(stream)
+    # The handshake precedes all pipelined requests.
+    with io.open(0, "rb", closefd=False) as handshake:
+        return read_reply(handshake)
 
 
 class Link:
@@ -30,10 +36,11 @@ class Link:
         threading.Thread(target=self.worker, daemon=True).start()
 
     def worker(self):
+        stream = io.open(0, "rb", closefd=False)
         while True:
             request = self.requests.get()
             try:
-                result = exchange(*request)
+                result = exchange(*request, stream=stream)
             except Exception:
                 result = None
             self.responses.put(result)

@@ -17,13 +17,16 @@ class Ring:
             raise ValueError("Unsupported CPG period")
         self.hz = self.ticks // int(period)
         self.i = -1
-        self.v = np.zeros(self.n, dtype=np.int32)
-        self.current = self.v.copy()
-        self.last = self.v.copy()
+        # A spike resets both state variables and excites only its successor.
+        # Thus exactly one cell integrates between spikes. Keep scalar state
+        # for that cell instead of allocating 120-wide temporaries per tick.
+        self._integrating = None
+        self._v = self._current = 0
+        self.last = np.zeros(self.n, dtype=bool)
         self.last[0] = 1
-        self.filters = np.zeros(4, dtype=complex)
+        self.filters = [0j] * 4
         h = 1 + 63 * (1 - np.exp(-2j * np.pi / self.ticks))
-        self.weights = 20 * h**4 * np.exp(2j * np.pi * np.arange(self.n) / self.n)
+        self.weights = (20 * h**4 * np.exp(2j * np.pi * np.arange(self.n) / self.n)).tolist()
         # Settle the synapses before starting. Calibrate the decoded origin at -Y.
         for _ in range(self.ticks):
             self.tick()
@@ -36,22 +39,28 @@ class Ring:
 
     def tick(self):
         self.i += 1
-        active = np.flatnonzero(self.last)
-        if len(active) > 1:
-            raise RuntimeError("Multiple waves in CPG")
-        syn = self.weights[active[0]] if len(active) else 0j
-        self.current *= 63
-        self.current //= 64
-        if len(active):
-            self.current[(active[0] + 1) % self.n] += 1024
-        self.v = self.v * 31 // 32 + self.current
-        self.last = self.v >= 12850
-        self.v[self.last] = 0
-        self.current[self.last] = 0
+        active = self.last.nonzero()[0]
+        syn = 0j
+        cell = None
+        if active.size:
+            if active.size != 1 or self._integrating is not None:
+                raise RuntimeError("Multiple waves in CPG")
+            cell = int(active[0])
+            self.last[cell] = False
+            syn = self.weights[cell]
+            self._integrating = (cell + 1) % self.n
+            self._current = 1024
+        else:
+            self._current = self._current * 63 // 64
+        self._v = self._v * 31 // 32 + self._current
+        if self._v >= 12850:
+            self.last[self._integrating] = True
+            self._integrating = None
+            self._v = self._current = 0
         for k in range(4):
             self.filters[k] += (syn - self.filters[k]) / 64
             syn = self.filters[k]
-        return int(active[0]) if len(active) else None
+        return cell
 
     def reference(self, elapsed, *, cycles=1):
         end = self.ticks * cycles

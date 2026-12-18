@@ -3,13 +3,14 @@
 import argparse
 from collections import deque
 import os
+import io
 import queue
 import json
 from pathlib import Path
 import sys
 import time
 import numpy as np
-from loihi_reflex import LoihiReflex
+from loihi_reflex import LoihiReflex, read_reply
 
 TAU = 2 * np.pi
 CAP_RELEASE = 0.018  # kgf per tendon, shared by reflex and phase memory
@@ -166,16 +167,11 @@ class TeachingLink:
 
     def receive(self):
         try:
-            while True:
-                buf = bytearray()
-                while len(buf) < 256:
-                    c = os.read(0, 1)
-                    if not c:
-                        return
-                    if c == b"\n":
-                        break
-                    buf.extend(c)
-                self.responses.put(json.loads(buf))
+            with io.open(0, "rb", closefd=False) as stream:
+                while True:
+                    self.responses.put(read_reply(stream))
+        except EOFError:
+            return
         finally:
             self.responses.put(None)
 

@@ -44,3 +44,27 @@ class RemoteTest(unittest.TestCase):
         self.link.responses.put([0, 2, [1]*6])
         self.assertEqual(self.net.step(.05, self.cmd, self.cmd)['status'], 'disabled')
         self.assertFalse(self.net.release.any())
+
+
+class FramingTest(unittest.TestCase):
+    def test_batched_and_fragmented(self):
+        import io
+        from loihi_reflex import read_reply
+
+        class Chunks(io.BytesIO):
+            def readinto(self, b):
+                return super().readinto(memoryview(b)[:12])
+
+        stream = io.BufferedReader(Chunks(b'[1,2,[]]\n[2,3,[1,0]]\n'))
+        self.assertEqual(read_reply(stream), [1, 2, []])
+        self.assertEqual(read_reply(stream), [2, 3, [1, 0]])
+        with self.assertRaises(EOFError):
+            read_reply(stream)
+
+    def test_reject_missing_delimiter_and_overflow(self):
+        import io
+        from loihi_reflex import read_reply
+
+        for bad in (b'[1]', b' ' * 253 + b'[1]\n'):
+            with self.assertRaises(ValueError):
+                read_reply(io.BytesIO(bad))

@@ -197,3 +197,26 @@ class PairTest(unittest.TestCase):
             self.assertTrue(any(r["neural"] and r["neural"]["event"] for r in samples))
             self.assertEqual(any(any(r["requested_release"]) for r in samples), enable)
             np.testing.assert_allclose(samples[-1]["command"], 0.1)
+
+
+class SparseRingTest(unittest.TestCase):
+    def test_dense_integer_recurrence(self):
+        ring = Ring()
+        current = np.zeros(120, dtype=np.int32)
+        voltage = current.copy()
+        spikes = current.copy()
+        spikes[0] = 1
+        for i in range(4800):
+            self.assertEqual(ring.tick(), int(spikes.argmax()) if spikes.any() else None)
+            current = current * 63 // 64 + 1024 * np.roll(spikes, 1)
+            voltage = voltage * 31 // 32 + current
+            spikes = voltage >= 12850
+            current[spikes] = voltage[spikes] = 0
+            np.testing.assert_array_equal(ring.last, spikes)
+
+    def test_extra_wave(self):
+        ring = Ring()
+        ring.tick()
+        ring.last[10] = True
+        with self.assertRaisesRegex(RuntimeError, "Multiple waves"):
+            ring.tick()
