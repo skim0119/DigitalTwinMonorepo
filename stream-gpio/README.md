@@ -9,6 +9,12 @@ The streamer publishes GPIO levels and HX711 loads from the Pi.
 feed in a browser, and [`control_core`](../control_core/README.md) receives
 individual HX711 conversions over a local Unix socket for PID feedback.
 
+The Linux HX711 driver clocks the sensors and reads DOUT. The streamer reads
+the resulting counts and uses [`pins.json`](../pins.json) for each motor's
+HX711 clock and data pins (`sck`, `dout`) and load calibration.
+`control_core` drives the motor STEP and DIR pins. The streamer samples
+those pin levels for monitoring.
+
 On the Raspberry Pi 4 Model B, build with a C++17 compiler, make, and
 Boost.Beast headers. The streamer and sensor test need read access to
 `/dev/gpiomem` and the kernel HX711 devices.
