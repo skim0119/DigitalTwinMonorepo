@@ -51,14 +51,12 @@ the rig is idle.
 
 ## Choose a control mode
 
-Both helpers return the same native controller type. The helper you choose
-determines which motion command to use and whether the controller requires
-load-cell feedback.
+Both helpers return the same native controller type.
 
-| Open with | Motion command | HX711 feedback |
-| --- | --- | --- |
-| `open_controller()` | `command(..., ttl=...)` for a tension target in kgf, or `command(..., force_mode=False, ttl=...)` for a session-relative STEP pulse target. | Required in both modes. In position mode, the pulse count determines when the move completes and the load reading enforces the force limit. |
-| `open_manual_controller()` | `manual_command(motor, rate, target=None)` for a signed jog rate and optional session-relative stopping count. | Runs without HX711 feedback or measured tension protection. |
+| Open with | Control mode and feedback |
+| --- | --- |
+| `open_controller()` | Force or position control with HX711 feedback for tension protection. |
+| `open_manual_controller()` | Manual jog without HX711 feedback or measured tension protection. |
 
 Both modes support `ready()`, `status()`, and `stop()`. The step count starts
 at zero when the controller opens and tracks commanded pulses. Calling
