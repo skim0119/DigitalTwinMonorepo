@@ -91,60 +91,137 @@ local Unix socket. Use one controller at a time and stop it in a
 
 Import the public helpers from `control_core`.
 
-### Open a controller
+### Constructors and rig settings
+
+The signatures below describe the Python API. `Controller` is the object
+returned by either factory.
 
 ```text
 open_controller(
-    config_path, step_bounds=None, *, port=5050, max_force=None, max_rate=None,
-    simulate=False, motor=None, max_tightening_steps=0, manual_motion=False,
-    skip_motor=None, allow_missing_sensors=False,
-)
-open_manual_controller(config_path, *, max_rate=800, simulate=False, motor=None)
-safety_limits(config)
+    config_path: str | Path | dict,
+    step_bounds: Sequence[tuple[int, int]] | None = None,
+    *,
+    port: int = 5050,
+    max_force: float | None = None,
+    max_rate: float | None = None,
+    simulate: bool = False,
+    motor: int | None = None,
+    max_tightening_steps: int = 0,
+    manual_motion: bool = False,
+    skip_motor: int | None = None,
+    allow_missing_sensors: bool = False,
+) -> Controller
+
+open_manual_controller(
+    config_path: str | Path | dict,
+    *,
+    max_rate: float = 800,
+    simulate: bool = False,
+    motor: int | None = None,
+) -> Controller
+
+safety_limits(config: dict) -> tuple[float, float]
 ```
 
-- `config_path` accepts a path to a settings file or a loaded settings dict.
-  Start with the repository's [`pins.json`](../pins.json).
-- `step_bounds=None` leaves session-relative travel uncapped up to the native
-  counter range. To cap travel, supply six `(low, high)` pairs in motor order,
-  including disabled channels. Each range must contain zero and have
-  `low < high`. The force, rate, and command-expiry checks still apply.
-- `port` selects the feedback socket and must match the streamer's port.
-- `max_force` (kgf) and `max_rate` (steps/s) default to the configured
-  limits. Overrides must be positive and at or below those limits.
-  `safety_limits(config)` returns the pair `(max_force_kgf, max_step_rate)`
-  and validates both values. Both keys must be present in the supplied rig
-  settings. The repository launchers use the limits in root `pins.json` as
-  ceilings. Per-run caps can only reduce those limits.
-- `motor` selects one motor and `skip_motor` excludes one. Both use indices
-  0–5 and are mutually exclusive. By default all six are enabled.
-- `max_tightening_steps` caps cumulative tightening pulses per motor.
-  Zero disables this cap.
-- `simulate=True` bypasses physical motor GPIO. Force and position modes
-  still require a feedback source. `manual_motion=True` selects jog mode
-  with caller-supplied bounds. The manual helper supplies broad step-counter
-  bounds for bench use. Set an explicit stopping position for a bounded jog.
-- `allow_missing_sensors=True` enables partial-sensor operation in force
-  mode. Motion pauses on channels without usable feedback.
-
-### Send commands and read status
-
-| Method | Behavior |
+| Parameter | What to pass |
 | --- | --- |
-| `ready()` | Check that enabled sensors have fresh data. In partial-sensor mode, one fresh enabled sensor is enough. In manual mode, readiness requires only an active controller. |
-| `command(targets, force_mode, ttl, gains=None, target_rates=None)` | Send six targets in motor order. Use `force_mode=True` for tension targets from zero up to the force limit, exclusive. Use `None` to disable a channel's force target. For position control, pass integer counts within the step bounds for each enabled motor. |
-| `manual_command(motor, rate, target=None)` | In jog mode, move one motor at a signed rate in steps/s toward an optional absolute session count. Returns the current count. A zero rate stops motion. |
-| `status()` | Return six `(filtered_force_kgf, step_count, step_rate)` tuples in motor order. |
-| `pid_status()` | Return six tuples in the order `(filtered_force_kgf, step_rate, P, I, D, feedforward, bounded_rate, filtered_rate)`. |
-| `tightening_steps(motor)` | Return the cumulative tightening pulses for one motor in this session. |
-| `stop()` | Stop the workers and release resources. Open a new controller for another session. |
+| `config_path` | A settings path such as `"pins.json"` from the checkout root, a `pathlib.Path`, or the decoded JSON dictionary. |
+| `step_bounds` | Six integer `(low, high)` pairs in motor order, including disabled motors. Each pair must contain zero and satisfy `low < high`. For example, `[(-200, 500)] * 6` gives each motor the same session-relative range. `None` leaves travel uncapped up to the native counter range. |
+| `port` | The streamer's port number, from 1 to 65535. It identifies the local feedback socket in force and position modes. |
+| `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
+| `simulate` | `True` bypasses physical motor GPIO. Force and position modes still connect to a feedback source. |
+| `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
+| `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap. |
+| `manual_motion` | `True` selects jog mode with caller-supplied bounds. The manual factory is a shortcut with broad counter bounds and its own default step-rate cap. |
+| `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
 
-Wait for `ready()` with a startup timeout before the first force or position
-command. Set `ttl` in seconds, greater than zero and at most 0.35, and refresh
-commands before they expire. An active jog needs a refresh within 200 ms.
-When selecting a single motor in force mode, `gains=(kp, ki, kd)` overrides
-its gains. Optional `target_rates` contains six force-target slopes in kgf/s
-for feedforward.
+`safety_limits()` accepts the decoded rig settings and returns
+`(max_force_kgf, max_step_rate)`. Both keys must be present and have
+finite, positive values.
+
+### Force and position commands
+
+```text
+controller.command(
+    targets: Sequence[float | None],
+    force_mode: bool,
+    ttl: float,
+    gains: Sequence[float] | None = None,
+    target_rates: Sequence[float] | None = None,
+) -> None
+```
+
+- **`targets`** has six entries indexed by motor. With `force_mode=True`,
+  use kgf from zero up to the force limit, exclusive. Use `None` to clear
+  a motor's force target. With `force_mode=False`, give each enabled
+  motor an integer-valued session-relative step target within its bounds.
+  Disabled entries are ignored.
+- **`ttl`** is the command lifetime in seconds, greater than zero and at most
+  0.35. Refresh the command before it expires. An expired command ends
+  the session.
+- **`gains`** is a three-item `(kp, ki, kd)` sequence of finite,
+  nonnegative values for a controller opened with one selected motor in
+  force mode.
+- **`target_rates`** is a six-item sequence of finite target slopes in
+  kgf/s for force feedforward. If omitted, target slopes are zero.
+
+### Manual jog
+
+```text
+controller.manual_command(motor: int, rate: float, target: int | None = None) -> int
+```
+
+Pass an enabled motor index and a signed rate in steps/s within the
+configured rate cap. A zero rate stops motion. The optional target is
+an absolute pulse count within the current session. When omitted, motion
+is governed by the jog command and configured bounds. The return value is
+the motor's count at the time of the call. One motor jogs at a time, and an
+active jog must be refreshed within 200 ms.
+
+### Status and shutdown
+
+| Method | Return value and behavior |
+| --- | --- |
+| `ready() -> bool` | All enabled sensors have fresh feedback in normal force or position mode. Partial-sensor mode needs at least one fresh enabled sensor. Manual mode needs only an active controller. A controller fault can raise `RuntimeError`. |
+| `status() -> list[tuple[float, int, float]]` | Six rows in motor order, each `(filtered_force_kgf, step_count, step_rate)`. Step rate is signed and in steps/s. |
+| `pid_status() -> list[list[float]]` | Six rows in motor order, each `[filtered_force_kgf, step_rate, P, I, D, feedforward, bounded_rate, filtered_rate]`. Except for force, values are rates or rate contributions in steps/s. |
+| `tightening_steps(motor: int) -> int` | Cumulative tightening pulses for motor index 0–5 in this session. |
+| `stop() -> None` | Stop the workers and release resources. Open a new controller for another session. |
+
+Invalid arguments raise `ValueError`. Controller faults, expired commands,
+and unavailable feedback can raise `RuntimeError`. Use a `finally` block
+to stop the controller even if a command fails.
+
+### Typical force-control loop
+
+This example shows the lifecycle for a one-second hold with motor GPIO
+simulated. It still consumes live feedback, so run it on an idle Pi with
+the streamer running and the live PID controller stopped. Run from the
+checkout root.
+
+```python
+from time import monotonic, sleep
+
+from control_core import open_controller
+
+controller = open_controller("pins.json", motor=0, simulate=True)
+try:
+    startup_deadline = monotonic() + 5.0
+    while not controller.ready():
+        if monotonic() >= startup_deadline:
+            raise TimeoutError("No fresh HX711 reading for motor 0")
+        sleep(0.02)
+
+    targets = [0.1, None, None, None, None, None]
+    end = monotonic() + 1.0
+    while monotonic() < end:
+        controller.command(targets, force_mode=True, ttl=0.2)
+        load_kgf, steps, rate = controller.status()[0]
+        print(f"{load_kgf:.3f} kgf, {steps} steps, {rate:.1f} steps/s")
+        sleep(0.05)
+finally:
+    controller.stop()
+```
 
 The controller pauses a channel after 250 ms without usable feedback or
 after an invalid conversion. Recovery from an invalid conversion takes two
