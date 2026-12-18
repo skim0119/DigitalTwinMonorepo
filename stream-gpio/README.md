@@ -141,7 +141,7 @@ from time import monotonic, sleep
 
 from control_core import open_controller
 
-controller = open_controller("pins.json", [(0, 0)] * 6, motor=0)
+controller = open_controller([(0, 0)] * 6, motor=0)
 try:
     deadline = monotonic() + 5
     while not controller.ready():
