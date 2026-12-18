@@ -241,7 +241,7 @@ def main():
         parser.error("motors must list each motor 0 through 5 exactly once")
     from ament_index_python.packages import get_packages_with_prefixes
     from control_core import safety_limits
-    pins = json.loads(Path(os.environ.get("SPIROB_PINS_CONFIG", "pins.json")).read_text())
+    pins = json.loads(Path("pins.json").read_text())
     hardware = Hardware(Calibration.force_only(pins, safety_limits(pins)))
     runner = Experiments(args.runs, hardware)
     package = "motion_capture_tracking"
