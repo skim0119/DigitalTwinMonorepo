@@ -101,7 +101,7 @@ open_controller(
     config_path: str | Path | dict,
     step_bounds: Sequence[tuple[int, int]] | None = None,
     *,
-    port: int = 5050,
+    stream_gpio_port: int | None = None,
     max_force: float | None = None,
     max_rate: float | None = None,
     simulate: bool = False,
@@ -127,12 +127,12 @@ safety_limits(config: dict) -> tuple[float, float]
 | --- | --- |
 | `config_path` | A settings path such as `"pins.json"` from the checkout root, a `pathlib.Path`, or the decoded JSON dictionary. |
 | `step_bounds` | Six integer `(low, high)` pairs in motor order, including disabled motors. Each pair must contain zero and satisfy `low < high`. For example, `[(-200, 500)] * 6` gives each motor the same session-relative range. `None` leaves travel uncapped up to the native counter range. |
-| `port` | The streamer's port number, from 1 to 65535. It identifies the local feedback socket in force and position modes. |
+| `stream_gpio_port` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. The older `port=` keyword remains accepted for compatibility. |
 | `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
-| `simulate` | `True` bypasses physical motor GPIO. Force and position modes still connect to a feedback source. |
+| `simulate` | `True` runs the controller and updates its step counters without opening or driving motor GPIO. Force and position modes still need a feedback source, such as the live streamer or a test socket. |
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
 | `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap. |
-| `manual_motion` | `True` selects jog mode with caller-supplied bounds. The manual factory is a shortcut with broad counter bounds and its own default step-rate cap. |
+| `manual_motion` | `True` selects rate-based jogging with `manual_command()`, using caller-supplied step bounds if given. This mode runs without HX711 feedback or measured tension protection. Use `open_manual_controller()` for ordinary bench jogging. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
 
 `safety_limits()` accepts the decoded rig settings and returns

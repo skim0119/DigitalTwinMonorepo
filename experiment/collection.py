@@ -76,7 +76,7 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
         def open(self, _table, cancel):
             self.controller = open_controller(
                 settings, [(-sys.maxsize, sys.maxsize)] * len(TENDONS),
-                port=int(os.environ.get("SPIROB_MONITOR_PORT", "5050")),
+                stream_gpio_port=int(os.environ.get("SPIROB_MONITOR_PORT", "5050")),
                 max_force=max_force, max_rate=rate_limit,
                 max_tightening_steps=tightening_limit,
                 motor=args.tendon if args.single_mode else None,
