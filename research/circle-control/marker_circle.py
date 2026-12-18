@@ -28,6 +28,16 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_t
         # RigidTip.poll withholds the pose until five frames qualify. A lone
         # startup frame is not a pose. Never enter a trial during this warmup.
         warming = rigid_tip and last_feedback is None
+        # A gap before the first qualified pose leaves the filter stuck
+        # comparing every later frame to the same expired timestamp.
+        if (warming and kalman and marker.last is not None
+                and time.monotonic() - marker.last > 0.25):
+            from tip_filter import TipFilter
+            marker.filter = TipFilter()
+            marker.samples = 0
+            marker.history.clear()
+            marker.observations.clear()
+            marker.last = None
         if not warming and marker.last is not None and time.monotonic() - marker.last > 0.25:
             raise RuntimeError(f"Single marker lost {dict(marker.stats)}")
 
