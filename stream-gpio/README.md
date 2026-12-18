@@ -103,6 +103,31 @@ The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
 `raw` and `kg`, or is `null` when no reading is available or the last one
 is over two seconds old.
 
+### Read the stream from Python
+
+Run this on the Pi with the streamer running. In your Python environment,
+install the client with `python3 -m pip install websocket-client`.
+
+```python
+import json
+
+from websocket import create_connection
+
+socket = create_connection("ws://127.0.0.1:5050", timeout=5)
+try:
+    frame = json.loads(socket.recv())
+    gpio18 = (frame["levels"] >> 18) & 1
+    motor0 = frame["hx711"][0]
+    print("BCM GPIO 18:", gpio18)
+    print("Motor 0 load (kgf):", motor0["kg"] if motor0 is not None else "unavailable")
+finally:
+    socket.close()
+```
+
+Call `socket.recv()` in a loop on the same connection to read continuously.
+To run the example from your workstation, first open an SSH tunnel with
+`ssh -N -L 5050:127.0.0.1:5050 spirob` in a separate terminal.
+
 ### HX711 frequency histogram
 
 Stop the streamer before running this standalone test on the Pi so only one
