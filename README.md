@@ -24,9 +24,9 @@ To set up the Pi services, run this from the repository root.
 make setup-pi
 ```
 
-The mocap service is defined in [`deploy/spirob-mocap@.service`](deploy/spirob-mocap@.service).
+The mocap service is defined in [`systemd/spirob-mocap@.service`](systemd/spirob-mocap@.service).
 It runs the ROS 2 node `motion_capture_tracking_node` from the Pi's separate
-`~/ros2_spirob_ws` workspace. See the [Pi service guide](deploy/README.md).
+`~/ros2_spirob_ws` workspace. See the [Pi service guide](systemd/README.md).
 
 ## Brief description of available tools
 
@@ -47,7 +47,6 @@ The main repository contains shared configurations and support scripts that may 
 | [`experiment/`](experiment/README.md) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) | Scripts and protocols for collecting SpiRob measurements. | Raspberry Pi | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`numeric-rigidlink/`](numeric-rigidlink/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Rigid-link SpiRob simulation with interactive control and experiment replay. | Simulation host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`scam/`](scam/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`deploy/`](deploy/README.md) | ![Deployment](https://img.shields.io/badge/Deployment-1D4ED8?style=flat-square) | Systemd units and setup for the four Pi services. | Raspberry Pi | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`deployment_loihi/`](deployment_loihi/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Offline replay of the spiking tendon controller on an emulator or Loihi 1. | Emulator or Loihi 1 host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`numeric-elastica/`](numeric-elastica/) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Package scaffold for Elastica-based rod modeling. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`scripts/`](scripts/) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) | Shared helpers for Pi setup, dataset sync, and motor calibration. | Raspberry Pi or workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |

@@ -3,7 +3,7 @@
 The direct experiment scripts use this Python library to play actuation
 tables, record load-cell and ROS 2 pose data, and generate diagnostics after
 motion stops. Run the collectors from the Pi checkout or through an SSH shell.
-See [Pi services](../deploy/README.md) for setup and
+See [Pi services](../systemd/README.md) for setup and
 [the experiment commands](../experiment/README.md) for trial parameters.
 
 Run `make install` from the repository root to install the runner in editable
