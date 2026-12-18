@@ -196,7 +196,12 @@ class Teacher(Adaptive):
         self.totals = deque(maxlen=11)
 
     def step(self, now, loads, cmd, theta, gain):
-        row = self.local.step(now, loads, cmd, theta, gain)
+        copy = getattr(self, "predictor", None)
+        prediction = copy.predict(self.phase,cmd) if copy else None
+        row = self.local.step(now, loads, cmd, theta, gain,prediction)
+        if copy:
+            copy.update(cmd,np.array(row["residual_N"]))
+            row["prediction_N"]=prediction.tolist()
         m = self.memory
         results = []
         while self.history:
@@ -349,9 +354,10 @@ def run(rig, gain, net, kind):
         rig.log = original
 
 
-def synthetic(link, teacher=False):
+def synthetic(link, teacher=False, predictor=None):
     """Exercise the real asynchronous path without importing the motor stack."""
     net = Teacher(link) if teacher else Adaptive(link)
+    net.predictor=predictor
     start = time.monotonic()
     rows = []
     count = 2600 if teacher else 200
@@ -415,13 +421,20 @@ if __name__ == "__main__":
     parser.add_argument("--teacher", action="store_true")
     parser.add_argument("--block", type=int, choices=[2, 3])
     parser.add_argument("--state", default="zero")
+    parser.add_argument("--copy",action="store_true")
     args = parser.parse_args()
+    model=None
+    if args.copy:
+        if not args.teacher:
+            parser.error("Requires teacher")
+        from motor_copy import predictor
+        model=predictor()
     if args.block and (not args.teacher or args.live not in ("clear", "adaptive")):
         parser.error("Physical series requires teaching and clear or adaptive mode")
     from loihi_reflex import open_link
 
     if args.check:
-        synthetic(TeachingLink() if args.teacher else open_link(), args.teacher)
+        synthetic(TeachingLink() if args.teacher else open_link(), args.teacher, model)
         sys.exit(0)
     root = Path(__file__).resolve().parents[2]
     gain = np.load(
@@ -451,6 +464,7 @@ if __name__ == "__main__":
         net.block = args.block
         if net.learning:
             net.memory = PhaseMemory(args.block, args.state)
+    net.predictor=model
     net.prepared_ring = ring
     run_on_hardware(
         lambda rig: run(rig, gain, net, args.live),

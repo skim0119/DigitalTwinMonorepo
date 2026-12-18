@@ -187,7 +187,7 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
     return accepted, seq
 
 
-def relay(kind, revision, folder, teacher=False, block=None, state="zero"):
+def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=False):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Pass the full verified Pi commit")
     cmd = f'set -e\ncd ~/spirob_py_code\ntest "$(git rev-parse HEAD)" = {revision}\ngit diff --quiet HEAD -- research/circle-control research/viscoelastic-balancing control_core pins.json\n'
@@ -200,6 +200,8 @@ def relay(kind, revision, folder, teacher=False, block=None, state="zero"):
     )
     if teacher:
         cmd += " --teacher"
+    if copy:
+        cmd+=" --copy"
     if block is not None:
         if block not in (2, 3) or kind not in ("clear", "adaptive") or not teacher:
             raise ValueError("Invalid physical block")
@@ -336,6 +338,7 @@ if __name__ == "__main__":
     parser.add_argument("--teacher", action="store_true")
     parser.add_argument("--block", type=int, choices=[2, 3])
     parser.add_argument("--resume", type=Path)
+    parser.add_argument("--copy",action="store_true")
     args = parser.parse_args()
     state = "zero"
     if args.resume:
@@ -361,7 +364,7 @@ if __name__ == "__main__":
     elif args.revision:
         print(
             "Accepted / submitted",
-            relay(args.mode, args.revision, dest, args.teacher, args.block, state),
+            relay(args.mode, args.revision, dest, args.teacher, args.block, state,args.copy),
         )
     else:
         parser.error("Specify verified revision")
