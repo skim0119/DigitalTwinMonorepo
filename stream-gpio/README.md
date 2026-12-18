@@ -103,10 +103,16 @@ The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
 `raw` and `kg`, or is `null` when no reading is available or the last one
 is over two seconds old.
 
-### Read the stream from Python
+## How to fetch data
 
-Run this on the Pi with the streamer running. In your Python environment,
-install the client with `python3 -m pip install websocket-client`.
+With the streamer running, use WebSocket for GPIO snapshots and averaged
+loads, or the local Unix socket for HX711 feedback. The examples use port
+`5050`. Run the Unix socket examples on the Pi as the streamer user, with
+the rig idle and PID stopped. Each new receiver replaces the current one.
+
+### Python + WebSocket
+
+Install the client with `python3 -m pip install websocket-client`.
 
 ```python
 import json
@@ -128,17 +134,10 @@ Call `socket.recv()` in a loop on the same connection to read continuously.
 To run the example from your workstation, first open an SSH tunnel with
 `ssh -N -L 5050:127.0.0.1:5050 spirob` in a separate terminal.
 
-### Read PID feedback from Python with control_core
+### Python + control_core (monorepo)
 
-Run the local examples on the Pi as the same user as the streamer. The Unix
-socket has one receiver slot. Use either example while the rig is idle and
-the PID controller is stopped. A new receiver replaces the current one.
-
-For the Python example, run from the repository root using the environment
-created by `make install`. This uses the same feedback path as
-[`PID_multi.py`](../debug/PID_multi.py), with simulated motor GPIO and live
-HX711 feedback. It reads motor 0's filtered load without sending a motion
-command.
+Run from the repo root after `make install`. This reads filtered load with
+simulated motor GPIO. See [control_core](../control_core/README.md).
 
 ```python
 from time import monotonic, sleep
@@ -158,13 +157,10 @@ finally:
     controller.stop()
 ```
 
-### Read one conversion directly from C++ on Linux
+### C++ + direct Unix socket
 
-This example uses the same local socket as
-[`Controller::receive()`](../control_core/src/controller.cpp). The streamer
-pushes one binary frame per conversion, before the dashboard averaging. Each
-frame contains a motor index, a monotonic timestamp in nanoseconds, and the
-calibrated load in kgf. These examples use the default streamer port, `5050`.
+On Linux, each binary frame carries one HX711 conversion, with the motor
+index, monotonic timestamp, and calibrated load.
 
 Save as `read_hx711.cpp`, then build with
 `c++ -std=c++17 read_hx711.cpp -o read_hx711` and run `./read_hx711`.
