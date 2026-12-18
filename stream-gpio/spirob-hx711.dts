@@ -21,6 +21,7 @@
     compatible = "brcm,bcm2711";
 
     fragment@0 {
+        // Disable because motor 2 uses SPI0 pins for GPIO
         target = <&spi0>;
         __overlay__ { status = "disabled"; };
     };

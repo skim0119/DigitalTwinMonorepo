@@ -1,10 +1,10 @@
-# Spirob GPIO stream
+# GPIO Stream for HX711 and Motor Pulses
 
 On the Raspberry Pi 4 Model B, build with a C++17 compiler, make, and
 Boost.Beast headers. The streamer and sensor test need read access to
 `/dev/gpiomem` and the kernel HX711 devices.
 
-## Setup with systemd
+## Setup (systemd, recommended)
 
 Install the [Raspberry Pi dependencies](../README.md#install-on-the-raspberry-pi).
 From the repository root, run:
@@ -22,7 +22,7 @@ systemctl status "spirob-gpio@$USER.service"
 journalctl -u "spirob-gpio@$USER.service" -f
 ```
 
-## Standalone setup
+## Setup (Standalone)
 
 Use this setup to run the streamer in a terminal. Install the same Raspberry Pi
 dependencies and use an account in the `gpio` group. From the repository root,
@@ -60,25 +60,10 @@ Spikes count single-sample peaks or dips with a change of at least 0.1 kgf on
 both sides. The last column shows the largest absolute change between successive
 valid readings. A real tension transient can also meet the spike threshold.
 
-To observe the table under PID load, leave the streamer running and, from the
-repo root in a second terminal, run `.venv/bin/python debug/PID_multi.py --step-test`.
-The test repeats until Ctrl+C or a controller stop condition. Each motor alternates
-between 0.1 and 0.5 kgf at 1 Hz. Motor 0 starts high and each successive motor's
-rising edge follows by one-sixth of a second (60 degrees).
-
 With `--dry-run`, the streamer prints one JSON frame per line to stdout at
 about 20 Hz. It opens no TCP or UDP sockets.
 
-The server listens on IPv4 loopback (port 5050 by default). To leave it
-running after SSH logout, start it from this directory.
-
-```sh
-nohup ./stream-gpio >stream.log 2>&1 </dev/null &
-echo "$!" >stream.pid
-```
-
-Stop that process with `kill "$(cat stream.pid)"` while it is still running.
-This launch method does not restart the service after a Pi reboot.
+## What it does
 
 Each WebSocket text frame contains a snapshot, for example
 `{"unix_ms":1730000000000,"levels":262144}`. Bit N is the sampled level
@@ -93,12 +78,8 @@ At startup it reads `dout`, `sck`, `hx711.offset_counts`, and `hx711.counts_per_
 from the repository's [pins.json](../pins.json). Restart after editing calibration.
 Changes to kernel-driven sensor wiring also require updating the device-tree
 overlay. Stop other HX711 readers before starting the streamer, including in
-dry-run mode. The dashboard
-works with the PID stopped.
+dry-run mode. The dashboard works with the PID stopped.
 
-For force control, install [control_core](../control_core/README.md) and run
-`python3 debug/PID_multi.py --motor 0` from the repo root.
-To run every motor except motor 2, use `python3 debug/PID_multi.py --skip-motor 2`.
 The WebSocket `hx711` array is indexed by motor (0–5). Each entry contains
 `raw` and `kg`, or is `null` when no reading is available or the last one
 is over two seconds old.
@@ -220,22 +201,6 @@ int main() {
 }
 ```
 
-### HX711 frequency histogram
-
-Stop the streamer before running this standalone test on the Pi so only one
-process clocks the sensors. From this directory, run `make testsuite`, then
-`./hx711-test 10` for a ten-second capture. Use `./hx711-test 10 --exclude 1 --exclude 2`
-to clock and display only sensors 0, 3, 4 and 5. Each row shows one sensor. The horizontal axis gives
-the lower edge of each frequency bin in Hz (the last bin is 125 Hz and above).
-Frequency is the reciprocal of the interval between successive accepted conversions,
-including gaps after a failed read. Bar height shows the interval count on a
-shared scale across all six sensors. The terminal refreshes
-four times per second and keeps the final histogram. Redirecting stdout writes
-just the final histogram.
-
-The dashboard gets **Readout Hz** directly
-from the streamer's count of successful conversions per sensor.
-
 ### HX711 setup on the Pi 4
 
 The `spirob-hx711` Device Tree overlay gives the six clock pins to Linux's HX711
@@ -246,12 +211,6 @@ The overlay uses the six pin pairs in this repository, references the Pi's 3.3 V
 regulator for IIO scale metadata, and disables SPI0 because sensor 2 uses GPIO7
 and GPIO11. Use this configuration on rigs where those pins are dedicated to
 the load cells.
-
-Commit `72fae0c` (December 10, 2026) moved the clock pulses from the C++
-streamer to the kernel driver. The original userspace code drove the GPIOs
-directly. If Linux paused the process during a high pulse, the HX711 could
-interpret the extended pulse as a power-down signal. With the kernel driver,
-the streamer reads raw counts through Linux IIO and converts them to loads.
 
 [`spirob-hx711.dts`](spirob-hx711.dts) is the editable Device Tree Source.
 It declares six `avia,hx711` devices and their GPIO wiring so Linux can bind
@@ -273,8 +232,6 @@ references such as `&gpio` and `&spi0` against the base Device Tree and passes
 the merged tree to Linux.
 [Raspberry Pi Device Tree documentation](https://www.raspberrypi.com/documentation/computers/configuration.html)
 
-Both the streamer and the sensor test require the active overlay.
-
 After the streamer starts, verify that all six channels selected gain 64:
 
 ```sh
@@ -283,10 +240,16 @@ grep -H . /sys/bus/platform/devices/spirob-hx711-*/iio:device*/in_voltage_scale
 
 On this rig, expect six entries showing `0.000003072`. If the paths are missing,
 check for `dtoverlay=spirob-hx711` in the boot config and reboot. If the streamer
-reports a gain permission error, check that the udev rule is installed and the account running the streamer
-belongs to the `gpio` group.
+reports a gain permission error, check that the udev rule is installed and the account running the streamer belongs to the `gpio` group.
 
-### Known issue: occasional ~100 ms gaps at 80 samples/s
+### (Debug Tool) HX711 frequency histogram
+
+Stop the streamer before running this standalone test on the Pi so only one
+process clocks the sensors. From this directory, run `make hx711-test`, then
+`./hx711-test 10` for a ten-second capture. Use `./hx711-test 10 --exclude 1 --exclude 2`
+to clock and display only sensors 0, 3, 4 and 5. Each row shows one sensor.
+
+### (Resolved) Known issue: occasional ~100 ms gaps at 80 samples/s
 
 A failed read followed by a ~10 Hz histogram entry can indicate a reset.
 If Linux delays a userspace clock pulse while `PD_SCK` is high for over 60 µs,
