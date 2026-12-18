@@ -29,8 +29,6 @@ def parse_args():
                         help="Run only this motor and its HX711 (default: all motors).")
     selection.add_argument("--skip-motor", type=int, choices=range(6),
                            help="Run all other motors and ignore this motor’s HX711.")
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG,
-                        help="Use an alternate pins.json-format file.")
     parser.add_argument("--terminal", action="store_true",
                         help="Stop after five seconds without motor activity.")
     parser.add_argument("--step-test", action="store_true",
@@ -315,4 +313,4 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, config=DE
 
 if __name__ == "__main__":
     args = parse_args()
-    main(args.motor, skip_motor=args.skip_motor, config=args.config, terminal=args.terminal, step_test=args.step_test)
+    main(args.motor, skip_motor=args.skip_motor, terminal=args.terminal, step_test=args.step_test)
