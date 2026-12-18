@@ -61,11 +61,6 @@ six HX711 loads and changing motor and HX711 pin levels about 20 times a
 second. The simulator binds to IPv4 loopback. Press Ctrl+C in each terminal
 to stop both processes.
 
-The root [pin map](../pins.json) lists the BCM GPIO connections for all six
-motors and HX711s. The simulator reads this map at build time. When changing
-physical wiring, update the corresponding pin assignments in the Pi
-streamer, Python motor controller, and dashboard as well.
-
 ## Dashboard readings
 
 - **HX711** displays raw counts and calibrated load in kg for each motor
