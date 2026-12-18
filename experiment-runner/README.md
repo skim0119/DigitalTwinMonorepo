@@ -11,6 +11,9 @@ motion stops. Run the collectors from the Pi checkout or through an SSH shell.
 See [Pi services](../systemd/README.md) for setup and
 [the experiment commands](../experiment/README.md) for trial parameters.
 
+Start the runner from the repository root so it reads the rig's
+[`pins.json`](../pins.json). The systemd unit uses this working directory.
+
 Run `make install` from the repository root to install the runner in editable
 mode alongside `control_core`, the experiment package, and the debug
 dependencies. The Pi's ROS 2 workspace still needs to be sourced before
