@@ -61,8 +61,9 @@ load-cell feedback.
 | `open_controller()` | `command(..., force_mode=True, ttl=...)` for a tension target in kgf, or `command(..., force_mode=False, ttl=...)` for a session-relative STEP pulse target. | Required in both modes. In position mode, the pulse count determines when the move completes and the load reading enforces the force limit. |
 | `open_manual_controller()` | `manual_command(motor, rate, target=None)` for a signed jog rate and optional session-relative stopping count. | Runs without HX711 feedback or measured tension protection. |
 
-Both modes support `ready()`, `status()`, and `stop()`. Step counts track
-commanded pulses from the start of the session.
+Both modes support `ready()`, `status()`, and `stop()`. The step count starts
+at zero when the controller opens and tracks commanded pulses. Calling
+`ready()` checks readiness without changing the step count or its reference.
 
 Force and position control both require the Pi streamer running under the
 same user as the controller. It sends calibrated HX711 conversions over a
@@ -109,7 +110,7 @@ safety_limits(config: dict) -> tuple[float, float]
 | `port_stream_gpio` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. |
 | `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
-| `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap. |
+| `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap in the controller. Homing and the force-only experiment server require a positive cap in the rig configuration. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
 
 `safety_limits()` accepts the decoded rig settings and returns
