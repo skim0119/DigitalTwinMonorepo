@@ -2,6 +2,7 @@
 
 ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Simulation](https://img.shields.io/badge/Simulation-475569?style=flat-square)
 
+The [digital twin](../digital-twin/plan.md) hosts the interactive viewer for these models.
 The [debug board](../debug-board/README.md) supplies interactive controls.
 The [MPC API](api/README.md) uses the same force model for live steps and
 candidate rollouts. [Numeric Elastica](../numeric-elastica/README.md) is
