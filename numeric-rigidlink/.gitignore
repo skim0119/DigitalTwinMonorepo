@@ -4,4 +4,9 @@ __pycache__/
 .DS_Store
 *.tex
 output/
+# Keep local studies and binary calibration archives out of Git.
+/research/
+*.npz
+*.npy
+*.npc
 !assets/taper_arm_geometry_joint.csv
