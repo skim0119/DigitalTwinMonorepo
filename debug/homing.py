@@ -250,7 +250,7 @@ def main():
                 deadline = time.monotonic() + MAX_RUN_S
                 controller = open_controller(
                     settings, [(-step_limit, step_limit)] * 6,
-                    stream_gpio_port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
+                    port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
                     max_force=force_limit, max_rate=rate_limit,
                     max_tightening_steps=step_limit,
                 )

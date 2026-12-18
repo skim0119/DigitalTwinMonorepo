@@ -96,7 +96,7 @@ The plot shows the last 15 seconds of measured load and target. Press
 **Start**, then edit the target or gains and click **Apply settings**.
 Press **Stop** to end motion. Use `--help` on either script for all options.
 
-Try a simulated 25-pulse jog before using hardware:
+Preview the settings for a 25-pulse jog before using hardware:
 
 ```sh
 python3 debug/simple_cmdline_controller.py 0 forward --steps 25 --dry-run

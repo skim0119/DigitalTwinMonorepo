@@ -26,7 +26,7 @@ class LiveTuner:
         self.max_tension = max_tension
         self.connect_controller = lambda: open_controller(
             settings, [(-sys.maxsize, sys.maxsize)] * 6,
-            stream_gpio_port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
+            port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
             max_force=max_tension,
             motor=motor, max_tightening_steps=max_steps,
         )

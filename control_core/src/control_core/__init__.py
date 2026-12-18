@@ -18,14 +18,22 @@ def safety_limits(config):
     return force, rate
 
 
-def open_controller(config_path, step_bounds=None, *, stream_gpio_port=None, max_force=None, max_rate=None, simulate=False,
-                    motor=None, max_tightening_steps=0, manual_motion=False, skip_motor=None,
-                    allow_missing_sensors=False, port=None):
-    """Open native workers from a settings file or a loaded settings dictionary."""
-    if stream_gpio_port is not None and port is not None:
-        raise TypeError("Use stream_gpio_port or the older port keyword, not both")
-    if stream_gpio_port is None:
-        stream_gpio_port = 5050 if port is None else port
+def open_controller(config_path, step_bounds=None, *, port_stream_gpio=5050,
+                    max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
+                    skip_motor=None, allow_missing_sensors=False):
+    """Open a controller for force or position commands."""
+    return _open_controller(
+        config_path, step_bounds, port_stream_gpio=port_stream_gpio,
+        max_force=max_force, max_rate=max_rate, motor=motor,
+        max_tightening_steps=max_tightening_steps, skip_motor=skip_motor,
+        allow_missing_sensors=allow_missing_sensors,
+    )
+
+
+def _open_controller(config_path, step_bounds=None, *, port_stream_gpio=5050,
+                     max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
+                     skip_motor=None, allow_missing_sensors=False, manual_motion=False,
+                     simulate=False):
     config = config_path if isinstance(config_path, dict) else json.loads(Path(config_path).read_text())
     from ._native import Controller
 
@@ -44,7 +52,7 @@ def open_controller(config_path, step_bounds=None, *, stream_gpio_port=None, max
             (motor["pul"], motor["dir"], *(motor["pid"][key] for key in ("kp", "ki", "kd")), *bounds)
             for motor, bounds in zip(motors, step_bounds)
         ],
-        stream_gpio_port, max_force, max_rate, config["pid_deadband_g"],
+        port_stream_gpio, max_force, max_rate, config["pid_deadband_g"],
         config.get("pid_filter_alpha", 0.4), simulate,
         -1 if motor is None else motor, max_tightening_steps, manual_motion,
         -1 if skip_motor is None else skip_motor,
@@ -54,9 +62,9 @@ def open_controller(config_path, step_bounds=None, *, stream_gpio_port=None, max
     )
 
 
-def open_manual_controller(config_path, *, max_rate=800, simulate=False, motor=None):
+def open_manual_controller(config_path, *, max_rate=800, motor=None):
     """Open a bench controller with session-relative pulse counts and no HX711 input."""
     # The bench tools have no calibrated arm reference. These are counter bounds.
     bounds = [(-2**31, 2**31 - 1)] * 6
-    return open_controller(config_path, bounds, max_rate=max_rate,
-                           simulate=simulate, motor=motor, manual_motion=True)
+    return _open_controller(config_path, bounds, max_rate=max_rate,
+                            motor=motor, manual_motion=True)

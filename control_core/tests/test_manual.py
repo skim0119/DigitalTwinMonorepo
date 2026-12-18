@@ -2,13 +2,14 @@ import time
 import unittest
 from pathlib import Path
 
-from control_core import open_manual_controller
+from control_core import _open_controller
 
 
 class ManualControllerTest(unittest.TestCase):
     def setUp(self):
-        self.controller = open_manual_controller(
-            Path(__file__).resolve().parents[2] / "pins.json", simulate=True,
+        self.controller = _open_controller(
+            Path(__file__).resolve().parents[2] / "pins.json",
+            [(-2**31, 2**31 - 1)] * 6, max_rate=800, manual_motion=True, simulate=True,
         )
         self.addCleanup(self.controller.stop)
 
