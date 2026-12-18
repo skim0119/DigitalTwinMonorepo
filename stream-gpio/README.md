@@ -12,8 +12,8 @@ make
 ./stream-gpio --dry-run
 ```
 
-Plain `make` from the repository root or this directory builds `stream-gpio`,
-`hx711-test`, and the passive probe `debugging/observe-clocks`.
+Plain `make` from the repository root or this directory builds `stream-gpio`
+and `hx711-test`.
 
 With `--debug-sensor`, stdout shows a per-motor table about once per second.
 The dt columns measure elapsed time between accepted conversions, including gaps
@@ -85,25 +85,7 @@ shared scale across all six sensors. The terminal refreshes
 four times per second and keeps the final histogram. Redirecting stdout writes
 just the final histogram.
 
-### Observing HX711 clock pulses
-
-Use `debugging/observe-clocks` to inspect the pulses the Pi sends to the six
-HX711s during readout. It samples the clock pins with read-only access to
-`/dev/gpiomem`. Leave the streamer running so there are pulses to observe.
-From the `stream-gpio` directory on the Pi 4, run a five-second capture:
-
-```sh
-make
-./debugging/observe-clocks 5
-```
-
-The argument is the capture duration in seconds (1–300). When the capture ends,
-the tool prints one CSV row per observed burst. Each row gives the motor index,
-the first and last observed edge times in nanoseconds since capture began, the
-number of rising edges, the longest observed high pulse, and the largest gap
-between GPIO samples during the burst. A sampling gap can hide a short pulse.
-
-The probe runs only when invoked. The dashboard gets **Readout Hz** directly
+The dashboard gets **Readout Hz** directly
 from the streamer's count of successful conversions per sensor.
 
 ### HX711 setup on the Pi 4
@@ -141,16 +123,6 @@ the HX711 powers down. Recovery can leave about 100 ms between accepted reads.
 Use the kernel-timed setup above to protect the high pulse.
 [Upstream kernel fix](https://github.com/torvalds/linux/commit/4043ecfb5fc4355a090111e14faf7945ff0fdbd5) · [Pi library timing discussion](https://github.com/tatobari/hx711py#warning-possible-random-values)
 
-In matched three-minute runs on `spirob` with all six sensors, failed reads
-fell from 50 to 0 and the longest interval fell from 100.12 ms to 16.33 ms.
-[Per-sensor measurements](debugging/clock-comparison.json)
-
-#### Reproducing the comparison
-
-For a temporary 180-second comparison, build the baseline and candidate in
-separate directories on the Pi. With the baseline service running and its
-controller socket idle, run `python3 debugging/measure-stream.py 180` to
-record per-motor failures and maximum accepted-read intervals. Then run
-`sudo bash debugging/kernel-trial.sh /absolute/path/to/candidate`. The candidate
-directory must contain its built streamer, overlay and udev rule. The trial
-restores the previous service and SPI0 configuration on exit.
+In matched three-minute runs on `spirob` with all six sensors, switching from
+userspace to kernel clocking reduced failed reads from 50 to 0. The longest
+interval between accepted reads fell from 100.12 ms to 16.33 ms.
