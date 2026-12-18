@@ -23,15 +23,15 @@ the repository root.
 make create-digital-twin
 ```
 
-- [3D viewer](http://127.0.0.1:8080/) shows the arm, measured marker
-  locations, tendon forces, motor steps and sensor readings.
+- [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
+  locations, tendon forces, motor steps, sensor readings and simulation speed
+  relative to real time.
 - [Debug board](http://127.0.0.1:8010/) supports PID Multi and Continuous
   interaction. The other physical debug tools are unavailable in the twin.
 - [Monitor](http://127.0.0.1:8020/) shows the live sensor, motor and pose
   values. `GET /api/status` returns JSON and `GET /api/stream` streams the
   same state as server-sent events every 100 ms.
-- [Motion Board](../motion-board/README.md) provides the experiment debug
-  controls with a simulation speed indicator and a link to the Viser viewer.
+- [Motion Board](../motion-board/README.md) reviews saved recordings separately.
 - The experiment server listens at `http://127.0.0.1:8000`.
 
 These are the default ports and they bind to local loopback. On a workstation,

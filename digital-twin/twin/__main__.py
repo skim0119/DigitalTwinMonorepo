@@ -16,13 +16,14 @@ import numpy as np
 import viser
 import warp as wp
 
+from board_http import Handler as BoardHandler
 from rotations import inverse, rotate
 from simulation import TENDON_ORDER, build_simulation
 from spirob.config import load_config
 from spirob.data import NEWTONS_PER_KGF
 from visualization.interactive import InteractiveView
 
-from .board import Board, TwinBoardHandler
+from .board import Board
 from .config import load_settings
 from .control import Actuator, Feedback, Shared
 from .experiment import TwinExperiments, upload_handler
@@ -49,6 +50,7 @@ def serve(stack, address, handler, *, board=None):
 class TwinDisplay:
     def __init__(self, view, mocap, shared):
         self.view, self.mocap, self.shared = view, mocap, shared
+        self.speed = view.server.gui.add_markdown("**Simulation speed:** waiting for data", order=-1000)
         with view.server.gui.add_folder("Virtual sensors and motors"):
             self.info = view.server.gui.add_markdown("Waiting for simulated sensor data.")
             self.show_markers = view.server.gui.add_checkbox("Show measured mocap markers", initial_value=True)
@@ -74,6 +76,9 @@ class TwinDisplay:
             target = list(self.shared.targets)
             owner = self.shared.owner or "idle"
             fault = self.shared.fault
+            speed = self.shared.realtime_factor
+        self.speed.content = ("**Simulation speed:** waiting for data" if speed is None else
+                              f"**Simulation speed:** {speed:.2f}× real time")
         lines = ["Motor | Target kgf | True kgf | Sensor kgf | Steps",
                  "--- | ---: | ---: | ---: | ---:"]
         for i in range(6):
@@ -149,7 +154,7 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
-        serve(stack, ("0.0.0.0", args.debug_port), TwinBoardHandler, board=board)
+        serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         serve(stack, ("0.0.0.0", args.experiment_port),
               upload_handler(runner, "/repo/experiment-runner/experiment_runner/config.ini"))
         serve(stack, ("0.0.0.0", args.monitor_port),
