@@ -1,5 +1,17 @@
 # Spirob GPIO monitor
 
+## How it connects to stream-gpio
+
+The Rust monitor opens a WebSocket to [`stream-gpio`](../stream-gpio/README.md)
+on the Pi through an SSH tunnel. It receives JSON snapshots about 20 times per
+second, with a timestamp, sampled GPIO levels, and averaged HX711 raw counts and
+calibrated loads. Snapshots can also include sensor readout and failure
+statistics and recent motor step rates.
+
+The browser polls the Rust monitor's HTTP endpoint for dashboard updates.
+
+## Setup
+
 Install the WebAssembly target and the matching binding generator once:
 
 ```sh

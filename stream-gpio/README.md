@@ -1,5 +1,10 @@
 # GPIO Stream for HX711 and Motor Pulses
 
+The streamer publishes GPIO levels and HX711 loads from the Pi.
+[`stream-gpio-monitor`](../stream-gpio-monitor/README.md) displays the WebSocket
+feed in a browser, and [`control_core`](../control_core/README.md) receives
+individual HX711 conversions over a local Unix socket for PID feedback.
+
 On the Raspberry Pi 4 Model B, build with a C++17 compiler, make, and
 Boost.Beast headers. The streamer and sensor test need read access to
 `/dev/gpiomem` and the kernel HX711 devices.
