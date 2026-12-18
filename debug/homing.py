@@ -248,7 +248,7 @@ def main():
                                  *(f"tendon_{i}_kgf" for i in range(1, 7))))
                 deadline = time.monotonic() + MAX_RUN_S
                 controller = open_controller(
-                    [(-step_limit, step_limit)] * 6,
+                    step_bounds=[(-step_limit, step_limit)] * 6,
                     port_stream_gpio=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
                     max_force=force_limit, max_rate=rate_limit,
                     max_tightening_steps=step_limit,

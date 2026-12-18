@@ -18,7 +18,7 @@ def safety_limits(config):
     return force, rate
 
 
-def open_controller(step_bounds=None, *, port_stream_gpio=5050,
+def open_controller(*, step_bounds=None, port_stream_gpio=5050,
                     max_force=None, max_rate=None, motor=None, max_tightening_steps=0,
                     skip_motor=None, allow_missing_sensors=False, tuning_deadband_g=None):
     """Open a controller for force or position commands."""

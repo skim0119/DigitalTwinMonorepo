@@ -80,8 +80,8 @@ returned by either factory.
 
 ```text
 open_controller(
-    step_bounds: Sequence[tuple[int, int]] | None = None,
     *,
+    step_bounds: Sequence[tuple[int, int]] | None = None,
     port_stream_gpio: int = 5050,
     max_force: float | None = None,
     max_rate: float | None = None,

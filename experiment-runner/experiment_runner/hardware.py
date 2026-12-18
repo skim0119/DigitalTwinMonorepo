@@ -96,7 +96,7 @@ class Hardware:
                 low, high = sorted(x * scale for x in travel)
                 self.bounds.append((math.ceil(low) - position, math.floor(high) - position))
         self.controller = self.open_controller(
-            self.bounds,
+            step_bounds=self.bounds,
             port_stream_gpio=int(os.environ.get("SPIROB_MONITOR_PORT", "5050")),
             max_force=config.max_force_kgf, max_rate=config.max_step_rate,
             max_tightening_steps=config.step_limit or 0,
