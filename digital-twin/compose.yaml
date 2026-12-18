@@ -1,0 +1,21 @@
+services:
+  twin:
+    build:
+      context: ..
+      dockerfile: digital-twin/Dockerfile
+    command: ["--device", "${TWIN_DEVICE:-cpu}", "--config", "${TWIN_CONFIG:-configs/default.json}"]
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8010:8010"
+    volumes:
+      - ../numeric-rigidlink:/repo/numeric-rigidlink:ro
+      - ./viewer:/repo/digital-twin/viewer:ro
+      - ../debug-board:/repo/debug-board:ro
+      - ../pins.json:/repo/pins.json:ro
+      - cache:/root/.cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      interval: 5s
+      start_period: 180s
+volumes:
+  cache:

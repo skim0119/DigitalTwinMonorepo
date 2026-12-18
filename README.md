@@ -8,6 +8,14 @@ While the tools and scripts are intended for general use, their style and arrang
 I expect some of the tools and directions provided here can be reused in future research, especially with AI tools to make them easier to migrate and adopt.
 In fact, the motivation for this set of tools is to centralize experimental protocols to assist AI, provide experimental APIs to hand over parts of experiments within safety limits, and set up a digital twin with the same API for more advanced operations.
 
+## Run the digital twin locally
+
+Have Docker running with Compose v2. From the repository root run
+`make create-digital-twin`, then open the [3D viewer](http://127.0.0.1:8080/)
+and [debug panel](http://127.0.0.1:8010/). Stop with `make stop-digital-twin`.
+The [digital twin](digital-twin/plan.md) currently runs the interactive
+rigid-link prototype. Pi experiment submission and sensor emulation are planned.
+
 ## Install on the Raspberry Pi
 
 Install the system packages on Raspberry Pi OS.
@@ -45,6 +53,7 @@ The main repository contains shared configurations and support scripts that may 
 | [`stream-gpio-monitor/`](stream-gpio-monitor/README.md) | ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Rust](https://img.shields.io/badge/Rust-475569?style=flat-square) | Rust monitor that connects to the Pi over SSH and serves a browser dashboard. | Local computer (Rust), used in a browser | ![Stable](https://img.shields.io/badge/Stable-15803D?style=flat-square) |
 | [`debug-board/`](debug-board/README.md) | ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![JavaScript](https://img.shields.io/badge/JavaScript-475569?style=flat-square) | Browser panel for live tendon control and force feedback. | Raspberry Pi or rigid-link simulation host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`experiment/`](experiment/README.md) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Scripts and protocols for collecting SpiRob measurements. | Raspberry Pi | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
+| [`digital-twin/`](digital-twin/plan.md) | Docker, Python | Interactive simulated arm and debug panel | Local or GPU host | Work in progress |
 | [`numeric-rigidlink/`](numeric-rigidlink/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Rigid-link SpiRob simulation with interactive control and experiment replay. | Simulation host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`scam/`](scam/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`deployment_loihi/`](deployment_loihi/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) | Offline replay of the spiking tendon controller on an emulator or Loihi 1. | Emulator or Loihi 1 host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
