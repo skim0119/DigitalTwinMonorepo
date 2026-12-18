@@ -10,31 +10,21 @@ In fact, the motivation for this set of tools is to centralize experimental prot
 
 ## Install on the Raspberry Pi
 
-On Raspberry Pi OS, install the system packages from a terminal on the Pi.
+Install the system packages on Raspberry Pi OS.
 
 ```sh
 sudo apt update
 sudo apt install build-essential libboost-dev device-tree-compiler
 ```
 
-Python must be installed. Prefer Python 3.11 or newer and use the version
-compatible with your ROS 2 installation. Choose and manage your Python
-environment to suit that setup.
-
-Use the Pi account that owns the checkout. The mocap bridge needs a ROS 2
-workspace configured to publish on `/poses`. The Pi kernel needs the HX711
-IIO driver.
+Use Python 3.11 or newer, matching your ROS 2 installation if you use mocap.
+To set up the Pi services, run this from the repository root.
 
 ```sh
-cd ~/spirob_py_code
 make setup-pi
-systemctl status "spirob-gpio@$USER.service" "spirob-mocap@$USER.service" "spirob-experiment@$USER.service"
 ```
 
-Before setup, remove any process launch blocks from `~/.bashrc` and stop
-manually launched copies of the services. See the
-[Pi service guide](deploy/README.md) for connecting to the experiment server
-over SSH and uninstalling the services with `make remove-pi`.
+See the [Pi service guide](deploy/README.md) for details.
 
 ## Brief description of available tools
 
