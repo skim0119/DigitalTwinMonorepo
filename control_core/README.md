@@ -18,51 +18,116 @@ make install
 Source installation needs a C++17 compiler. Use `uv build control_core --wheel`
 to build a wheel for the Pi's architecture and Python version.
 
-Rebuild and start the Pi streamer before opening a live trial.
-It owns the HX711 GPIO and pushes each calibrated conversion to the native controller on a local
-Unix stream socket. Each native worker processes fresh timestamps and applies the EMA
-configured in root `pins.json`. The existing monitor still receives averaged
-values. Stop any standalone motor or HX711 scripts before a live trial.
+## Choose a control mode
 
-Launch the direct collector from the repository root so it can read `pins.json`,
-or set `SPIROB_PINS_CONFIG` to the full path. The global limits in
-[pins.json](../pins.json) default to 4.5 kgf and 3000 steps/s. The direct collector accepts a lower per-trial tension limit. Native workers stop on an expired
-command, stale sensor data, or measured tension at the configured limit.
-An invalid conversion pauses STEP pulses until two valid conversions arrive.
-A silent sensor pauses motion after 250 ms without a usable conversion.
-The controller ends the session after one second without usable feedback.
-In force mode, `pid_max_acceleration_steps_s2` limits changes in commanded
-step rate and brings the rate to zero before reversing. The shared pin map
-sets it to 1500 pulses/s². Omit it or set it to zero to disable slew limiting.
-Force limits, expired commands and sensor pauses still stop steps immediately.
+- **Force control** takes a tension target in kgf for each enabled motor.
+- **Position control** takes an integer STEP pulse count relative to the start
+  of the controller session. The count tracks commanded pulses.
+- **Manual jog** takes a signed step rate and an optional session-relative
+  stopping position. This mode runs without HX711 feedback or measured tension protection.
 
-The force PID filters the bounded step-rate request before slew limiting.
-`pid_output_filter_ms` is the first-order time constant (50 ms in the pin map,
-zero to disable). Sensor pauses clear the filter. PID Multi CSVs include the
-weighted P, I, D and feedforward contributions, bounded request, filtered rate
-and applied step rate, all in pulses/s at the telemetry sampling interval.
+Force and position control both require the Pi streamer running under the
+same user as the controller. It sends calibrated HX711 conversions over a
+local Unix socket. Use one controller at a time and stop it in a
+`finally` block so it releases the GPIO and feedback connection.
 
-Each motor's `pid.kff` defaults to zero. Trajectory callers can pass six
-planned target slopes in kg/s through the optional `target_rates` command
-argument. The controller smooths those rates with `pid_filter_alpha` and
-adds their feedforward contribution before applying the speed and slew limits.
-Existing step-and-hold callers use zero target rate.
-Pulse timing and stop latency need to be measured on the Pi before enabling
-motor drivers for a live run.
+## Python API
 
-Run the simulated GPIO checks with
-`python -m unittest discover -s control_core/tests` after installation.
+Import the public helpers from `control_core`.
 
+### Open a controller
 
-## Manual motion
+```text
+open_controller(
+    config_path, step_bounds, *, port=5050, max_force=None, max_rate=None,
+    simulate=False, motor=None, max_tightening_steps=0, manual_motion=False,
+    skip_motor=None, allow_missing_sensors=False,
+)
+open_manual_controller(config_path, *, max_rate=800, simulate=False, motor=None)
+safety_limits(config)
+```
 
-The Xbox and single-motor CLI tools use `open_manual_controller`. It acquires
-the same GPIO lock as the experiment controller. Manual motion runs without the
-HX711 streamer and uses session-relative pulse counts. It has no measured
-tension protection or calibrated travel limits.
+- `config_path` accepts a path to a settings file or a loaded settings dict.
+  Start with the repository's [`pins.json`](../pins.json).
+- `step_bounds` takes six `(low, high)` pairs in motor order, including
+  disabled channels. Each range must contain zero and have `low < high`.
+  Set the bounds to the verified travel available from the starting position.
+- `port` selects the feedback socket and must match the streamer's port.
+- `max_force` (kgf) and `max_rate` (steps/s) default to the configured
+  limits. Overrides must be positive and at or below those limits.
+  `safety_limits(config)` returns the pair `(max_force_kgf, max_step_rate)`
+  and validates both values. If keys are missing, it fills them from
+  `pins.json` in the current working directory.
+- `motor` selects one motor and `skip_motor` excludes one. Both use indices
+  0–5 and are mutually exclusive. By default all six are enabled.
+- `max_tightening_steps` caps cumulative tightening pulses per motor.
+  Zero disables this cap.
+- `simulate=True` bypasses physical motor GPIO. Force and position modes
+  still require a feedback source. `manual_motion=True` selects jog mode
+  with caller-supplied bounds. The manual helper supplies broad step-counter
+  bounds for bench use. Set an explicit stopping position for a bounded jog.
+- `allow_missing_sensors=True` enables partial-sensor operation in force
+  mode. Motion pauses on channels without usable feedback.
 
-`manual_command(motor, rate, target=None)` takes a signed rate in steps per
-second and an optional absolute pulse count within the session. It returns the
-motor's current count. Only one motor can move at a time. Refresh an active
-command within 200 ms or the controller stops and must be reopened. A zero rate
-stops motion and returns the count at the stop.
+### Send commands and read status
+
+| Method | Behavior |
+| --- | --- |
+| `ready()` | Check that enabled sensors have fresh data. In partial-sensor mode, one fresh enabled sensor is enough. In manual mode, readiness requires only an active controller. |
+| `command(targets, force_mode, ttl, gains=None, target_rates=None)` | Send six targets in motor order. Use `force_mode=True` for tension targets from zero up to the force limit, exclusive. Use `None` to disable a channel's force target. For position control, pass integer counts within the step bounds for each enabled motor. |
+| `manual_command(motor, rate, target=None)` | In jog mode, move one motor at a signed rate in steps/s toward an optional absolute session count. Returns the current count. A zero rate stops motion. |
+| `status()` | Return six `(filtered_force_kgf, step_count, step_rate)` tuples in motor order. |
+| `pid_status()` | Return six tuples in the order `(filtered_force_kgf, step_rate, P, I, D, feedforward, bounded_rate, filtered_rate)`. |
+| `tightening_steps(motor)` | Return the cumulative tightening pulses for one motor in this session. |
+| `stop()` | Stop the workers and release resources. Open a new controller for another session. |
+
+Wait for `ready()` with a startup timeout before the first force or position
+command. Set `ttl` in seconds, greater than zero and at most 0.35, and refresh
+commands before they expire. An active jog needs a refresh within 200 ms.
+When selecting a single motor in force mode, `gains=(kp, ki, kd)` overrides
+its gains. Optional `target_rates` contains six force-target slopes in kgf/s
+for feedforward.
+
+The controller pauses a channel after 250 ms without usable feedback or
+after an invalid conversion. Recovery from an invalid conversion takes two
+valid samples. By default, one second without usable feedback ends the
+session. A force-limit fault or expired command also ends the session.
+
+### Try a simulated jog
+
+Run from the repository root after installation. The example advances motor
+0's simulated step counter and reads it through the same API used on the Pi.
+
+```python
+from time import sleep
+
+from control_core import open_manual_controller
+
+controller = open_manual_controller("pins.json", max_rate=100, motor=0, simulate=True)
+try:
+    controller.manual_command(0, rate=100, target=5)
+    sleep(0.1)
+    print(controller.status()[0][1])  # Session-relative step count
+finally:
+    controller.stop()
+```
+
+For a live force-control loop, see [`debug/PID_multi.py`](../debug/PID_multi.py).
+For position commands and experiment integration, see the
+[experiment runner](../experiment-runner/README.md).
+
+## PID settings
+
+Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
+`pins.json`. Shared settings include the force deadband in grams
+(`pid_deadband_g`), force smoothing (`pid_filter_alpha`), output filter
+time constant in milliseconds (`pid_output_filter_ms`), and maximum
+step-rate acceleration in steps/s² (`pid_max_acceleration_steps_s2`).
+Set the output filter or acceleration limit to zero to disable it.
+Feedforward defaults to zero unless gain and target slope are supplied.
+
+Run the simulated GPIO checks after installation:
+
+```sh
+python -m unittest discover -s control_core/tests
+```
