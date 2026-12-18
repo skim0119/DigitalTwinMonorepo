@@ -323,10 +323,11 @@ class Controller {
                 continue;
             }
             const double remaining = channel.target - channel.steps;
-            double speed = manual ? channel.manual_rate : channel.force_mode ? output :
-                std::clamp(remaining / 0.065, -max_rate, max_rate);
+            double speed;
             auto next = manual ? expires : std::min(expires, channel.last_usable + pause_age);
-            if (!manual && channel.force_mode) {
+            if (manual) {
+                speed = channel.manual_rate;
+            } else if (channel.force_mode) {
                 speed = channel.terms[5];
                 if (!std::isfinite(speed)) {
                     fail("Non-finite PID output");
@@ -340,6 +341,8 @@ class Controller {
                     if (applied_rate != speed) next = std::min(next, now + 5ms);
                     speed = applied_rate;
                 }
+            } else {
+                speed = std::clamp(remaining / 0.065, -max_rate, max_rate);
             }
             const int direction = speed > 0 ? 1 : -1;
             channel.speed = 0;
