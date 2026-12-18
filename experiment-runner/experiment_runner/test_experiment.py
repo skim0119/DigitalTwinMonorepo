@@ -175,7 +175,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(table.at(0.5), (None, 1, None, None, None, None))
         self.assertEqual(table.at(1), (None, None, None, None, 0, None))
         self.assertEqual(table.at(2), (None,) * 6)
-        Calibration.force_only({"max_tightening_steps": 10}, (2, 100)).validate(table)
+        Calibration.force_only({"max_tightening_steps": 10, "max_force_kgf": 2, "max_step_rate": 100}).validate(table)
 
     def test_modes_and_interpolation(self):
         self.assertEqual(parse_table(EXAMPLE, "force", "N").at(0.10)[0], 0)
@@ -196,10 +196,10 @@ class TableTest(unittest.TestCase):
 
     def test_force_only_uses_configured_limits(self):
         limits = (4.5, 3000)
-        config = Calibration.force_only({"max_tightening_steps": 120}, limits)
+        config = Calibration.force_only({"max_tightening_steps": 120, "max_force_kgf": 4.5, "max_step_rate": 3000})
         with self.assertRaisesRegex(ValueError, "max_tightening_steps"):
-            Calibration.force_only({}, limits)
-        with self.assertRaisesRegex(ValueError, "calibration file"):
+            Calibration.force_only({})
+        with self.assertRaisesRegex(ValueError, "force tables only"):
             config.validate(parse_table(EXAMPLE, "displacement", "mm"))
 
         def open_controller(*, step_bounds, **options):
@@ -242,7 +242,7 @@ class TableTest(unittest.TestCase):
         hardware.finish()
 
         displacement = parse_table(EXAMPLE, "displacement", "mm")
-        with self.assertRaisesRegex(RuntimeError, "mechanical zero"):
+        with self.assertRaisesRegex(ValueError, "force tables only"):
             hardware.open(displacement, cancel)
 
         hardware.open(force, cancel)
@@ -250,22 +250,19 @@ class TableTest(unittest.TestCase):
         hardware.finish()
         self.assertEqual(hardware.position_steps, (6,) * 6)
 
-    def test_hardware_unit_and_speed_contract(self):
+    def test_hardware_force_units_and_ttl(self):
         config = Calibration.load(dict(steps_per_mm=[-2, 2, 2, 2, 2, 2],
                                       travel_mm=[[0, 20]] * 6, max_force_kgf=1, max_step_rate=100), (4.5, 3000))
-        config.validate(parse_table(EXAMPLE, "displacement", "mm"))
         with self.assertRaisesRegex(ValueError, "force command"):
             config.validate(parse_table(EXAMPLE, "force", "kgf"))
-        with self.assertRaisesRegex(ValueError, "speed"):
-            config.validate(parse_table(EXAMPLE.replace(b"0.15", b"0.001"), "displacement", "mm"))
         commands = []
 
         class Controller:
             def ready(self):
                 return True
 
-            def command(self, targets, force, ttl):
-                commands.append((targets, force, ttl))
+            def command(self, targets, *, ttl):
+                commands.append((targets, ttl))
 
             def status(self):
                 return [(0, 0, 0)] * 6
@@ -278,20 +275,18 @@ class TableTest(unittest.TestCase):
             return Controller()
 
         hardware = Hardware(config, open_controller=open_controller)
-        for mode, unit, expected in (("force", "N", 2 / 9.80665), ("displacement", "mm", -4)):
-            table = parse_table(EXAMPLE, mode, unit)
-            hardware.open(table, threading.Event())
-            now = time.monotonic()
-            hardware.update(table, table.at(.15), now, .02, now + .05)
-            self.assertAlmostEqual(commands[-1][0][0], expected)
-            self.assertEqual(commands[-1][1], mode == "force")
-            self.assertGreater(commands[-1][2], 0)
-            self.assertLessEqual(commands[-1][2], .05)
-            now = time.monotonic()
-            hardware.update(table, table.at(.15), now, .02, now + 1)
-            self.assertEqual(commands[-1][2], .35)
-            hardware.finish()
-            self.assertEqual(commands[-1], "stop")
+        table = parse_table(EXAMPLE, "force", "N")
+        hardware.open(table, threading.Event())
+        now = time.monotonic()
+        hardware.update(table, table.at(.15), now, .02, now + .05)
+        self.assertAlmostEqual(commands[-1][0][0], 2 / 9.80665)
+        self.assertGreater(commands[-1][1], 0)
+        self.assertLessEqual(commands[-1][1], .05)
+        now = time.monotonic()
+        hardware.update(table, table.at(.15), now, .02, now + 1)
+        self.assertEqual(commands[-1][1], .35)
+        hardware.finish()
+        self.assertEqual(commands[-1], "stop")
 
 
 class RunnerTest(unittest.TestCase):

@@ -29,7 +29,7 @@ to build a wheel for the Pi's architecture and Python version.
 ## Usage examples
 
 For a live force-control loop, see [`debug/PID_multi.py`](../debug/PID_multi.py).
-For position commands and experiment integration, see the
+For experiment integration, see the
 [experiment runner](../experiment-runner/README.md).
 
 ## Configuration on the Pi
@@ -55,14 +55,14 @@ Both helpers return the same native controller type.
 
 | Open with | Control mode and feedback |
 | --- | --- |
-| `open_controller()` | Force or position control with HX711 feedback for tension protection. |
+| `open_controller()` | Force control with HX711 feedback for tension protection. |
 | `open_manual_controller()` | Manual jog without HX711 feedback or measured tension protection. |
 
 Both modes support `ready()`, `status()`, and `stop()`. The step count starts
 at zero when the controller opens and tracks commanded pulses. Calling
 `ready()` checks readiness without changing the step count or its reference.
 
-Force and position control both require the Pi streamer running under the
+Force control requires the Pi streamer running under the
 same user as the controller. It sends calibrated HX711 conversions over a
 local Unix socket. Use one controller at a time and stop it in a
 `finally` block so it releases the GPIO and feedback connection.
@@ -92,7 +92,6 @@ open_manual_controller(
     motor: int | None = None,
 ) -> Controller
 
-safety_limits(config: dict) -> tuple[float, float]
 ```
 
 | Parameter | What to pass |
@@ -109,54 +108,35 @@ cumulative cap in the controller. Homing and force-only experiments currently
 require a positive cap. The repository's trial tools can apply stricter limits
 for an individual run.
 
-`safety_limits()` accepts the decoded rig settings and returns
-`(max_force_kgf, max_step_rate)`. Both keys must be present and have
-finite, positive values.
-
-### Force and position commands
+### Force commands
 
 ```text
 controller.command(
     targets: Sequence[float | None],
     *,
     ttl: float,
-    force_mode: bool = True,
     gains: Sequence[float] | None = None,
     target_rates: Sequence[float] | None = None,
 ) -> None
 ```
 
-Every force or position command requires `ttl` in seconds. `force_mode`
-defaults to `True`, so a force command can omit the mode flag and pass
-`ttl` by name.
-
-**Pick what the target means.** The six entries in `targets` are indexed by
-motor. For a controller opened with `motor=0`, these calls target the same
-motor in different units:
+`targets` contains six tension targets in kgf, in motor order. Each target
+must be at least zero and below the force limit. Use `None` to clear a
+motor's target. Disabled motor entries are ignored. For example, to hold
+motor 0 at 0.2 kgf while leaving the other five without targets:
 
 ```python
 controller.command([0.2, None, None, None, None, None], ttl=0.2)
-controller.command([120, None, None, None, None, None], force_mode=False, ttl=0.2)
 ```
-
-- In **force mode** (the default), `0.2` means hold 0.2 kgf. The PID changes
-  the motor's step rate in response to the difference between target and
-  measured tension. Targets run from zero up to the force limit, exclusive.
-  Use `None` to clear an enabled motor's force target.
-- With **`force_mode=False`**, `120` means move to pulse count +120 relative
-  to where the controller session began. The controller drives toward that
-  count while monitoring load-cell feedback. Each enabled motor needs an
-  integer-valued target within its step bounds. In either mode, entries for
-  disabled motors are ignored.
 
 **Use `target_rates` for a planned force ramp.** It contains six finite rates
 in kgf/s. For the illustrated ramp from 0.2 to 0.5 kgf over one second,
 refresh motor 0's `targets[0]` with the current point on the ramp and pass
 `target_rates=[0.3, 0.0, 0.0, 0.0, 0.0, 0.0]` during the ramp. The rate
 feeds the motor's `pid.kff` term. The caller still sends each target. For a
-hold, omit `target_rates` or pass zeros. Position mode accepts no target rates.
+hold, omit `target_rates` or pass zeros.
 
-![Illustrative force ramp and position target](docs/command-targets.svg)
+![Illustrative force ramp](docs/command-targets.svg)
 
 **Refresh before the command expires.** The `ttl` parameter is the command's
 time to live in seconds. It must be greater than zero and at most 0.35. To hold a
@@ -197,7 +177,7 @@ controller reaches 50. The traces show the intended motion.
 
 | Method | Return value and behavior |
 | --- | --- |
-| `ready() -> bool` | All enabled sensors have fresh feedback in normal force or position mode. Partial-sensor mode needs at least one fresh enabled sensor. Manual mode needs only an active controller. A controller fault can raise `RuntimeError`. |
+| `ready() -> bool` | All enabled sensors have fresh feedback in normal force mode. Partial-sensor mode needs at least one fresh enabled sensor. Manual mode needs only an active controller. A controller fault can raise `RuntimeError`. |
 | `status() -> list[tuple[float, int, float]]` | Six rows in motor order, each `(filtered_force_kgf, step_count, step_rate)`. Step rate is signed and in steps/s. |
 | `pid_status() -> list[list[float]]` | Six rows in motor order, each `[filtered_force_kgf, step_rate, P, I, D, feedforward, bounded_rate, filtered_rate]`. Except for force, values are rates or rate contributions in steps/s. |
 | `tightening_steps(motor: int) -> int` | Cumulative tightening pulses for motor index 0–5 in this session. |

@@ -108,7 +108,6 @@ struct Channel {
     std::array<double, 6> terms{}; // P, I, D, feedforward, requested and filtered step rates.
     double target_rate = 0, kff = 0;
     std::array<double, 3> gains{};
-    bool force_mode = true;
     bool has_target = true;
     bool reset_pid = false;
     double manual_rate = 0;
@@ -273,7 +272,7 @@ class Controller {
                 filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
                 last_sample_stamp = reading.stamp;
                 channel.force = filtered;
-                if (channel.has_target && channel.force_mode && expires != Clock::time_point{}) {
+                if (channel.has_target && expires != Clock::time_point{}) {
                     force_rate = alpha * channel.target_rate + (1 - alpha) * force_rate;
                     const double measured = std::max(0.0, filtered);
                     const double error = channel.target - measured;
@@ -320,12 +319,11 @@ class Controller {
                 channel.wake.wait_for(lock, 5ms);
                 continue;
             }
-            const double remaining = channel.target - channel.steps;
             double speed;
             auto wake_deadline = manual ? expires : std::min(expires, channel.last_usable + pause_age);
             if (manual) {
                 speed = channel.manual_rate;
-            } else if (channel.force_mode) {
+            } else {
                 speed = channel.terms[5];
                 if (!std::isfinite(speed)) {
                     fail("Non-finite PID output");
@@ -339,13 +337,10 @@ class Controller {
                     if (applied_rate != speed) wake_deadline = std::min(wake_deadline, now + 5ms);
                     speed = applied_rate;
                 }
-            } else {
-                speed = std::clamp(remaining / 0.065, -max_rate, max_rate);
             }
             const int direction = speed > 0 ? 1 : -1;
             channel.speed = 0;
             if (std::abs(speed) >= 0.3 &&
-                (channel.force_mode || std::abs(remaining) >= 1) &&
                 (direction > 0 ? channel.steps < high : channel.steps > low)) {
                 auto step_time = last_step + std::chrono::duration_cast<Clock::duration>(
                     std::chrono::duration<double>(1 / std::abs(speed)));
@@ -494,32 +489,24 @@ public:
         return !allow_missing_sensors;
     }
 
-    void command(const std::array<std::optional<double>, 6>& targets, bool force_mode, double ttl,
+    void command(const std::array<std::optional<double>, 6>& targets, double ttl,
                  const std::optional<std::array<double, 3>>& gains,
                  const std::optional<std::array<double, 6>>& target_rates) {
         if (manual) throw std::logic_error("Use manual_command in manual mode");
-        if (allow_missing_sensors && !force_mode) throw std::invalid_argument("Partial sensor operation requires force mode");
         if (gains) {
-            if (selected < 0 || !force_mode)
+            if (selected < 0)
                 throw std::invalid_argument("Live gains require one motor in force mode");
             for (double gain : *gains)
                 if (!std::isfinite(gain) || gain < 0) throw std::invalid_argument("Invalid PID gain");
         }
         if (!(ttl > 0 && ttl <= 0.35)) throw std::invalid_argument("Invalid command lifetime");
-        if (target_rates && !force_mode)
-            throw std::invalid_argument("Target rates require force mode");
         for (size_t i = 0; i < targets.size(); ++i) {
             if (!enabled(i)) continue;
-            if (!targets[i]) {
-                if (!force_mode) throw std::invalid_argument("Missing displacement target");
-                continue;
-            }
+            if (!targets[i]) continue;
             const double target = *targets[i];
             if (target_rates && !std::isfinite((*target_rates)[i]))
                 throw std::invalid_argument("Invalid force target rate");
-            if (!std::isfinite(target) ||
-                (force_mode ? (target < 0 || target >= max_force) :
-                 (target < std::get<5>(motors[i]) || target > std::get<6>(motors[i]) || target != std::round(target))))
+            if (!std::isfinite(target) || target < 0 || target >= max_force)
                 throw std::invalid_argument("Target outside configured limits");
         }
         auto locks = lock_channels();
@@ -542,7 +529,7 @@ public:
         for (size_t i = 0; i < channels.size(); ++i) {
             if (!enabled(i)) continue;
             auto& channel = channels[i];
-            channel.reset_pid |= channel.force_mode != force_mode || (gains && channel.gains != *gains);
+            channel.reset_pid |= gains && channel.gains != *gains;
             if (gains) channel.gains = *gains;
             channel.has_target = targets[i].has_value();
             if (channel.has_target) {
@@ -552,7 +539,6 @@ public:
                 channel.speed = 0;
             }
             channel.target_rate = target_rates ? (*target_rates)[i] : 0;
-            channel.force_mode = force_mode;
             channel.wake.notify_one();
         }
     }
@@ -626,7 +612,7 @@ PYBIND11_MODULE(_native, module) {
              py::arg("max_acceleration") = 0, py::arg("feedforward") = std::array<double, 6>{},
              py::arg("output_filter_ms") = 0, py::arg("allow_missing_sensors") = false)
         .def("ready", &Controller::ready, py::call_guard<py::gil_scoped_release>())
-        .def("command", &Controller::command, py::arg("targets"), py::arg("force_mode") = true,
+        .def("command", &Controller::command, py::arg("targets"), py::kw_only(),
              py::arg("ttl"), py::arg("gains") = py::none(), py::arg("target_rates") = py::none(),
              py::call_guard<py::gil_scoped_release>())
         .def("manual_command", &Controller::manual_command, py::arg("motor"), py::arg("rate"),

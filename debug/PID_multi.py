@@ -159,7 +159,6 @@ def save_combined_plot(channels, plot_path):
 def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=False, live=None, initial_target=0.1,
          use_configured_tightening_limit=False, step_test=False):
     from control_core import _open_trial_controller as open_controller
-    from control_core import safety_limits
 
     if step_test:
         if tuning is not None or live is not None:
@@ -175,7 +174,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=
         raise ValueError("Trial duration must be positive and finite")
 
     settings = json.loads(Path("pins.json").read_text())
-    force_limit, max_rate = safety_limits(settings)
+    force_limit, max_rate = (float(settings["max_force_kgf"]), float(settings["max_step_rate"]))
     overrides = tuning or {}
     selected = tuple(index for index in range(6) if index != skip_motor) if motor is None else (motor,)
     schedule = tuple(overrides.get("setpoint_schedule", [initial_target]))
@@ -265,7 +264,7 @@ def main(motor=None, *, skip_motor=None, tuning=None, duration_s=None, terminal=
                 live.update_targets(targets, tension_limit)
             active_targets = targets if live is None else live.command_targets(targets)
             controller.command(
-                active_targets, True, min(end - now, 2 * TELEMETRY_INTERVAL),
+                active_targets, ttl=min(end - now, 2 * TELEMETRY_INTERVAL),
                 gains=trial_gains,
             )
             status = controller.pid_status()
