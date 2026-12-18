@@ -3,23 +3,10 @@ from concurrent.futures import Future, TimeoutError
 from queue import Empty, SimpleQueue
 import secrets
 
-from board_http import Handler
 from continuous_control import ContinuousTargets, parse_continuous
 from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
 
-
-class TwinBoardHandler(Handler):
-    """Allow the local Motion Board to display the existing control panel."""
-
-    def reply(self, status, body, mime="application/json"):
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "frame-ancestors http://127.0.0.1:* http://localhost:* http://[::1]:*")
-        self.end_headers()
-        self.wfile.write(body)
 
 class Board:
     def __init__(self, actuator, shared):
