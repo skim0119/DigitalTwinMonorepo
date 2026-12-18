@@ -13,7 +13,9 @@ native workers calculate motor commands and generate STEP/DIR edges.
 (`pul`, `dir`), PID settings, and force and step-rate limits from
 [`pins.json`](../pins.json). The Linux HX711 driver reads the sensors, and
 `stream-gpio` uses the HX711 pin mapping and calibration from the same file
-to send calibrated load readings to `control_core`.
+to send calibrated load readings to `control_core`. The receiver hands each reading
+to its motor worker without waiting for an acknowledgement. A second unread
+conversion for the same motor triggers a feedback-overrun fault.
 
 From the repository root, install into the experiment environment:
 

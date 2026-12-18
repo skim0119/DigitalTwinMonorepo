@@ -102,7 +102,6 @@ struct Channel {
     std::thread thread;
     Reading reading;
     bool pending = false;
-    std::condition_variable consumed;
     Clock::time_point last_usable{};
     int samples_to_recover = 0;
     double target = 0, force = 0, speed = 0;
@@ -148,7 +147,6 @@ class Controller {
         stopping = true;
         for (auto& channel : channels) {
             channel.wake.notify_one();
-            channel.consumed.notify_one();
         }
     }
 
@@ -204,6 +202,10 @@ class Controller {
                 fail(tension_fault);
                 return;  // Keep the published fault message immutable.
             }
+            if (channel.pending) {
+                fail("HX711 feedback overrun");
+                return;
+            }
             if (reading.stamp == Clock::time_point{}) {
                 channel.samples_to_recover = 2;
             } else if (channel.samples_to_recover == 0 || --channel.samples_to_recover == 0) {
@@ -212,7 +214,6 @@ class Controller {
             channel.reading = reading;
             channel.pending = true;
             channel.wake.notify_one();
-            channel.consumed.wait(lock, [&] { return !channel.pending || stopping; });
         }
     }
 
@@ -229,10 +230,7 @@ class Controller {
             const double rate_interval_s = std::chrono::duration<double>(now - rate_update).count();
             rate_update = now;
             const auto reading = channel.reading;
-            if (channel.pending) {
-                channel.pending = false;
-                channel.consumed.notify_one();
-            }
+            channel.pending = false;
             if (expires != Clock::time_point{} && now >= expires && (!manual || channel.manual_rate != 0)) {
                 fail("Motion command expired");
                 break;
@@ -465,7 +463,6 @@ public:
             stopping = true;
             for (auto& channel : channels) {
                 channel.wake.notify_one();
-                channel.consumed.notify_one();
             }
             if (receiver >= 0) shutdown(receiver, SHUT_RDWR);
         }
