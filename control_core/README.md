@@ -24,6 +24,24 @@ make install
 Source installation needs a C++17 compiler. Use `uv build control_core --wheel`
 to build a wheel for the Pi's architecture and Python version.
 
+## Configuration on the Pi
+
+Keep one live rig configuration in [`pins.json`](../pins.json) at the root
+of the Pi checkout. `make setup-pi` installs the software and services.
+The launchers use the checkout's pin map in place. The experiment service
+runs from the repo root, and the streamer locates the file relative to
+its executable.
+
+If you install `control_core` from a wheel, pass the absolute path to the
+rig's existing `pins.json` when opening a controller. The wheel contains
+the library. Keep the live pin map with the rig so the controller and
+streamer use the same settings.
+
+For a load calibration change, edit `pins.json` and restart the streamer.
+For an HX711 pin change, also update and reinstall the
+[device-tree overlay](../stream-gpio/spirob-hx711.dts), then reboot when
+the rig is idle.
+
 ## Choose a control mode
 
 - **Force control** takes a tension target in kgf for each enabled motor.
