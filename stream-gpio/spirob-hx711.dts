@@ -1,10 +1,25 @@
 /dts-v1/;
 /plugin/;
 
+/*
+ * Expected HX711 signal wiring on the Raspberry Pi 4.
+ * Values are BCM GPIO numbers, not physical header pin numbers.
+ *
+ * Motor   PD_SCK (Pi output)   DOUT (Pi input)
+ *   0              3                  2
+ *   1              6                  5
+ *   2             11                  7
+ *   3             13                 21
+ *   4             20                 17
+ *   5             19                 12
+ *
+ * Motor 2 uses SPI0 pins, so this overlay disables SPI0.
+ * Keep this table, the nodes below, and ../pins.json in sync.
+ */
+
 / {
     compatible = "brcm,bcm2711";
 
-    // GPIO7 and GPIO11 are used by sensor 2.
     fragment@0 {
         target = <&spi0>;
         __overlay__ { status = "disabled"; };
