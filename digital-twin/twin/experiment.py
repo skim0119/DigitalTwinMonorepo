@@ -3,7 +3,7 @@ import configparser
 import json
 from pathlib import Path
 
-from experiment_runner.runner import Experiments
+from experiment_runner.runner import Experiments, write_json
 from experiment_runner.server import handler
 
 
@@ -15,6 +15,10 @@ class TwinExperiments(Experiments):
     def submit(self, *args, **kwargs):
         runs = super().submit(*args, **kwargs)
         for run in runs:
+            with self.lock:
+                self.runs[run["id"]]["simulated"] = True
+                write_json(self.root / run["id"] / "run.json", self.runs[run["id"]])
+                run["simulated"] = True
             path = self.root / run["id"] / "twin.json"
             path.write_text(json.dumps(self.metadata, indent=2, allow_nan=False) + "\n")
         return runs
