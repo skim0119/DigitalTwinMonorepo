@@ -202,8 +202,8 @@ class TableTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "calibration file"):
             config.validate(parse_table(EXAMPLE, "displacement", "mm"))
 
-        def open_controller(bounds, **options):
-            self.assertEqual(bounds, [(-120, 120)] * 6)
+        def open_controller(*, step_bounds, **options):
+            self.assertEqual(step_bounds, [(-120, 120)] * 6)
             self.assertEqual(options["max_tightening_steps"], 120)
             self.assertEqual((options["max_force"], options["max_rate"]), limits)
             return object()
@@ -231,8 +231,8 @@ class TableTest(unittest.TestCase):
             def stop(self):
                 pass
 
-        def open_controller(bounds, **_options):
-            bounds_seen.append(bounds)
+        def open_controller(*, step_bounds, **_options):
+            bounds_seen.append(step_bounds)
             return Controller()
 
         hardware = Hardware(config, open_controller=open_controller)
@@ -273,8 +273,8 @@ class TableTest(unittest.TestCase):
             def stop(self):
                 commands.append("stop")
 
-        def open_controller(bounds, **options):
-            self.assertEqual(bounds[0], (-40, 0))
+        def open_controller(*, step_bounds, **options):
+            self.assertEqual(step_bounds[0], (-40, 0))
             return Controller()
 
         hardware = Hardware(config, open_controller=open_controller)
