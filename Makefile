@@ -63,10 +63,11 @@ sync-data:
 	@sh scripts/sync-data.sh
 
 .PHONY: create-digital-twin stop-digital-twin
+export TWIN_REVISION = $(shell git rev-parse HEAD)
 TWIN_COMPOSE = docker compose -f digital-twin/compose.yaml $(if $(filter cuda%,$(TWIN_DEVICE)),-f digital-twin/gpu.yaml)
 create-digital-twin:
 	$(TWIN_COMPOSE) up --build --wait
-	@echo 'Viewer http://127.0.0.1:8080/   Panel http://127.0.0.1:8010/'
+	@echo 'Viewer http://127.0.0.1:8080/   Panel http://127.0.0.1:8010/   Monitor http://127.0.0.1:8020/'
 
 stop-digital-twin:
 	$(TWIN_COMPOSE) down

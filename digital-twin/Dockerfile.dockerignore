@@ -2,3 +2,5 @@
 !numeric-rigidlink/
 numeric-rigidlink/**
 !numeric-rigidlink/requirements.txt
+!control_core/
+!control_core/**

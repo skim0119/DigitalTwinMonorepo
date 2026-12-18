@@ -1,0 +1,33 @@
+{
+  "seed": 17,
+  "motor": {
+    "command_delay_s": 0.025,
+    "steps_per_mm": 200.0,
+    "force_kgf_per_step": 0.002,
+    "backlash_steps": 0
+  },
+  "load_cell": {
+    "rate_hz": 40,
+    "latency_s": 0.025,
+    "noise_std_kgf": 0.005,
+    "bias_kgf": [0, 0, 0, 0, 0, 0]
+  },
+  "mocap": {
+    "rate_hz": 60,
+    "latency_s": 0.02,
+    "jitter_std_s": 0.0,
+    "position_noise_std_m": 0.0003,
+    "orientation_noise_std_deg": 0.1,
+    "dropout_probability": 0.0,
+    "frame": "world",
+    "translation_m": [0, 0, 0],
+    "rotation_xyzw": [0, 0, 0, 1],
+    "markers": {
+      "arm_base": 0,
+      "arm_L1": 5,
+      "arm_L2": 10,
+      "arm_L3": 15,
+      "arm_tip": -1
+    }
+  }
+}
