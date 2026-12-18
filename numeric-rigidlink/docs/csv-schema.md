@@ -19,27 +19,19 @@ uses `target_unit`. The raw record keeps loads in **kgf**, without clipping,
 normalization, row deduplication, or quaternion changes.
 
 `read_experiment_rows()` / `write_experiment_rows()` roundtrip these records.
-The historical projection readers (`parse_experiment`, `read_cycle`) retain
-their required-column subsets and their original filtering/validation behavior.
-They explicitly multiply kgf by 9.80665 to produce normalized N-valued inputs.
-This keeps existing input compatibility while providing an exact full-row
-schema for new code.
+The cycle fitter uses the loads from arm_base rows, converts kgf to N
+with a factor of 9.80665 and scores tip displacement magnitude in mm.
+Cycles in the same directory share motion and material history.
 
-## Normalized cycles
+## Arm-v2 calibration recordings
 
-`Cycle` holds a synchronized series, not one raw CSV row. Experimental replay
-uses `elapsed_s` and the measured six-channel loads; the Newton cycle-input
-reader uses `cycle_elapsed_s` and its historical `arm_base` row selection.
-Those time bases and row selections are intentionally preserved.
-
-The output `CYCLE_SCHEMA` is one row per cycle sample:
-
-```csv
-cycle,time_s,tendon_1_N,tendon_2_N,tendon_3_N,tendon_4_N,tendon_5_N,tendon_6_N,tip_x_m,tip_y_m,tip_z_m,tip_qx,tip_qy,tip_qz,tip_qw
-```
-
-Quaternions use XYZW order. Replay time is relative to the beginning of the run.
-Adjacent cycles may share an endpoint; material history is not reset there.
+Provide each `run*.csv` with its matching JSON metadata. The fitter reads
+measured motor loads, base-relative marker poses and integer mocap timestamps.
+Layouts include L1/L3/tip and L2/tip. Gentle L3/tip recordings also need a
+matching `.mask.csv` aligned by timestamp. Each recording starts from its
+own preload pose. The loader respects component masks, repeated mocap stamps
+and support weights. Fit inputs are clipped to 0–50 N and the clipped counts
+are recorded in settings. Command replay rejects out-of-range inputs.
 
 ## Newton trajectory CSV
 
@@ -79,18 +71,6 @@ hardening back-angle, accumulated plastic flow, softening history, stop memory,
 all link orientations/endpoints, and supplied tendon loads. Its exact keys are
 visible with `numpy.load(path).files`.
 
-Newton rotations use D6 generalized coordinates. The overdamped formulation
-uses the SO(3) rotation logarithm. Their corresponding plasticity laws are
-distinct. Memory is the stored constitutive state; recording never integrates
-another material step. In the overdamped formulation preload-dependent spring
-forces, dry friction, stops, contact, gravity, and damping are external to the
-reported equilibrium material moment. Yield/friction-history fields that do
-not exist in the selected law are zero, and zero-strength branches exert no
-moment.
-
-## Force cleaning
-
-The Newton runner rejects measured loads outside its allowed range. Historical
-fit/replay workflows clip to [0, 50] N and count or describe that cleanup in the
-saved output. The refactor preserves these distinct behaviors; raw schema
-reading never clips or converts source values.
+Newton rotations use D6 generalized coordinates. Recording snapshots the
+stored material state without advancing time. Routed input uses
+`command_1_mm` through `command_N_mm`. Cable tension remains in newtons.

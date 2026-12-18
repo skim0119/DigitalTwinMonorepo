@@ -2,11 +2,12 @@
 
 import csv
 import json
+
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
-from rotations import rotation_exp
-from solvers.overdamped import OverdampedSpiRob
+
+from spirob.geometry import DEFAULT_GEOMETRY, read_link_geometry
 
 # Motor-scale calibration: index in case12 model order for each native CSV channel.
 NATIVE_TO_MODEL = (0, 2, 1, 3, 4, 5)
@@ -47,7 +48,7 @@ def observation_weights(stamps, windows, reduced):
     return weight
 
 
-def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
+def load_run(path, cfg, reduced, yaw=MODEL_TO_BASE_YAW):
     meta = json.loads(path.with_suffix(".json").read_text())
     if meta["status"] != "complete":
         raise ValueError(f"{path}: incomplete recording")
@@ -73,15 +74,8 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
         or np.any(np.diff(stamps) < 0)
     ):
         raise ValueError(f"{path}: invalid time or tension history")
-    dt = np.diff(t, prepend=0)
     if t[0] < 0:
-        raise ValueError("Negative initial elapsed time")
-    inputs = (
-        np.vstack((loads[0], loads[:-1])),
-        loads,
-        dt,
-        np.ceil(dt / max_step).astype(np.int32),
-    )
+        raise ValueError("Negative elapsed time")
     wp, wq = tip_weights(stamps, meta["fitting_masks"], reduced)
 
     def pose(marker):
@@ -96,7 +90,20 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
     fresh = np.r_[True, np.diff(stamps) > 0]
     positions, rotations, weights, initial_p, initial_q = [], [], [], [], []
     markers = meta.get("markers", ["l1", "l3", "tip"])
-    if markers not in (["l1", "l3", "tip"], ["l2", "tip"]):
+    gentle = markers == ["l3", "tip"]
+    hold = (t >= 2) & (t <= 10)
+    if gentle:
+        with path.with_suffix(".mask.csv").open() as f:
+            masks = list(csv.DictReader(f))
+        if len(masks) != len(t) or not np.array_equal(
+            [int(m["mocap_stamp_ns"]) for m in masks], stamps
+        ):
+            raise ValueError(f"{path}: mismatched pose mask")
+        start = next((i for i, m in enumerate(masks) if int(m["after_preload"])), None)
+        if not start:
+            raise ValueError(f"{path}: missing preload boundary")
+        hold = (t >= t[start] - 0.85) & (t < t[start]) & fresh
+    elif markers not in (["l1", "l3", "tip"], ["l2", "tip"]):
         raise ValueError(f"{path}: unsupported marker layout")
     raw_retune = markers == ["l2", "tip"] and "averaging" not in meta
     if raw_retune:
@@ -110,8 +117,12 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
             correction = meta["tip_orientation_correction"]
             if not correction["applied_to_csv"]:
                 for window in correction["intervals"]:
-                    active = (stamps >= window["start_ns"]) & (stamps < window["end_exclusive_ns"])
-                    rot[active] = rot[active] * Rotation.from_quat(window["right_multiplier_xyzw"])
+                    active = (stamps >= window["start_ns"]) & (
+                        stamps < window["end_exclusive_ns"]
+                    )
+                    rot[active] = rot[active] * Rotation.from_quat(
+                        window["right_multiplier_xyzw"]
+                    )
         xyz = world_to_model.apply(pos - base)
         rot = world_to_model * rot
         pw = (base_ok & np.isfinite(xyz).all(1) & observed) * (
@@ -119,7 +130,7 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
         )
         qw = (base_ok & valid & observed) * (wq if name == "tip" else 1.0)
         if "observation_masks" in meta:
-            # Supersedes legacy jump-only masks. Each field is weighted once.
+            # The component masks already include the jump windows.
             masks = meta["observation_masks"][name]
             pw = (base_ok & np.isfinite(xyz).all(1) & observed) * observation_weights(
                 stamps, masks["position"], reduced
@@ -129,7 +140,9 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
             )
         elif name == "l2":
             for window in meta["fitting_masks"].get("l2_quaternion", []):
-                active = (stamps >= window["start_ns"]) & (stamps < window["end_exclusive_ns"])
+                active = (stamps >= window["start_ns"]) & (
+                    stamps < window["end_exclusive_ns"]
+                )
                 qw[active] *= reduced
         if "averaging" in meta:
             # Each run contributed at most one vote per grid point. Fully
@@ -138,11 +151,16 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
                 raise ValueError("Rebuild the mean to change the source downweight")
             for component_weights, field in ((pw, "position"), (qw, "orientation")):
                 support = column(f"{name}_{field}_support")
-                if not np.isfinite(support).all() or np.any((support < 0) | (support > 1)):
+                if not np.isfinite(support).all() or np.any(
+                    (support < 0) | (support > 1)
+                ):
                     raise ValueError(f"{path}: invalid {name} {field} support")
                 component_weights *= support
         # Initial preload, before the first pull. A separate reconstruction per run.
-        hold = (t >= 2) & (t <= 10)
+        if gentle:
+            support = np.array([float(m[f"{name}_suggested_weight"]) for m in masks])
+            pw *= support
+            qw *= support
         if not (np.any(hold & (pw > 0)) and np.any(hold & (qw > 0))):
             raise ValueError(f"{path}: missing initial {name} pose")
         initial_p.append(np.median(xyz[hold & (pw > 0)], axis=0))
@@ -151,8 +169,11 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
         rotations.append(rot.as_quat())
         weights.append(np.stack((pw, qw), axis=1))
     initial_p = np.array(initial_p)
-    plant = OverdampedSpiRob(**params)
-    station = np.cumsum(plant.length) * 1000
+    lengths = (
+        read_link_geometry(cfg["robot"].get("geometry_file", DEFAULT_GEOMETRY))[0]
+        * 1000
+    )
+    station = np.cumsum(lengths)
     indices = np.argmin(
         abs(station[:, None] - np.linalg.norm(initial_p, axis=1)), axis=0
     )
@@ -160,22 +181,31 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
     if tip not in (1, 2):
         raise ValueError(f"{path}: invalid tip station")
     indices[-1] = len(station) - tip
+    if gentle:
+        indices[0] = 10
     knots = np.linspace(0, 1, 3)
     x = station[:-1] / station[-2]
 
-    def residual(coefficients):
+    def initial_pose(coefficients):
         cx, cy = coefficients.reshape(2, 3)
-        plant.rotation = rotation_exp(
-            np.column_stack((np.interp(x, knots, cx), np.interp(x, knots, cy), 0 * x))
+        angles = np.column_stack(
+            (np.interp(x, knots, cx), np.interp(x, knots, cy), 0 * x)
         )
-        plant.update_kinematics()
-        return np.r_[(plant.ends[indices] * 1000 - initial_p).ravel(), 5 * coefficients]
+        local = Rotation.from_euler("XYZ", angles).as_matrix()
+        world = np.empty((len(lengths), 3, 3))
+        world[0] = np.eye(3)
+        for j, r in enumerate(local):
+            world[j + 1] = world[j] @ r
+        ends = np.cumsum(-world[:, :, 2] * lengths[:, None], axis=0)
+        return angles, ends[indices], Rotation.from_matrix(world[indices])
+
+    def residual(coefficients):
+        _, ends, _ = initial_pose(coefficients)
+        return np.r_[(ends - initial_p).ravel(), 5 * coefficients]
 
     solution = least_squares(residual, np.zeros(6), bounds=(-0.35, 0.35))
-    residual(solution.x)
-    # Rigid offsets between the mocap body and the modeled station at preload.
-    frame = Rotation.from_quat(plant.orientation[indices])
-    offset = frame.inv().apply(initial_p - plant.ends[indices] * 1000)
+    angles, ends, frame = initial_pose(solution.x)
+    offset = frame.inv().apply(initial_p - ends)
     mount = (frame.inv() * Rotation.from_quat(initial_q)).as_quat()
     # Give each protocol phase equal weight before masks, counting a held mocap
     # frame once even when multiple controller samples reference it.
@@ -183,9 +213,22 @@ def load_run(path, params, reduced, max_step, yaw=MODEL_TO_BASE_YAW):
     _, groups = np.unique(phases, return_inverse=True)
     counts = np.bincount(groups, weights=fresh)
     phase_weight = 1 / (np.maximum(counts[groups], 1) * np.count_nonzero(counts))
+    if gentle:
+        # Seed from the last preload pose and ramp into the first scored load.
+        t = t[start - 1 :] - t[start - 1]
+        preload = loads[hold].mean(axis=0)
+        loads = loads[start - 1 :]
+        loads[0] = preload
+        phase_weight = np.full(len(t), 1.0 / (len(t) - 1))
+        phase_weight[0] = 0.0
+        positions, rotations, weights = (
+            [v[start - 1 :] for v in group] for group in (positions, rotations, weights)
+        )
     return dict(
-        initial=plant.rotation,
-        inputs=inputs,
+        initial=angles,
+        time=t,
+        loads=loads,
+        markers=markers,
         indices=indices,
         offset=offset,
         mount=mount,

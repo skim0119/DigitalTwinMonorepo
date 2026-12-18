@@ -1,18 +1,18 @@
 """Live Viser controls for the configured Newton rigid-link solver."""
 
-from contextlib import ExitStack
 import colorsys
-from collections import deque
 import math
 import time
+from collections import deque
+from contextlib import ExitStack
 from threading import Event
 
 import newton
 import numpy as np
 
 from spirob.geometry import MAX_TENDON_FORCE_N
-from visualization.interactive_video import CSVVideoDownload
 from visualization.interactive_csv import ActuationCSV, LinkPoseDownload
+from visualization.interactive_video import CSVVideoDownload
 
 
 def tapered_link_mesh(radius, half_length, sides=32):
@@ -59,7 +59,7 @@ class InteractiveView:
         self.meshes = []
         if model_viewer is None:
             for i, radius in enumerate(robot.radii):
-                vertices, faces = tapered_link_mesh(radius, robot.segment_length / 2)
+                vertices, faces = tapered_link_mesh(radius, robot.link_half_lengths[i])
                 self.meshes.append(
                     server.scene.add_mesh_simple(
                         f"/arm/link_{i}",
@@ -114,7 +114,9 @@ class InteractiveView:
                 server.gui.add_slider(
                     f"Tendon {i + 1} ({math.degrees(angle):g}°) ({self.command_unit})",
                     min=0.0,
-                    max=robot.max_pull * 1000 if model_viewer is not None else MAX_TENDON_FORCE_N,
+                    max=robot.max_pull * 1000
+                    if model_viewer is not None
+                    else MAX_TENDON_FORCE_N,
                     step=0.05,
                     initial_value=0.0,
                 )
@@ -139,7 +141,8 @@ class InteractiveView:
             server.gui.add_markdown(
                 "Applied force and estimated cable pull relative to the straight arm. "
                 "Positive pull means shortening; colors match the tendon lines."
-                if model_viewer is None else "Calculated cable tension and commanded shortening."
+                if model_viewer is None
+                else "Calculated cable tension and commanded shortening."
             )
             chart_options = dict(
                 series=series, scales={"x": {"time": False}}, height=200
@@ -151,13 +154,17 @@ class InteractiveView:
             )
             self.distance_plot = server.gui.add_uplot(
                 empty_data,
-                title=("Estimated" if model_viewer is None else "Commanded") + " cable pull (mm) vs time (s)",
+                title=("Estimated" if model_viewer is None else "Commanded")
+                + " cable pull (mm) vs time (s)",
                 **chart_options,
             )
         self.tendon_lines = [
             server.scene.add_line_segments(
                 f"/spirob_tendons/tendon_{i + 1}",
-                points=np.zeros((links - 1 if model_viewer is not None else 2 * links - 1, 2, 3), dtype=np.float32),
+                points=np.zeros(
+                    (links - 1 if model_viewer is not None else 2 * links - 1, 2, 3),
+                    dtype=np.float32,
+                ),
                 colors=color,
                 thickness=2.0,
                 thickness_units="screen",
@@ -211,7 +218,8 @@ class InteractiveView:
             radii = 0.4 * (robot.radii[:-1] + robot.radii[1:])
             x_bend, y_bend = np.sum(angles * radii[:, None], axis=0)
             pull_mm = 1000.0 * (
-                np.sin(robot.tendon_angles) * x_bend - np.cos(robot.tendon_angles) * y_bend
+                np.sin(robot.tendon_angles) * x_bend
+                - np.cos(robot.tendon_angles) * y_bend
             )
             tension = robot.applied_tensions.copy()
         self.plot_history.append((robot.sim_time, tension, pull_mm))
@@ -228,7 +236,11 @@ class InteractiveView:
         robot = self.robot
         state = robot.state_0
         poses = state.body_q.numpy()
-        tensions = robot.tension.numpy() if self.model_viewer is not None else robot.applied_tensions
+        tensions = (
+            robot.tension.numpy()
+            if self.model_viewer is not None
+            else robot.applied_tensions
+        )
         self.video_download.record(robot.sim_time, poses, tensions)
         self.draw_state(robot.sim_time, state, poses, tensions)
 
@@ -252,8 +264,8 @@ class InteractiveView:
                 local[:, :, 0] = 0.8 * robot.radii[:, None] * math.cos(angle)
                 local[:, :, 1] = 0.8 * robot.radii[:, None] * math.sin(angle)
                 if self.model_viewer is None:
-                    local[:, 0, 2] = robot.segment_length / 2
-                    local[:, 1, 2] = -robot.segment_length / 2
+                    local[:, 0, 2] = robot.link_half_lengths
+                    local[:, 1, 2] = -robot.link_half_lengths
                 world = local + 2 * np.cross(q, np.cross(q, local) + w * local)
                 points = (world + poses[:, None, :3]).reshape(-1, 3)
                 if self.model_viewer is not None:
@@ -282,7 +294,9 @@ class InteractiveView:
             self.reset_requested.clear()
             self.reset()
             return
-        elif not self.paused.value and (self.model_viewer is None or self.model_viewer.should_step()):
+        elif not self.paused.value and (
+            self.model_viewer is None or self.model_viewer.should_step()
+        ):
             if panel_targets is not None:
                 self.robot.advance_frame(panel_targets)
             elif self.actuation.data is None:
@@ -313,10 +327,13 @@ def run_viewer(robot, port, *, actuator=None, panel_port=8010, panel_host="0.0.0
     else:
         server = viser.ViserServer(host="0.0.0.0", port=port)
     try:
-        view = InteractiveView(robot, server, model_viewer=model_viewer, actuator=actuator)
+        view = InteractiveView(
+            robot, server, model_viewer=model_viewer, actuator=actuator
+        )
         with ExitStack() as stack:
             if panel_port is not None:
                 from visualization.debug_panel import serve_panel
+
                 stack.enter_context(serve_panel(view, panel_host, panel_port))
             while model_viewer is None or model_viewer.is_running():
                 start = time.monotonic()

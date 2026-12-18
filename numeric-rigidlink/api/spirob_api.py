@@ -1,18 +1,19 @@
 """Headless, lockstep HTTP control for the force-driven SpiRob."""
+
 from __future__ import annotations
 
 import argparse
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
 import numpy as np
-from pydantic import BaseModel, Field, FiniteFloat
 import uvicorn
 import warp as wp
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, FiniteFloat
 
 from simulation import build_simulation
+from solvers.rollout import branch_from, tips
 from spirob.config import load_config
 from spirob.geometry import MAX_TENDON_FORCE_N
 from spirob.paths import CONFIGS
@@ -29,25 +30,13 @@ class StepCommand(ForceCommand):
 
 class RolloutCommand(BaseModel):
     expected_tick: int = Field(strict=True, ge=0)
-    candidates: list[Annotated[list[ForceCommand], Field(min_length=1)]] = Field(min_length=1)
-
-
-def copy_rollout_state(source, branch):
-    branch.state_0.assign(source.state_0)
-    branch.state_1.assign(source.state_1)
-    branch.control.joint_target_q.assign(source.control.joint_target_q)
-    branch.sim_time = source.sim_time
-    for name in ("applied_tensions", "ramp_start", "ramp_target", "ramp_elapsed"):
-        np.copyto(getattr(branch, name), getattr(source, name))
-    branch.material = deepcopy(source.material)
-    branch.plasticity = deepcopy(source.plasticity)
-    # advance_frame recomputes tendon efforts and the IK work buffers.
+    candidates: list[Annotated[list[ForceCommand], Field(min_length=1)]] = Field(
+        min_length=1
+    )
 
 
 def create_app(device=None, num_tendon=None, ramp_time=None, *, config=CONFIGS):
     cfg = load_config(config)
-    if cfg["solver"]["name"] != "newton":
-        raise ValueError("The lockstep force API requires the Newton solver")
     if cfg.get("actuation", {}).get("mode", "force") != "force":
         raise ValueError("The lockstep force API accepts prescribed tension only")
     if device is not None:
@@ -57,7 +46,6 @@ def create_app(device=None, num_tendon=None, ramp_time=None, *, config=CONFIGS):
     if ramp_time is not None:
         cfg["robot"]["ramp_time"] = ramp_time
     device = cfg["solver"]["device"]
-
 
     @asynccontextmanager
     async def lifespan(app):
@@ -69,22 +57,22 @@ def create_app(device=None, num_tendon=None, ramp_time=None, *, config=CONFIGS):
 
     app = FastAPI(title="SpiRob simulation", lifespan=lifespan)
 
-    def observe(robot, tick):
-        pose = robot.state_0.body_q.numpy()[robot.body_indices[-1]]
-        # Rotate the local distal offset using Warp's (x, y, z, w) quaternion.
-        xyz, w = pose[3:6], pose[6]
-        offset = np.array([0.0, 0.0, -robot.segment_length / 2.0])
-        tip = pose[:3] + offset + 2.0 * np.cross(
-            xyz, np.cross(xyz, offset) + w * offset
-        )
+    def observe(robot, tick, index=0, xyz=None):
+        tip = tips(robot)[index] if xyz is None else xyz
         return {
             "tick": tick,
             "sim_time_s": robot.sim_time,
             "frame_dt_s": robot.frame_dt,
             "ramp_time_s": robot.ramp_time,
             "tip_xyz_m": tip.tolist(),
-            "applied_forces_n": robot.applied_tensions.tolist(),
-            "tendon_angles_deg": np.degrees(robot.tendon_angles).tolist(),
+            "applied_forces_n": robot.applied_tensions.reshape(robot.worlds, -1)[
+                index
+            ].tolist(),
+            "tendon_angles_deg": np.degrees(
+                robot.tendon_angles[np.argsort(cfg["mechanics"]["tendon_order"])]
+                if "tendon_order" in cfg["mechanics"]
+                else robot.tendon_angles
+            ).tolist(),
             "max_force_n": MAX_TENDON_FORCE_N,
         }
 
@@ -124,22 +112,27 @@ def create_app(device=None, num_tendon=None, ramp_time=None, *, config=CONFIGS):
             for action in sequence:
                 validate_forces(action)
 
-        trajectories = []
+        sequences = command.candidates
+        trajectories = [[] for _ in sequences]
+        boundaries = [np.cumsum([action.frames for action in seq]) for seq in sequences]
         with wp.ScopedDevice(device):
-            if app.state.branch is None:
-                app.state.branch = build_simulation(cfg)
-            branch = app.state.branch
-            for sequence in command.candidates:
-                copy_rollout_state(app.state.robot, branch)
-                tick = command.expected_tick
-                trajectory = []
-                for action in sequence:
-                    targets = np.asarray(action.forces_n)
-                    for _ in range(action.frames):
-                        branch.advance_frame(targets)
-                    tick += action.frames
-                    trajectory.append(observe(branch, tick))
-                trajectories.append(trajectory)
+            branch = branch_from(app.state.robot, len(sequences), app.state.branch)
+            app.state.branch = branch
+            for frame in range(1, max(b[-1] for b in boundaries) + 1):
+                targets = np.asarray(
+                    [
+                        seq[min(len(seq) - 1, len(out))].forces_n
+                        for seq, out in zip(sequences, trajectories)
+                    ]
+                )
+                branch.advance_frame(targets.reshape(branch.applied_tensions.shape))
+                finished = [i for i, b in enumerate(boundaries) if frame in b]
+                if finished:
+                    xyz = tips(branch)
+                    for i in finished:
+                        trajectories[i].append(
+                            observe(branch, command.expected_tick + frame, i, xyz[i])
+                        )
         return {"base_tick": command.expected_tick, "trajectories": trajectories}
 
     @app.post("/reset")
@@ -155,7 +148,9 @@ def create_app(device=None, num_tendon=None, ramp_time=None, *, config=CONFIGS):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=CONFIGS, help="Newton simulation configuration")
+    parser.add_argument(
+        "--config", default=CONFIGS, help="Newton simulation configuration"
+    )
     parser.add_argument("--device", help="cpu or cuda:0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--num-tendon", type=int)

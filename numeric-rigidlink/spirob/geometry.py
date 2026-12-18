@@ -1,13 +1,13 @@
-"""Shared hollow-section geometry for the two SpiRob solvers."""
+"""Shared hollow-section geometry for SpiRob."""
 
 import csv
 from pathlib import Path
 
 import numpy as np
 
+from spirob.paths import ASSETS
 
 MAX_TENDON_FORCE_N = 50.0
-from spirob.paths import ASSETS
 
 DEFAULT_GEOMETRY = ASSETS / "taper_arm_geometry_joint.csv"
 

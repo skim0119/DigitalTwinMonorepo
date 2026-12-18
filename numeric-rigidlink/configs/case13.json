@@ -1,7 +1,6 @@
 {
   "robot": {
-    "density": 172.5,
-    "geometry_file": "../assets/taper_arm_geometry_joint.csv"
+    "density": 172.5
   },
   "elasticity": {
     "youngs_modulus_pa": 423254.9122990304,
@@ -9,12 +8,15 @@
     "shear_modulus_pa": 591654.6428545292
   },
   "viscoelasticity": {
-    "branch_ratio": 0.11621328020849395,
-    "relaxation_time_s": 12.477600436997236,
-    "second_branch_ratio": 0.49021087794188173,
-    "second_relaxation_time_s": 2.3974748165522506,
-    "maxwell_total_bend": false,
-    "model": "maxwell"
+    "model": "maxwell",
+    "branch_stiffness": [
+      49187.84172262875,
+      207484.16215132186
+    ],
+    "relaxation_time": [
+      12.477600436997236,
+      2.3974748165522506
+    ]
   },
   "plasticity": {
     "yield_angle_deg": [
@@ -26,12 +28,10 @@
     "softening_max": 0.0032649503594977735,
     "softening_strain": 0.4226686029751143,
     "radial_bend_yield": true,
-    "hardening_ratio": 0.0,
     "plastic_exponent": 4.275449208064981,
-    "cumulative_plastic_softening": false,
     "sliding_threshold_ratio": 0.9036568792754167,
     "bend_yield_spread": 0.33711016771620383,
-    "model": "rotational"
+    "model": "angular"
   },
   "mechanics": {
     "tendon_order": [
@@ -44,9 +44,6 @@
     ],
     "moment_arm_fraction": 0.7970786813218032,
     "mass_scale": 0.2756154382925282,
-    "distal_moment_ratio": 1.0,
-    "distal_yield_ratio": 1.0,
-    "taper_slope_ratio": 1.0,
     "distal_bend_ratio": 0.8765251027184103,
     "joint_bend_scales": [
       1.3753451018821754,
@@ -70,13 +67,11 @@
       0.8065285610645535
     ],
     "tip_moment_fraction": 0.560406337517214,
-    "contact_stiffness": 0.0,
     "fold_base_deg": 33.60741387590254,
     "fold_tip_deg": 30.0,
     "fold_gain": 7.859979313902055,
     "distal_rate_ratio": 5.594141526401338,
     "distal_memory_ratio": 4.178223196528371,
-    "center_guides": true,
     "spatial_yield_ratio": 0.3446292030525706,
     "distal_relaxation_ratio": 1.3254253649878553,
     "bend_xy_ratio": 1.1202778441527295,
@@ -85,7 +80,6 @@
     "breakaway_gain": 0.12020301097983442,
     "guide_span_fraction": 0.39324290247633964,
     "guide_curve_fraction": 0.40078941499874204,
-    "shear_compliance_scale": 0.0,
     "tendon_gains": [
       1.1682889115268984,
       1.4997449451896168,
@@ -112,15 +106,17 @@
       ],
       "distal_ratio": 1.9446174730639683
     },
-    "distal_breakaway_ratio": 1.3690885983911758
+    "distal_breakaway_ratio": 1.3690885983911758,
+    "damping_time_s": 0.0742377949439663
   },
   "schema_version": 1,
   "solver": {
-    "name": "overdamped",
-    "substeps": 4,
-    "damping_time_s": 0.0742377949439663,
-    "output_hz": 60,
-    "device": "cpu"
+    "name": "newton",
+    "integration": "implicit",
+    "device": "cpu",
+    "substeps": 64,
+    "velocity_annealing_rate_s_inv": 0.0,
+    "joint_damping": 0.0
   },
   "run": {},
   "fit": {
@@ -134,6 +130,7 @@
       4,
       5
     ],
-    "yaw_deg": 99.1986309311401
+    "yaw_deg": 99.1986309311401,
+    "status": "initialization_only_requires_refit"
   }
 }

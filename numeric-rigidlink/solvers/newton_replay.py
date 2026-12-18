@@ -9,13 +9,10 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-
 import numpy as np
 
-from spirob.data import legacy_pull_scale, read_command_csv
-
-
 from simulation import build_newton_robot
+from spirob.data import read_command_csv
 
 
 def run_dynamic(args, *, record_state=None):
@@ -23,7 +20,6 @@ def run_dynamic(args, *, record_state=None):
     actuator = getattr(args, "actuation", {})
     routed = actuator.get("mode") == "routed"
     max_pull_mm = actuator.get("max_pull", 0.06) * 1000.0
-    legacy_scale = legacy_pull_scale(actuator)
     if args.num_tendon < 1 or not math.isfinite(args.ramp_time) or args.ramp_time < 0:
         raise ValueError(
             "num-tendon must be positive and ramp-time finite and nonnegative"
@@ -41,7 +37,7 @@ def run_dynamic(args, *, record_state=None):
     else:
         duration = args.duration if args.duration is not None else 2.0
         target = np.zeros(args.num_tendon)
-        target[0] = (legacy_scale if legacy_scale is not None else max_pull_mm) if routed else 1.0
+        target[0] = max_pull_mm if routed else 1.0
         data = np.array(
             [[0, *np.zeros(args.num_tendon)], [max(args.ramp_time, 1e-9), *target]]
         )
@@ -60,7 +56,7 @@ def run_dynamic(args, *, record_state=None):
         poses = robot.state_0.body_q.numpy()[robot.body_indices].copy()
         tip = robot.link_endpoints(poses)[-1]
         tension = robot.tension.numpy().copy() if routed else robot.applied_tensions
-        if routed and (not np.isfinite(poses).all() or not np.isfinite(tension).all()):
+        if not np.isfinite(poses).all() or not np.isfinite(tension).all():
             raise ValueError(f"Non-finite simulation state at {robot.sim_time:.6f} s")
         rows.append(
             [
@@ -73,13 +69,16 @@ def run_dynamic(args, *, record_state=None):
         )
         shapes.append(np.vstack(([0.0, 0.0, 0.0], poses[:, :3], tip)))
         if record_state is not None:
-            record_state(robot.sim_time, robot, tension if routed else values_at(robot.sim_time))
+            record_state(
+                robot.sim_time, robot, tension if routed else values_at(robot.sim_time)
+            )
 
     record()
     args.output.mkdir(parents=True, exist_ok=True)
     viewer = None
     if getattr(args, "usd", False):
         import newton
+
         viewer = newton.viewer.ViewerUSD(output_path=str(args.output / f"{model}.usd"))
     try:
         if viewer is not None:
@@ -144,7 +143,9 @@ def run_dynamic(args, *, record_state=None):
         f.write("\n")
     from spirob.data import simulation_schema
 
-    simulation_schema(args.num_tendon, robot.n, command_unit="mm" if routed else "N").write(prefix.with_suffix(".csv"), rows)
+    simulation_schema(
+        args.num_tendon, robot.n, command_unit="mm" if routed else "N"
+    ).write(prefix.with_suffix(".csv"), rows)
     result = np.asarray(rows)
     fig, axes = plt.subplots(2, 1, figsize=(8, 7), sharex=True)
     axes[0].plot(result[:, 0], result[:, 1:4])

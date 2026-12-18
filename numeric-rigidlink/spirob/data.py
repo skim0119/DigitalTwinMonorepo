@@ -49,27 +49,15 @@ def parse_actuation(content, count, maximum):
     return data
 
 
-def legacy_pull_scale(actuator):
-    if actuator.get("input_units") == "legacy_normalized":
-        return actuator.get("max_pull", 0.06) * 1000 / actuator.get("legacy_command_scale", 1.0)
-    return None
-
-
 def read_command_csv(content, count, actuator):
-    """Decode force or pull commands in the units expected by the simulator."""
-    scale = legacy_pull_scale(actuator)
     routed = actuator.get("mode") == "routed"
-    header = content.partition(b"\n")[0].decode("utf-8-sig")
-    if "cycle_elapsed_s" in header:
-        if routed and scale is None:
-            raise ValueError("Measured load CSVs provide force; routed input requires commanded cable pull")
-        data = parse_experiment(content, count)
-    else:
-        maximum = actuator.get("max_pull", 0.06) * 1000 if routed and scale is None else 50
-        data = parse_actuation(content, count, maximum)
-    if scale is not None:
-        data[:, 1:] *= scale
-    return data
+    if b"cycle_elapsed_s" in content.partition(b"\n")[0]:
+        if routed:
+            raise ValueError("Routed input must contain cable pull in mm")
+        return parse_experiment(content, count)
+    return parse_actuation(
+        content, count, actuator.get("max_pull", 0.06) * 1000 if routed else 50
+    )
 
 
 def parse_experiment(content, count, maximum=50):
@@ -125,55 +113,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 NEWTONS_PER_KGF = 9.80665
-
-
-@dataclass
-class Cycle:
-    number: int
-    time: np.ndarray
-    tensions: np.ndarray
-    position: np.ndarray
-    quaternion: np.ndarray
-
-
-def read_cycle(path):
-    """Read the synchronized tip pose and all measured loads in SI units."""
-    with path.open(newline="", encoding="utf-8-sig") as stream:
-        rows = [row for row in csv.DictReader(stream) if row["body"] == "arm_tip"]
-    if len(rows) < 2:
-        raise ValueError(f"{path} has fewer than two tip samples")
-    tendons = {row["active_tendon"] for row in rows}
-    if len(tendons) != 1:
-        raise ValueError(f"{path} has inconsistent active tendon labels")
-    fields = (
-        "elapsed_s",
-        *(f"tendon_{i}_load_kgf" for i in range(1, 7)),
-        "x_m",
-        "y_m",
-        "z_m",
-        "qx",
-        "qy",
-        "qz",
-        "qw",
-    )
-    data = np.array([[float(row[field]) for field in fields] for row in rows])
-    if not np.isfinite(data).all() or np.any(np.diff(data[:, 0]) <= 0):
-        raise ValueError(
-            f"{path} needs finite pose and load data with strictly increasing times"
-        )
-    if np.any(np.linalg.norm(data[:, 10:14], axis=1) <= 1e-12):
-        raise ValueError(f"{path} contains a zero tip quaternion")
-    return (
-        Cycle(
-            int(rows[0]["cycle"]),
-            data[:, 0],
-            data[:, 1:7] * NEWTONS_PER_KGF,
-            data[:, 7:10],
-            data[:, 10:14],
-        ),
-        int(tendons.pop().split("_")[-1]),
-        rows[0]["run_status"],
-    )
 
 
 @dataclass(frozen=True)
@@ -245,24 +184,10 @@ class CsvSchema:
                 yield row
 
 
-from dataclasses import fields, astuple
+from dataclasses import astuple, fields
 from typing import get_type_hints
 
 EXPERIMENT_SCHEMA = CsvSchema(tuple(field.name for field in fields(ExperimentRow)))
-CYCLE_SCHEMA = CsvSchema(
-    (
-        "cycle",
-        "time_s",
-        *(f"tendon_{i}_N" for i in range(1, 7)),
-        "tip_x_m",
-        "tip_y_m",
-        "tip_z_m",
-        "tip_qx",
-        "tip_qy",
-        "tip_qz",
-        "tip_qw",
-    )
-)
 JOINT_STATE_SCHEMA = CsvSchema(
     (
         "time_s",
