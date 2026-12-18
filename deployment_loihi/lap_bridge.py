@@ -187,7 +187,7 @@ def stream(poll, post, step, teacher, clock=time.monotonic):
     return accepted, seq
 
 
-def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=False):
+def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=False, rigid_tip=False):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Pass the full verified Pi commit")
     cmd = f'set -e\ncd ~/spirob_py_code\ntest "$(git rev-parse HEAD)" = {revision}\ngit diff --quiet HEAD -- research/circle-control research/viscoelastic-balancing control_core pins.json\n'
@@ -200,6 +200,8 @@ def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=
     )
     if teacher:
         cmd += " --teacher"
+    if rigid_tip:
+        cmd+=" --rigid-tip"
     if copy:
         cmd+=" --copy"
     if block is not None:

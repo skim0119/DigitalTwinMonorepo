@@ -345,7 +345,7 @@ def run(rig, gain, net, kind):
 
     rig.log = monitor
     try:
-        track(rig, gain, kalman=True, run_trial=checked)
+        track(rig, gain, kalman=True, run_trial=checked, rigid_tip=getattr(net,"rigid_tip",False))
     finally:
         rig.log = original
 
@@ -418,6 +418,7 @@ if __name__ == "__main__":
     parser.add_argument("--block", type=int, choices=[2, 3])
     parser.add_argument("--state", default="zero")
     parser.add_argument("--copy",action="store_true")
+    parser.add_argument("--rigid-tip", action="store_true")
     args = parser.parse_args()
     model=None
     if args.copy:
@@ -461,6 +462,7 @@ if __name__ == "__main__":
         if net.learning:
             net.memory = PhaseMemory(args.block, args.state)
     net.predictor=model
+    net.rigid_tip = args.rigid_tip
     net.prepared_ring = ring
     run_on_hardware(
         lambda rig: run(rig, gain, net, args.live),
