@@ -132,15 +132,16 @@ To run the example from your workstation, first open an SSH tunnel with
 
 ### Python + control_core (monorepo)
 
-Run from the repo root after `make install`. This reads filtered load with
-simulated motor GPIO. See [control_core](../control_core/README.md).
+Run from the repo root after `make install`. This opens motor 0's GPIO and
+reads filtered feedback without sending a motion command. See
+[control_core](../control_core/README.md).
 
 ```python
 from time import monotonic, sleep
 
 from control_core import open_controller
 
-controller = open_controller("pins.json", [(0, 0)] * 6, motor=0, simulate=True)
+controller = open_controller("pins.json", [(0, 0)] * 6, motor=0)
 try:
     deadline = monotonic() + 5
     while not controller.ready():

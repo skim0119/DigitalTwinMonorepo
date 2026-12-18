@@ -34,20 +34,23 @@ def main():
     except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
         parser.error(f"could not read motor {args.motor} from pins.json: {error}")
 
-    from control_core import open_manual_controller
-
     forward = args.direction in ("forward", "1")
     rpm = args.speed * MAX_RPM
     rate = rpm * STEPS_PER_REV / 60
     sign = 1 if forward else -1
     target = sign * args.steps
-    mode = "Simulated GPIO" if args.dry_run else "Hardware GPIO"
+    mode = "Dry run" if args.dry_run else "Hardware GPIO"
     print(f"{mode} | Motor {args.motor} | {'forward' if forward else 'backward'}", flush=True)
     print(f"  BCM GPIO: STEP {pul}, DIR {direction_pin}", flush=True)
     print(f"  Target: {args.steps} pulses at {rpm:g} RPM ({args.speed:.0%} of {MAX_RPM} RPM)",
           flush=True)
 
-    motors = open_manual_controller(ROOT / "pins.json", motor=args.motor, simulate=args.dry_run)
+    if args.dry_run:
+        return
+
+    from control_core import open_manual_controller
+
+    motors = open_manual_controller(ROOT / "pins.json", motor=args.motor)
     started = time.monotonic()
     result = "Complete"
     try:

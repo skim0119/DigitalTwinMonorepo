@@ -26,25 +26,7 @@ make install
 Source installation needs a C++17 compiler. Use `uv build control_core --wheel`
 to build a wheel for the Pi's architecture and Python version.
 
-## Quick start: simulated jog
-
-Run from the repository root with the environment created by `make install`
-(`.venv/bin/python`). The example advances motor
-0's simulated step counter and reads it through the same API used on the Pi.
-
-```python
-from time import sleep
-
-from control_core import open_manual_controller
-
-controller = open_manual_controller("pins.json", max_rate=100, motor=0, simulate=True)
-try:
-    controller.manual_command(0, rate=100, target=5)
-    sleep(0.1)
-    print(controller.status()[0][1])  # Session-relative step count
-finally:
-    controller.stop()
-```
+## Usage examples
 
 For a live force-control loop, see [`debug/PID_multi.py`](../debug/PID_multi.py).
 For position commands and experiment integration, see the
@@ -101,13 +83,11 @@ open_controller(
     config_path: str | Path | dict,
     step_bounds: Sequence[tuple[int, int]] | None = None,
     *,
-    stream_gpio_port: int | None = None,
+    port_stream_gpio: int = 5050,
     max_force: float | None = None,
     max_rate: float | None = None,
-    simulate: bool = False,
     motor: int | None = None,
     max_tightening_steps: int = 0,
-    manual_motion: bool = False,
     skip_motor: int | None = None,
     allow_missing_sensors: bool = False,
 ) -> Controller
@@ -116,7 +96,6 @@ open_manual_controller(
     config_path: str | Path | dict,
     *,
     max_rate: float = 800,
-    simulate: bool = False,
     motor: int | None = None,
 ) -> Controller
 
@@ -127,12 +106,10 @@ safety_limits(config: dict) -> tuple[float, float]
 | --- | --- |
 | `config_path` | A settings path such as `"pins.json"` from the checkout root, a `pathlib.Path`, or the decoded JSON dictionary. |
 | `step_bounds` | Six integer `(low, high)` pairs in motor order, including disabled motors. Each pair must contain zero and satisfy `low < high`. For example, `[(-200, 500)] * 6` gives each motor the same session-relative range. `None` leaves travel uncapped up to the native counter range. |
-| `stream_gpio_port` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. The older `port=` keyword remains accepted for compatibility. |
+| `port_stream_gpio` | Match the port used by `stream-gpio -p PORT`. Defaults to 5050 when omitted. It identifies the streamer's local Unix feedback socket and is the destination for UDP motor-rate telemetry. The controller does not listen on this port. |
 | `max_force`, `max_rate` | Positive caps in kgf and steps/s. For `open_controller()`, `None` uses the rig limit from the settings. An explicit cap cannot exceed that limit. |
-| `simulate` | `True` runs the controller and updates its step counters without opening or driving motor GPIO. Force and position modes still need a feedback source, such as the live streamer or a test socket. |
 | `motor`, `skip_motor` | A zero-based index from 0 to 5. `motor` enables only that motor. `skip_motor` enables the other five. Supply at most one. |
 | `max_tightening_steps` | A nonnegative count of cumulative tightening pulses per motor. Zero disables this cap. |
-| `manual_motion` | `True` selects rate-based jogging with `manual_command()`, using caller-supplied step bounds if given. This mode runs without HX711 feedback or measured tension protection. Use `open_manual_controller()` for ordinary bench jogging. |
 | `allow_missing_sensors` | `True` allows force control on channels with usable feedback while motion pauses on channels without it. |
 
 `safety_limits()` accepts the decoded rig settings and returns
@@ -230,17 +207,16 @@ to stop the controller even if a command fails.
 
 ### Typical force-control loop
 
-This example shows the lifecycle for a one-second hold with motor GPIO
-simulated. It still consumes live feedback, so run it on an idle Pi with
-the streamer running and the live PID controller stopped. Run from the
-checkout root.
+This live example commands motor 0 to hold 0.1 kgf for one second. Run from
+the checkout root on the Pi with the streamer running and the rig prepared
+for motion. Stop any other controller before opening this one.
 
 ```python
 from time import monotonic, sleep
 
 from control_core import open_controller
 
-controller = open_controller("pins.json", motor=0, simulate=True)
+controller = open_controller("pins.json", motor=0)
 try:
     startup_deadline = monotonic() + 5.0
     while not controller.ready():
