@@ -16,14 +16,13 @@ import numpy as np
 import viser
 import warp as wp
 
-from board_http import Handler as BoardHandler
 from rotations import inverse, rotate
 from simulation import TENDON_ORDER, build_simulation
 from spirob.config import load_config
 from spirob.data import NEWTONS_PER_KGF
 from visualization.interactive import InteractiveView
 
-from .board import Board
+from .board import Board, TwinBoardHandler
 from .config import load_settings
 from .control import Actuator, Feedback, Shared
 from .experiment import TwinExperiments, upload_handler
@@ -130,6 +129,12 @@ def main():
             server = viser.ViserServer(host="0.0.0.0", port=args.port)
             stack.callback(server.stop)
         view = InteractiveView(robot, server, model_viewer=model_viewer, actuator=cfg.get("actuation"))
+        view.view_zoom.value = 1.5
+        view.reset_view()
+
+        @server.on_client_connect
+        def minimize_controls(client):
+            client.gui.main_panel.minimize()
         display = TwinDisplay(view, mocap, shared)
         original_reset = view.reset
 
@@ -150,7 +155,7 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
-        serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
+        serve(stack, ("0.0.0.0", args.debug_port), TwinBoardHandler, board=board)
         serve(stack, ("0.0.0.0", args.experiment_port),
               upload_handler(runner, "/repo/experiment-runner/experiment_runner/config.ini"))
         serve(stack, ("0.0.0.0", args.monitor_port),
