@@ -8,6 +8,40 @@ While the tools and scripts are intended for general use, their style and arrang
 I expect some of the tools and directions provided here can be reused in future research, especially with AI tools to make them easier to migrate and adopt.
 In fact, the motivation for this set of tools is to centralize experimental protocols to assist AI, provide experimental APIs to hand over parts of experiments within safety limits, and set up a digital twin with the same API for more advanced operations.
 
+## Install on the Raspberry Pi
+
+On Raspberry Pi OS, install the system packages from a terminal on the Pi.
+
+```sh
+sudo apt update
+sudo apt install build-essential libboost-dev device-tree-compiler python3-dev python3-venv
+```
+
+- `build-essential` and `libboost-dev` provide Make, a C++ compiler, and the Boost.Beast headers for the GPIO streamer.
+- `device-tree-compiler` provides `dtc` to build the HX711 overlay. The running kernel also needs the HX711 IIO driver.
+- `python3-dev` and `python3-venv` provide development headers and virtual environment support for the system Python.
+
+Use the Pi account that owns the checkout. The mocap bridge needs a ROS 2
+workspace configured to publish on `/poses`. Use the system Python that
+matches your ROS 2 installation (Python 3.11 or newer).
+
+```sh
+cd ~/spirob_py_code
+make setup-pi
+systemctl status "spirob-gpio@$USER.service" "spirob-mocap@$USER.service" "spirob-experiment@$USER.service"
+```
+
+`make install` creates or reuses `.venv` and installs the local Python packages
+in editable mode. Pass `PYTHON=/path/to/python3` to choose the interpreter when
+creating a new environment. `make setup-pi` installs those packages into
+`.venv`, builds the streamer, and enables the GPIO, mocap, and experiment
+runner services at boot. Install the system packages before running it.
+
+Before setup, remove any process launch blocks from `~/.bashrc` and stop
+manually launched copies of the services. See the
+[Pi service guide](deploy/README.md) for connecting to the experiment server
+over SSH and uninstalling the services with `make remove-pi`.
+
 ## Brief description of available tools
 
 This is a monorepo in which most subfolders are independent and may have their own installation or setup procedures.
@@ -29,30 +63,6 @@ The main repository contains shared configurations and support scripts that may 
 | [`scam/`](scam/README.md) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation |
 
 See the [debug tools README](debug/README.md) for Xbox jogging and PID tuning.
-
-## Install on the Raspberry Pi
-
-Use the Pi account that owns the checkout. You’ll need a C++17 compiler,
-Boost headers, and a ROS 2 workspace configured to publish mocap on
-`/poses`. Use the system Python that matches your ROS 2 installation
-(Python 3.11 or newer).
-
-```sh
-cd ~/spirob_py_code
-make setup-pi
-systemctl status "spirob-gpio@$USER.service" "spirob-mocap@$USER.service" "spirob-experiment@$USER.service"
-```
-
-`make install` creates or reuses `.venv` and installs the local Python packages
-in editable mode. Pass `PYTHON=/path/to/python3` to choose the interpreter when
-creating a new environment. `make setup-pi` installs those packages into
-`.venv`, builds the streamer, and enables the GPIO, mocap, and experiment
-runner services at boot.
-
-Before setup, remove any process launch blocks from `~/.bashrc` and stop
-manually launched copies of the services. See the
-[Pi service guide](deploy/README.md) for connecting to the experiment server
-over SSH and uninstalling the services with `make remove-pi`.
 
 ## Our Raspberry Pi setup
 

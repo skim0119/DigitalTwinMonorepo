@@ -29,7 +29,7 @@ $(VENV)/bin/python:
 setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }
 	@modprobe -n hx711 || { echo "The running kernel needs the HX711 IIO driver." >&2; exit 1; }
-	@command -v dtc >/dev/null || sudo apt-get install -y device-tree-compiler
+	@command -v dtc >/dev/null || { echo "Missing dtc. Run sudo apt install device-tree-compiler before make setup-pi." >&2; exit 1; }
 	$(MAKE) install VENV=.venv
 	$(MAKE) -C stream-gpio stream-gpio spirob-hx711.dtbo
 	sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/
