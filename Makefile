@@ -5,7 +5,7 @@ SPIROB_USER ?= $(shell id -un)
 SYSTEMD_DIR := /etc/systemd/system
 PI_SERVICES := spirob-gpio spirob-mocap spirob-experiment spirob-debug-board
 PI_UNITS := $(addsuffix @$(SPIROB_USER).service,$(PI_SERVICES))
-PI_TEMPLATES := $(addprefix deploy/,$(addsuffix @.service,$(PI_SERVICES)))
+PI_TEMPLATES := $(addprefix systemd/,$(addsuffix @.service,$(PI_SERVICES)))
 PI_UNIT_FILES := $(addprefix $(SYSTEMD_DIR)/,$(notdir $(PI_TEMPLATES)))
 INSTALLED_PI_UNITS = $(patsubst %@.service,%@$(SPIROB_USER).service,$(notdir $(wildcard $(PI_UNIT_FILES))))
 

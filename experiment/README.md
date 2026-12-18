@@ -33,7 +33,7 @@ already done so. Run `make install` from the repository root to set up the
 shared environment. Both scripts use the installed runner and write pose and
 force samples from RAM after motion stops. Keep the GPIO streamer and mocap publisher running with
 rigid body names beginning with `arm_` on `/poses`. Both collectors take the
-hardware lock directly. See the [Pi sensor service setup](../deploy/README.md)
+hardware lock directly. See the [Pi sensor service setup](../systemd/README.md)
 for starting the streamer and bridge before a run.
 From the repository root on Spirob:
 
