@@ -117,6 +117,19 @@ class Supervisor:
                 self.stop("abrupt load change")
         self.last_load = (now, loads.copy())
 
+    def due(self, now, slot, last):
+        """Use a recent observation near the slot, leaving time for the solve."""
+        if self.frame is None or self.pending is not None:
+            return False
+        if now - slot > 0.12 or (last is not None and now - last > 0.32):
+            self.stop("missed fresh observation")
+        age = now - self.frame[2]
+        return (
+            0 <= age <= 0.045
+            and now >= slot - 0.035
+            and (last is None or now - last >= 0.19)
+        )
+
     def request(self, now, loads):
         self.check(now, loads)
         if self.pending is not None:
