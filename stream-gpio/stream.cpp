@@ -195,12 +195,11 @@ namespace {
 struct Options {
     unsigned short port = 5050;
     bool dry_run = false;
-    std::filesystem::path config_path;
     bool debug_sensor = false;
 };
 
 std::optional<int> parse_args(int argc, char** argv, Options& options) {
-    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--debug-sensor] [--config PATH] [-p PORT]\n";
+    constexpr auto help_msg = "Usage: ./stream-gpio [--dry-run] [--debug-sensor] [-p PORT]\n";
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--help") {
@@ -213,10 +212,6 @@ std::optional<int> parse_args(int argc, char** argv, Options& options) {
         }
         if (arg == "--debug-sensor") {
             options.debug_sensor = true;
-            continue;
-        }
-        if (arg == "--config" && i + 1 < argc) {
-            options.config_path = argv[++i];
             continue;
         }
         // Custom Port
@@ -250,7 +245,7 @@ int main(int argc, char** argv) {
         if (!options.dry_run)
             acceptor = tcp::acceptor(io, {address, listen_port});
 
-        const auto config = Hx711::load_config(options.config_path.empty() ? Hx711::default_config(argv[0]) : options.config_path);
+        const auto config = Hx711::load_config(Hx711::default_config(argv[0]));
         GpioRegisters gpio(false);
 
         std::optional<udp::endpoint> endpoint;
