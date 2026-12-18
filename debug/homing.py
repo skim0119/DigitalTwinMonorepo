@@ -100,13 +100,13 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
             if last is not None:
                 if now - last[0] > 0.35:
                     return "lost force feedback", first, last
-                controller.command([None] * 6, ttl=min(0.15, deadline - now))
+                controller.command([None] * 6, command_timeout_s=min(0.15, deadline - now))
                 previous = None
                 velocity.fill(0)
             continue
         stamp, xyz = pose
         if stamp == previous_stamp or now - stamp > POSE_MAX_AGE_S:
-            controller.command([None] * 6, ttl=min(0.15, deadline - now))
+            controller.command([None] * 6, command_timeout_s=min(0.15, deadline - now))
             previous = None
             velocity.fill(0)
             continue
@@ -165,7 +165,7 @@ def home(controller, poll_pose, write_row, xy_tol_mm, deadline, tilt_tol_deg, so
                     pulse = np.clip(pulse - step * (gain.T @ residual + pulse), 0, CAP - PRELOAD)
             desired = PRELOAD + pulse
         cmd += np.clip(desired - cmd, -RATE * dt, RATE * dt)
-        controller.command(cmd.tolist(), ttl=min(0.15, deadline - now))
+        controller.command(cmd.tolist(), command_timeout_s=min(0.15, deadline - now))
         write_row((now - start, phase, x, y, z, lateral, tilt, *cmd, *loads))
         if centered and np.all(cmd == PRELOAD) and max(abs(loads - PRELOAD)) <= FORCE_TOL_KGF:
             if settled is None:

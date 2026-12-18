@@ -78,29 +78,29 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2, None, None, None, None, None], ttl=0.35)
+        self.controller.command([0.2, None, None, None, None, None], command_timeout_s=0.35)
         self.wait_for(lambda: self.controller.status()[0][1] >= 6)
 
     def test_missing_force_target_idles_only_that_motor(self):
-        self.controller.command([0.2, None, None, None, None, None], ttl=0.25)
+        self.controller.command([0.2, None, None, None, None, None], command_timeout_s=0.25)
         self.wait_for(lambda: self.controller.status()[0][1] == 3)
         self.assertEqual(self.controller.status()[1][1:], (0, 0))
-        self.controller.command([None, 0.2, None, None, None, None], ttl=0.25)
+        self.controller.command([None, 0.2, None, None, None, None], command_timeout_s=0.25)
         self.wait_for(lambda: self.controller.status()[1][1] == 3)
         self.assertEqual(self.controller.status()[0][1:], (3, 0))
-        self.controller.command([0, None, None, None, None, None], ttl=0.25)
+        self.controller.command([0, None, None, None, None, None], command_timeout_s=0.25)
         self.wait_for(lambda: self.controller.status()[0][1] < 3)
 
     def test_force_all_channels_respects_step_bounds(self):
-        self.controller.command([0.2] * 6, ttl=0.2)
+        self.controller.command([0.2] * 6, command_timeout_s=0.2)
         self.wait_for(lambda: all(steps == 3 for _, steps, _ in self.controller.status()))
         self.wait_for(lambda: all(speed == 0 for _, _, speed in self.controller.status()))
 
     def test_expired_command_stops_and_cannot_restart(self):
-        self.controller.command([0.2] * 6, ttl=0.03)
+        self.controller.command([0.2] * 6, command_timeout_s=0.03)
         time.sleep(0.05)
         with self.assertRaisesRegex(RuntimeError, "expired"):
-            self.controller.command([0] * 6, ttl=0.1)
+            self.controller.command([0] * 6, command_timeout_s=0.1)
         self.wait_for(lambda: all(speed == 0 for _, _, speed in self.controller.status()))
 
     def test_duplicate_timestamps_do_not_refresh_sensor_deadline(self):
@@ -108,7 +108,7 @@ class NativeControllerTest(unittest.TestCase):
 
         def refresh_until_stale():
             try:
-                self.controller.command([0.2] * 6, ttl=0.2)
+                self.controller.command([0.2] * 6, command_timeout_s=0.2)
             except RuntimeError as error:
                 self.assertIn("stale", str(error))
                 return True
@@ -118,7 +118,7 @@ class NativeControllerTest(unittest.TestCase):
         self.wait_for(lambda: all(speed == 0 for _, _, speed in self.controller.status()))
 
     def test_invalid_sample_pauses_until_two_fresh_conversions(self):
-        self.controller.command([0.08] * 6, ttl=0.25)
+        self.controller.command([0.08] * 6, command_timeout_s=0.25)
         self.wait_for(lambda: self.controller.status()[0][2] > 0)
         self.motor_only = 1
         self.wait_for(lambda: self.controller.status()[0][2] == 0)
@@ -126,7 +126,7 @@ class NativeControllerTest(unittest.TestCase):
 
         self.publish = False
         self.motor_only = None
-        self.controller.command([0.08] * 6, ttl=0.25)
+        self.controller.command([0.08] * 6, command_timeout_s=0.25)
         time.sleep(0.04)
         self.assertEqual(self.controller.status()[0][1:], (paused_steps, 0))
 
@@ -143,11 +143,11 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2] * 6, ttl=0.2)
+        self.controller.command([0.2] * 6, command_timeout_s=0.2)
         self.wait_for(lambda: self.controller.tightening_steps(2) == 2)
         self.assertEqual([step for _, step, _ in self.controller.status()], [0, 0, 2, 0, 0, 0])
         with self.assertRaisesRegex(RuntimeError, "Tightening STEP limit"):
-            self.controller.command([0.2] * 6, ttl=0.2)
+            self.controller.command([0.2] * 6, command_timeout_s=0.2)
 
     def test_skipped_motor_ignores_missing_sensor_and_never_moves(self):
         self.controller.stop()
@@ -159,7 +159,7 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2] * 6, ttl=0.2)
+        self.controller.command([0.2] * 6, command_timeout_s=0.2)
         self.wait_for(lambda: all(self.controller.tightening_steps(i) > 0
                                   for i in (0, 1, 3, 4, 5)))
         self.assertEqual(self.controller.status()[2], (0, 0, 0))
@@ -174,14 +174,14 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2] * 6, ttl=0.2)
+        self.controller.command([0.2] * 6, command_timeout_s=0.2)
         self.wait_for(lambda: all(self.controller.tightening_steps(i) > 0
                                   for i in (0, 1, 3, 4, 5)))
         self.assertEqual(self.controller.status()[2], (0, 0, 0))
 
         deadline = time.monotonic() + 1.1
         while time.monotonic() < deadline:
-            self.controller.command([0.2] * 6, ttl=0.2)
+            self.controller.command([0.2] * 6, command_timeout_s=0.2)
             time.sleep(0.03)
         self.assertEqual(self.controller.status()[2], (0, 0, 0))
         self.missing_motor = None
@@ -196,17 +196,17 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2] * 6, ttl=0.2, gains=(0, 0, 0))
+        self.controller.command([0.2] * 6, command_timeout_s=0.2, gains=(0, 0, 0))
         time.sleep(0.04)
         self.assertEqual(self.controller.tightening_steps(2), 0)
-        self.controller.command([0.2] * 6, ttl=0.2, gains=(550, 0, 0))
+        self.controller.command([0.2] * 6, command_timeout_s=0.2, gains=(550, 0, 0))
         self.wait_for(lambda: self.controller.tightening_steps(2) >= 1)
-        self.controller.command([0.2] * 6, ttl=0.2, gains=(0, 0, 0))
+        self.controller.command([0.2] * 6, command_timeout_s=0.2, gains=(0, 0, 0))
         self.wait_for(lambda: self.controller.status()[2][2] == 0)
         self.assertEqual(self.controller.status()[1], (0, 0, 0))
 
     def test_over_tension_uses_unfiltered_conversion(self):
-        self.controller.command([0.2] * 6, ttl=0.2)
+        self.controller.command([0.2] * 6, command_timeout_s=0.2)
         self.force = 1.1
 
         def faulted():
@@ -220,7 +220,7 @@ class NativeControllerTest(unittest.TestCase):
         self.wait_for(faulted)
 
     def test_feedback_disconnect_faults_active_controller(self):
-        self.controller.command([0.2] * 6, ttl=0.25)
+        self.controller.command([0.2] * 6, command_timeout_s=0.25)
         self.streaming.clear()
 
         def disconnected():
@@ -243,10 +243,10 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.2] * 6, ttl=0.25, gains=(0, 1000, 1000))
+        self.controller.command([0.2] * 6, command_timeout_s=0.25, gains=(0, 1000, 1000))
         self.wait_for(lambda: self.controller.status()[2][2] >= 8)
         for target in (0.21, 0.22, 0.23):
-            self.controller.command([target] * 6, ttl=0.25)
+            self.controller.command([target] * 6, command_timeout_s=0.25)
             deadline = time.monotonic() + 0.025
             while time.monotonic() < deadline:
                 speed = self.controller.status()[2][2]
@@ -255,7 +255,7 @@ class NativeControllerTest(unittest.TestCase):
                 time.sleep(0.002)
 
     def test_output_filter_and_term_snapshot(self):
-        self.controller.command([0.2] * 6, ttl=0.25)
+        self.controller.command([0.2] * 6, command_timeout_s=0.25)
         self.wait_for(lambda: self.controller.pid_status()[0][-1] > 0)
         _, _, p, i, d, ff, requested, filtered = self.controller.pid_status()[0]
         self.assertAlmostEqual(p + i + d + ff, requested)
@@ -273,11 +273,11 @@ class NativeControllerTest(unittest.TestCase):
         )
         self.addCleanup(self.controller.stop)
         self.wait_for(self.controller.ready)
-        self.controller.command([0.05] * 6, ttl=0.25, target_rates=[1.0] * 6)
+        self.controller.command([0.05] * 6, command_timeout_s=0.25, target_rates=[1.0] * 6)
         self.wait_for(lambda: self.controller.status()[2][2] > 0)
         self.assertLess(self.controller.status()[2][2], 50)
         self.wait_for(lambda: self.controller.status()[2][2] > 50)
-        self.controller.command([0.05] * 6, ttl=0.25, target_rates=[-1.0] * 6)
+        self.controller.command([0.05] * 6, command_timeout_s=0.25, target_rates=[-1.0] * 6)
         self.wait_for(lambda: self.controller.status()[2][2] == 0)
         self.wait_for(lambda: self.controller.status()[2][2] < 0)
         self.force = 1.1

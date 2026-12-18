@@ -114,7 +114,7 @@ for an individual run.
 controller.command(
     targets: Sequence[float | None],
     *,
-    ttl: float,
+    command_timeout_s: float,
     gains: Sequence[float] | None = None,
     target_rates: Sequence[float] | None = None,
 ) -> None
@@ -126,7 +126,7 @@ motor's target. Disabled motor entries are ignored. For example, to hold
 motor 0 at 0.2 kgf while leaving the other five without targets:
 
 ```python
-controller.command([0.2, None, None, None, None, None], ttl=0.2)
+controller.command([0.2, None, None, None, None, None], command_timeout_s=0.2)
 ```
 
 **Use `target_rates` for a planned force ramp.** It contains six finite rates
@@ -138,14 +138,14 @@ hold, omit `target_rates` or pass zeros.
 
 ![Illustrative force ramp](docs/command-targets.svg)
 
-**Refresh before the command expires.** The `ttl` parameter is the command's
-time to live in seconds. It must be greater than zero and at most 0.35. To hold a
-target for one second, you can send it every 50 ms with `ttl=0.2`. Each
+**Command refresh timeout.** `command_timeout_s` sets how long the controller
+waits for the next command, in seconds. It must be greater than zero and at most 0.35. To hold a
+target for one second, you can send it every 50 ms with `command_timeout_s=0.2`. Each
 send renews the deadline. If refreshes stop, the last command expires and
 the controller ends the session. The example below illustrates a 100 ms
-refresh interval with `ttl=0.2` (200 ms).
+refresh interval with `command_timeout_s=0.2` (200 ms).
 
-![Three command refreshes and the last command's expiration](docs/command-ttl.svg)
+![Three command refreshes and the last command's expiration](docs/command-refresh-timeout.svg)
 
 **Leave `gains` omitted for normal runs.** The controller loads `kp`, `ki`,
 and `kd` from `pins.json` at startup. The optional three-item sequence
@@ -209,7 +209,7 @@ try:
     targets = [0.1, None, None, None, None, None]
     end = monotonic() + 1.0
     while monotonic() < end:
-        controller.command(targets, ttl=0.2)
+        controller.command(targets, command_timeout_s=0.2)
         load_kgf, steps, rate = controller.status()[0]
         print(f"{load_kgf:.3f} kgf, {steps} steps, {rate:.1f} steps/s")
         sleep(0.05)
