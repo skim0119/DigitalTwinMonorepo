@@ -21,7 +21,7 @@ class Candidate:
         self.rise_until = -np.inf
         self.event = -1000
 
-    def step(self, load_N, command_N, send=None, *, now=None, memory_s=0.):
+    def step(self, load_N, command_N, send=None, *, now=None, memory_s=0., prediction=None):
         p = self.p
         i = self.n
         load_N = np.asarray(load_N, float)
@@ -46,7 +46,10 @@ class Candidate:
                 raise ValueError("Dual requires a voltage ADD join, not recurrent_lif")
             # One non-spiking dendrite per soma. Use integer cN input on both
             # branches. The dendrite keeps integrating across somatic resets.
-            counts = np.rint(abs(load_N - self.pred) * 100).astype(int)
+            innovation = load_N - self.pred
+            if prediction is not None:
+                innovation -= prediction
+            counts = np.rint(abs(innovation) * 100).astype(int)
             dr = np.clip(counts - self.deadband_cn, 0, 32) * (i - self.last > p["blank_ticks"])
             self.dendrite = self.dendrite * 3072 // 4096 + 32 * dr
             self.v = self.v * 512 // 4096 + 144 * dr + self.dendrite
@@ -122,12 +125,12 @@ class TimedReflex:
             candidate.p = dict(candidate.p, rise_N=self.rise_N)
         return candidate
 
-    def step(self, now, loads, cmd, theta, gain):
+    def step(self, now, loads, cmd, theta, gain, prediction=None):
         if self.last is not None and now - self.last > 0.2:
             self.net = self.new_candidate()
         self.last = now
         drive, spikes, event, request = self.net.step(
-            loads * 9.80665, cmd * 9.80665, now=now, memory_s=self.memory_s)
+            loads * 9.80665, cmd * 9.80665, now=now, memory_s=self.memory_s, prediction=prediction)
         self.release = request * (self.amplitude / 0.15)
         return dict(
             **(dict(dendrite=self.net.dendrite.tolist(), soma=self.net.v.tolist())
