@@ -49,7 +49,6 @@ The main repository contains shared configurations and support scripts that may 
 | [`scam/`](scam/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | ElasticaSCAM methods for detecting contact along a Cosserat rod. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`deployment_loihi/`](deployment_loihi/README.md) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Offline replay of the spiking tendon controller on an emulator or Loihi 1. | Emulator or Loihi 1 host | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`numeric-elastica/`](numeric-elastica/) | ![Numerical](https://img.shields.io/badge/Numerical-BE185D?style=flat-square) | Package scaffold for Elastica-based rod modeling. | Research workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`scripts/`](scripts/) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) | Shared helpers for Pi setup, dataset sync, and motor calibration. | Raspberry Pi or workstation | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 
 See the [debug tools README](debug/README.md) for Xbox jogging and PID tuning.
 
