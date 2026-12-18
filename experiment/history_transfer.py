@@ -148,8 +148,10 @@ class Guard:
         )
 
 
-def record(rig, steps, recovery):
-    guard = Guard()
+def record(rig, steps, recovery, *, cycles=None):
+    guard = Guard() if cycles is None else cycles
+    if cycles is not None and (recovery or rig.limit != cycles.cutoff):
+        raise RuntimeError("Incompatible cycle or hardware limit")
     write, spin, refresh = rig.log, rig.spin, rig.refresh_command
     actual = BASE.copy()
     recent = []
@@ -161,6 +163,9 @@ def record(rig, steps, recovery):
             e["nominal"] = e["command"]
             e["command"] = actual.tolist()
             e["scale"] = guard.factor
+            if cycles is not None:
+                e["frame_age"] = now - guard.fresh
+                e["return_only"] = guard.return_only
             e["motor_status"] = [list(s) for s in rig.controller.status()]
         write(e)
         if e["kind"] == "arm_poses":
@@ -179,6 +184,15 @@ def record(rig, steps, recovery):
                         raise RuntimeError("No preload response")
                 if recovery and max(abs(v[1]) for v in e["motor_status"]) > 280:
                     raise RuntimeError("Recovery travel limit")
+            if cycles is not None and guard.return_only:
+                if max(abs(f - BASE)) > 0.035 or max(abs(actual - BASE)) > 1e-6:
+                    guard.settled_at = None
+                elif guard.settled_at is None:
+                    guard.settled_at = now
+                elif now - guard.settled_at >= 2:
+                    raise RuntimeError("Tracking warning, returned to verified preload")
+                if now - guard.warning_time > 12:
+                    raise RuntimeError("Preload unverified after tracking warning")
             recent.append((now, f))
             if len(recent) > 300:
                 del recent[:100]
@@ -190,6 +204,8 @@ def record(rig, steps, recovery):
     while True:
         spin(0.025)
         now = time.monotonic()
+        if cycles is not None:
+            guard.timing(now)
         if now - start > 50:
             raise RuntimeError("Preflight timeout")
         if (
@@ -201,7 +217,8 @@ def record(rig, steps, recovery):
             continue
         f = np.array([s[0] for s in rig.controller.pid_status()])
         check_load(f, rig.limit, None, 0.0)
-        if guard.stable is not None and now - guard.stable >= 12 and guard.n > 120:
+        window = cycles.window if cycles is not None else 12
+        if guard.stable is not None and now - guard.stable >= window and guard.n > 120:
             if recovery:
                 if f.min() < 0.025 or f.max() > 0.60 or f.sum() > 1.95:
                     raise RuntimeError("Unexpected held load")
@@ -214,6 +231,8 @@ def record(rig, steps, recovery):
 
     def guarded_spin(dt):
         spin(dt)
+        if cycles is not None:
+            guard.timing(time.monotonic())
         if time.monotonic() - guard.fresh > 0.235:
             raise RuntimeError("Stale markers")
 
@@ -236,6 +255,8 @@ def record(rig, steps, recovery):
             actual[:] = f
         limit = (0.08 if recovery else 0.5) * dt
         desired = BASE + (rig.targets - BASE) * guard.factor
+        if cycles is not None:
+            desired = guard.constrain(time.monotonic(), actual, desired)
         actual[:] += np.clip(desired - actual, -limit, limit)
         rig.targets = actual.copy()
         refresh()
@@ -245,6 +266,8 @@ def record(rig, steps, recovery):
     def program():
         for phase, d, u in steps:
             yield phase, d, u
+            if cycles is not None and phase == "final" and guard.return_only:
+                raise RuntimeError("Tracking warning near end of run, check preload")
             if phase in ("baseline", "final") or phase.endswith(
                 ("_observe", "_recover")
             ):
@@ -256,6 +279,17 @@ def record(rig, steps, recovery):
 
     try:
         trial(rig, "history", sequence=program())
+    except (RuntimeError, KeyboardInterrupt):
+        if cycles is not None and recent:
+            log(
+                dict(
+                    kind="last_measured_before_stop",
+                    load=recent[-1][1].tolist(),
+                    sample_monotonic_s=recent[-1][0],
+                    max_gap_s=guard.longest,
+                )
+            )
+        raise
     finally:
         print("Last controller sample", rig.controller.status(), flush=True)
 
