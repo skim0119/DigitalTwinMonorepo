@@ -15,7 +15,9 @@ individual noisy measurements as an independent physical trial.
 
 ## Start
 
-Install and start Docker with Compose v2, then run from the repository root.
+Install and start Docker with Compose v2. The host also needs Git and
+Python 3.9 or newer for configuration and `make` for the launcher. Run from
+the repository root.
 
 ```sh
 make create-digital-twin
@@ -30,10 +32,10 @@ make create-digital-twin
   same state as server-sent events every 100 ms.
 - The experiment server listens at `http://127.0.0.1:8000`.
 
-The ports bind to local loopback. On a workstation, forward them through SSH
-to use the viewer from another computer. To stop the container, run
-`make stop-digital-twin`. Inspect messages with
-`docker compose -f digital-twin/compose.yaml logs -f`.
+These are the default ports and they bind to local loopback. On a workstation,
+forward them through SSH to use the viewer from another computer. To stop the
+container, run `make stop-digital-twin`. Inspect messages with
+`make digital-twin-logs`.
 
 ## Run an experiment
 
@@ -51,7 +53,7 @@ value as kgf even when the query says `unit=N`. Blank tendon values release
 that motor's controller. The twin rejects targets over the selected numeric
 model's 50 N force limit or the configured rig limit.
 
-Each run is kept under [data/digital-twin/runs](../data/digital-twin/runs/),
+By default, each run is kept under [data/digital-twin/runs](../data/digital-twin/runs/),
 which is Git-ignored. The folder contains the usual actuation, controls,
 poses, run metadata, diagnostics and result files. `twin.json` records the
 resolved model, twin settings, rig settings, device and repository revision.
@@ -65,20 +67,52 @@ share the simulated motor and sensor response with the experiment server.
 Models with another tendon count can be viewed but cannot use the six-motor
 experiment and debug-board interfaces.
 
-## Choose a model or configure the virtual rig
+## Configure the twin
 
-Select a configuration maintained in numeric-rigidlink. After changing a model
-or settings file, rerun the command to restart the service.
+The central configuration is [settings.json](settings.json). It selects the
+arm model and device and contains all virtual motor, sensor and mocap settings.
+To make changes that stay local across rebuilds and Git updates, copy it once
+and edit the copy.
 
 ```sh
-make create-digital-twin TWIN_CONFIG=configs/maxwell.json
-make create-digital-twin TWIN_CONFIG=configs/digital-twin-routed.json
-# NVIDIA workstation with Docker GPU support and Compose 2.30 or newer
-make create-digital-twin TWIN_DEVICE=cuda:0
+cp digital-twin/settings.json digital-twin/settings.local.json
+# Edit digital-twin/settings.local.json, then apply it
+make create-digital-twin
 ```
 
+The local file is Git-ignored. When it exists, `make create-digital-twin`
+loads it automatically. Otherwise the command uses the tracked `settings.json`.
+To select another profile for a run, use
+`make create-digital-twin TWIN_SETTINGS=path/to/settings.json`. Older profiles
+without a `runtime` section inherit that section from the tracked defaults.
+The command rebuilds as needed and recreates the container, so edits take
+effect on every run. Recreating interrupts an active simulated experiment.
+Recordings and the Docker kernel cache are preserved.
+
+| Section | What to edit |
+| --- | --- |
+| `runtime.model_config` | Path relative to `numeric-rigidlink/`, such as `configs/digital-twin-routed.json` |
+| `runtime.device` | `cpu` or a CUDA device such as `cuda:0`. CUDA uses the Docker GPU configuration and requires an NVIDIA host with Docker GPU support and Compose 2.30 or newer. |
+| `runtime.bind_host`, `runtime.ports` | Host IP address and ports for the experiment server, debug board, monitor and viewer. The command prints the resulting addresses. |
+| `runtime.recordings_dir` | Git-ignored output directory under the repository's `data/` directory |
+| `seed` | Random seed for the simulated measurements |
+| `motor` | Command delay, steps per mm, force per step for force models, and backlash |
+| `load_cell` | Sample rate, delay, noise and per-motor bias |
+| `mocap` | Sample rate, delay, jitter, noise, dropout, capture-frame transform and marker link indices |
+
+Setting `runtime.bind_host` to `0.0.0.0` makes the services reachable from
+the network. The debug board and experiment server accept control commands
+from clients that can reach them.
+
+For a temporary override, the existing `TWIN_CONFIG` and `TWIN_DEVICE` Make
+variables take precedence over the selected profile. For example,
+`make create-digital-twin TWIN_CONFIG=configs/maxwell.json TWIN_DEVICE=cuda:0`.
+The resolved profile is copied to the Git-ignored `data/digital-twin/.generated/`
+directory and included in each recording's `twin.json`. Edit the source profile,
+not the generated copy.
+
 The default is [digital-twin.json](../numeric-rigidlink/configs/digital-twin.json),
-a four-substep force model chosen for CPU responsiveness. The routed example
+a four-substep force model chosen for CPU responsiveness. The routed configuration
 also uses four substeps. These configurations change numerical
 accuracy and have not been validated against higher-substep models or
 measurements. Other model configurations may run slower than real time.
@@ -90,19 +124,10 @@ configuration before relying on timing.
 Add simulation models and their parameters in numeric-rigidlink. The twin
 constructs the selected model through its existing configuration loader and
 simulation builder. The force and routed actuator interfaces are supported.
-
-Configure the virtual device behavior in [settings.json](settings.json).
-To keep an experiment-specific profile separate, copy that file within
-`digital-twin/` and pass its container path, for example
-`make create-digital-twin TWIN_SETTINGS=/repo/digital-twin/my-settings.json`.
-Changes require restarting the service.
-
-The profile specifies a random seed, motor response delay, steps per mm,
-force per step for the force model and optional backlash. It also configures
-load sampling, latency, bias and noise, plus mocap sampling, latency, jitter,
-position and orientation noise, dropout, frame transform and marker link
-indices. These are simulation parameters, not additional PID defaults.
-Calibrate them against measured step, load and mocap recordings.
+Shared rig limits and PID defaults remain in [pins.json](../pins.json). The
+experiment motor mapping remains in the runner's
+[config.ini](../experiment-runner/experiment_runner/config.ini). Calibrate
+the twin profile against measured step, load and mocap recordings.
 
 The force model approximates tendon tension from motor position using a
 linear force-per-step scale. Routed models derive tension from the numeric

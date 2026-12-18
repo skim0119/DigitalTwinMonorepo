@@ -15,7 +15,8 @@ Have Docker running with Compose v2. From the repository root run
 [debug panel](http://127.0.0.1:8010/) and [sensor monitor](http://127.0.0.1:8020/).
 Stop with `make stop-digital-twin`.
 The [digital twin](digital-twin/README.md) provides the 3D viewer, simulated
-sensors, debug controls and the experiment upload interface.
+sensors, debug controls and the experiment upload interface. Its model,
+ports and virtual sensor settings are in [settings.json](digital-twin/settings.json).
 
 ## Install on the Raspberry Pi
 
