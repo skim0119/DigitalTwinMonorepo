@@ -33,7 +33,7 @@ def main(path):
     loads = None
     last_stamp = None
     request = received = start = time.monotonic()
-    begin = None
+    begin = last = None
     sent = 0
     done = 0
     try:
@@ -60,8 +60,9 @@ def main(path):
                     continue
                 if begin is None:
                     begin = now
-                if now - begin >= sent * 0.25 and sent < 104:
+                if sent < 104 and s.due(now, begin + sent * 0.25, last):
                     s.request(now, loads)
+                    last = now
                     sent += 1
                 proposed, e = s.refresh(now, loads)
                 if e is not None:
@@ -73,6 +74,7 @@ def main(path):
                                 j=j,
                                 phase=stage,
                                 age=now - s.source,
+                                frame_age_on_request=last - s.source,
                                 loads=loads.tolist(),
                                 observed=z.tolist(),
                                 proposed=u.tolist(),

@@ -22,6 +22,11 @@ class Checks(unittest.TestCase):
         np.testing.assert_allclose(world_to_model(world), markers(start), atol=1e-10)
         s = Supervisor()
         self.addCleanup(s.close)
+        s.frame_in(world, 1.0, 1.0)
+        self.assertFalse(s.due(1.095, 1.1, 0.86))
+        self.assertTrue(s.due(1.01, 1.0, 0.76))
+        with self.assertRaisesRegex(RuntimeError, "missed fresh observation"):
+            s.due(1.2, 1.0, 0.76)
         for fault in [
             "load",
             "timing",
