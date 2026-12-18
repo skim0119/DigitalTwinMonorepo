@@ -7,6 +7,7 @@ import { listLocalResults, localFile, openLocalResult } from './local-results';
 import type { LocalResult } from './local-results';
 import { Trajectory } from './trajectory';
 import type { Trace } from './trajectory';
+import { LiveTwin } from './live-twin';
 import './style.css';
 
 const palette = ['#2456a6', '#087c77', '#a44726', '#7848a3', '#87590c', '#4a7332'];
@@ -24,6 +25,7 @@ function download(name: string, contents: string) {
 }
 
 function App() {
+  const [live, setLive] = useState(() => new URLSearchParams(window.location.search).has('twin'));
   const [runs, setRuns] = useState<Run[]>([]);
   const [localResults, setLocalResults] = useState<LocalResult[]>([]);
   const [localLoading, setLocalLoading] = useState(true);
@@ -156,8 +158,10 @@ function App() {
     void saveReview({ ...review, intervals: review.intervals.filter(mark => mark.group !== group) });
   }
 
+  if (live) return <LiveTwin onRecordings={() => setLive(false)} />;
+
   return <>
-    <header className="top"><h1>Motion Board</h1><p>Experiment recordings</p></header>
+    <header className="top"><h1>Motion Board</h1><div className="top-actions"><p>Experiment recordings</p><button onClick={() => setLive(true)}>Live twin</button></div></header>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="workspace">
       <aside><h2>Recordings</h2>
