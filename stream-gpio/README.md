@@ -4,16 +4,51 @@ On the Raspberry Pi 4 Model B, build with a C++17 compiler, make, and
 Boost.Beast headers. The streamer and sensor test need read access to
 `/dev/gpiomem` and the kernel HX711 devices.
 
+## Setup with systemd
+
+Install the [Raspberry Pi dependencies](../README.md#install-on-the-raspberry-pi).
+From the repository root, run:
+
 ```sh
-make
-./stream-gpio
-./stream-gpio --debug-sensor
-./stream-gpio -p 5051
-./stream-gpio --dry-run
+make setup-pi
 ```
 
-Plain `make` from the repository root or this directory builds `stream-gpio`
-and `hx711-test`.
+This builds the streamer, installs the HX711 overlay and udev rule, and enables
+the repository's Pi services. After the first install, reboot when the rig is
+idle to activate the overlay. Then check the streamer:
+
+```sh
+systemctl status "spirob-gpio@$USER.service"
+journalctl -u "spirob-gpio@$USER.service" -f
+```
+
+## Standalone setup
+
+Use this setup to run the streamer in a terminal. Install the same Raspberry Pi
+dependencies and use an account in the `gpio` group. From the repository root,
+build the streamer and overlay, then install the overlay and udev rule:
+
+```sh
+make -C stream-gpio stream-gpio spirob-hx711.dtbo
+sudo install -m 0644 stream-gpio/spirob-hx711.dtbo /boot/firmware/overlays/
+sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/
+sudo python3 scripts/enable_hx711_overlay.py /boot/firmware/config.txt
+```
+
+The udev rule gives the `gpio` group permission to select HX711 gain 64.
+Reboot when the rig is idle to load the overlay and apply the rule.
+
+If the systemd streamer is running, stop it while the rig is idle with
+`sudo systemctl stop "spirob-gpio@$USER.service"`. Then start the streamer
+from the repository root:
+
+```sh
+cd stream-gpio
+./stream-gpio
+```
+
+Press Ctrl+C to stop. Use `-p 5051` for a custom port,
+`--debug-sensor` for the sensor table, or `--dry-run` to print JSON locally.
 
 With `--debug-sensor`, stdout shows a per-motor table about once per second.
 The dt columns measure elapsed time between accepted conversions, including gaps
@@ -126,10 +161,7 @@ references such as `&gpio` and `&spi0` against the base Device Tree and passes
 the merged tree to Linux.
 [Raspberry Pi Device Tree documentation](https://www.raspberrypi.com/documentation/computers/configuration.html)
 
-Run `make setup-pi` from the repository root on the Pi. It builds the streamer
-and overlay, installs the overlay and udev rule, and enables the overlay in
-`/boot/firmware/config.txt`. After the first setup, reboot when the rig is idle.
-Both the streamer and the standalone sensor test require the active overlay.
+Both the streamer and the sensor test require the active overlay.
 
 After the streamer starts, verify that all six channels selected gain 64:
 
@@ -139,8 +171,8 @@ grep -H . /sys/bus/platform/devices/spirob-hx711-*/iio:device*/in_voltage_scale
 
 On this rig, expect six entries showing `0.000003072`. If the paths are missing,
 check for `dtoverlay=spirob-hx711` in the boot config and reboot. If the streamer
-reports a gain permission error, rerun `make setup-pi` to install the udev rule
-and confirm its service account belongs to the `gpio` group.
+reports a gain permission error, check that the udev rule is installed and the account running the streamer
+belongs to the `gpio` group.
 
 ### Known issue: occasional ~100 ms gaps at 80 samples/s
 
