@@ -46,8 +46,11 @@ class Calibration:
     def validate(self, table):
         if table.mode != "force":
             raise ValueError("Live hardware supports force tables only.")
-        if max((x for row in table.values for x in row if x is not None), default=0) / (GRAVITY if table.unit == "N" else 1) >= self.max_force_kgf:
-            raise ValueError("A force command meets or exceeds the configured tension limit.")
+        scale = GRAVITY if table.unit == "N" else 1
+        for index, row in enumerate(table.values):
+            if any(value is not None and value / scale >= self.max_force_kgf for value in row):
+                prefix = f"Row {table.rows[index]}: " if table.rows else ""
+                raise ValueError(prefix + "A force command meets or exceeds the configured tension limit.")
 
 
 class Hardware:
