@@ -50,17 +50,18 @@ clients of the same monitor share its selected target.
 
 ### Choose a target
 
-Use **Source**, **Host or IP**, and **Port** in the header, then select
-**Connect**. Switching clears the previous target's graph history.
+Enter a **Host or IP** and **Port** in the header, then select **Connect**.
+The monitor detects the twin's telemetry endpoint or connects to the Pi over
+SSH. The default is `spirob:5050`; SSH must be configured for noninteractive
+login. Switching clears the previous target's graph history.
 
-- **Spirob via SSH** uses the host or SSH alias and the streamer's remote port.
-  The default is `spirob:5050`; SSH must be configured for noninteractive login.
-- **Digital twin** reads the twin's monitor endpoint. The default host is
-  `127.0.0.1`, and the default port comes from
-  [`digital-twin/settings.json`](../digital-twin/settings.json). Enter the
-  workstation's reachable IP and published monitor port for a remote twin.
-  The twin's configured bind address and Docker port mapping must permit the
-  connection.
+Select **Local** to fill in `127.0.0.1` and the configured digital-twin monitor
+port, then select **Connect**. The port comes from the resolved twin settings
+when available, or from [`digital-twin/settings.json`](../digital-twin/settings.json).
+Restart the monitor after changing the twin's port so **Local** uses the new value.
+For a remote twin, enter its workstation's reachable IP and published monitor
+port. The twin's configured bind address and Docker port mapping must permit
+the connection.
 
 The browser polls every 50 ms by default. Change `dashboard_poll_ms` in
 [pins.json](../pins.json), then rerun `make dashboard` and restart the monitor.

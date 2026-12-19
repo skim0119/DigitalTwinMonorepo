@@ -145,13 +145,14 @@ fn handle(
                 .collect();
             let payload = json!({
                 "target": state.target.label(),
-                "target_kind": state.target.kind.name(),
+                "target_kind": state.source.unwrap_or(state.target.kind).name(),
                 "target_host": state.target.host,
                 "target_port": state.target.port,
                 "default_host": Target::default().host,
                 "gpio_default_port": Target::default().port,
                 "twin_default_port": twin_port,
                 "generation": state.generation,
+                "source_revision": state.source_revision,
                 "status": state.status,
                 "live": state.sample.is_some(),
                 "rtt_ms": state.rtt.map(|rtt| rtt.as_secs_f64() * 1000.0),
@@ -263,14 +264,21 @@ pub async fn serve(shared: Arc<Mutex<State>>) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let port = listener.local_addr()?.port();
-    let twin_port = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../digital-twin/settings.json"),
-    )
-    .ok()
-    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-    .and_then(|settings| settings["runtime"]["ports"]["monitor"].as_u64())
-    .and_then(|port| u16::try_from(port).ok())
-    .filter(|port| *port != 0);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let twin_port = [
+        "data/digital-twin/.generated/settings.json",
+        "digital-twin/settings.local.json",
+        "digital-twin/settings.json",
+    ]
+    .iter()
+    .find_map(|path| {
+        std::fs::read_to_string(repo.join(path))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|settings| settings["runtime"]["ports"]["monitor"].as_u64())
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port != 0)
+    });
     let url = format!("http://127.0.0.1:{port}");
     println!("Spirob GPIO dashboard: {url}  (Ctrl+C to stop)");
     let opener = if cfg!(target_os = "macos") {
