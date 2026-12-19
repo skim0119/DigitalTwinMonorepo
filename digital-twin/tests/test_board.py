@@ -35,9 +35,13 @@ class FakeActuator:
     def status(self):
         return [(0.0, n, 0.0) for n in self.positions]
 
-    def jog(self, owner, motor, direction, steps, rate):
+    def jog(self, owner, motor, direction, steps, rate, *, target=None):
         assert owner == self.owner
-        self.positions[motor] += direction * steps
+        if not direction:
+            return None
+        target = self.positions[motor] + direction * steps if target is None else target
+        self.positions[motor] = target
+        return target
 
     def home_ready(self, owner):
         return self.owner == owner
@@ -72,6 +76,29 @@ class BoardTest(unittest.TestCase):
             self.board.handle("control", {"session": state["session"], "motor": "2", "direction": "2"})
         self.board.handle("stop", {})
         self.assertIsNone(self.actuator.owner)
+
+    def test_slow_jog_renews_the_same_bounded_target(self):
+        class SlowActuator(FakeActuator):
+            def jog(self, owner, motor, direction, steps, rate, *, target=None):
+                if not direction:
+                    return None
+                target = self.positions[motor] + direction * steps if target is None else target
+                remaining = abs(target - self.positions[motor])
+                self.positions[motor] += direction * min(30, remaining)
+                return target
+        slow = SlowActuator()
+        slow.calibration.max_step_rate = 200
+        board = Board(slow, self.shared, FakeMocap(), "/tmp")
+        self.addCleanup(board.close)
+        state = board.handle("start", {"tool": "jog"})
+        board.handle("control", {"session": state["session"], "motor": "0", "direction": "1"})
+        for _ in range(4):
+            if board.jog_pending is not None:
+                motor, direction, target, _ = board.jog_pending
+                board.jog_pending = (motor, direction, target, 0)
+            board.process()
+        self.assertEqual(slow.positions[0], 104)
+        self.assertIsNone(board.jog_pending)
 
     def test_homing_completion_preserves_status_and_releases(self):
         def successful(actuator, mocap, cancel, runs):

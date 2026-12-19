@@ -183,15 +183,17 @@ class Actuator:
             with self.shared.lock:
                 self.shared.targets = list(targets)
 
-    def jog(self, owner, motor, direction, steps, rate):
+    def jog(self, owner, motor, direction, steps, rate, *, target=None):
         with self.lock:
             if self.shared.fault:
                 raise RuntimeError(f"Simulation fault: {self.shared.fault}")
             if self.owner != owner or self.controller is None:
                 raise RuntimeError("Motor session ended")
-            current = self.controller.status()[motor][1]
-            target = current + direction * steps if direction else None
-            return self.controller.manual_command(motor, direction * rate, target)
+            current = self.controller.status()[motor][1] + int(self.origin[motor])
+            target = (current + direction * steps if target is None else target) if direction else None
+            relative = None if target is None else target - int(self.origin[motor])
+            self.controller.manual_command(motor, direction * rate, relative)
+            return target
 
     def home_ready(self, owner):
         with self.lock:

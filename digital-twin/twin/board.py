@@ -3,6 +3,7 @@ from concurrent.futures import Future, TimeoutError
 from queue import Empty, SimpleQueue
 import secrets
 import threading
+import time
 
 from continuous_control import ContinuousTargets, parse_continuous
 from homing import BACKOFF_MARGIN_KGF, SOFT_LIMIT_KGF
@@ -32,6 +33,7 @@ class Board:
         self.home_thread = None
         self.start_steps = [0] * 6
         self.jog_rate = min(MAX_STEP_RATE, actuator.calibration.max_step_rate)
+        self.jog_pending = None
         self.limit = min(actuator.calibration.max_force_kgf, MAX_TENDON_FORCE_N / NEWTONS_PER_KGF)
 
     def action(self, action, values):
@@ -77,9 +79,18 @@ class Board:
         elif self.active and self.tool == "jog":
             try:
                 self.actuator.home_ready("debug-board")
+                if self.jog_pending is not None:
+                    motor, direction, target, renewal = self.jog_pending
+                    position = self.actuator.status()[motor][1]
+                    if direction * (target - position) <= 0:
+                        self.jog_pending = None
+                    elif time.monotonic() >= renewal:
+                        self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate, target=target)
+                        self.jog_pending = (motor, direction, target, time.monotonic() + 0.1)
             except Exception as error:
                 self.actuator.release("debug-board")
                 self.active = False
+                self.jog_pending = None
                 self.exit = 1
                 self.result = str(error)
 
@@ -107,6 +118,7 @@ class Board:
             self.active = True
             self.stopping = False
             self.exit = self.result = None
+            self.jog_pending = None
             self.targets = [0.1 if tool == "pid" else 0.0] * 6
             self.locked = [True] * 6
             self.controls = ContinuousTargets()
@@ -123,6 +135,7 @@ class Board:
             else:
                 self.actuator.release("debug-board")
                 self.active = False
+                self.jog_pending = None
                 self.session = self.tool = None
                 self.exit = 0
         elif action == "control":
@@ -146,7 +159,8 @@ class Board:
                 direction = int(values["direction"])
                 if direction not in (-1, 0, 1):
                     raise ValueError("Invalid jog direction")
-                self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate)
+                target = self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate)
+                self.jog_pending = (motor, direction, target, time.monotonic() + 0.1) if direction else None
             else:
                 raise ValueError("Homing does not accept manual commands")
         with self.shared.lock:
