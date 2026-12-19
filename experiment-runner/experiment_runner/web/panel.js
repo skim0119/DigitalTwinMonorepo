@@ -6,7 +6,7 @@
   const status = document.querySelector('#runner-status');
   const message = document.querySelector('#message');
   const history = document.querySelector('#history');
-  let validFile = null, runnerState = 'unavailable', target = null, submitting = false;
+  let validFile = null, runnerState = 'unavailable', submitting = false, lastHistory;
   let validation = 0;
 
   function updateButton() {
@@ -60,17 +60,16 @@
       const response = await fetch(`${api}/status`, {cache: 'no-store'});
       if (!response.ok) throw Error(await errorFrom(response));
       const data = await response.json();
-      const previous = target;
-      target = data.target ?? '';
-      if (previous !== null && target !== previous && fileInput.files[0]) validate();
+      const wasUnavailable = runnerState === 'unavailable';
       runnerState = data.state;
+      if (wasUnavailable && runnerState !== 'unavailable' && fileInput.files[0] && !validFile) validate();
       const state = {ready: 'Ready', running: 'Experiment running',
         paused: 'Motors are in use by another tool', unavailable: 'Unavailable'}[runnerState] || 'Unavailable';
-      status.textContent = `Experiment runner${target ? ` · ${target}` : ''} · ${state}`;
+      status.textContent = `Experiment runner · ${state}`;
       status.className = runnerState === 'unavailable' ? 'error' : '';
     } catch (_) {
       runnerState = 'unavailable';
-      status.textContent = 'Experiment runner unavailable. Check the selected target and port.';
+      status.textContent = 'Experiment runner unavailable. Check that its service is running.';
       status.className = 'error';
     }
     updateButton();
@@ -81,6 +80,9 @@
       const response = await fetch(`${api}/runs`, {cache: 'no-store'});
       if (!response.ok) throw Error(await errorFrom(response));
       const data = await response.json();
+      const updated = JSON.stringify(data.runs);
+      if (updated === lastHistory) return;
+      lastHistory = updated;
       const entries = data.runs.map(run => {
         const row = document.createElement('div');
         row.className = 'run';
@@ -113,7 +115,8 @@
       history.replaceChildren(...entries);
       if (!entries.length) history.textContent = 'No experiments yet.';
     } catch (_) {
-      history.textContent = 'Could not load experiment history.';
+      if (lastHistory !== null) history.textContent = 'Could not load experiment history.';
+      lastHistory = null;
     }
   }
 
@@ -132,12 +135,7 @@
           'X-Experiment-Filename': encodeURIComponent(file.name)}, body: file,
       });
       if (!response.ok) throw Error(await errorFrom(response));
-      // The runner writes the result before responding; drain the curl-compatible
-      // response without keeping a potentially large CSV in browser memory.
-      if (response.body) {
-        const reader = response.body.getReader();
-        while (!(await reader.read()).done) { /* drain */ }
-      }
+      await response.json();
       message.className = 'success';
       message.textContent = 'Experiment complete. Download its result below.';
     } catch (error) {

@@ -224,7 +224,7 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
             self.wfile.write(body)
 
         def log_request(self, code="-", size="-"):
-            if self.path != "/status" or code != 200:
+            if self.path not in ("/status", "/runs") or code != 200:
                 super().log_request(code, size)
 
         def do_POST(self):
@@ -300,6 +300,8 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
                 fail(self, 503, "Experiment unavailable", str(error))
                 return
             with stream:
+                if self.headers.get("Prefer") == "return=minimal":
+                    return reply_json(self, 200, {"complete": True})
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv")
                 self.send_header("Content-Disposition", 'attachment; filename="result.csv"')
