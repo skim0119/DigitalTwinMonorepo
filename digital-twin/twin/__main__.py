@@ -122,7 +122,8 @@ def main():
         stack.callback(runner.close)
         mocap = Mocap(robot, runner, settings["mocap"], settings["seed"] + 1)
         plant = Plant(robot, shared, settings["motor"])
-        board = Board(actuator, shared)
+        board = Board(actuator, shared, mocap, args.runs)
+        stack.callback(board.close)
 
         if hasattr(robot, "cables"):
             model_viewer = newton.viewer.ViewerViser(host="0.0.0.0", port=args.port)

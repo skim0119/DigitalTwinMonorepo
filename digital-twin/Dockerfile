@@ -5,6 +5,6 @@ COPY numeric-rigidlink/requirements.txt /tmp/requirements.txt
 COPY control_core /tmp/control_core
 RUN pip install --no-cache-dir -r /tmp/requirements.txt 'viser>=1.1,<2' /tmp/control_core \
     && rm -rf /tmp/control_core
-ENV PYTHONPATH=/repo/numeric-rigidlink:/repo/experiment-runner:/repo/debug-board:/repo/digital-twin
+ENV PYTHONPATH=/repo/numeric-rigidlink:/repo/experiment-runner:/repo/debug-board:/repo/debug:/repo/digital-twin
 WORKDIR /repo/numeric-rigidlink
 ENTRYPOINT ["python", "-Bu", "-m", "twin"]
