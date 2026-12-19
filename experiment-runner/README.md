@@ -3,7 +3,7 @@
 ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![HTTP API](https://img.shields.io/badge/HTTP_API-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
 
 **Uses on the Pi** [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
-**Used by** [`experiment`](../experiment/README.md) · [`debug`](../debug/README.md)
+**Used by** [`experiment`](../experiment/README.md) · [`debug`](../debug/README.md) · [`control board`](../debug-board/README.md) · [`digital twin`](../digital-twin/README.md)
 
 The direct experiment scripts use this Python library to play actuation
 tables, record load-cell and ROS 2 pose data, and generate diagnostics after
@@ -35,6 +35,17 @@ Run the library tests with:
 On the Pi, `make setup-pi` installs and starts `experiment-runner-server`.
 The systemd service listens on TCP port 8000 and holds the hardware lock during each run. While a debug tool owns the motors, uploads receive HTTP 409. GET /status reports ready, running, or paused.
 From a workstation on the lab LAN, replace `<pi-lan-ip>` with the Pi's LAN address.
+
+For the browser workflow, open the [control board](../debug-board/README.md)
+on port 8010 and choose **Experiments**. The board checks the uploaded CSV,
+offers a marker-position toggle, and displays the latest ten runs with result
+downloads. The API remains available separately for scripts:
+
+- `POST /validate` checks a force table without starting the motors. Errors
+  identify the first invalid row where applicable; send `Accept: application/json`
+  to receive a JSON error.
+- `GET /runs` lists up to ten recent HTTP runs, including failures and active
+  runs. `GET /runs/<id>/result.csv` downloads a completed result when available.
 
 `GET /observation` provides the latest base and tip pose, their Pi monotonic
 receive times and ROS timestamps, the current trial's latest controls, and the
@@ -86,10 +97,12 @@ signed motor step count from the latest control sample at or before that pose.
 The download appends `tendon_1_position_steps` through `tendon_6_position_steps`
 in upload order. Counts track net step pulses since the server started.
 Telemetry fields are blank before the first control sample.
-The server retains the latest ten finished HTTP trials under `server-runs`,
-including failures. It deletes older HTTP run directories on startup and
-after each trial. Use `--keep-runs N` to change the limit or
-`--keep-runs 0` to keep all runs.
+On the Pi, raw HTTP trials under `server-runs` are preserved, including
+failures and partial recordings. The list is limited to ten; storage is not
+automatically pruned because physical recordings must first be copied to a
+local archive and verified file by file. Remove only closed, unchanged files
+after verification. `--keep-runs 0` is accepted for compatibility; positive
+values are rejected to prevent unverified recordings from being deleted.
 
 To change wiring, copy the packaged
 experiment_runner/config.ini and pass its path with --config. The six motor

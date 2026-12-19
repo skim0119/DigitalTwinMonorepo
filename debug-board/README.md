@@ -1,9 +1,12 @@
-# Debug board
+# SpiRob control board
 
 ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
 
-**Uses on the Pi** [`control_core`](../control_core/README.md) · [`debug`](../debug/README.md)<br>
+**Uses on the Pi** [`control_core`](../control_core/README.md) · [`debug`](../debug/README.md) · [`experiment-runner`](../experiment-runner/README.md)<br>
 **Simulation backend** [`digital-twin`](../digital-twin/README.md), which uses [`numeric-rigidlink`](../numeric-rigidlink/README.md)
+
+The control board was previously called the debug board. Its directory and
+service names remain `debug-board` and `spirob-debug-board`.
 
 On an idle Pi, run `make setup-pi` from the repository root. Open
 `http://<pi-lan-ip>:8010/` on a device on the trusted lab network.
@@ -15,12 +18,36 @@ running. Reopen the board from any device to see its state or stop it.
 PID Multi writes its usual files under `output/`. For device or
 startup errors, run `journalctl -u "spirob-debug-board@$USER.service" -e`.
 
-The web server uses Python's standard library and serves one static page.
+The web server uses Python's standard library and serves the board and its
+experiment page.
 
 The experiment runner indicator reads its status on localhost port 8000.
 An active experiment blocks debug launches. While a board tool owns the motors,
 experiment uploads return HTTP 409 and can be retried after the tool exits.
 The Pi releases the shared lock automatically on tool exit, including crashes.
+
+## Experiments
+
+Choose **Experiments**, select a CSV, and review the first validation error or
+the row count and duration. The checker uses the runner's actual CSV parser
+and force limits; it does not move the arm. Select **Include mocap marker
+positions** to add point-cloud positions to the result alongside the
+rigid-body poses. Then select **Run experiment**. Only one control tool or
+experiment can own the motors at a time.
+
+The page lists the latest ten HTTP uploads, including runs started with
+`curl`, their status, and a download button when the result is ready. The run
+continues if the page is closed; reopen it to download the result. Input forces
+are in kgf. An omitted tendon column or an empty tendon cell leaves that
+motor idle. See the [experiment runner](../experiment-runner/README.md) for
+the CSV format, mocap setup, and command-line API.
+
+The Pi preserves raw runs; the page shows only the latest ten. Remove older
+physical recordings only after archiving and verifying them locally. New twin
+uploads are retained for the latest ten runs; recordings made before this
+retention policy are preserved.
+
+## Motor controls
 
 **Home arm** runs the calibrated homing routine once. “Arm homed” means the tip and all six loads passed the verification hold. Use **Stop tool** to interrupt it. Each run writes a CSV under `output/debug/`.
 
