@@ -54,7 +54,7 @@ class NativeControllerTest(unittest.TestCase):
                 while self.streaming.is_set():
                     if self.publish:
                         stamp = time.clock_gettime_ns(clock)
-                    force = self.force
+                    force = self.force() if callable(self.force) else self.force
                     frames = [struct.pack("=Qqd", i, stamp, force)
                               if self.motor_only in (None, i) and i != self.missing_motor
                               else struct.pack("=Qqd", i, 0, 0) for i in range(6)]
@@ -204,6 +204,24 @@ class NativeControllerTest(unittest.TestCase):
         self.controller.command([0.2] * 6, command_timeout_s=0.2, gains=(0, 0, 0))
         self.wait_for(lambda: self.controller.status()[2][2] == 0)
         self.assertEqual(self.controller.status()[1], (0, 0, 0))
+
+    def test_median_rejects_isolated_spikes_but_tracks_a_step(self):
+        # Every four-sample window contains at most one outlier.
+        samples = iter(([0.05] * 4 + [0.85] + [0.05] * 4 + [-0.65]) * 3)
+        done = threading.Event()
+
+        def stream_force():
+            value = next(samples, None)
+            if value is None:
+                done.set()
+                return 0.05
+            return value
+
+        self.force = stream_force
+        self.wait_for(done.is_set)
+        self.assertAlmostEqual(self.controller.pid_status()[0][0], 0.05)
+        self.force = 0.35
+        self.wait_for(lambda: self.controller.pid_status()[0][0] > 0.34)
 
     def test_over_tension_uses_unfiltered_conversion(self):
         self.controller.command([0.2] * 6, command_timeout_s=0.2)

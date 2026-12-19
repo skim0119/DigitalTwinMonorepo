@@ -221,6 +221,8 @@ class Controller {
         auto& channel = channels[i];
         Clock::time_point last_sample_stamp{}, last_step{}, earliest_step_edge{}, rate_update = Clock::now();
         double integral = 0, filtered = 0, output = 0, force_rate = 0, applied_rate = 0;
+        std::array<double, 4> recent{};
+        size_t next = 0;
         int active_direction = 0, dir_pin_direction = 0;
         bool sensor_paused = false;
         std::unique_lock lock(channel.mutex);
@@ -269,7 +271,16 @@ class Controller {
                     std::chrono::duration<double>(reading.stamp - last_sample_stamp).count();
                 sensor_paused = false;
                 const double previous_measured = std::max(0.0, filtered);
-                filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
+                // receive() has already checked the raw conversion against max_force.
+                // Seed from the first live reading rather than padding with zeros.
+                if (dt <= 0 || reading.stamp - last_sample_stamp >= pause_age)
+                    recent.fill(reading.force);
+                recent[next] = reading.force;
+                next = (next + 1) % recent.size();
+                auto sorted = recent;
+                std::sort(sorted.begin(), sorted.end());
+                const double median = 0.5 * sorted[1] + 0.5 * sorted[2];
+                filtered = dt <= 0 ? median : filtered + alpha * (median - filtered);
                 last_sample_stamp = reading.stamp;
                 channel.force = filtered;
                 if (channel.has_target && expires != Clock::time_point{}) {
