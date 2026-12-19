@@ -9,7 +9,8 @@
       "monitor": 5050,
       "viewer": 8080
     },
-    "recordings_dir": "data/digital-twin/runs"
+    "recordings_dir": "data/digital-twin/runs",
+    "experiment_keep_runs": 10
   },
   "seed": 17,
   "motor": {

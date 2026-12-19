@@ -17,6 +17,9 @@ class TwinExperiments(Experiments):
         for run in runs:
             with self.lock:
                 self.runs[run["id"]]["simulated"] = True
+                # Only new simulated uploads opt in to automatic retention;
+                # never discard recordings created before this feature.
+                self.runs[run["id"]]["auto_prune"] = True
                 write_json(self.root / run["id"] / "run.json", self.runs[run["id"]])
                 run["simulated"] = True
             path = self.root / run["id"] / "twin.json"
@@ -24,11 +27,12 @@ class TwinExperiments(Experiments):
         return runs
 
 
-def upload_handler(runner, config_path, keep_runs=0):
+def upload_handler(runner, config_path, *, keep_runs):
     config = configparser.ConfigParser()
     with Path(config_path).open() as stream:
         config.read_file(stream)
     mapping = tuple(map(int, config["actuation"]["motors"].split(",")))
     if sorted(mapping) != list(range(6)):
         raise ValueError("Experiment mapping must list motors 0 through 5 once")
-    return handler(runner, mapping, keep_runs=keep_runs)
+    return handler(runner, mapping, keep_runs=keep_runs,
+                   prune_eligible=lambda run: run.get("auto_prune") is True)

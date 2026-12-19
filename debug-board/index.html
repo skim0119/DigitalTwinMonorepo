@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SpiRob · Debug board</title>
+<title>SpiRob · Control board</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff2f0;color:#192c29;font:1rem/1.5 system-ui,sans-serif}
 main{max-width:70rem;margin:auto;padding:clamp(1rem,4vw,3rem)}header{border-bottom:2px solid #244b42;padding-bottom:1rem}
@@ -47,11 +47,20 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 #homing canvas{width:100%;display:block;margin:.35rem 0 1rem}
 #homing h3{font:normal 1.1rem "Times New Roman",serif;margin:.4rem 0}
 #arm-view{touch-action:pan-y;cursor:ew-resize}
+.board-tabs{display:flex;gap:.5rem;margin:1rem 0}
+.board-tabs button[aria-pressed=false]{background:white;color:#225846}
+#experiments-panel{padding:0;overflow:hidden}
+#experiments-panel iframe{display:block;width:100%;height:52rem;border:0}
 </style>
-<main><header><strong>SpiRob</strong><h1>Debug board</h1>
+<main><header><strong>SpiRob</strong><h1>Control board</h1>
 <div class="status"><span id="status" role="status">Connecting…</span><button id="stop" disabled>Stop tool</button></div>
 <div id="runner" role="status">Experiment runner · Checking…</div>
 <div id="error" role="alert"></div></header>
+<nav class="board-tabs" aria-label="Board pages">
+<button id="tools-tab" type="button" aria-pressed="true">Motor controls</button>
+<button id="experiments-tab" type="button" aria-pressed="false">Experiments</button>
+</nav>
+<div id="tools-panel">
 <div class="workspace">
 <aside aria-label="Debug tools and posture">
 <section aria-label="Debug tools">
@@ -82,7 +91,12 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <canvas id="force-graph" width="480" height="480" aria-label="Six-motor force chart"></canvas>
 <div id="force-locks" role="group" aria-label="Motor PID locks"></div><p class="force-legend"><span class="target">Target force</span><span class="measured">Measured force</span></p></div></section>
 </div>
-<p>Closing this page leaves the active tool running.</p></main>
+<p>Closing this page leaves the active tool running.</p>
+</div>
+<section id="experiments-panel" hidden aria-label="Experiments">
+<iframe title="Experiment runner"></iframe>
+</section>
+</main>
 <script src="/controls.js"></script>
 <script src="/continuous.js"></script>
 <script>
@@ -90,6 +104,18 @@ const starts=document.querySelectorAll('[data-tool]');
 const stopButton=document.querySelector('#stop'), statusLine=document.querySelector('#status'), errorLine=document.querySelector('#error');
 const names={homing:'Homing',continuous:'Continuous interaction',pid:'PID Multi',jog:'Visual winding',xbox:'Xbox controller'};
 const runner=document.querySelector('#runner');
+const toolsTab=document.querySelector('#tools-tab'), experimentsTab=document.querySelector('#experiments-tab');
+const toolsPanel=document.querySelector('#tools-panel'), experimentsPanel=document.querySelector('#experiments-panel');
+function selectPage(experiments){
+  toolsPanel.hidden=experiments;
+  experimentsPanel.hidden=!experiments;
+  toolsTab.setAttribute('aria-pressed',String(!experiments));
+  experimentsTab.setAttribute('aria-pressed',String(experiments));
+  const frame=experimentsPanel.querySelector('iframe');
+  if(experiments&&!frame.hasAttribute('src'))frame.src='/experiment-panel';
+}
+toolsTab.onclick=()=>selectPage(false);
+experimentsTab.onclick=()=>selectPage(true);
 function showRunner(state){
   runner.dataset.state=state;
   runner.textContent='Experiment runner · '+({ready:'Ready',running:'Experiment running',paused:'Paused — motors in use',unavailable:'Unavailable'}[state]);
@@ -126,7 +152,6 @@ async function update(path='/status',values={}){
       statusLine.textContent+=' · '+state.result;
     renderControls(state);
     showHoming(state);
-    runner.hidden=Boolean(state.twin);
     document.querySelector('[aria-labelledby="posture-heading"]').hidden=Boolean(state.twin);
     document.querySelector('.measured').textContent=state.twin?'Simulated applied force':'Measured force';
     document.querySelector('#force-locks').style.display=state.twin?'none':'';

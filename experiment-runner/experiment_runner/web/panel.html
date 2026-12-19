@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpiRob experiments</title>
+<link rel="stylesheet" href="/experiment-panel.css">
+</head>
+<body>
+<main>
+  <section>
+    <h1>Run an experiment</h1>
+    <p>Choose a force table to check it before starting. Forces are in kgf;
+      empty tendon cells leave that motor idle.</p>
+    <p id="runner-status" role="status">Connecting to experiment runner…</p>
+    <label class="file-label" for="csv">Actuation CSV</label>
+    <input id="csv" type="file" accept=".csv,text/csv">
+    <p id="check" role="status">Choose a CSV file to check it.</p>
+    <label class="toggle"><input id="clouds" type="checkbox">
+      Include mocap marker positions (point cloud)</label>
+    <p class="hint">Rigid-body poses are included either way. The point-cloud option
+      adds individual marker positions when the mocap source supplies them.</p>
+    <button id="run" disabled>Run experiment</button>
+    <p id="message" role="status"></p>
+  </section>
+  <section>
+    <h2>Recent experiments</h2>
+    <p class="hint">The latest 10 uploads appear here, including command-line runs.
+      Results remain available if you close this page while an experiment runs.</p>
+    <div id="history" aria-live="polite">Loading experiments…</div>
+  </section>
+</main>
+<script src="/experiment-panel.js"></script>
+</body>
+</html>

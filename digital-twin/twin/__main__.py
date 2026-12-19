@@ -104,6 +104,12 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     signal.signal(signal.SIGINT, lambda *_: stopping.set())
     settings = load_settings(args.settings)
+    keep_runs = settings.get("runtime", {}).get("experiment_keep_runs")
+    if keep_runs is None:
+        defaults = json.loads((Path(__file__).resolve().parents[1] / "settings.json").read_text())
+        keep_runs = defaults["runtime"]["experiment_keep_runs"]
+    if type(keep_runs) is not int or keep_runs < 0:
+        raise ValueError("runtime.experiment_keep_runs must be a nonnegative integer")
     cfg = load_config(args.config)
     cfg["solver"]["device"] = args.device
     pins = json.loads(Path("/repo/pins.json").read_text())
@@ -134,7 +140,8 @@ def main():
             model_viewer = None
             server = viser.ViserServer(host="0.0.0.0", port=args.port)
             stack.callback(server.stop)
-        view = InteractiveView(robot, server, model_viewer=model_viewer, actuator=cfg.get("actuation"))
+        view = InteractiveView(robot, server, model_viewer=model_viewer,
+                               actuator=cfg.get("actuation"), csv_controls=False)
         display = TwinDisplay(view, mocap, shared)
         original_reset = view.reset
 
@@ -155,9 +162,10 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
-        serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
+        board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
+        board_server.experiment_port = args.experiment_port
         serve(stack, ("0.0.0.0", args.experiment_port),
-              upload_handler(runner, "/repo/experiment-runner/experiment_runner/config.ini"))
+              upload_handler(runner, "/repo/experiment-runner/experiment_runner/config.ini", keep_runs=keep_runs))
         serve(stack, ("0.0.0.0", args.monitor_port),
               monitor_handler(shared, mocap, robot, settings))
         logging.info("Twin ready. Viewer %s, experiment %s, debug %s, monitor %s",
@@ -175,23 +183,19 @@ def main():
                 logging.error("Debug session stopped: %s", error)
             owner = actuator.owner
             if owner in (None, "viewer"):
-                view.actuation.process()
                 if view.reset_requested.is_set():
                     view.reset_requested.clear()
                     reset()
                 if actuator.supported:
-                    if view.actuation.data is not None:
-                        values = view.actuation.values_at(robot.sim_time + robot.frame_dt)
-                    else:
-                        values = np.array([slider.value for slider in view.sliders])
-                    if actuator.owner is None and not shared.fault and (np.any(values > 0) or view.actuation.data is not None):
+                    values = np.array([slider.value for slider in view.sliders])
+                    if actuator.owner is None and not shared.fault and np.any(values > 0):
                         try:
                             if hasattr(robot, "cables"):
                                 actuator.acquire_manual("viewer")
                             else:
                                 actuator.acquire("viewer")
                         except RuntimeError as error:
-                            view.actuation.status.content = f"Control unavailable: {error}"
+                            logging.error("Viewer control unavailable: %s", error)
                     if actuator.owner == "viewer":
                         try:
                             if hasattr(robot, "cables"):
@@ -203,7 +207,7 @@ def main():
                                 targets[list(TENDON_ORDER)] = values / NEWTONS_PER_KGF
                                 actuator.command("viewer", targets)
                             status = actuator.status()
-                            if np.all(values == 0) and view.actuation.data is None:
+                            if np.all(values == 0):
                                 if zero_since is None:
                                     zero_since = start
                                 if (start - zero_since > 0.5 and
@@ -224,10 +228,8 @@ def main():
             busy = actuator.owner not in (None, "viewer")
             if actuator.owner is not None and view.paused.value:
                 view.paused.value = False
-            for widget in (*view.sliders, view.zero_button, view.reset_button,
-                           view.actuation.upload, view.actuation.clear, view.paused):
-                widget.disabled = busy or (view.actuation.data is not None and
-                                            (widget in view.sliders or widget is view.zero_button))
+            for widget in (*view.sliders, view.zero_button, view.reset_button, view.paused):
+                widget.disabled = busy
             view.paused.disabled = actuator.owner is not None
             try:
                 if not shared.fault:
@@ -245,8 +247,6 @@ def main():
                 actuator.release(actuator.owner)
                 view.paused.value = True
 
-            view.pose_download.process()
-            view.video_download.process()
             now = time.monotonic()
             timings.append((now, robot.sim_time))
             while len(timings) > 1 and timings[1][0] < now - 2:

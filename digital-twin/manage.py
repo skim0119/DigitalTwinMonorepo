@@ -54,6 +54,8 @@ def resolve_profile(path, environ):
     if unknown_ports:
         raise ValueError(f"Unknown port names: {', '.join(sorted(unknown_ports))}")
     runtime["ports"] = {**default_runtime["ports"], **runtime["ports"]}
+    if type(runtime["experiment_keep_runs"]) is not int or runtime["experiment_keep_runs"] < 0:
+        raise ValueError("runtime.experiment_keep_runs must be a nonnegative integer")
     ports = list(runtime["ports"].values())
     if any(type(port) is not int or not 1 <= port <= 65535 for port in ports) or len(set(ports)) != 4:
         raise ValueError("The four runtime ports must be distinct integers between 1 and 65535")
