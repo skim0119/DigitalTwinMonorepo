@@ -3,7 +3,6 @@
   const fileInput = document.querySelector('#csv');
   const check = document.querySelector('#check');
   const button = document.querySelector('#run');
-  const status = document.querySelector('#runner-status');
   const message = document.querySelector('#message');
   const history = document.querySelector('#history');
   let validFile = null, runnerState = 'unavailable', submitting = false, lastHistory;
@@ -73,14 +72,8 @@
       const wasUnavailable = runnerState === 'unavailable';
       runnerState = data.state;
       if (wasUnavailable && runnerState !== 'unavailable' && fileInput.files[0] && !validFile) validate();
-      const state = {ready: 'Ready', running: 'Experiment running',
-        paused: 'Motors are in use by another tool', unavailable: 'Unavailable'}[runnerState] || 'Unavailable';
-      status.textContent = `Experiment runner · ${state}`;
-      status.className = runnerState === 'unavailable' ? 'error' : '';
     } catch (_) {
       runnerState = 'unavailable';
-      status.textContent = 'Experiment runner unavailable. Check that its service is running.';
-      status.className = 'error';
     }
     updateButton();
   }
