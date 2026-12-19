@@ -31,3 +31,19 @@ At 20 psi the simplified R5 gives 20.37 mm versus 24.42 mm in the earlier dynami
 The original scripts are organized as in the Fusion MCP workspace. Run the older R5 driver from cycle/ as r5/run.py. It depends on folds/, fusion16/, cycle/barb/ and the native library built by cycle/build.sh on macOS. Some legacy scripts require local Fusion, slicer installations, absolute paths or prior results. The new diaphragm study requires none of those. The shared solver now starts pressure traversal at a boundary endpoint so an interior trough can be the lowest point.
 
 The local snapshot at ../data/design_fem/original/ includes the source, CAD, meshes and recorded outputs together, excluding the Python environment and bytecode caches. It is outside Git. Keep new generated data under ../data/design_fem/.
+
+## Complete single chamber
+
+Use this model to compare chamber profiles. The earlier membrane study isolates the diaphragm between rigid supports.
+
+```sh
+python chamber.py .85 .25
+python chamber.py .55 .125 R5 four one a14 arch pair2
+python chamber_movie.py
+```
+
+The arguments specify background mesh size and axial displacement increment in mm. The diaphragm uses finer local spacing. Files under ../data/design_fem/chamber/ include the meridian boundary at each equilibrium, pressure and travel, the interpolated comparison CSV, a PNG and a video. Rendering needs FFmpeg on PATH.
+
+The section approximates the middle R5 body with straight wall segments, a sealed distal end, an open supply port and a fixed annular base. The axis has zero radial displacement. The inherited axisymmetric solid formulation includes hoop stretch and integrates pressure normal to the deformed cavity from inlet to cap. Travel is the displacement at the outer edge of the top shoulder. The movie mirrors the section about its rotation axis and interpolates quasi-static equilibria. A dashed horizontal line marks the resting shoulder.
+
+Case parameters are wave count, inward depth and hub drop in mm. Negative depth forms an outward arch. The 0.72 mm membrane uses normal offsets over an 8.18 mm corrugated span. Depth varies with count to avoid offset cusps. Tests compare feasible combinations of these parameters, without controlling for material volume. The a14 arch rises 1.4 mm above a slope with 1.5 mm hub drop. From 0 to 5 psi its maximum departure from the straight line between endpoints is about 5.4% of final travel. Exclude nonmonotone paths from pressure interpolation. The screen does not model contact, polymer hysteresis, print anisotropy or non-axisymmetric buckling.
