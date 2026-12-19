@@ -27,9 +27,9 @@ make create-digital-twin
 - [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
   locations, tendon forces, motor steps, sensor readings and simulation speed
   relative to real time.
-- [Debug board](http://127.0.0.1:8010/) supports PID Multi, Continuous
-  interaction, Visual winding and Homing. The Xbox controller tool is
-  unavailable in the twin.
+- [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
+  Continuous interaction, Visual winding and Homing. The Xbox controller tool
+  is unavailable in the twin.
 - [Monitor](http://127.0.0.1:5050/) shows the live sensor, motor and pose
   values. `GET /api/status` returns JSON and `GET /api/stream` streams the
   same state as server-sent events every 100 ms.
@@ -43,7 +43,13 @@ container, run `make stop-digital-twin`. Inspect messages with
 
 ## Run an experiment
 
-Use the same force table and HTTP request as the Pi, changing the host.
+Open the [control board](http://127.0.0.1:8010/), select **Experiments**, and
+upload a force table. The board checks the table and shows its duration before
+running it. Enable marker positions if the result should include the synthetic
+point cloud, then start the experiment. The latest ten uploads appear with
+status and a download button when each result is ready.
+
+You can also use the same force table and HTTP request as the Pi, changing the host.
 
 ```sh
 curl --fail-with-body --data-binary @spirob_force_actuation.csv \
@@ -57,11 +63,13 @@ value as kgf even when the query says `unit=N`. Blank tendon values release
 that motor's controller. The twin rejects targets over the selected numeric
 model's 50 N force limit or the configured rig limit.
 
-By default, each run is kept under [data/digital-twin/runs](../data/digital-twin/runs/),
-which is Git-ignored. The folder contains the usual actuation, controls,
+Runs are stored under [data/digital-twin/runs](../data/digital-twin/runs/),
+which is Git-ignored. Each folder contains the usual actuation, controls,
 poses, run metadata, diagnostics and result files. `twin.json` records the
 resolved model, twin settings, rig settings, device and repository revision.
-The twin keeps all its runs. To review them, start motion board with its
+By default, new HTTP uploads are automatically removed once they fall outside
+the latest ten finished HTTP runs. Older recordings that existed before this retention
+policy are preserved. To review recordings, start motion board with its
 `--output-dir` pointing to this directory.
 
 Debug-board sessions, viewer control and experiments share one motor lock.
@@ -72,9 +80,10 @@ met the homing criteria. Homing CSV logs and result metadata are saved in the
 `debug/` subdirectory of the configured recordings directory. The algorithm's
 measured posture gains and the twin's response have not been calibrated
 against each other, so convergence depends on the selected model.
-The existing viewer sliders and CSV player use model units, which are N for
-force models and mm for routed models. With six tendons, the PID controls
-share the simulated motor and sensor response with the experiment server.
+The viewer sliders use model units, which are N for force models and mm for
+routed models. Experiments and their downloads are on the control board. With
+six tendons, the PID controls share the simulated motor and sensor response
+with the experiment server.
 Models with another tendon count can be viewed but cannot use the six-motor
 experiment and debug-board interfaces.
 
@@ -106,6 +115,7 @@ Recordings and the Docker kernel cache are preserved.
 | `runtime.device` | `cpu` or a CUDA device such as `cuda:0`. CUDA uses the Docker GPU configuration and requires an NVIDIA host with Docker GPU support and Compose 2.30 or newer. |
 | `runtime.bind_host`, `runtime.ports` | Host IP address and ports for the experiment server, debug board, monitor and viewer. The command prints the resulting addresses. |
 | `runtime.recordings_dir` | Git-ignored output directory under the repository's `data/` directory |
+| `runtime.experiment_keep_runs` | Number of recent finished HTTP runs to retain (default 10; 0 keeps all new runs) |
 | `seed` | Random seed for the simulated measurements |
 | `motor` | Command delay, steps per mm, force per step for force models, and backlash |
 | `load_cell` | Sample rate, delay, noise and per-motor bias |
