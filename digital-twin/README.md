@@ -1,11 +1,12 @@
 # SpiRob digital twin
 
-The twin connects [numeric-rigidlink](../numeric-rigidlink/README.md) arm
-models to the [experiment runner](../experiment-runner/README.md) HTTP
-interface and the [debug board](../debug-board/README.md). Completed recordings
-can be opened in [motion board](../motion-board/README.md). The controller uses
-the existing [control_core](../control_core/README.md) PID implementation and
-rig settings from [pins.json](../pins.json).
+![Simulation](https://img.shields.io/badge/Simulation-BE185D?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Docker](https://img.shields.io/badge/Docker-475569?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square)
+
+**Arm models** come from [`numeric-rigidlink`](../numeric-rigidlink/README.md).<br>
+**Experiments and controls** use [`experiment-runner`](../experiment-runner/README.md), [`debug-board`](../debug-board/README.md), and the PID implementation in [`control_core`](../control_core/README.md).<br>
+**Recordings** can be reviewed with [`motion-board`](../motion-board/README.md).
+
+The twin uses shared rig settings from [pins.json](../pins.json).
 
 The model, motor response and synthetic measurements are a working simulation.
 The included motor scales, marker locations, noise and delays are initial
