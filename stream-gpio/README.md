@@ -276,3 +276,17 @@ Use the kernel-timed setup above to protect the high pulse.
 In matched three-minute runs on `spirob` with all six sensors, switching from
 userspace to kernel clocking reduced failed reads from 50 to 0. The longest
 interval between accepted reads fell from 100.12 ms to 16.33 ms.
+
+## HX711 spike estimate
+
+The WebSocket field `estimated_kg` supplements the five-conversion `kg` mean.
+For each tendon, the streamer flags a nonzero magnitude at least four times
+the median of the previous five magnitudes. The first five readings after
+startup or acquisition failure seed the history. Every conversion enters
+the history. The field `flagged` counts candidates in each five-reading batch.
+With one or two candidates, the estimate averages the remaining readings.
+With three or more, it preserves the original mean.
+
+Short physical loads can disappear from this estimate. Use it for diagnostics
+only. The controller still receives every raw conversion for overload checks.
+Run the synthetic cases with `make test-spikes`.
