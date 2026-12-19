@@ -117,7 +117,6 @@ class Actuator:
         self.owner = None
         self.lease = None
         self.supported = supported
-        self.manual_rate = np.zeros(6)
 
     def validate(self, table):
         if self.shared.fault:
@@ -211,38 +210,10 @@ class Actuator:
                 raise RuntimeError("Motor session ended")
             return self.controller.pid_status()
 
-    def acquire_manual(self, owner):
-        """Take the same lock for the routed viewer's displacement controls."""
-        with self.lock:
-            if self.shared.fault:
-                raise RuntimeError(f"Simulation fault: {self.shared.fault}. Reset the arm in the viewer.")
-            if not self.supported or self.owner is not None:
-                raise RuntimeError("Motors are in use")
-            self.lease = HARDWARE_LOCK.open("a")
-            try:
-                fcntl.flock(self.lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                self.lease.close()
-                self.lease = None
-                raise RuntimeError("Motors are in use by an experiment") from None
-            self.owner = owner
-            with self.shared.lock:
-                self.shared.owner = owner
-
-    def manual_move(self, targets, dt):
-        with self.lock:
-            if self.owner != "viewer" or self.controller is not None:
-                raise RuntimeError("Manual viewer session ended")
-            delta = np.clip(np.asarray(targets) - self.origin,
-                            -self.calibration.max_step_rate * dt,
-                            self.calibration.max_step_rate * dt)
-            self.origin += np.rint(delta).astype(int)
-            self.manual_rate = delta / dt
-
     def status(self):
         with self.lock:
             if self.controller is None:
-                return [(float(self.shared.measured_kgf[i]), int(self.origin[i]), float(self.manual_rate[i]))
+                return [(float(self.shared.measured_kgf[i]), int(self.origin[i]), 0.0)
                         for i in range(6)]
             status = self.controller.status()
             return [(float(force), int(steps + self.origin[i]), float(rate))
@@ -257,7 +228,6 @@ class Actuator:
                 controller.stop()
                 self.origin += np.asarray([x[1] for x in controller.status()], dtype=int)
             self.owner = None
-            self.manual_rate.fill(0)
             if self.lease:
                 self.lease.close()
                 self.lease = None

@@ -44,7 +44,8 @@ def tapered_link_mesh(radius, half_length, sides=32):
 class InteractiveView:
     panel = None
 
-    def __init__(self, robot, server, *, model_viewer=None, actuator=None, csv_controls=True):
+    def __init__(self, robot, server, *, model_viewer=None, actuator=None, csv_controls=True,
+                 tendon_controls=True):
         self.robot = robot
         self.model_viewer = model_viewer
         self.command_unit = "mm" if model_viewer is not None else "N"
@@ -109,21 +110,26 @@ class InteractiveView:
 
         self.reset_view()
 
-        with server.gui.add_folder("SpiRob tendons"):
-            self.sliders = [
-                server.gui.add_slider(
-                    f"Tendon {i + 1} ({math.degrees(angle):g}°) ({self.command_unit})",
-                    min=0.0,
-                    max=robot.max_pull * 1000
-                    if model_viewer is not None
-                    else MAX_TENDON_FORCE_N,
-                    step=0.05,
-                    initial_value=0.0,
-                )
-                for i, angle in enumerate(robot.tendon_angles)
-            ]
-            self.zero_button = server.gui.add_button("Release all tendons")
-            self.reset_button = server.gui.add_button("Reset robot")
+        if tendon_controls:
+            with server.gui.add_folder("SpiRob tendons"):
+                self.sliders = [
+                    server.gui.add_slider(
+                        f"Tendon {i + 1} ({math.degrees(angle):g}°) ({self.command_unit})",
+                        min=0.0,
+                        max=robot.max_pull * 1000
+                        if model_viewer is not None
+                        else MAX_TENDON_FORCE_N,
+                        step=0.05,
+                        initial_value=0.0,
+                    )
+                    for i, angle in enumerate(robot.tendon_angles)
+                ]
+                self.zero_button = server.gui.add_button("Release all tendons")
+                self.reset_button = server.gui.add_button("Reset robot")
+        else:
+            self.sliders = []
+            self.zero_button = None
+            self.reset_button = server.gui.add_button("Reset simulation")
         # Sampled every six frames (10 Hz): at most five seconds plus its first sample.
         self.plot_history = deque(maxlen=51)
         self.plot_step_count = 0
@@ -172,10 +178,11 @@ class InteractiveView:
             for i, color in enumerate(self.tendon_colors)
         ]
 
-        @self.zero_button.on_click
-        def _release(_event):
-            for slider in self.sliders:
-                slider.value = 0.0
+        if self.zero_button:
+            @self.zero_button.on_click
+            def _release(_event):
+                for slider in self.sliders:
+                    slider.value = 0.0
 
         @self.reset_button.on_click
         def _reset(_event):
@@ -305,7 +312,10 @@ class InteractiveView:
             if panel_targets is not None:
                 self.robot.advance_frame(panel_targets)
             elif self.actuation is None or self.actuation.data is None:
-                self.robot.advance_frame(np.array([s.value for s in self.sliders]))
+                if self.sliders:
+                    self.robot.advance_frame(np.array([s.value for s in self.sliders]))
+                else:
+                    self.robot.advance_frame()
             else:
                 self.robot.applied_tensions = self.actuation.values_at(
                     self.robot.sim_time + self.robot.frame_dt

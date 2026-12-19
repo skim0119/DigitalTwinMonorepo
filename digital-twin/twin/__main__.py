@@ -18,9 +18,8 @@ import warp as wp
 
 from board_http import Handler as BoardHandler
 from rotations import inverse, rotate
-from simulation import TENDON_ORDER, build_simulation
+from simulation import build_simulation
 from spirob.config import load_config
-from spirob.data import NEWTONS_PER_KGF
 from visualization.interactive import InteractiveView
 
 from .board import Board
@@ -141,15 +140,14 @@ def main():
             server = viser.ViserServer(host="0.0.0.0", port=args.port)
             stack.callback(server.stop)
         view = InteractiveView(robot, server, model_viewer=model_viewer,
-                               actuator=cfg.get("actuation"), csv_controls=False)
+                               csv_controls=False, tendon_controls=False)
         display = TwinDisplay(view, mocap, shared)
         original_reset = view.reset
 
         def reset():
             with actuator.lock:
-                if actuator.owner not in (None, "viewer"):
+                if actuator.owner is not None:
                     return
-                actuator.release("viewer")
                 actuator.origin.fill(0)
                 plant.reset()
                 original_reset()
@@ -172,7 +170,6 @@ def main():
                      args.port, args.experiment_port, args.debug_port, args.monitor_port)
 
         last_render = 0.0
-        zero_since = None
         timings = deque()
         deadline = time.monotonic()
         while not stopping.is_set() and (model_viewer is None or model_viewer.is_running()):
@@ -181,59 +178,20 @@ def main():
                 board.process()
             except RuntimeError as error:
                 logging.error("Debug session stopped: %s", error)
-            owner = actuator.owner
-            if owner in (None, "viewer"):
-                if view.reset_requested.is_set():
-                    view.reset_requested.clear()
-                    reset()
-                if actuator.supported:
-                    values = np.array([slider.value for slider in view.sliders])
-                    if actuator.owner is None and not shared.fault and np.any(values > 0):
-                        try:
-                            if hasattr(robot, "cables"):
-                                actuator.acquire_manual("viewer")
-                            else:
-                                actuator.acquire("viewer")
-                        except RuntimeError as error:
-                            logging.error("Viewer control unavailable: %s", error)
-                    if actuator.owner == "viewer":
-                        try:
-                            if hasattr(robot, "cables"):
-                                positions = np.zeros(6)
-                                positions[list(TENDON_ORDER)] = values * settings["motor"]["steps_per_mm"]
-                                actuator.manual_move(positions, robot.frame_dt)
-                            else:
-                                targets = np.zeros(6)
-                                targets[list(TENDON_ORDER)] = values / NEWTONS_PER_KGF
-                                actuator.command("viewer", targets)
-                            status = actuator.status()
-                            if np.all(values == 0):
-                                if zero_since is None:
-                                    zero_since = start
-                                if (start - zero_since > 0.5 and
-                                    max(shared.true_kgf) < 0.03 and
-                                    max(abs(row[2]) for row in status) < 1):
-                                    actuator.release("viewer")
-                            else:
-                                zero_since = None
-                        except RuntimeError as error:
-                            actuator.release("viewer")
-                            logging.error("Viewer control stopped: %s", error)
-                else:
-                    # Models with another tendon count remain usable in the original viewer.
-                    view.frame()
-            else:
+            if view.reset_requested.is_set():
                 view.reset_requested.clear()
+                if actuator.owner is None:
+                    reset()
 
-            busy = actuator.owner not in (None, "viewer")
-            if actuator.owner is not None and view.paused.value:
+            busy = actuator.owner is not None
+            if busy and view.paused.value:
                 view.paused.value = False
-            for widget in (*view.sliders, view.zero_button, view.reset_button, view.paused):
-                widget.disabled = busy
-            view.paused.disabled = actuator.owner is not None
+            view.reset_button.disabled = busy
+            view.paused.disabled = busy
             try:
                 if not shared.fault:
                     if not actuator.supported:
+                        view.frame()
                         mocap.update(start)
                     elif not view.paused.value or busy:
                         plant.advance(start, actuator.status())

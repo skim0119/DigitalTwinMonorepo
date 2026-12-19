@@ -23,9 +23,10 @@ alongside every run.
 The setup provides the experiment upload and observation endpoints, synthetic
 mocap poses and point clouds, the PID, continuous, visual winding and homing
 debug controls, a 3D
-viewer and direct monitoring. Viewer, debug control and experiment playback
-share a motor lock. A six-tendon model is required for the Pi-compatible
-experiment and debug interfaces.
+viewer and direct monitoring. Debug control and experiment playback share a
+motor lock; the viewer displays the state without commanding tendons. A
+six-tendon model is required for the Pi-compatible experiment and debug
+interfaces.
 
 Remaining work is to calibrate the behavioral profile, marker frame and
 actuator model from recordings and validate the numeric solver's accuracy and
