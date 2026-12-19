@@ -43,6 +43,10 @@ class ConfigurationTest(unittest.TestCase):
         self.profile["runtime"]["recordings_dir"] = str(self.folder)
         with self.assertRaisesRegex(ValueError, "under the repository"):
             manage.resolve_profile(self.save(self.profile), {})
+        self.profile = manage.read_json(manage.DEFAULT_PROFILE)
+        self.profile["runtime"]["experiment_keep_runs"] = -1
+        with self.assertRaisesRegex(ValueError, "experiment_keep_runs"):
+            manage.resolve_profile(self.save(self.profile), {})
 
     def test_start_resolves_profile_and_recreates_container(self):
         self.profile["runtime"]["ports"]["monitor"] = 18020

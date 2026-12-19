@@ -1,6 +1,5 @@
 """Lightweight LAN launcher for the Pi's debug tools."""
 import fcntl
-import http.client
 import json
 import secrets
 import signal
@@ -10,7 +9,7 @@ import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
-from board_http import Handler
+from board_http import Handler, runner_state
 from continuous_control import parse_continuous
 from pathlib import Path
 
@@ -123,22 +122,6 @@ class Board:
             fresh = code is None and time.monotonic() - self.telemetry.get("stamp", -10) < 1
             return {"motors": self.motors, "session": self.session, "telemetry": self.telemetry if fresh else {}, "tool": self.tool, "running": self.process is not None and code is None,
                     "stopping": self.stopping and code is None, "exit": code}
-
-
-def runner_state():
-    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=0.5)
-    try:
-        conn.request("GET", "/status")
-        response = conn.getresponse()
-        if response.status == 200:
-            state = json.loads(response.read(256))["state"]
-            if state in ("ready", "running", "paused"):
-                return state
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-        pass
-    finally:
-        conn.close()
-    return "unavailable"
 
 
 if __name__ == "__main__":

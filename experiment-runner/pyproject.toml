@@ -12,4 +12,4 @@ dependencies = ["matplotlib>=3.6,<4"]
 experiment-runner-server = "experiment_runner.server:main"
 
 [tool.setuptools.package-data]
-experiment_runner = ["config.ini"]
+experiment_runner = ["config.ini", "web/*.html", "web/*.css", "web/*.js"]

@@ -44,7 +44,7 @@ def tapered_link_mesh(radius, half_length, sides=32):
 class InteractiveView:
     panel = None
 
-    def __init__(self, robot, server, *, model_viewer=None, actuator=None):
+    def __init__(self, robot, server, *, model_viewer=None, actuator=None, csv_controls=True):
         self.robot = robot
         self.model_viewer = model_viewer
         self.command_unit = "mm" if model_viewer is not None else "N"
@@ -181,9 +181,11 @@ class InteractiveView:
         def _reset(_event):
             self.reset_requested.set()
 
-        self.actuation = ActuationCSV(self, actuator)
-        self.pose_download = LinkPoseDownload(self)
-        self.video_download = CSVVideoDownload(self)
+        # The standalone numeric viewer retains its CSV tools. The digital twin
+        # runs experiments through the same server and board as the physical rig.
+        self.actuation = ActuationCSV(self, actuator) if csv_controls else None
+        self.pose_download = LinkPoseDownload(self) if csv_controls else None
+        self.video_download = CSVVideoDownload(self) if csv_controls else None
         self.record_response()
         self.render()
 
@@ -241,7 +243,8 @@ class InteractiveView:
             if self.model_viewer is not None
             else robot.applied_tensions
         )
-        self.video_download.record(robot.sim_time, poses, tensions)
+        if self.video_download:
+            self.video_download.record(robot.sim_time, poses, tensions)
         self.draw_state(robot.sim_time, state, poses, tensions)
 
     def draw_state(self, t, state, poses, tensions):
@@ -275,7 +278,8 @@ class InteractiveView:
                 line.thickness = 2 + 0.6 * tension
 
     def reset(self):
-        self.video_download.reset()
+        if self.video_download:
+            self.video_download.reset()
         self.robot.reset()
         for slider in self.sliders:
             slider.value = 0.0
@@ -286,10 +290,11 @@ class InteractiveView:
 
     def frame(self):
         panel_targets = self.panel.process() if self.panel else None
-        if panel_targets is None:
+        if panel_targets is None and self.actuation:
             self.actuation.process()
-        self.pose_download.process()
-        self.video_download.process()
+        if self.pose_download:
+            self.pose_download.process()
+            self.video_download.process()
         if self.reset_requested.is_set():
             self.reset_requested.clear()
             self.reset()
@@ -299,7 +304,7 @@ class InteractiveView:
         ):
             if panel_targets is not None:
                 self.robot.advance_frame(panel_targets)
-            elif self.actuation.data is None:
+            elif self.actuation is None or self.actuation.data is None:
                 self.robot.advance_frame(np.array([s.value for s in self.sliders]))
             else:
                 self.robot.applied_tensions = self.actuation.values_at(
