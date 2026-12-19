@@ -3,7 +3,7 @@
 ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
 
 **Uses on the Pi** [`control_core`](../control_core/README.md) · [`debug`](../debug/README.md)<br>
-**Simulation backend** [`numeric-rigidlink`](../numeric-rigidlink/README.md)
+**Simulation backend** [`digital-twin`](../digital-twin/README.md), which uses [`numeric-rigidlink`](../numeric-rigidlink/README.md)
 
 On an idle Pi, run `make setup-pi` from the repository root. Open
 `http://<pi-lan-ip>:8010/` on a device on the trusted lab network.

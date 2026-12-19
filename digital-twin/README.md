@@ -26,8 +26,9 @@ make create-digital-twin
 - [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
   locations, tendon forces, motor steps, sensor readings and simulation speed
   relative to real time.
-- [Debug board](http://127.0.0.1:8010/) supports PID Multi and Continuous
-  interaction. The other physical debug tools are unavailable in the twin.
+- [Debug board](http://127.0.0.1:8010/) supports PID Multi, Continuous
+  interaction, Visual winding and Homing. The Xbox controller tool is
+  unavailable in the twin.
 - [Monitor](http://127.0.0.1:8020/) shows the live sensor, motor and pose
   values. `GET /api/status` returns JSON and `GET /api/stream` streams the
   same state as server-sent events every 100 ms.
@@ -63,6 +64,13 @@ The twin keeps all its runs. To review them, start motion board with its
 `--output-dir` pointing to this directory.
 
 Debug-board sessions, viewer control and experiments share one motor lock.
+Visual winding uses the existing manual controller and step sizes with
+simulated motors. Homing runs the same Pi homing algorithm using simulated
+load-cell and mocap samples. It reports whether the simulated arm actually
+met the homing criteria. Homing CSV logs and result metadata are saved in the
+`debug/` subdirectory of the configured recordings directory. The algorithm's
+measured posture gains and the twin's response have not been calibrated
+against each other, so convergence depends on the selected model.
 The existing viewer sliders and CSV player use model units, which are N for
 force models and mm for routed models. With six tendons, the PID controls
 share the simulated motor and sensor response with the experiment server.
