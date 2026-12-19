@@ -17,6 +17,7 @@ p { margin: 0; }
 .target-controls input[type="number"] { width: 90px; }
 .target-controls .connect { color: white; background: var(--accent); border: 0; border-radius: 6px; padding: 7px 14px; }
 .target-controls .connect:hover { background: #0c4d39; }
+.target-controls .connect:disabled { opacity: .5; cursor: not-allowed; }
 .target-error { color: #962b26; flex-basis: 100%; }
 .target-error:empty { display: none; }
 .source-note { margin-top: 14px; color: var(--muted); font-size: .9rem; }
