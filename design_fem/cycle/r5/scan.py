@@ -1,0 +1,15 @@
+from pathlib import Path
+exec(Path('r5/run.py').read_text().split('name=sys.argv')[0])
+u=np.zeros(nd)
+with open(sys.argv[1]+'.csv','w') as log:
+ print('pressure_psi,extension_mm,max_strain_pct,max_stress_MPa',file=log)
+ ps=np.r_[0:.5:.05,.5:4:.25,4:21:1]
+ for p0 in ps:
+    for it in range(30):
+        evaluate(u,p0,1)
+        factor(K+hold)
+        if np.linalg.norm(f)<1e-7:break
+        r=f.copy();solve(r);u-=r
+    else:raise RuntimeError(p0)
+    evaluate(u,p0,0)
+    print(p0,u[m.tip*2+1],out[2]*100,out[3],sep=',',file=log,flush=True)
