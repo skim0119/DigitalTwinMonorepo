@@ -206,8 +206,8 @@ class NativeControllerTest(unittest.TestCase):
         self.assertEqual(self.controller.status()[1], (0, 0, 0))
 
     def test_median_rejects_isolated_spikes_but_tracks_a_step(self):
-        # Every four-sample window contains at most one outlier.
-        samples = iter(([0.05] * 4 + [0.85] + [0.05] * 4 + [-0.65]) * 3)
+        # Include the exact 4x boundary and a negative spike.
+        samples = iter(([0.05] * 6 + [0.20] + [0.05] * 6 + [-0.65]) * 3)
         done = threading.Event()
 
         def stream_force():
@@ -218,10 +218,19 @@ class NativeControllerTest(unittest.TestCase):
             return value
 
         self.force = stream_force
-        self.wait_for(done.is_set)
+        def check_force():
+            self.assertAlmostEqual(self.controller.pid_status()[0][0], 0.05)
+            return done.is_set()
+
+        self.wait_for(check_force)
         self.assertAlmostEqual(self.controller.pid_status()[0][0], 0.05)
         self.force = 0.35
         self.wait_for(lambda: self.controller.pid_status()[0][0] > 0.34)
+
+    def test_below_four_times_median_passes_single_sample(self):
+        samples = iter([0.05] * 6 + [0.19])
+        self.force = lambda: next(samples, 0.05)
+        self.wait_for(lambda: self.controller.pid_status()[0][0] > 0.06)
 
     def test_over_tension_uses_unfiltered_conversion(self):
         self.controller.command([0.2] * 6, command_timeout_s=0.2)

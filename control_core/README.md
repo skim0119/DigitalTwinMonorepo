@@ -224,12 +224,12 @@ session. A force-limit fault or expired command also ends the session.
 
 ## PID settings
 
-Each tendon uses a rolling median of four fresh conversions before exponential
-smoothing. The median averages the two middle values. The first sample at
-startup or after a feedback pause seeds the window. A sustained step reaches
-half amplitude on the second sample and full amplitude on the third, before
-smoothing. The raw tension limit still stops motion on a single over-limit
-conversion, even when the median would reject it.
+Each tendon compares the absolute force with four times the median of the
+previous five absolute readings. A nonzero reading at or above that threshold
+holds the previous filtered force for one conversion. Consecutive excursions
+resume normal exponential smoothing from the second reading. All fresh readings
+enter the history. The first five after startup or a pause pass through to
+normal smoothing. A single raw over-limit conversion still stops motion.
 
 Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
 `pins.json`. Shared settings include the force deadband in grams
