@@ -9,7 +9,7 @@ services:
     ports:
       - "${TWIN_BIND_HOST}:${TWIN_PORT_EXPERIMENT}:8000"
       - "${TWIN_BIND_HOST}:${TWIN_PORT_DEBUG_BOARD}:8010"
-      - "${TWIN_BIND_HOST}:${TWIN_PORT_MONITOR}:8020"
+      - "${TWIN_BIND_HOST}:${TWIN_PORT_MONITOR}:5050"
       - "${TWIN_BIND_HOST}:${TWIN_PORT_VIEWER}:8080"
     volumes:
       - ../numeric-rigidlink:/repo/numeric-rigidlink:ro
@@ -28,7 +28,7 @@ services:
         target: /repo/data/digital-twin/runs
       - cache:/root/.cache
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/', timeout=3); u.urlopen('http://127.0.0.1:8020/api/status', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/', timeout=3); u.urlopen('http://127.0.0.1:5050/api/status', timeout=3)"]
       interval: 5s
       start_period: 180s
 volumes:
