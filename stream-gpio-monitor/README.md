@@ -55,8 +55,6 @@ Use **Source**, **Host or IP**, and **Port** in the header, then select
 
 - **Spirob via SSH** uses the host or SSH alias and the streamer's remote port.
   The default is `spirob:5050`; SSH must be configured for noninteractive login.
-- **Direct WebSocket** connects to a GPIO streamer or an existing tunnel by IP
-  address or hostname and port.
 - **Digital twin** reads the twin's monitor endpoint. The default host is
   `127.0.0.1`, and the default port comes from
   [`digital-twin/settings.json`](../digital-twin/settings.json). Enter the

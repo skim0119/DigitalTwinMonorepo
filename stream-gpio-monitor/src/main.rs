@@ -181,7 +181,6 @@ impl TargetKind {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "ssh" => Some(Self::Ssh),
-            "websocket" => Some(Self::WebSocket),
             "twin" => Some(Self::Twin),
             _ => None,
         }
@@ -684,5 +683,6 @@ mod tests {
         assert!(Target::new(TargetKind::Twin, "host/path", 8020).is_none());
         assert!(Target::new(TargetKind::Ssh, "-option", 5050).is_none());
         assert!(Target::new(TargetKind::Twin, "127.0.0.1", 0).is_none());
+        assert_eq!(TargetKind::parse("websocket"), None);
     }
 }
