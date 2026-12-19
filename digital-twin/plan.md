@@ -21,7 +21,8 @@ wall clock to match existing experiment clients and records its settings
 alongside every run.
 
 The setup provides the experiment upload and observation endpoints, synthetic
-mocap poses and point clouds, the continuous and PID debug controls, a 3D
+mocap poses and point clouds, the PID, continuous, visual winding and homing
+debug controls, a 3D
 viewer and direct monitoring. Viewer, debug control and experiment playback
 share a motor lock. A six-tendon model is required for the Pi-compatible
 experiment and debug interfaces.
@@ -33,8 +34,7 @@ responsiveness and has not been validated against higher substep counts.
 The force model uses an approximate force-per-step relationship, and routed
 cable models use their configured stiffness and pull limits. The synthetic
 cloud uses body positions and does not reproduce physical marker layouts.
-Only PID Multi and Continuous interaction are connected on the debug board.
-Other debug tools and ROS mocap topics are not yet provided by the twin.
+The Xbox controller tool and ROS mocap topics are not provided by the twin.
 
 For comparison, replay the same commands on the rig and twin, align their
 recordings by elapsed time, and measure force response, motor step counts,
