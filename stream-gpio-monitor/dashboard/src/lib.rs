@@ -243,6 +243,7 @@ fn TargetSelector(
     default_host: String,
     gpio_port: u16,
 ) -> Element {
+    let command_line_stream = kind == "websocket";
     let mut source = use_signal(|| kind);
     let mut host = use_signal(|| host);
     let mut port = use_signal(|| port.to_string());
@@ -256,15 +257,16 @@ fn TargetSelector(
                         let selected = event.value();
                         match selected.as_str() {
                             "ssh" => { host.set(default_host.clone()); port.set(gpio_port.to_string()); }
-                            "websocket" => { host.set("127.0.0.1".into()); port.set(gpio_port.to_string()); }
                             "twin" => { host.set("127.0.0.1".into()); port.set(twin_port.map_or_else(String::new, |port| port.to_string())); }
                             _ => (),
                         }
                         error.set(String::new());
                         source.set(selected);
                     },
+                    if command_line_stream && source() == "websocket" {
+                        option { value: "websocket", disabled: true, "Command-line stream" }
+                    }
                     option { value: "ssh", "Spirob via SSH" }
-                    option { value: "websocket", "Direct WebSocket" }
                     option { value: "twin", "Digital twin" }
                 }
             }
@@ -281,7 +283,7 @@ fn TargetSelector(
                 }
             }
             button {
-                class: "connect", onclick: move |_| {
+                class: "connect", disabled: source() == "websocket", onclick: move |_| {
                     let selected = source();
                     let host_value = host().trim().trim_start_matches('[').trim_end_matches(']').to_owned();
                     let Ok(port_value) = port().parse::<u16>() else {
