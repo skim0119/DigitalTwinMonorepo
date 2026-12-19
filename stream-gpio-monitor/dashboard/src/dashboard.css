@@ -10,6 +10,16 @@ p { margin: 0; }
 .metric { border: 1px solid var(--line); background: white; padding: 8px 14px; border-radius: 10px; }
 .metric span { color: var(--muted); margin-right: 8px; }
 #rtt { display: inline-block; min-width: 5.5ch; }
+.target-controls { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.target-controls label { display: grid; gap: 3px; color: var(--muted); font-size: .85rem; }
+.target-controls input, .target-controls select { font: inherit; color: #172922; background: white; border: 1px solid #a9bbb1; border-radius: 6px; padding: 7px 8px; }
+.target-controls input[type="text"] { width: 190px; }
+.target-controls input[type="number"] { width: 90px; }
+.target-controls .connect { color: white; background: var(--accent); border: 0; border-radius: 6px; padding: 7px 14px; }
+.target-controls .connect:hover { background: #0c4d39; }
+.target-error { color: #962b26; flex-basis: 100%; }
+.target-error:empty { display: none; }
+.source-note { margin-top: 14px; color: var(--muted); font-size: .9rem; }
 nav { display: flex; gap: 6px; margin-top: 24px; border-bottom: 1px solid var(--line); }
 button { font: inherit; cursor: pointer; background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; padding: 10px 12px 9px; }
 button:hover { background: #e9f1eb; }

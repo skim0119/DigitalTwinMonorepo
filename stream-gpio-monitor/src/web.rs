@@ -1,4 +1,4 @@
-use crate::State;
+use crate::{State, Target, TargetKind};
 use http_body_util::Full;
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -76,12 +76,20 @@ fn response(
         .unwrap()
 }
 
+async fn bind_dashboard(port: u16) -> io::Result<tokio::net::TcpListener> {
+    // On macOS a wildcard listener can coexist with a loopback-only listener
+    // on the same port, but localhost traffic reaches the latter. Probe the
+    // address we advertise before binding the LAN listener.
+    drop(std::net::TcpListener::bind(("127.0.0.1", port))?);
+    tokio::net::TcpListener::bind(("0.0.0.0", port)).await
+}
+
 fn handle(
     request: Request<Incoming>,
     host: &str,
-    target: &str,
     shared: &Mutex<State>,
     assets: &DashboardAssets,
+    twin_port: Option<u16>,
 ) -> Response<Full<Bytes>> {
     let text = "text/plain; charset=utf-8";
     if request
@@ -122,7 +130,7 @@ fn handle(
                 .iter()
                 .filter(|point| reset || point.id > after)
                 .collect();
-            let levels = state.sample.as_ref().map(|sample| sample.levels);
+            let levels = state.sample.as_ref().and_then(|sample| sample.levels);
             let channels: Vec<_> = state
                 .channels
                 .iter()
@@ -136,9 +144,16 @@ fn handle(
                 })
                 .collect();
             let payload = json!({
-                "target": target,
+                "target": state.target.label(),
+                "target_kind": state.target.kind.name(),
+                "target_host": state.target.host,
+                "target_port": state.target.port,
+                "default_host": Target::default().host,
+                "gpio_default_port": Target::default().port,
+                "twin_default_port": twin_port,
+                "generation": state.generation,
                 "status": state.status,
-                "live": levels.is_some(),
+                "live": state.sample.is_some(),
                 "rtt_ms": state.rtt.map(|rtt| rtt.as_secs_f64() * 1000.0),
                 "channels": channels,
                 "hx711_failed_readouts": state.sample.as_ref().and_then(|s| s.hx711_failed_readouts),
@@ -152,6 +167,30 @@ fn handle(
                 "reset": reset,
             });
             response(StatusCode::OK, "application/json", payload.to_string())
+        }
+        (&Method::PUT, path) if path.starts_with("/api/target/") => {
+            if request
+                .headers()
+                .get("x-gpio-monitor")
+                .is_none_or(|value| value != "1")
+            {
+                return response(StatusCode::FORBIDDEN, text, "Missing dashboard header.");
+            }
+            let mut parts = path["/api/target/".len()..].split('/');
+            if let (Some(kind), Some(host), Some(port), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+                && let Some(kind) = TargetKind::parse(kind)
+                && let Ok(port) = port.parse::<u16>()
+                && let Some(target) = Target::new(kind, host, port)
+            {
+                shared.lock().unwrap().set_target(target);
+                return response(StatusCode::NO_CONTENT, text, "");
+            }
+            response(
+                StatusCode::BAD_REQUEST,
+                text,
+                "Invalid source, host, or port.",
+            )
         }
         (&Method::PUT, path) if path.starts_with("/api/alpha/") => {
             if request
@@ -175,8 +214,9 @@ fn handle(
     }
 }
 
-pub async fn serve(target: String, shared: Arc<Mutex<State>>) -> io::Result<()> {
-    let port = match std::env::var("SPIROB_DASHBOARD_PORT") {
+pub async fn serve(shared: Arc<Mutex<State>>) -> io::Result<()> {
+    let configured_port = std::env::var("SPIROB_DASHBOARD_PORT");
+    let port = match &configured_port {
         Ok(value) => value.parse::<u16>().ok().filter(|&port| port != 0),
         Err(std::env::VarError::NotPresent) => Some(DEFAULT_PORT),
         Err(_) => None,
@@ -204,7 +244,33 @@ pub async fn serve(target: String, shared: Arc<Mutex<State>>) -> io::Result<()> 
         ));
     }
     let assets = Arc::new(assets);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = match bind_dashboard(port).await {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse && configured_port.is_err() => {
+            let mut available = None;
+            for fallback in (DEFAULT_PORT + 1)..=(DEFAULT_PORT + 100) {
+                match bind_dashboard(fallback).await {
+                    Ok(listener) => {
+                        available = Some(listener);
+                        break;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AddrInUse => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            available.ok_or(error)?
+        }
+        Err(error) => return Err(error),
+    };
+    let port = listener.local_addr()?.port();
+    let twin_port = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../digital-twin/settings.json"),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    .and_then(|settings| settings["runtime"]["ports"]["monitor"].as_u64())
+    .and_then(|port| u16::try_from(port).ok())
+    .filter(|port| *port != 0);
     let url = format!("http://127.0.0.1:{port}");
     println!("Spirob GPIO dashboard: {url}  (Ctrl+C to stop)");
     let opener = if cfg!(target_os = "macos") {
@@ -224,7 +290,6 @@ pub async fn serve(target: String, shared: Arc<Mutex<State>>) -> io::Result<()> 
         });
     }
 
-    let target: Arc<str> = target.into();
     let shutdown = tokio::signal::ctrl_c();
     tokio::pin!(shutdown);
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -234,7 +299,7 @@ pub async fn serve(target: String, shared: Arc<Mutex<State>>) -> io::Result<()> 
             _ = terminate.recv() => return Ok(()),
             incoming = listener.accept() => {
                 let (stream, _) = incoming?;
-                let (target, shared) = (Arc::clone(&target), Arc::clone(&shared));
+                let shared = Arc::clone(&shared);
                 let host = stream.local_addr()?.to_string();
                 let assets = Arc::clone(&assets);
                 tokio::spawn(async move {
@@ -242,7 +307,7 @@ pub async fn serve(target: String, shared: Arc<Mutex<State>>) -> io::Result<()> 
                         .timer(TokioTimer::new())
                         .header_read_timeout(Duration::from_secs(5))
                         .serve_connection(TokioIo::new(stream), service_fn(move |request| {
-                            std::future::ready(Ok::<_, Infallible>(handle(request, &host, &target, &shared, &assets)))
+                            std::future::ready(Ok::<_, Infallible>(handle(request, &host, &shared, &assets, twin_port)))
                         })).await;
                 });
             }

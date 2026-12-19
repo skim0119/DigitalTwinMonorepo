@@ -21,15 +21,15 @@ const GPIO_SIGNALS: [[&str; 2]; 2] = [["DOUT", "SCK"], ["PUL", "DIR"]];
 struct Point {
     id: u64,
     t: u64,
-    levels: u32,
-    ema: [u8; 28],
+    levels: Option<u32>,
+    ema: [Option<u8>; 28],
     kg: [Option<f64>; 6],
     kg_ema: [Option<f64>; 6],
 }
 
 #[derive(Deserialize)]
 struct Load {
-    raw: f64,
+    raw: Option<f64>,
     kg: f64,
 }
 
@@ -48,6 +48,13 @@ struct Snapshot {
     hx711_fail_hz: Option<[f64; 6]>,
     hx711_global_fail_hz: Option<f64>,
     target: String,
+    target_kind: String,
+    target_host: String,
+    target_port: u16,
+    default_host: String,
+    gpio_default_port: u16,
+    twin_default_port: Option<u16>,
+    generation: u64,
     status: String,
     live: bool,
     rtt_ms: Option<f64>,
@@ -62,11 +69,15 @@ struct Dashboard {
     snapshot: Option<Snapshot>,
     history: Vec<Point>,
     disconnected: bool,
+    generation: Option<u64>,
 }
 
 impl Dashboard {
     fn update(&mut self, mut snapshot: Snapshot) {
-        if snapshot.reset
+        if self
+            .generation
+            .is_some_and(|generation| generation != snapshot.generation)
+            || snapshot.reset
             || snapshot
                 .history
                 .first()
@@ -81,6 +92,7 @@ impl Dashboard {
             self.history.retain(|point| end - point.t <= WINDOW_MS);
         }
         self.snapshot = Some(snapshot);
+        self.generation = self.snapshot.as_ref().map(|snapshot| snapshot.generation);
         self.disconnected = false;
     }
 }
@@ -164,6 +176,17 @@ fn App() -> Element {
                     span { "WebSocket RTT" }
                     strong { id: "rtt", "{rtt}" }
                 }
+                if let Some(snapshot) = snapshot {
+                    TargetSelector {
+                        key: "{snapshot.generation}",
+                        kind: snapshot.target_kind.clone(), host: snapshot.target_host.clone(),
+                        port: snapshot.target_port, twin_port: snapshot.twin_default_port,
+                        default_host: snapshot.default_host.clone(), gpio_port: snapshot.gpio_default_port,
+                    }
+                }
+            }
+            if snapshot.is_some_and(|snapshot| snapshot.target_kind == "twin") {
+                p { class: "source-note", "The digital twin supplies simulated sensor loads and motor rates directly. GPIO levels and raw ADC counts are unavailable." }
             }
             nav { role: "tablist", aria_label: "GPIO groups",
                 for (index, (id, label)) in TABS.into_iter().enumerate() {
@@ -207,6 +230,82 @@ fn App() -> Element {
                 p { "EMA high is the smoothed share of HIGH samples. Scroll over an alpha slider or use its arrow keys to adjust smoothing. Short pulses can fall between samples." }
                 p { id: "error", role: "alert", "{error}" }
             }
+        }
+    }
+}
+
+#[component]
+fn TargetSelector(
+    kind: String,
+    host: String,
+    port: u16,
+    twin_port: Option<u16>,
+    default_host: String,
+    gpio_port: u16,
+) -> Element {
+    let mut source = use_signal(|| kind);
+    let mut host = use_signal(|| host);
+    let mut port = use_signal(|| port.to_string());
+    let mut error = use_signal(String::new);
+    rsx! {
+        div { class: "target-controls", aria_label: "Telemetry target",
+            label { "Source"
+                select {
+                    aria_label: "Source", value: "{source}",
+                    onchange: move |event| {
+                        let selected = event.value();
+                        match selected.as_str() {
+                            "ssh" => { host.set(default_host.clone()); port.set(gpio_port.to_string()); }
+                            "websocket" => { host.set("127.0.0.1".into()); port.set(gpio_port.to_string()); }
+                            "twin" => { host.set("127.0.0.1".into()); port.set(twin_port.map_or_else(String::new, |port| port.to_string())); }
+                            _ => (),
+                        }
+                        error.set(String::new());
+                        source.set(selected);
+                    },
+                    option { value: "ssh", "Spirob via SSH" }
+                    option { value: "websocket", "Direct WebSocket" }
+                    option { value: "twin", "Digital twin" }
+                }
+            }
+            label { "Host or IP"
+                input {
+                    aria_label: "Host or IP", r#type: "text", value: "{host}",
+                    oninput: move |event| host.set(event.value()),
+                }
+            }
+            label { "Port"
+                input {
+                    aria_label: "Port", r#type: "number", min: "1", max: "65535", value: "{port}",
+                    oninput: move |event| port.set(event.value()),
+                }
+            }
+            button {
+                class: "connect", onclick: move |_| {
+                    let selected = source();
+                    let host_value = host().trim().trim_start_matches('[').trim_end_matches(']').to_owned();
+                    let Ok(port_value) = port().parse::<u16>() else {
+                        error.set("Enter a port between 1 and 65535.".into());
+                        return;
+                    };
+                    if port_value == 0 || host_value.is_empty() || host_value.starts_with('-')
+                        || !host_value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-_:@".contains(&byte)) {
+                        error.set("Enter a valid host and port.".into());
+                        return;
+                    }
+                    spawn(async move {
+                        let path = format!("/api/target/{selected}/{host_value}/{port_value}");
+                        let result = Request::put(&path).header("x-gpio-monitor", "1").send().await;
+                        if result.is_ok_and(|response| response.ok()) {
+                            error.set(String::new());
+                        } else {
+                            error.set("Could not change the target. Check the host and port.".into());
+                        }
+                    });
+                },
+                "Connect"
+            }
+            p { class: "target-error", role: "alert", "{error}" }
         }
     }
 }
@@ -275,7 +374,9 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
         .as_ref()
         .and_then(|s| s.hx711_fail_hz)
         .map_or_else(|| "—".into(), |rates| format!("{:.3}", rates[motor]));
-    let raw = load.map_or_else(|| "—".into(), |load| format!("{:.1}", load.raw));
+    let raw = load
+        .and_then(|load| load.raw)
+        .map_or_else(|| "—".into(), |raw| format!("{raw:.1}"));
     let kg = load.map_or_else(|| "—".into(), |load| format!("{:.3}", load.kg));
     let noise = load
         .and_then(|_| plot::noise_grams(&state.history, motor))
@@ -374,7 +475,8 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
             }
             td {
                 AlphaSlider {
-                    label: format!("Motor {motor} {signal} EMA alpha"), value: alpha, disabled: channel.is_none(),
+                    label: format!("Motor {motor} {signal} EMA alpha"), value: alpha,
+                    disabled: channel.is_none() || state.snapshot.as_ref().is_some_and(|snapshot| snapshot.target_kind == "twin"),
                     onchange: move |value| {
                         let saving = pending.peek().is_some();
                         pending.set(Some(value));
