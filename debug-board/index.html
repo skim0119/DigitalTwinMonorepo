@@ -122,6 +122,8 @@ async function update(path='/status',values={}){
     statusLine.textContent=!state.tool?'Idle':names[state.tool]+' · '+(state.running?(state.stopping?'Stopping':'Running'):(state.exit===0?'Finished':'Exited with code '+state.exit));
     if(state.tool==='homing'&&!state.running)
       statusLine.textContent=state.exit===0?'Arm homed':'Homing ended without a verified home';
+    if(state.twin && !state.running && state.exit!==0 && state.result)
+      statusLine.textContent+=' · '+state.result;
     renderControls(state);
     showHoming(state);
     runner.hidden=Boolean(state.twin);

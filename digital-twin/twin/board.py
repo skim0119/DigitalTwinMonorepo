@@ -1,22 +1,37 @@
-"""Reuse the debug-board UI and send its commands to the shared controller."""
+"""Reuse the debug-board UI with the twin's simulated rig."""
 from concurrent.futures import Future, TimeoutError
 from queue import Empty, SimpleQueue
 import secrets
+import threading
 
 from continuous_control import ContinuousTargets, parse_continuous
+from homing import BACKOFF_MARGIN_KGF, SOFT_LIMIT_KGF
 from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
+from xbox_controller_6motors import MAX_STEP_RATE, TAP_STEPS
+
+from .homing import posture, run_homing
 
 
 class Board:
-    def __init__(self, actuator, shared):
+    def __init__(self, actuator, shared, mocap, runs):
         self.actuator, self.shared = actuator, shared
+        self.mocap, self.runs = mocap, runs
         self.requests = SimpleQueue()
+        self.finished = SimpleQueue()
         self.session = None
         self.tool = None
+        self.active = False
+        self.stopping = False
+        self.exit = None
+        self.result = None
         self.targets = [0.0] * 6
         self.locked = [True] * 6
         self.controls = None
+        self.cancel = threading.Event()
+        self.home_thread = None
+        self.start_steps = [0] * 6
+        self.jog_rate = min(MAX_STEP_RATE, actuator.calibration.max_step_rate)
         self.limit = min(actuator.calibration.max_force_kgf, MAX_TENDON_FORCE_N / NEWTONS_PER_KGF)
 
     def action(self, action, values):
@@ -31,6 +46,15 @@ class Board:
     def process(self):
         while True:
             try:
+                result, error = self.finished.get_nowait()
+            except Empty:
+                break
+            self.active = False
+            self.stopping = False
+            self.result = error or result
+            self.exit = 0 if result == "homed" and error is None else 1
+        while True:
+            try:
                 action, values, reply = self.requests.get_nowait()
             except Empty:
                 break
@@ -39,7 +63,7 @@ class Board:
                     reply.set_result(self.handle(action, values))
                 except Exception as error:
                     reply.set_exception(error)
-        if self.session:
+        if self.active and self.tool in ("pid", "continuous"):
             try:
                 if self.tool == "continuous":
                     self.controls.apply(self.targets, self.limit, [])
@@ -47,51 +71,101 @@ class Board:
                                       [v if locked else None for v, locked in zip(self.targets, self.locked)])
             except Exception:
                 self.actuator.release("debug-board")
+                self.active = False
                 self.session = self.tool = None
                 raise
+        elif self.active and self.tool == "jog":
+            try:
+                self.actuator.home_ready("debug-board")
+            except Exception as error:
+                self.actuator.release("debug-board")
+                self.active = False
+                self.exit = 1
+                self.result = str(error)
+
+    def home_worker(self):
+        try:
+            result, error = run_homing(self.actuator, self.mocap, self.cancel, self.runs)
+        except Exception as failure:
+            self.actuator.release("debug-board")
+            result, error = "failed", str(failure)
+        self.finished.put((result, error))
 
     def handle(self, action, values):
         if action == "start":
             tool = values["tool"]
-            if tool not in ("continuous", "pid"):
-                raise ValueError("The twin supports Continuous interaction and PID Multi.")
-            if self.session:
+            if tool not in ("continuous", "pid", "jog", "homing"):
+                raise ValueError("The twin supports PID Multi, Continuous interaction, Visual winding and Homing.")
+            if self.active:
                 raise RuntimeError("Another debug session is active")
-            self.actuator.acquire("debug-board")
+            max_force = (min(self.actuator.calibration.max_force_kgf, SOFT_LIMIT_KGF + BACKOFF_MARGIN_KGF)
+                         if tool == "homing" else None)
+            self.actuator.acquire("debug-board", manual=tool == "jog",
+                                  max_force=max_force, max_rate=self.jog_rate if tool == "jog" else None)
             self.session = secrets.token_hex(12)
             self.tool = tool
+            self.active = True
+            self.stopping = False
+            self.exit = self.result = None
             self.targets = [0.1 if tool == "pid" else 0.0] * 6
             self.locked = [True] * 6
             self.controls = ContinuousTargets()
             self.controls.locked = self.locked
-        elif action == "stop" and self.session:
-            self.actuator.release("debug-board")
-            self.session = self.tool = None
+            self.start_steps = [row[1] for row in self.actuator.status()]
+            if tool == "homing":
+                self.cancel.clear()
+                self.home_thread = threading.Thread(target=self.home_worker, name="twin-homing", daemon=True)
+                self.home_thread.start()
+        elif action == "stop" and self.active:
+            if self.tool == "homing":
+                self.stopping = True
+                self.cancel.set()
+            else:
+                self.actuator.release("debug-board")
+                self.active = False
+                self.session = self.tool = None
+                self.exit = 0
         elif action == "control":
-            if not self.session or values["session"] != self.session:
+            if not self.active or self.stopping or values["session"] != self.session:
                 raise RuntimeError("Control session ended")
             motor = int(values["motor"])
             if not 0 <= motor < 6:
                 raise ValueError("Invalid motor")
-            if "locked" in values:
+            if "locked" in values and self.tool in ("pid", "continuous"):
                 if values["locked"] not in ("true", "false"):
                     raise ValueError("Invalid PID lock")
                 self.locked[motor] = values["locked"] == "true"
             elif self.tool == "continuous":
                 self.controls.apply(self.targets, self.limit, [parse_continuous(values, self.limit)])
-            else:
+            elif self.tool == "pid":
                 target = float(values["target"])
                 if not 0 <= target <= min(5, self.limit):
                     raise ValueError("Force target exceeds the model limit")
                 self.targets[motor] = target
+            elif self.tool == "jog":
+                direction = int(values["direction"])
+                if direction not in (-1, 0, 1):
+                    raise ValueError("Invalid jog direction")
+                self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate)
+            else:
+                raise ValueError("Homing does not accept manual commands")
         with self.shared.lock:
             loads = self.shared.measured_kgf.tolist()
         telemetry = {}
-        if self.session:
+        if self.active and self.tool in ("pid", "continuous"):
             telemetry = dict(targets=self.targets.copy(), loads=loads, locked=self.locked.copy(),
                              minimum=self.controls.minimum, maximum=self.controls.maximum,
                              decay=self.controls.decay)
+        elif self.active and self.tool == "jog":
+            telemetry = dict(steps=[row[1] - start for row, start in zip(self.actuator.status(), self.start_steps)])
         available = self.actuator.supported and (self.actuator.owner in (None, "debug-board"))
-        return dict(twin=True, tools=["pid", "continuous"] if available else [],
+        return dict(twin=True, tools=["pid", "continuous", "jog", "homing"] if available else [],
                     motors=[0, 1, 4, 5, 3, 2], session=self.session,
-                    running=bool(self.session), stopping=False, tool=self.tool, telemetry=telemetry)
+                    running=self.active, stopping=self.stopping, tool=self.tool, exit=self.exit,
+                    result=self.result, telemetry=telemetry, posture=posture(self.mocap))
+
+    def close(self):
+        self.cancel.set()
+        if self.home_thread:
+            self.home_thread.join(timeout=3)
+        self.actuator.release("debug-board")

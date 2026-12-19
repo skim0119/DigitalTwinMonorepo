@@ -3,6 +3,7 @@ from collections import deque
 import heapq
 import math
 import struct
+import threading
 import time
 from types import SimpleNamespace
 
@@ -76,6 +77,7 @@ class Mocap:
         self.next_sample = 0.0
         self.latest = {}
         self.latest_received_s = 0.0
+        self.latest_lock = threading.Lock()
         self.frame_q = np.asarray(settings["rotation_xyzw"], dtype=float)
         self.frame_q /= np.linalg.norm(self.frame_q)
         self.translation = np.asarray(settings["translation_m"], dtype=float)
@@ -125,8 +127,9 @@ class Mocap:
             self.next_sample = max(self.next_sample + 1 / self.settings["rate_hz"], now)
         while self.pending and self.pending[0][0] <= now:
             _, _, stamp, poses = heapq.heappop(self.pending)
-            self.latest = poses
-            self.latest_received_s = time.monotonic()
+            with self.latest_lock:
+                self.latest = poses
+                self.latest_received_s = time.monotonic()
             if poses:
                 self.runner.on_point_cloud(self.cloud(stamp, self.settings["frame"],
                                                        [p[:3] for p in poses.values()]))
@@ -134,3 +137,7 @@ class Mocap:
                 for name, pose in poses.items():
                     self.runner.on_pose(received, stamp, self.settings["frame"], name, pose)
                 self.runner.mocap_ready.set()
+
+    def snapshot(self):
+        with self.latest_lock:
+            return self.latest_received_s, self.latest.copy()

@@ -129,7 +129,7 @@ class Actuator:
         if any(value is not None and value > maximum for row in table.values for value in row):
             raise ValueError(f"The selected simulator supports at most {maximum:.3f} {table.unit} per tendon.")
 
-    def acquire(self, owner):
+    def acquire(self, owner, *, manual=False, max_force=None, max_rate=None):
         with self.lock:
             if self.shared.fault:
                 raise RuntimeError(f"Simulation fault: {self.shared.fault}. Reset the arm in the viewer.")
@@ -153,7 +153,8 @@ class Actuator:
                 bounds = [(-limit - int(p), limit - int(p)) for p in self.origin]
                 self.controller = _open_controller(
                     self.pins, bounds, port_stream_gpio=self.feedback.port,
-                    max_tightening_steps=limit, simulate=True,
+                    max_tightening_steps=limit, simulate=True, manual_motion=manual,
+                    max_force=max_force, max_rate=max_rate,
                 )
                 deadline = time.monotonic() + 3
                 while not self.controller.ready():
@@ -172,15 +173,39 @@ class Actuator:
                     self.lease = None
                 raise
 
-    def command(self, owner, targets):
+    def command(self, owner, targets, *, timeout_s=0.35):
         with self.lock:
             if self.shared.fault:
                 raise RuntimeError(f"Simulation fault: {self.shared.fault}")
             if self.owner != owner or self.controller is None:
                 raise RuntimeError("Motor session ended")
-            self.controller.command(list(targets), command_timeout_s=0.35)
+            self.controller.command(list(targets), command_timeout_s=timeout_s)
             with self.shared.lock:
                 self.shared.targets = list(targets)
+
+    def jog(self, owner, motor, direction, steps, rate):
+        with self.lock:
+            if self.shared.fault:
+                raise RuntimeError(f"Simulation fault: {self.shared.fault}")
+            if self.owner != owner or self.controller is None:
+                raise RuntimeError("Motor session ended")
+            current = self.controller.status()[motor][1]
+            target = current + direction * steps if direction else None
+            return self.controller.manual_command(motor, direction * rate, target)
+
+    def home_ready(self, owner):
+        with self.lock:
+            if self.shared.fault:
+                raise RuntimeError(f"Simulation fault: {self.shared.fault}")
+            if self.owner != owner or self.controller is None:
+                raise RuntimeError("Motor session ended")
+            return self.controller.ready()
+
+    def home_pid_status(self, owner):
+        with self.lock:
+            if self.owner != owner or self.controller is None:
+                raise RuntimeError("Motor session ended")
+            return self.controller.pid_status()
 
     def acquire_manual(self, owner):
         """Take the same lock for the routed viewer's displacement controls."""
