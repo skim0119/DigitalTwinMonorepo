@@ -1,0 +1,22 @@
+from pathlib import Path
+p=Path('paper.py');s=p.read_text()
+s=s.replace('With slack tendons, the model settles at two different lengths at 8 psi. The difference is 22.60 mm.', 'With slack tendons, the two 8 psi holds differ by 22.60 mm. A separate static check finds a third stable shape.')
+s=s.replace('Two stable shapes at the same pressure','At least three stable shapes at 8 psi')
+s=s.replace('The hold test reveals how pressure history affects shape. Both 8 psi states converged to force balance in independent\\nstatic solves. Each has a positive lowest tangent eigenvalue within the allowed axisymmetric motions.', 'The video shows the first and third states. The middle state comes from decreasing the pressure in small static steps from\\nthe 11 psi hold. All three satisfy force balance and have positive tangent stiffness for axisymmetric perturbations.')
+s=s.replace('ax=axes(x,y,414,64)','ax=axes(x,y,274,55)').replace('tx(x,y-9,lab,12,colour,True)','tx(x,y-6,lab,11.1,colour,True)')
+i=s.index('for i,(tm,x,lab,subt)');j=s.index('line(36,249',i)
+s=s[:i]+"""for i,(tm,x,lab,subt) in enumerate([('0.65',36,'From rest   /   +9.55 mm','0 hubs past rims   •   24.5 Hz'),('intermediate',330,'From 11 psi   /   +24.32 mm','3 hubs past rims   •   23.8 Hz'),('2.77',624,'From 22 psi   /   +32.15 mm','5 hubs past rims   •   21.0 Hz')]):
+ Y=X+np.load('holds/equilibrium-'+tm+'.npy').reshape(-1,2)
+ statearm(Y,x,156,lab,[blue,teal,orange][i])
+ tx(x,222,subt,10,sub)
+tx(36,239,'Dashed line = resting tip. Frequencies refer to the lowest axisymmetric mode. Only body 3 is highlighted.',9.3,sub)
+"""+s[j:]
+s=s.replace('The two 8 psi equilibria have residuals below','All 8 psi equilibria have residuals below')
+s=s.replace('No tested TPU curve or measured damping was available. [3]', 'No tested TPU curve or measured damping was available.')
+s=s.replace('These observations support geometric snap-through.', 'These observations support geometric snap-through. [3]')
+s=s.replace('10.28,13.69','10.28,13.69').replace('ax.text(11.65,28.9','ax.text(16.7,25.6')
+s=s.replace('line(463,144,463,489)','line(463,144,463,474)')
+s=s.replace('The arm measures 268.30 mm.', 'The arm measures 268.30 mm.')
+s=s.replace('Shape memory','Shape history')
+s=s.replace('FEM   /   ', 'FEM   /   ')
+p.write_text(s)

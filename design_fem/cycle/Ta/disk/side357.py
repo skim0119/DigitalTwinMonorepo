@@ -1,0 +1,5 @@
+s=open('b4.py').read().replace(" for i,j in enumerate", """ a=a.replace('1 0 0 0 1 0 0 0 1 0 0 0" printable','1 0 0 0 0 1 0 -1 0 0 134.9 -103.627" printable')
+ D.update(support_type='normal(auto)',enable_support='1',support_threshold_angle='35',brim_type='outer_only',brim_width='4')
+ D['different_settings_to_system'][0]=';'.join(sorted(set(D['different_settings_to_system'][0].split(';'))|{k for k in D if k.startswith('support_') or k.endswith('line_width')}|{'brim_width','wall_loops','wall_generator'}))
+ for i,j in enumerate""")
+exec(s)
