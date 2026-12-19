@@ -30,7 +30,7 @@ make create-digital-twin
 - [Debug board](http://127.0.0.1:8010/) supports PID Multi, Continuous
   interaction, Visual winding and Homing. The Xbox controller tool is
   unavailable in the twin.
-- [Monitor](http://127.0.0.1:8020/) shows the live sensor, motor and pose
+- [Monitor](http://127.0.0.1:5050/) shows the live sensor, motor and pose
   values. `GET /api/status` returns JSON and `GET /api/stream` streams the
   same state as server-sent events every 100 ms.
 - [Motion Board](../motion-board/README.md) reviews saved recordings separately.
