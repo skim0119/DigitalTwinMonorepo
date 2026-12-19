@@ -57,14 +57,14 @@ class ExperimentHttpTest(unittest.TestCase):
                 self.assertEqual(json.loads(info)["rows"], 3)
                 status, result = request("/api/experiment/run?all-points-clouds=1", valid)
                 self.assertEqual(status, 200)
-                self.assertIn(b"point_cloud_count", result)
+                self.assertEqual(json.loads(result), {"complete": True})
                 _, history = request("/api/experiment/runs")
                 run, = json.loads(history)["runs"]
                 self.assertEqual(run["filename"], "demo.csv")
                 self.assertTrue(run["all_points_clouds"] and run["result_available"])
                 status, download = request(f"/api/experiment/runs/{run['id']}/result.csv")
                 self.assertEqual(status, 200)
-                self.assertEqual(download, result)
+                self.assertIn(b"point_cloud_count", download)
             finally:
                 for server in servers:
                     server.shutdown()

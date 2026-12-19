@@ -111,13 +111,16 @@ class Handler(BaseHTTPRequestHandler):
         """Forward only the local runner's experiment endpoints, including long runs."""
         conn = http.client.HTTPConnection("127.0.0.1", getattr(self.server, "experiment_port", 8000), timeout=5)
         headers = {"Accept": "application/json"}
+        is_run = method == "POST" and urlsplit(path).path == "/run"
+        if is_run:
+            headers["Prefer"] = "return=minimal"
         if data is not None:
             headers["Content-Type"] = "text/csv"
             if filename := self.headers.get("X-Experiment-Filename"):
                 headers["X-Experiment-Filename"] = filename
         try:
             conn.request(method, path, body=data, headers=headers)
-            if path.startswith("/run") and conn.sock:
+            if is_run and conn.sock:
                 conn.sock.settimeout(None)
             response = conn.getresponse()
         except (OSError, http.client.HTTPException, ValueError):
@@ -137,5 +140,5 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def log_request(self, code="-", size="-"):
-        if self.path != "/status" or code != 200:
+        if self.path not in ("/status", "/api/experiment/status", "/api/experiment/runs") or code != 200:
             super().log_request(code, size)
