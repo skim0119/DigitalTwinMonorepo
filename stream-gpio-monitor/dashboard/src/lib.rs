@@ -264,7 +264,7 @@ fn TargetSelector(
                         source.set(selected);
                     },
                     if command_line_stream && source() == "websocket" {
-                        option { value: "websocket", disabled: true, "Command-line stream" }
+                        option { value: "websocket", selected: true, disabled: true, "Command-line stream" }
                     }
                     option { value: "ssh", "Spirob via SSH" }
                     option { value: "twin", "Digital twin" }
