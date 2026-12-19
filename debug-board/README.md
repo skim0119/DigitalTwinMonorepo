@@ -36,8 +36,10 @@ rigid-body poses. Then select **Run experiment**. Only one control tool or
 experiment can own the motors at a time.
 
 The page lists the latest ten HTTP uploads, including runs started with
-`curl`, their status, and a download button when the result is ready. The run
-continues if the page is closed; reopen it to download the result. Input forces
+`curl`, their status, recording time, CSV size, and a download button when the
+result is ready. Recording duration spans the first and last saved pose samples.
+Older runs without recording metadata show submission time and planned duration.
+The run continues if the page is closed; reopen it to download the result. Input forces
 are in kgf. An omitted tendon column or an empty tendon cell leaves that
 motor idle. See the [experiment runner](../experiment-runner/README.md) for
 the CSV format, mocap setup, and command-line API.

@@ -1,4 +1,6 @@
 """Exercise one simulated experiment through the control board HTTP proxy."""
+import csv
+import io
 import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -65,6 +67,11 @@ class ExperimentHttpTest(unittest.TestCase):
                 status, download = request(f"/api/experiment/runs/{run['id']}/result.csv")
                 self.assertEqual(status, 200)
                 self.assertIn(b"point_cloud_count", download)
+                self.assertEqual(run["result_size_bytes"], len(download))
+                self.assertIsNotNone(run["started"])
+                rows = list(csv.DictReader(io.StringIO(download.decode())))
+                self.assertAlmostEqual(run["recorded_duration_s"],
+                                       float(rows[-1]["elapsed_s"]) - float(rows[0]["elapsed_s"]))
             finally:
                 for server in servers:
                     server.shutdown()

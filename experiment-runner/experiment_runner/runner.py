@@ -273,6 +273,7 @@ class Experiments:
                     self.pose_frame = (None, 0)
                     self.pose_overrun = False
                     if not self.cancel.is_set():
+                        run["started"] = datetime.now(timezone.utc).isoformat()
                         self.mark(run, "running")
                 tick = previous = start
                 recent_timing = deque(maxlen=8)
@@ -368,6 +369,9 @@ class Experiments:
                     if pose_file is not None:
                         if start is not None:
                             self.drain(queue, start, end, pose_rows)
+                        if len(pose_rows) > 1:
+                            with self.lock:
+                                run["recorded_duration_s"] = max(0.0, pose_rows[-1][0] - pose_rows[1][0])
                         csv.writer(pose_file).writerows(pose_rows)
                     csv.writer(control_file).writerows(control_rows)
                     if clouds is not None:
