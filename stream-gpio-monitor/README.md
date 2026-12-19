@@ -2,17 +2,22 @@
 
 ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Stable](https://img.shields.io/badge/Stable-15803D?style=flat-square) ![Rust](https://img.shields.io/badge/Rust-475569?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square)
 
-**Reads telemetry from** [`stream-gpio`](../stream-gpio/README.md)
+**Reads telemetry from** [`stream-gpio`](../stream-gpio/README.md) on the Pi
+or the [digital twin](../digital-twin/README.md) running locally or remotely.
+The monitor is a separate program; neither device needs to run its dashboard.
 
 ## How it connects to stream-gpio
 
-The Rust monitor opens a WebSocket to [`stream-gpio`](../stream-gpio/README.md)
+The Rust monitor normally opens a WebSocket to [`stream-gpio`](../stream-gpio/README.md)
 on the Pi through an SSH tunnel. It receives JSON snapshots about 20 times per
 second, with a timestamp, sampled GPIO levels, and averaged HX711 raw counts and
 calibrated loads. Snapshots can also include sensor readout and failure
 statistics and recent motor step rates.
 
-The browser polls the Rust monitor's HTTP endpoint for dashboard updates.
+The browser polls the Rust monitor's HTTP endpoint for dashboard updates. For
+the digital twin, the monitor reads its status endpoint directly and displays
+simulated sensor loads and motor rates. The twin does not produce GPIO levels,
+raw ADC counts, or HX711 failure statistics, so those fields show a dash.
 
 ## Setup
 
@@ -32,20 +37,40 @@ cargo run
 
 The Rust monitor opens the dashboard at [127.0.0.1:8080](http://127.0.0.1:8080)
 and connects to `spirob:5050` over SSH automatically. SSH must already work
-without prompts. Press Ctrl+C in the terminal to stop the monitor.
+without prompts. The dashboard still starts if the Pi is unavailable. If port
+8080 is occupied, for example by the twin's viewer, it uses the next available
+port through 8180 and prints the actual address. Set `SPIROB_DASHBOARD_PORT`
+to require a particular port. Press Ctrl+C in the terminal to stop the monitor.
 
-From another machine on the LAN, open `http://<monitor-machine-ip>:8080`
-using the IPv4 address of the machine running `cargo run`. The dashboard
-listens on all IPv4 interfaces, and any client that can reach the port can
-view readings and adjust GPIO smoothing.
+From another machine on the LAN, open `http://<monitor-machine-ip>:<dashboard-port>`
+using the IPv4 address of the machine running `cargo run` and the printed port.
+The dashboard listens on all IPv4 interfaces, and any client that can reach the
+port can view readings, change the target, and adjust GPIO smoothing. All
+clients of the same monitor share its selected target.
+
+### Choose a target
+
+Enter a **Host or IP** and **Port** in the header, then select **Connect**.
+The monitor detects the twin's telemetry endpoint or connects to the Pi over
+SSH. The default is `spirob:5050`; SSH must be configured for noninteractive
+login. Switching clears the previous target's graph history.
+
+Select **Local** to fill in `127.0.0.1` and the configured digital-twin monitor
+port, then select **Connect**. The port comes from the resolved twin settings
+when available, or from [`digital-twin/settings.json`](../digital-twin/settings.json).
+Restart the monitor after changing the twin's port so **Local** uses the new value.
+For a remote twin, enter its workstation's reachable IP and published monitor
+port. The twin's configured bind address and Docker port mapping must permit
+the connection.
 
 The browser polls every 50 ms by default. Change `dashboard_poll_ms` in
 [pins.json](../pins.json), then rerun `make dashboard` and restart the monitor.
 If Homebrew's Rust comes first on your PATH, run `RUSTC="$(rustup which rustc)" make dashboard`
 to build with the toolchain that has the WebAssembly target.
 
-Use `cargo run -- spirob:5051` to change the remote port. A numeric address
-such as `127.0.0.1:5051` connects directly, for example to a manual tunnel.
+Use `cargo run -- spirob:5051` to choose an initial SSH target. A numeric
+address such as `127.0.0.1:5051` initially connects directly, for example to a
+manual tunnel. The header can change the target afterward.
 
 ## Try the dashboard without the Pi
 
