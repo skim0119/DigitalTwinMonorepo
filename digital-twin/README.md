@@ -72,7 +72,7 @@ the latest ten finished HTTP runs. Older recordings that existed before this ret
 policy are preserved. To review recordings, start motion board with its
 `--output-dir` pointing to this directory.
 
-Debug-board sessions, viewer control and experiments share one motor lock.
+Debug-board sessions and experiments share one motor lock.
 Visual winding uses the existing manual controller and step sizes with
 simulated motors. Homing runs the same Pi homing algorithm using simulated
 load-cell and mocap samples. It reports whether the simulated arm actually
@@ -80,10 +80,11 @@ met the homing criteria. Homing CSV logs and result metadata are saved in the
 `debug/` subdirectory of the configured recordings directory. The algorithm's
 measured posture gains and the twin's response have not been calibrated
 against each other, so convergence depends on the selected model.
-The viewer sliders use model units, which are N for force models and mm for
-routed models. Experiments and their downloads are on the control board. With
-six tendons, the PID controls share the simulated motor and sensor response
-with the experiment server.
+The viewer shows the arm and its diagnostics. Use the control board for tendon
+forces and motor winding; the viewer retains pause and reset for simulation
+diagnostics. Experiments and their downloads are also on the control board.
+With six tendons, the PID controls share the simulated motor and sensor
+response with the experiment server.
 Models with another tendon count can be viewed but cannot use the six-motor
 experiment and debug-board interfaces.
 
