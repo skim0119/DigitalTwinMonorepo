@@ -19,12 +19,16 @@ from homing import relative_pose
 
 
 class FakeActuator:
+    interval = 0.025
+
     def __init__(self):
         self.calibration = SimpleNamespace(max_force_kgf=15, max_step_rate=5000)
         self.supported = True
         self.owner = None
         self.positions = [0] * 6
         self.manual = None
+        self.commands = []
+        self.command_error = None
 
     def acquire(self, owner, **kwargs):
         if self.owner is not None:
@@ -34,6 +38,12 @@ class FakeActuator:
 
     def status(self):
         return [(0.0, n, 0.0) for n in self.positions]
+
+    def command(self, owner, targets):
+        assert owner == self.owner
+        if self.command_error:
+            raise RuntimeError(self.command_error)
+        self.commands.append((time.monotonic(), list(targets)))
 
     def jog(self, owner, motor, direction, steps, rate, *, target=None):
         assert owner == self.owner
@@ -99,6 +109,37 @@ class BoardTest(unittest.TestCase):
             board.process()
         self.assertEqual(slow.positions[0], 104)
         self.assertIsNone(board.jog_pending)
+
+    def test_continuous_refresh_and_decay_continue_without_simulation_frames(self):
+        state = self.board.handle("start", {"tool": "continuous"})
+        self.board.handle("control", {
+            "session": state["session"], "motor": "0", "minimum": "0", "maximum": "1.5",
+            "decay": "1", "levels": "1,-1,-1,-1,-1,-1",
+        })
+        # No process() calls: a stalled frame exceeds the controller's 350 ms lease.
+        time.sleep(0.5)
+        state = self.board.handle("status", {})
+        self.assertTrue(state["running"])
+        self.assertGreaterEqual(len(self.actuator.commands), 4)
+        self.assertGreater(self.actuator.commands[0][1][0], self.actuator.commands[-1][1][0])
+        self.assertTrue(all(b[0] - a[0] < 0.35 for a, b in zip(self.actuator.commands, self.actuator.commands[1:])))
+        self.board.handle("stop", {})
+        count = len(self.actuator.commands)
+        time.sleep(0.05)
+        self.assertEqual(len(self.actuator.commands), count)
+
+    def test_refresh_fault_stops_session_and_reports_reason(self):
+        self.board.handle("start", {"tool": "pid"})
+        self.actuator.command_error = "sensor fault"
+        deadline = time.monotonic() + 1
+        while self.board.handle("status", {})["running"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        state = self.board.handle("status", {})
+        self.assertFalse(state["running"])
+        self.assertEqual(state["tool"], "pid")
+        self.assertEqual(state["exit"], 1)
+        self.assertEqual(state["result"], "sensor fault")
+        self.assertIsNone(self.actuator.owner)
 
     def test_homing_completion_preserves_status_and_releases(self):
         def successful(actuator, mocap, cancel, runs):

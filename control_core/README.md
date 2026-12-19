@@ -224,6 +224,13 @@ session. A force-limit fault or expired command also ends the session.
 
 ## PID settings
 
+Each tendon compares the absolute force with four times the median of the
+previous five absolute readings. A nonzero reading at or above that threshold
+holds the previous filtered force for one conversion. Consecutive excursions
+resume normal exponential smoothing from the second reading. All fresh readings
+enter the history. The first five after startup or a pause pass through to
+normal smoothing. A single raw over-limit conversion still stops motion.
+
 Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
 `pins.json`. Shared settings include the force deadband in grams
 (`pid_deadband_g`, overridden for one trial by `tuning_deadband_g`), force smoothing (`pid_filter_alpha`), output filter
