@@ -10,23 +10,34 @@
 <main>
   <section>
     <h1>Run an experiment</h1>
-    <p>Choose a force table to check it before starting. Forces are in kgf;
-      empty tendon cells leave that motor idle.</p>
-    <p id="runner-status" role="status">Connecting to experiment runner…</p>
+    <details>
+      <summary>CSV format and curl</summary>
+      <p>Use a UTF-8 CSV up to 8 MiB. Start with <code>time_s</code>, followed by
+        any tendon columns from <code>tendon_1</code> to <code>tendon_6</code> in order:</p>
+      <pre><code>time_s,tendon_1,tendon_2
+0,0,0
+1,0.2,
+2,0,0</code></pre>
+      <p>Include at least two rows. Time starts at zero, increases on each row,
+        and ends within 600 seconds. Forces are nonnegative kgf below the configured
+        limit and are held until the next row. An omitted column or empty cell
+        leaves that tendon idle; zero commands zero tension.</p>
+      <p>To submit directly and download the result, replace <code>HOST</code>
+        with the Pi address or <code>127.0.0.1</code> for the local twin:</p>
+      <pre><code>curl --fail-with-body --data-binary @experiment.csv \
+  'http://HOST:8000/run?unit=kgf' -o result.csv</code></pre>
+      <p>Add <code>&amp;all-points-clouds=1</code> to the URL to include marker positions.</p>
+    </details>
     <label class="file-label" for="csv">Actuation CSV</label>
     <input id="csv" type="file" accept=".csv,text/csv">
     <p id="check" role="status">Choose a CSV file to check it.</p>
     <label class="toggle"><input id="clouds" type="checkbox">
       Include mocap marker positions (point cloud)</label>
-    <p class="hint">Rigid-body poses are included either way. The point-cloud option
-      adds individual marker positions when the mocap source supplies them.</p>
     <button id="run" disabled>Run experiment</button>
     <p id="message" role="status"></p>
   </section>
   <section>
     <h2>Recent experiments</h2>
-    <p class="hint">The latest 10 uploads appear here, including command-line runs.
-      Results remain available if you close this page while an experiment runs.</p>
     <div id="history" aria-live="polite">Loading experiments…</div>
   </section>
 </main>

@@ -6,10 +6,12 @@ h1, h2 { margin: 0; line-height: 1.2; }
 h1 { font-size: 1.45rem; }
 h2 { font-size: 1.2rem; }
 p { color: #43564f; margin: .5rem 0 1rem; }
-.hint { font-size: .9rem; }
+details { margin: .75rem 0 1rem; }
+summary { color: #225846; cursor: pointer; font-weight: 650; }
+pre { overflow-x: auto; padding: .75rem; background: #eff2f0; font-size: .9rem; }
 .file-label { display: block; font-weight: 650; }
 input[type=file] { max-width: 100%; padding: .5rem 0; font: inherit; }
-.toggle { display: flex; gap: .5rem; align-items: center; font-weight: 600; }
+.toggle { display: flex; gap: .5rem; align-items: center; font-weight: 600; margin: .9rem 0; }
 .toggle input { width: 1.2rem; height: 1.2rem; }
 button, a.download { display: inline-block; font: 650 1rem system-ui, sans-serif; min-height: 44px; padding: .65rem .9rem; border-radius: .3rem; border: 1px solid #225846; background: #225846; color: white; text-decoration: none; cursor: pointer; }
 button:disabled { opacity: .48; cursor: default; }
