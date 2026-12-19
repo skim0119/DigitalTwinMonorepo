@@ -1,5 +1,6 @@
 """Reuse the debug-board UI with the twin's simulated rig."""
 from concurrent.futures import Future, TimeoutError
+import logging
 from queue import Empty, SimpleQueue
 import secrets
 import threading
@@ -35,6 +36,10 @@ class Board:
         self.jog_rate = min(MAX_STEP_RATE, actuator.calibration.max_step_rate)
         self.jog_pending = None
         self.limit = min(actuator.calibration.max_force_kgf, MAX_TENDON_FORCE_N / NEWTONS_PER_KGF)
+        self.state_lock = threading.RLock()
+        self.refresh_stop = threading.Event()
+        self.refresh_thread = threading.Thread(target=self.refresh, name="twin-debug-refresh", daemon=True)
+        self.refresh_thread.start()
 
     def action(self, action, values):
         reply = Future()
@@ -51,10 +56,11 @@ class Board:
                 result, error = self.finished.get_nowait()
             except Empty:
                 break
-            self.active = False
-            self.stopping = False
-            self.result = error or result
-            self.exit = 0 if result == "homed" and error is None else 1
+            with self.state_lock:
+                self.active = False
+                self.stopping = False
+                self.result = error or result
+                self.exit = 0 if result == "homed" and error is None else 1
         while True:
             try:
                 action, values, reply = self.requests.get_nowait()
@@ -65,34 +71,49 @@ class Board:
                     reply.set_result(self.handle(action, values))
                 except Exception as error:
                     reply.set_exception(error)
-        if self.active and self.tool in ("pid", "continuous"):
-            try:
-                if self.tool == "continuous":
-                    self.controls.apply(self.targets, self.limit, [])
-                self.actuator.command("debug-board",
-                                      [v if locked else None for v, locked in zip(self.targets, self.locked)])
-            except Exception:
-                self.actuator.release("debug-board")
-                self.active = False
-                self.session = self.tool = None
-                raise
-        elif self.active and self.tool == "jog":
-            try:
-                self.actuator.home_ready("debug-board")
-                if self.jog_pending is not None:
-                    motor, direction, target, renewal = self.jog_pending
-                    position = self.actuator.status()[motor][1]
-                    if direction * (target - position) <= 0:
-                        self.jog_pending = None
-                    elif time.monotonic() >= renewal:
-                        self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate, target=target)
-                        self.jog_pending = (motor, direction, target, time.monotonic() + 0.1)
-            except Exception as error:
-                self.actuator.release("debug-board")
-                self.active = False
-                self.jog_pending = None
-                self.exit = 1
-                self.result = str(error)
+        with self.state_lock:
+            if self.active and self.tool == "jog":
+                try:
+                    self.actuator.home_ready("debug-board")
+                    if self.jog_pending is not None:
+                        motor, direction, target, renewal = self.jog_pending
+                        position = self.actuator.status()[motor][1]
+                        if direction * (target - position) <= 0:
+                            self.jog_pending = None
+                        elif time.monotonic() >= renewal:
+                            self.actuator.jog("debug-board", motor, direction, TAP_STEPS, self.jog_rate, target=target)
+                            self.jog_pending = (motor, direction, target, time.monotonic() + 0.1)
+                except Exception as error:
+                    self.actuator.release("debug-board")
+                    self.active = False
+                    self.jog_pending = None
+                    self.exit = 1
+                    self.result = str(error)
+
+    def refresh(self):
+        # Controller commands expire after 350 ms. Keep their refresh and target
+        # decay independent of potentially slow physics and viewer frames.
+        while not self.refresh_stop.wait(self.actuator.interval):
+            with self.state_lock:
+                if not self.active or self.tool not in ("pid", "continuous"):
+                    continue
+                try:
+                    if self.tool == "continuous":
+                        self.controls.apply(self.targets, self.limit, [])
+                    self.actuator.command("debug-board",
+                                          [v if locked else None for v, locked in zip(self.targets, self.locked)])
+                except Exception as error:
+                    logging.error("Debug session stopped: %s", error)
+                    try:
+                        self.actuator.release("debug-board")
+                    except Exception:
+                        logging.exception("Could not release the debug session")
+                    finally:
+                        self.active = False
+                        self.stopping = False
+                        self.session = None
+                        self.exit = 1
+                        self.result = str(error)
 
     def home_worker(self):
         try:
@@ -103,6 +124,10 @@ class Board:
         self.finished.put((result, error))
 
     def handle(self, action, values):
+        with self.state_lock:
+            return self.handle_locked(action, values)
+
+    def handle_locked(self, action, values):
         if action == "start":
             tool = values["tool"]
             if tool not in ("continuous", "pid", "jog", "homing"):
@@ -180,6 +205,9 @@ class Board:
 
     def close(self):
         self.cancel.set()
+        self.refresh_stop.set()
+        self.refresh_thread.join(timeout=3)
         if self.home_thread:
             self.home_thread.join(timeout=3)
-        self.actuator.release("debug-board")
+        with self.state_lock:
+            self.actuator.release("debug-board")

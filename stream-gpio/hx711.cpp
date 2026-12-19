@@ -188,6 +188,7 @@ void Hx711::poll() {
             state.previous_delta.reset();
             state.sum = 0;
             state.count = 0;
+            state.estimate = {};
             state.gain_selected = false;
             averaged_readings_[motor] = {};
             latest_conversions_[motor] = {};
@@ -222,11 +223,15 @@ void Hx711::poll() {
         state.previous_force = reading.kg;
         ++state.accepted;
         push(motor, latest_conversions_[motor]);
+        state.estimate.observe(reading.kg);
         state.sum += raw;
         if (++state.count == conversions_per_average) {
             const double mean = static_cast<double>(state.sum) / conversions_per_average;
             averaged_readings_[motor] = {mean, (mean - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                          std::chrono::steady_clock::now()};
+            auto& batch = averaged_readings_[motor];
+            batch.flagged = state.estimate.flagged;
+            batch.estimated_kg = state.estimate.finish(batch.kg);
             state.sum = 0;
             state.count = 0;
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpio.hpp"
+#include "spike-estimate.hpp"
 
 #include <array>
 #include <bitset>
@@ -19,6 +20,8 @@ public:
         double raw;
         double kg;
         std::chrono::steady_clock::time_point received;
+        double estimated_kg = 0;
+        unsigned flagged = 0;
     };
     static constexpr std::size_t motor_count = 6;
 
@@ -54,6 +57,7 @@ private:
     struct MotorState {
         std::ifstream kernel_raw;
         std::string scale_path, gain64_scale;
+        SpikeEstimate estimate;
         int32_t sum = 0;
         int count = 0;
         unsigned accepted = 0, spikes = 0;
