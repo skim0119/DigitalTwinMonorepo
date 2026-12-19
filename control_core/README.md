@@ -224,6 +224,13 @@ session. A force-limit fault or expired command also ends the session.
 
 ## PID settings
 
+Each tendon uses a rolling median of four fresh conversions before exponential
+smoothing. The median averages the two middle values. The first sample at
+startup or after a feedback pause seeds the window. A sustained step reaches
+half amplitude on the second sample and full amplitude on the third, before
+smoothing. The raw tension limit still stops motion on a single over-limit
+conversion, even when the median would reject it.
+
 Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
 `pins.json`. Shared settings include the force deadband in grams
 (`pid_deadband_g`, overridden for one trial by `tuning_deadband_g`), force smoothing (`pid_filter_alpha`), output filter
