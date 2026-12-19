@@ -221,8 +221,9 @@ class Controller {
         auto& channel = channels[i];
         Clock::time_point last_sample_stamp{}, last_step{}, earliest_step_edge{}, rate_update = Clock::now();
         double integral = 0, filtered = 0, output = 0, force_rate = 0, applied_rate = 0;
-        std::array<double, 4> recent{};
-        size_t next = 0;
+        std::array<double, 5> amplitudes{};
+        size_t next = 0, count = 0;
+        bool above_threshold = false;
         int active_direction = 0, dir_pin_direction = 0;
         bool sensor_paused = false;
         std::unique_lock lock(channel.mutex);
@@ -272,15 +273,25 @@ class Controller {
                 sensor_paused = false;
                 const double previous_measured = std::max(0.0, filtered);
                 // receive() has already checked the raw conversion against max_force.
-                // Seed from the first live reading rather than padding with zeros.
-                if (dt <= 0 || reading.stamp - last_sample_stamp >= pause_age)
-                    recent.fill(reading.force);
-                recent[next] = reading.force;
-                next = (next + 1) % recent.size();
-                auto sorted = recent;
-                std::sort(sorted.begin(), sorted.end());
-                const double median = 0.5 * sorted[1] + 0.5 * sorted[2];
-                filtered = dt <= 0 ? median : filtered + alpha * (median - filtered);
+                if (dt <= 0 || reading.stamp - last_sample_stamp >= pause_age) {
+                    next = count = 0;
+                    above_threshold = false;
+                }
+                // Compare against prior conversions only. Hold at most one update
+                // so a sustained change cannot leave the PID on an old reading.
+                const double amplitude = std::abs(reading.force);
+                bool high = false;
+                if (count == amplitudes.size()) {
+                    auto sorted = amplitudes;
+                    std::sort(sorted.begin(), sorted.end());
+                    high = amplitude >= 4.0 * sorted[2] && amplitude > 0;
+                }
+                if (!high || above_threshold)
+                    filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
+                above_threshold = high;
+                amplitudes[next] = amplitude;
+                next = (next + 1) % amplitudes.size();
+                count = std::min(count + 1, amplitudes.size());
                 last_sample_stamp = reading.stamp;
                 channel.force = filtered;
                 if (channel.has_target && expires != Clock::time_point{}) {
