@@ -51,10 +51,9 @@ struct Snapshot {
     target_kind: String,
     target_host: String,
     target_port: u16,
-    default_host: String,
-    gpio_default_port: u16,
     twin_default_port: Option<u16>,
     generation: u64,
+    source_revision: u64,
     status: String,
     live: bool,
     rtt_ms: Option<f64>,
@@ -70,6 +69,7 @@ struct Dashboard {
     history: Vec<Point>,
     disconnected: bool,
     generation: Option<u64>,
+    source_revision: Option<u64>,
 }
 
 impl Dashboard {
@@ -77,6 +77,9 @@ impl Dashboard {
         if self
             .generation
             .is_some_and(|generation| generation != snapshot.generation)
+            || self
+                .source_revision
+                .is_some_and(|revision| revision != snapshot.source_revision)
             || snapshot.reset
             || snapshot
                 .history
@@ -93,6 +96,10 @@ impl Dashboard {
         }
         self.snapshot = Some(snapshot);
         self.generation = self.snapshot.as_ref().map(|snapshot| snapshot.generation);
+        self.source_revision = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.source_revision);
         self.disconnected = false;
     }
 }
@@ -179,9 +186,8 @@ fn App() -> Element {
                 if let Some(snapshot) = snapshot {
                     TargetSelector {
                         key: "{snapshot.generation}",
-                        kind: snapshot.target_kind.clone(), host: snapshot.target_host.clone(),
-                        port: snapshot.target_port, twin_port: snapshot.twin_default_port,
-                        default_host: snapshot.default_host.clone(), gpio_port: snapshot.gpio_default_port,
+                        host: snapshot.target_host.clone(), port: snapshot.target_port,
+                        twin_port: snapshot.twin_default_port,
                     }
                 }
             }
@@ -235,46 +241,26 @@ fn App() -> Element {
 }
 
 #[component]
-fn TargetSelector(
-    kind: String,
-    host: String,
-    port: u16,
-    twin_port: Option<u16>,
-    default_host: String,
-    gpio_port: u16,
-) -> Element {
-    let command_line_stream = kind == "websocket";
-    let mut source = use_signal(|| kind);
+fn TargetSelector(host: String, port: u16, twin_port: Option<u16>) -> Element {
     let mut host = use_signal(|| host);
     let mut port = use_signal(|| port.to_string());
     let mut error = use_signal(String::new);
     rsx! {
         div { class: "target-controls", aria_label: "Telemetry target",
-            label { "Source"
-                select {
-                    aria_label: "Source", value: "{source}",
-                    onchange: move |event| {
-                        let selected = event.value();
-                        match selected.as_str() {
-                            "ssh" => { host.set(default_host.clone()); port.set(gpio_port.to_string()); }
-                            "twin" => { host.set("127.0.0.1".into()); port.set(twin_port.map_or_else(String::new, |port| port.to_string())); }
-                            _ => (),
-                        }
-                        error.set(String::new());
-                        source.set(selected);
-                    },
-                    if command_line_stream && source() == "websocket" {
-                        option { value: "websocket", selected: true, disabled: true, "Command-line stream" }
-                    }
-                    option { value: "ssh", "Spirob via SSH" }
-                    option { value: "twin", "Digital twin" }
-                }
-            }
             label { "Host or IP"
                 input {
                     aria_label: "Host or IP", r#type: "text", value: "{host}",
                     oninput: move |event| host.set(event.value()),
                 }
+            }
+            button {
+                class: "local", title: "Use the local digital twin address and monitor port",
+                onclick: move |_| {
+                    host.set("127.0.0.1".into());
+                    port.set(twin_port.map_or_else(String::new, |port| port.to_string()));
+                    error.set(String::new());
+                },
+                "Local"
             }
             label { "Port"
                 input {
@@ -283,8 +269,7 @@ fn TargetSelector(
                 }
             }
             button {
-                class: "connect", disabled: source() == "websocket", onclick: move |_| {
-                    let selected = source();
+                class: "connect", onclick: move |_| {
                     let host_value = host().trim().trim_start_matches('[').trim_end_matches(']').to_owned();
                     let Ok(port_value) = port().parse::<u16>() else {
                         error.set("Enter a port between 1 and 65535.".into());
@@ -296,7 +281,7 @@ fn TargetSelector(
                         return;
                     }
                     spawn(async move {
-                        let path = format!("/api/target/{selected}/{host_value}/{port_value}");
+                        let path = format!("/api/target/auto/{host_value}/{port_value}");
                         let result = Request::put(&path).header("x-gpio-monitor", "1").send().await;
                         if result.is_ok_and(|response| response.ok()) {
                             error.set(String::new());

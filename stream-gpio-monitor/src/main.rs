@@ -64,7 +64,9 @@ struct Point {
 
 struct State {
     target: Target,
+    source: Option<TargetKind>,
     generation: u64,
+    source_revision: u64,
     channels: [Channel; 28],
     sample: Option<Sample>,
     rtt: Option<Duration>,
@@ -77,7 +79,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             target: Target::default(),
+            source: None,
             generation: 0,
+            source_revision: 0,
             channels: [Channel {
                 alpha: 20,
                 average: None,
@@ -159,6 +163,7 @@ impl State {
             return;
         }
         self.target = target;
+        self.source = None;
         self.generation += 1;
         self.sample = None;
         self.rtt = None;
@@ -168,10 +173,24 @@ impl State {
             channel.average = None;
         }
     }
+
+    fn set_source(&mut self, source: TargetKind) {
+        if self.source.is_some_and(|previous| previous != source) {
+            self.history.clear();
+            self.sample = None;
+            self.rtt = None;
+            self.source_revision += 1;
+            for channel in &mut self.channels {
+                channel.average = None;
+            }
+        }
+        self.source = Some(source);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TargetKind {
+    Auto,
     Ssh,
     WebSocket,
     Twin,
@@ -180,6 +199,7 @@ enum TargetKind {
 impl TargetKind {
     fn parse(value: &str) -> Option<Self> {
         match value {
+            "auto" => Some(Self::Auto),
             "ssh" => Some(Self::Ssh),
             "twin" => Some(Self::Twin),
             _ => None,
@@ -188,6 +208,7 @@ impl TargetKind {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::Ssh => "ssh",
             Self::WebSocket => "websocket",
             Self::Twin => "twin",
@@ -225,7 +246,7 @@ impl Target {
             || !host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-_:@".contains(&b))
-            || (kind != TargetKind::Ssh && host.contains('@'))
+            || (matches!(kind, TargetKind::WebSocket | TargetKind::Twin) && host.contains('@'))
         {
             return None;
         }
@@ -266,10 +287,18 @@ fn receive(
     address: &str,
     shared: &Mutex<State>,
     generation: u64,
+    source: TargetKind,
 ) -> Result<(), Box<dyn Error>> {
     tcp.set_read_timeout(Some(TIMEOUT))?;
     tcp.set_write_timeout(Some(TIMEOUT))?;
     let (mut socket, _) = client(format!("ws://{address}/"), tcp)?;
+    {
+        let mut state = shared.lock().unwrap();
+        if state.generation != generation {
+            return Ok(());
+        }
+        state.set_source(source);
+    }
     socket
         .get_ref()
         .set_read_timeout(Some(Duration::from_millis(200)))?;
@@ -371,12 +400,16 @@ fn receive_twin(
     target: &Target,
     shared: &Mutex<State>,
     generation: u64,
+    mut initial: Option<TwinStatus>,
 ) -> Result<(), Box<dyn Error>> {
     loop {
         if changed(shared, generation) {
             return Ok(());
         }
-        let twin = twin_snapshot(target)?;
+        let twin = match initial.take() {
+            Some(twin) => twin,
+            None => twin_snapshot(target)?,
+        };
         let fresh = twin
             .sensor_age_s
             .is_some_and(|age| (0.0..=1.0).contains(&age));
@@ -398,6 +431,7 @@ fn receive_twin(
         if state.generation != generation {
             return Ok(());
         }
+        state.set_source(TargetKind::Twin);
         state.update(sample);
         state.status = if let Some(fault) = twin.fault {
             format!("Twin fault: {fault}")
@@ -485,6 +519,42 @@ impl Drop for Tunnel {
     }
 }
 
+fn receive_ssh(
+    target: &Target,
+    shared: &Mutex<State>,
+    generation: u64,
+) -> Result<(), Box<dyn Error>> {
+    let (address, _tunnel) = Tunnel::connect(&target.host, target.port)?;
+    let tcp = TcpStream::connect_timeout(&address, TIMEOUT)?;
+    receive(
+        tcp,
+        &address.to_string(),
+        shared,
+        generation,
+        TargetKind::Ssh,
+    )
+}
+
+fn receive_auto(
+    target: &Target,
+    shared: &Mutex<State>,
+    generation: u64,
+) -> Result<(), Box<dyn Error>> {
+    if target.host.contains('@') {
+        return receive_ssh(target, shared, generation);
+    }
+    match twin_snapshot(target) {
+        Ok(twin) => receive_twin(target, shared, generation, Some(twin)),
+        Err(twin_error) => {
+            if changed(shared, generation) {
+                return Ok(());
+            }
+            receive_ssh(target, shared, generation)
+                .map_err(|ssh_error| format!("Twin: {twin_error}; Pi via SSH: {ssh_error}").into())
+        }
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
@@ -524,16 +594,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 (state.target.clone(), state.generation)
             };
             let result = match target.kind {
-                TargetKind::Ssh => {
-                    Tunnel::connect(&target.host, target.port).and_then(|(address, _tunnel)| {
-                        let tcp = TcpStream::connect_timeout(&address, TIMEOUT)?;
-                        receive(tcp, &address.to_string(), &worker, generation)
-                    })
-                }
+                TargetKind::Auto => receive_auto(&target, &worker, generation),
+                TargetKind::Ssh => receive_ssh(&target, &worker, generation),
                 TargetKind::WebSocket => connect(&target.host, target.port)
                     .map_err(|error| Box::new(error) as Box<dyn Error>)
-                    .and_then(|tcp| receive(tcp, &target.label(), &worker, generation)),
-                TargetKind::Twin => receive_twin(&target, &worker, generation),
+                    .and_then(|tcp| {
+                        receive(
+                            tcp,
+                            &target.label(),
+                            &worker,
+                            generation,
+                            TargetKind::WebSocket,
+                        )
+                    }),
+                TargetKind::Twin => receive_twin(&target, &worker, generation, None),
             };
             if let Err(error) = result {
                 let mut state = worker.lock().unwrap();
@@ -684,5 +758,12 @@ mod tests {
         assert!(Target::new(TargetKind::Ssh, "-option", 5050).is_none());
         assert!(Target::new(TargetKind::Twin, "127.0.0.1", 0).is_none());
         assert_eq!(TargetKind::parse("websocket"), None);
+        assert_eq!(TargetKind::parse("auto"), Some(TargetKind::Auto));
+        assert!(Target::new(TargetKind::Auto, "user@spirob", 5050).is_some());
+        state.set_source(TargetKind::Twin);
+        state.channels[2].average = Some(0.5);
+        state.set_source(TargetKind::Ssh);
+        assert_eq!(state.source_revision, 1);
+        assert_eq!(state.channels[2].average, None);
     }
 }

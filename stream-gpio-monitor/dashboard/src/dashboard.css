@@ -12,9 +12,11 @@ p { margin: 0; }
 #rtt { display: inline-block; min-width: 5.5ch; }
 .target-controls { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .target-controls label { display: grid; gap: 3px; color: var(--muted); font-size: .85rem; }
-.target-controls input, .target-controls select { font: inherit; color: #172922; background: white; border: 1px solid #a9bbb1; border-radius: 6px; padding: 7px 8px; }
+.target-controls input { font: inherit; color: #172922; background: white; border: 1px solid #a9bbb1; border-radius: 6px; padding: 7px 8px; }
 .target-controls input[type="text"] { width: 190px; }
 .target-controls input[type="number"] { width: 90px; }
+.target-controls .local { color: var(--accent); background: white; border: 1px solid #a9bbb1; border-radius: 6px; padding: 6px 12px; }
+.target-controls .local:hover { background: #e9f1eb; }
 .target-controls .connect { color: white; background: var(--accent); border: 0; border-radius: 6px; padding: 7px 14px; }
 .target-controls .connect:hover { background: #0c4d39; }
 .target-controls .connect:disabled { opacity: .5; cursor: not-allowed; }
