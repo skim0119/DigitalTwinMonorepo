@@ -1,0 +1,6 @@
+# Snapshot of the local Python 3.11 environment at migration, not a validated lock.
+numpy==2.4.6
+scipy==1.17.1
+matplotlib==3.11.2
+pillow==13.0.0
+click==8.5.1
