@@ -96,7 +96,7 @@ def main():
     parser.add_argument("--runs", default="/repo/data/digital-twin/runs")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--debug-port", type=int, default=8010)
-    parser.add_argument("--monitor-port", type=int, default=8020)
+    parser.add_argument("--monitor-port", type=int, default=5050)
     parser.add_argument("--experiment-port", type=int, default=8000)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
