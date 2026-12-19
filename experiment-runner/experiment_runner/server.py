@@ -166,12 +166,17 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
                         continue
                     folder = runner.root / run_id
                     result = folder / "result.csv"
+                    try:
+                        size = (result.stat().st_size if not folder.is_symlink() and not result.is_symlink()
+                                and result.is_file() else None)
+                    except OSError:
+                        size = None
                     recent.append(dict(id=run_id, created=run.get("created"), status=run.get("status"),
+                                       started=run.get("started"), recorded_duration_s=run.get("recorded_duration_s"),
                                        error=run.get("error"), filename=run.get("filename"),
                                        duration=run.get("table", {}).get("duration"),
                                        all_points_clouds=bool(run.get("all_points_clouds")),
-                                       result_available=not folder.is_symlink() and not result.is_symlink()
-                                       and result.is_file()))
+                                       result_available=size is not None, result_size_bytes=size))
                 return reply_json(self, 200, {"runs": recent})
             match = re.fullmatch(r"/runs/([0-9a-f]{32})/result\.csv", self.path)
             if match:

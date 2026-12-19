@@ -22,6 +22,16 @@
     }
   }
 
+  function fileSize(bytes) {
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let unit = 0;
+    while (bytes >= 1024 && unit < units.length - 1) {
+      bytes /= 1024;
+      unit++;
+    }
+    return `${unit ? bytes.toFixed(1) : bytes} ${units[unit]}`;
+  }
+
   async function validate() {
     const file = fileInput.files[0], request = ++validation;
     validFile = null;
@@ -90,10 +100,17 @@
         const title = document.createElement('strong');
         title.textContent = run.filename || 'CSV upload';
         const details = document.createElement('p');
-        const date = new Date(run.created);
-        const when = Number.isNaN(date.valueOf()) ? run.created : date.toLocaleString();
-        details.textContent = `${when} · ${run.status}${run.duration == null ? '' : ` · ${run.duration} s`}`
-          + (run.all_points_clouds ? ' · marker positions' : '');
+        const timestamp = run.started || run.created;
+        const date = new Date(timestamp);
+        const when = Number.isNaN(date.valueOf()) ? timestamp : date.toLocaleString();
+        const duration = run.recorded_duration_s == null
+          ? (run.duration == null ? '' : `${run.duration} s planned`)
+          : `${run.recorded_duration_s.toFixed(2)} s recorded`;
+        details.textContent = [
+          `${run.started ? 'Recorded' : 'Submitted'} ${when}`, run.status, duration,
+          run.result_size_bytes == null ? '' : fileSize(run.result_size_bytes),
+          run.all_points_clouds ? 'marker positions' : '',
+        ].filter(Boolean).join(' · ');
         description.append(title, details);
         if (run.error) {
           const error = document.createElement('p');
