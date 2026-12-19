@@ -82,11 +82,11 @@ pub fn load_plot(points: &[Point], motor: usize, alpha: u8) -> Element {
 pub fn gpio_plot(points: &[Point], pin: usize, label: String) -> Element {
     plot(points, 36.0, true, label, |i, raw| {
         let point = &points[i];
-        Some(if raw {
-            f64::from((point.levels >> pin) & 1)
+        if raw {
+            point.levels.map(|levels| f64::from((levels >> pin) & 1))
         } else {
-            f64::from(point.ema[pin]) / 100.0
-        })
+            point.ema[pin].map(|value| f64::from(value) / 100.0)
+        }
     })
 }
 
@@ -158,8 +158,8 @@ mod tests {
         .map(|(t, load, ema)| Point {
             id: t,
             t,
-            levels: 0,
-            ema: [0; 28],
+            levels: Some(0),
+            ema: [Some(0); 28],
             kg: [load; 6],
             kg_ema: [ema; 6],
         })
