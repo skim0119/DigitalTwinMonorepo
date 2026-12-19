@@ -17,6 +17,7 @@ class Table:
     unit: str
     times: tuple
     values: tuple
+    rows: tuple = ()
 
     @property
     def duration(self):
@@ -36,6 +37,16 @@ class Table:
                     interpolation="hold" if self.mode == "force" else "linear")
 
 
+def numbered_rows(reader):
+    while True:
+        line = reader.line_num + 1
+        try:
+            row = next(reader)
+        except StopIteration:
+            return
+        yield line, row
+
+
 def parse_table(raw, mode, unit, *, optional_tendons=False):
     if unit not in UNITS.get(mode, set()):
         raise ValueError("Choose force in N or kgf, or displacement in mm.")
@@ -52,8 +63,8 @@ def parse_table(raw, mode, unit, *, optional_tendons=False):
         expected = [name for name in TENDONS if name in columns] if sparse else list(TENDONS)
         if not columns or header != ["time_s", *expected]:
             raise ValueError("Expected time_s followed by tendon columns in tendon_1 through tendon_6 order.")
-        times, values = [], []
-        for line, row in enumerate(reader, 2):
+        times, values, rows = [], [], []
+        for line, row in numbered_rows(reader):
             if sparse:
                 if not any(cell.strip() for cell in row):
                     continue
@@ -76,8 +87,11 @@ def parse_table(raw, mode, unit, *, optional_tendons=False):
                 raise ValueError(f"Row {line}: force cannot be negative.")
             times.append(stamp)
             values.append(tuple(tendons))
-    except (UnicodeError, csv.Error) as error:
+            rows.append(line)
+    except csv.Error as error:
+        raise ValueError(f"Row {reader.line_num}: invalid CSV ({error}).") from error
+    except UnicodeError as error:
         raise ValueError("The actuation table is not a valid UTF-8 CSV.") from error
     if len(times) < 2:
         raise ValueError("Include at least two rows.")
-    return Table(mode, unit, tuple(times), tuple(values))
+    return Table(mode, unit, tuple(times), tuple(values), tuple(rows))

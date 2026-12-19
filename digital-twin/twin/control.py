@@ -126,8 +126,10 @@ class Actuator:
             raise ValueError("Experiment playback requires a model with six tendons.")
         self.calibration.validate(table)
         maximum = MAX_TENDON_FORCE_N / (NEWTONS_PER_KGF if table.unit == "kgf" else 1)
-        if any(value is not None and value > maximum for row in table.values for value in row):
-            raise ValueError(f"The selected simulator supports at most {maximum:.3f} {table.unit} per tendon.")
+        for index, row in enumerate(table.values):
+            if any(value is not None and value > maximum for value in row):
+                prefix = f"Row {table.rows[index]}: " if table.rows else ""
+                raise ValueError(prefix + f"The selected simulator supports at most {maximum:.3f} {table.unit} per tendon.")
 
     def acquire(self, owner, *, manual=False, max_force=None, max_rate=None):
         with self.lock:

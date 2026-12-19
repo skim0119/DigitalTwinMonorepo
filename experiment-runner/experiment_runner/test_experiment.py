@@ -63,6 +63,23 @@ class ExportTest(unittest.TestCase):
             self.assertFalse((runner.root / "latest").exists())
             self.assertTrue((runner.root / "middle").is_dir())
 
+    def test_retention_preserves_runs_not_marked_for_automatic_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Experiments(directory)
+            for name, created, eligible in (("old-user-data", "2026-01-01", False),
+                                            ("new-old", "2026-01-02", True),
+                                            ("new-latest", "2026-01-03", True)):
+                folder = runner.root / name
+                folder.mkdir()
+                run = dict(id=name, status="complete", label="LAN upload", created=created,
+                           auto_prune=eligible)
+                (folder / "run.json").write_text(json.dumps(run))
+                runner.runs[name] = run
+            prune_runs(runner, 1, eligible=lambda run: run.get("auto_prune") is True)
+            self.assertEqual({path.name for path in runner.root.iterdir()},
+                             {"old-user-data", "new-latest"})
+            runner.close()
+
     def test_natnet_requires_a_cloud_and_stops_the_receiver(self):
         ready = Mock()
         ready.wait.side_effect = [True, False]
