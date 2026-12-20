@@ -225,6 +225,39 @@ class EnvironmentEditor:
             self._draw()
             self._status()
 
+    def command(self, request, busy):
+        """Run CLI edits on the same simulation thread as GUI edits."""
+        action = request["action"]
+        if action != "list":
+            if busy or self.editing:
+                raise RuntimeError("Finish the active control session or GUI edit first")
+            if action == "load":
+                assets = load_scene(json.dumps(request["scene"]).encode())
+            elif action == "remove":
+                assets = tuple(a for a in self.active if a.name != request["name"])
+                if assets == self.active:
+                    raise ValueError("Unknown object name")
+            elif action == "put":
+                item = Asset(**request["object"])
+                by_name = {a.name: a for a in self.active}
+                by_name[item.name] = item
+                assets = check_scene(tuple(by_name.values()))
+            else:
+                raise ValueError("Unknown scene action")
+            if assets != self.active:
+                paused = self.view.paused.value
+                self.view.paused.value = True
+                try:
+                    self.apply_scene(assets)
+                    self.active = assets
+                    self._finish()
+                finally:
+                    self.view.paused.value = paused
+        result = scene_data(self.active)
+        for item in result["objects"]:
+            item.pop("mesh_base64")
+        return result
+
     def process(self, busy):
         self.start.disabled = busy
         if self.awaiting_resume and not self.view.paused.value:
@@ -235,6 +268,14 @@ class EnvironmentEditor:
             self.status.content += " · Unapplied edits discarded on resume"
         while not self.pending.empty():
             action, value = self.pending.get_nowait()
+            if action == "cli":
+                request, future = value
+                if future.set_running_or_notify_cancel():
+                    try:
+                        future.set_result(self.command(request, busy))
+                    except Exception as error:
+                        future.set_exception(error)
+                continue
             if busy and action != "save":
                 continue
             try:

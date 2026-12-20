@@ -1,4 +1,5 @@
 """Exercise the editor and Newton colliders without opening a browser port."""
+from concurrent.futures import Future
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ import trimesh
 import warp as wp
 
 from environment import Asset, KINDS, colliders, load_scene, scene_data
+from scene_cli import parse_request
 from simulation import build_simulation
 from spirob.config import load_config
 from visualization.contact_overlay import touching
@@ -128,3 +130,27 @@ class EditorTests(unittest.TestCase):
         self.view.paused.value = False
         self.ed.process(False)
         self.assertFalse(self.ed.draft)
+
+    def test_cli_box_preserves_other_objects_and_pause(self):
+        self.view.paused.value = False
+        host, box = parse_request(["kole", "box", "--size", "30", "60", "60",
+                                   "--at", "35", "0", "-180"])
+        self.assertEqual(host, "kole")
+        self.ed.command(parse_request(["kole", "sphere", "--no-contact"])[1], False)
+        future = Future()
+        self.action("cli", (box, future))
+        sphere, item = future.result(timeout=1)["objects"]
+        self.assertFalse(sphere["contact"])
+        self.assertTrue(item["contact"])
+        self.assertEqual(item["position_mm"], (35, 0, -180))
+        self.assertFalse(self.view.paused.value)
+        self.ed.command(parse_request(["kole", "box", "--no-contact"])[1], False)
+        self.assertEqual(len(self.ed.active), 2)
+        self.assertFalse(colliders(self.ed.active))
+        self.ed.command({"action": "remove", "name": "box"}, False)
+        self.assertEqual(len(self.ed.active), 1)
+        with self.assertRaises(RuntimeError):
+            self.ed.command(box, True)
+        self.action("start")
+        with self.assertRaises(RuntimeError):
+            self.ed.command(box, False)

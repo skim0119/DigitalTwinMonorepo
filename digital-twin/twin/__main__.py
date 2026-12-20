@@ -19,6 +19,7 @@ import warp as wp
 from board_http import Handler as BoardHandler
 from environment import colliders, scene_data
 from rotations import inverse, rotate
+from scene_cli import serve_scene
 from simulation import build_simulation
 from spirob.config import load_config
 from visualization.interactive import InteractiveView
@@ -191,6 +192,7 @@ def main():
                 view.paused.value = True
 
         editor = EnvironmentEditor(view, apply_scene)
+        serve_scene(stack, editor)
 
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         board_server.experiment_port = args.experiment_port

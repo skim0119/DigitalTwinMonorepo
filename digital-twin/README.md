@@ -82,6 +82,27 @@ applied scene and its mesh data. Only upload assets you intend to share with
 the twin host and its users. Import reads geometry only. Limits are 8 MiB
 and 100,000 triangles per mesh, 32 objects and 24 MiB per encoded scene.
 
+### Place an object from the terminal
+
+From the repository root, pass an SSH host with Docker access or `local` for
+local Docker. The CLI sends JSON and local mesh bytes over standard input to
+the running twin. It needs Python 3.9 or newer and no additional network port.
+
+```sh
+python3 digital-twin/scene_cli.py kole box --size 30 60 60 --at 35 0 -180
+python3 digital-twin/scene_cli.py kole list
+python3 digital-twin/scene_cli.py kole remove box
+```
+
+Dimensions and XYZ positions use mm. Use `--rotate RX RY RZ` in degrees.
+Primitives default to contact on. Add `--no-contact` for a visual reference.
+`mesh part.obj` or `mesh part.stl` defaults to visual only. Add `--contact`
+for a box collider or `--contact --hull` for a convex hull.
+Each command replaces the object with the same name (defaulting to the shape
+type). Use `--name` to place multiple boxes. `load scene.json` replaces the
+whole scene. Changes reset the idle simulated arm and preserve its pause
+state. Finish GUI edits and active control sessions before making changes.
+
 ## Run an experiment
 
 Open the [control board](http://127.0.0.1:8010/), select **Experiments**, and
