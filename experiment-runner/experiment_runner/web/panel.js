@@ -367,7 +367,7 @@
 
     function file() {
       const {seconds} = settings();
-      if (!curves.some(curve => curve.enabled)) throw Error('Click a plot or enable a tendon to design a profile.');
+      if (!curves.some(curve => curve.enabled)) return null;
       const count = Math.ceil(seconds / 0.1);
       const times = new Set(Array.from({length: count + 1}, (_, i) => Number((seconds * i / count).toFixed(6))));
       curves.filter(curve => curve.enabled).forEach(curve => {
@@ -674,7 +674,7 @@
       return;
     }
     if (!file) {
-      check.textContent = 'Choose a CSV file to check it.';
+      check.textContent = source === 'design' ? '' : 'Choose a CSV file to check it.';
       return;
     }
     if (!file.size || file.size > 8 * 1024 * 1024) {

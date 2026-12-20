@@ -120,9 +120,20 @@ test('profiles submit checked CSV and results open in a separate preview', async
   assert.equal(elements['upload-mode'].tabIndex, -1);
   assert.equal(elements['design-mode'].focused, true);
   assert.equal(elements.run.disabled, true);
+  assert.equal(elements.check.textContent, '');
 
   const cards = elements['profile-plots'].children;
   assert.equal(cards.length, 6);
+  const checkbox = cards[0].children[0].children[0];
+  checkbox.checked = true;
+  checkbox.emit('change');
+  await settle();
+  assert.equal(elements.run.disabled, false);
+  checkbox.checked = false;
+  checkbox.emit('change');
+  await settle();
+  assert.equal(elements.run.disabled, true);
+  assert.equal(elements.check.textContent, '');
   for (const [index, x, y] of [[0, 190, 79], [5, 114, 45.5]]) {
     const plot = cards[index].children[1];
     plot.emit('pointerdown', {pointerId: 1, clientX: x, clientY: y});
