@@ -31,7 +31,7 @@ test('profiles submit checked CSV and results open in a separate preview', async
     'upload-source', 'design-source', 'profile-duration', 'profile-maximum', 'profile-plots',
     'point-label', 'point-part', 'point-time', 'point-force', 'add-point', 'remove-point',
     'experiment', 'preview', 'preview-title', 'preview-download', 'preview-status', 'preview-content', 'preview-body', 'preview-body-mode', 'preview-tendon',
-    'preview-cursor', 'preview-time', 'preview-values', 'preview-position', 'preview-force',
+    'preview-cursor', 'preview-time', 'preview-position', 'preview-force',
     'preview-position-title', 'preview-motor', 'preview-cloud', 'preview-cloud-section'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['profile-duration'].value = '0.5';
@@ -104,9 +104,12 @@ test('profiles submit checked CSV and results open in a separate preview', async
   elements['preview-body-mode'].value = 'position';
   elements['preview-body-mode'].emit('change');
   assert.equal(elements['preview-position-title'].textContent, 'Body position (m)');
+  const cursorLine = elements['preview-position'].children[0].children.at(-1);
+  const initialCursor = cursorLine.attributes.x1;
   elements['preview-cursor'].value = '0.1';
   elements['preview-cursor'].emit('input');
-  assert.match(elements['preview-values'].textContent, /target 0.5 kgf, load 0.4 kgf, 5 steps/);
+  assert.equal(elements['preview-time'].textContent, '0.1 s');
+  assert.notEqual(cursorLine.attributes.x1, initialCursor);
   elements['upload-mode'].emit('keydown', {key: 'ArrowRight'});
   await settle();
   assert.equal(elements['design-mode'].attributes['aria-selected'], 'true');

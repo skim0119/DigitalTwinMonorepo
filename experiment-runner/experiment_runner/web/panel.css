@@ -46,7 +46,7 @@ button:disabled { opacity: .48; cursor: default; }
 .preview-heading h1 { font-size: clamp(1.5rem, 4vw, 2rem); margin: .2rem 0 0; overflow-wrap: anywhere; }
 .preview-settings { display: flex; flex-wrap: wrap; gap: 1rem; }
 .preview-settings label, .preview-timeline { display: grid; gap: .3rem; font-weight: 600; }
-.preview-settings select { min-height: 40px; min-width: 10rem; padding: .35rem .5rem; border: 1px solid #9bada4; border-radius: .3rem; font: inherit; }
+.preview-settings select { min-height: 40px; min-width: 10rem; padding: .35rem .5rem; border: 1px solid #9bada4; border-radius: .3rem; font: inherit; font-weight: 400; }
 .preview-timeline { margin: 1rem 0 .4rem; }
 .preview-timeline input { width: 100%; accent-color: #225846; }
 #preview h3 { margin: 1rem 0 .25rem; font-size: 1rem; }
