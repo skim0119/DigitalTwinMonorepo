@@ -51,17 +51,19 @@ clients of the same monitor share its selected target.
 ### Choose a target
 
 Enter a **Host or IP** and **Port** in the header, then select **Connect**.
-The monitor detects the twin's telemetry endpoint or connects to the Pi over
-SSH. The default is `spirob:5050`; SSH must be configured for noninteractive
-login. Switching clears the previous target's graph history.
+The monitor checks for twin telemetry directly, then tries an SSH tunnel
+to the same port on the remote loopback address. Inside the tunnel it checks
+for twin telemetry before trying the Pi WebSocket. Enter any alias from
+`~/.ssh/config` that supports noninteractive login and port forwarding.
+ControlMaster is optional. The default is `spirob:5050`. Switching clears
+the previous target's graph history.
 
 Select **Local** to fill in `127.0.0.1` and the configured digital-twin monitor
 port, then select **Connect**. The port comes from the resolved twin settings
 when available, or from [`digital-twin/settings.json`](../digital-twin/settings.json).
 Restart the monitor after changing the twin's port so **Local** uses the new value.
-For a remote twin, enter its workstation's reachable IP and published monitor
-port. The twin's configured bind address and Docker port mapping must permit
-the connection.
+For a remote twin, use its SSH alias to keep the published monitor port
+bound to loopback, or enter a reachable IP for a direct connection.
 
 The browser polls every 50 ms by default. Change `dashboard_poll_ms` in
 [pins.json](../pins.json), then rerun `make dashboard` and restart the monitor.
