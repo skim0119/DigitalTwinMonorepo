@@ -36,8 +36,21 @@ button:disabled { opacity: .48; cursor: default; }
 .error { color: #892e26; }
 .success { color: #246344; }
 .run { border-top: 1px solid #d5ddd8; padding: .8rem 0; display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.run-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .run:first-child { border-top: 0; }
 .run strong { overflow-wrap: anywhere; }
 .run p { font-size: .9rem; margin: .2rem 0 0; }
 .run .error { white-space: pre-wrap; }
+#preview { margin: .5rem 0 1rem; border: 1px solid #bac7c0; border-radius: .5rem; padding: 1rem; background: #f7faf8; color: #192c29; }
+.preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.preview-settings { display: flex; flex-wrap: wrap; gap: 1rem; }
+.preview-settings label, .preview-timeline { display: grid; gap: .3rem; font-weight: 600; }
+.preview-settings select { min-height: 40px; min-width: 10rem; padding: .35rem .5rem; border: 1px solid #9bada4; border-radius: .3rem; font: inherit; }
+.preview-timeline { margin: 1rem 0 .4rem; }
+.preview-timeline input { width: 100%; accent-color: #225846; }
+#preview h3 { margin: 1rem 0 .25rem; font-size: 1rem; }
+.preview-plot svg { display: block; width: 100%; height: auto; }
+.preview-plot svg text { fill: #52655d; font: 11px system-ui, sans-serif; }
+.preview-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .85rem; }
+.preview-legend span::before { content: ''; display: inline-block; width: .9rem; height: .22rem; margin: 0 .3rem .2rem 0; background: var(--color); }
 @media (max-width: 520px) { .run { align-items: start; flex-direction: column; } .profile-plots { grid-template-columns: 1fr; } }
