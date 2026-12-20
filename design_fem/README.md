@@ -255,3 +255,24 @@ python s13_sections.py
 The optional Fusion preparation writes S13P-open.py and S13P-open-core.step into ../data/design_fem/s13p-open/. Run the generated script in Fusion for a body-only archive. The QIDI workflow uses the independent STEP and mesh.
 
 The audit expects the original plate transform, relative extrusion and linear QIDI paths. It samples variable-width tracks on a 0.05 mm XY grid with one slab per layer. It checks nominal layer islands for any overlap with the prior layer or nearby support and checks the entire original tapered guide diameter for all six paths through and between drums. The clearance bound includes track width and layer height for the arm, support and brim. The CAD cutter adds 0.14 mm radially to accommodate bead edges. Chamber radii decrease by the same amount to preserve the sealing wall. At the last stop the nominal contact length outside a guide drops to 0.062 mm. Verify contact on a physical sample before relying on the stop. A virtual disk closes only the inlet. Face-connected air must reach every chamber without reaching the exterior, encountering support or losing the axial passage. The flood repeats at 95% track width. These geometric tests cannot resolve smaller pores, poor interlayer bonding, bridging sag, fused supports or fatigue. Do not use the width sensitivity test as a flow calibration.
+
+## S13P slim with recessed cylinders
+
+This alternative keeps the S13P-open chamber interiors, diaphragm profiles, air circuit, overall length and 30° stops. A rounded revolved cut leaves a 1.18 mm cylindrical wall between the guide rings of each of the first 12 drums. The last drum has just 3.16 mm of outer band and stays intact. The six cords would run exposed across the recesses. Check for rubbing and pressure-induced expansion before relying on the clearance. The curled reference sketch in Fusion traces the original outer envelope. All geometry and slice checks are unloaded.
+
+Start with the full and first-four S13P-open STEP files generated above. Run these commands in design_fem. The section comparison also uses the early D20 STL. The optional Fusion command prepares S13P-slim.py for execution in Fusion and checks the rebuilt volume against the independent CAD model during export.
+
+```sh
+python s13_slim.py
+python s13_slim.py --first-four
+python s13_slim.py --plate
+python s13_slim.py --slice
+python s13_slim.py --audit
+python s13_slim.py --first-four --plate
+python s13_slim.py --first-four --slice
+python s13_slim.py --first-four --audit
+python s13_fusion.py --slim
+python slim_compare.py
+```
+
+The solids and meshes are under ../data/design_fem/direct/SpiRob-S13P-slim*. The separate Fusion, comparison and QIDI outputs are under ../data/design_fem/s13p-slim/. Open the 3MF as a project to keep the manual support painting. Repeat the guide and air checks if the slicer settings change.

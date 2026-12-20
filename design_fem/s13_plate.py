@@ -18,10 +18,12 @@ QIDI = "/Applications/QIDIStudio.app/Contents/MacOS/QIDIStudio"
 DIAGONAL = np.pi / 4
 
 
-def pack(folder, cells, name, roll=30, changes=None):
+def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None):
     folder.mkdir(exist_ok=True, parents=True)
     m = tm.load(OUT / (name + ".stl"))
-    assert m.is_volume and m.euler_number == 2 - 12 * len(cells)
+    assert m.is_volume and m.euler_number == 2 - 12 * (
+        len(cells) if guide_sets is None else guide_sets
+    )
     rot = tm.transformations.rotation_matrix
     R = (
         rot(DIAGONAL, [0, 0, 1])

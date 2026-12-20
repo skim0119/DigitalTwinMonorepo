@@ -73,10 +73,12 @@ def clearance(tri, xy, slope):
     return np.linalg.norm(v + t[:, :, None] * dv, axis=2).min()
 
 
-def verify_body(name, cells):
+def verify_body(name, cells, *, guide_sets=None):
     mesh = tm.load(OUT / (name + ".stl"))
     assert mesh.is_volume and mesh.body_count == 1
-    assert mesh.euler_number == 2 - 2 * 6 * len(cells)
+    assert mesh.euler_number == 2 - 2 * 6 * (
+        len(cells) if guide_sets is None else guide_sets
+    )
     tri = mesh.triangles
     gaps = []
     for a in np.arange(6) * np.pi / 3:

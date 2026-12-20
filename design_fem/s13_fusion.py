@@ -10,11 +10,12 @@ from direct_stack import ANGLE, LENGTH, OUT, assemble, cap, occ, ring, taper
 from fusion16.profile import GUIDE_Y, GUIDE_OFFSETS, GUIDE_RADII
 from spiral_stack import COUNT, DRUMS, EDGES, END, START, angle, profile, relief, root
 
-PRINT = "--print" in sys.argv
+SLIM = "--slim" in sys.argv
+PRINT = SLIM or "--print" in sys.argv
 GUIDE_EXTRA = 0.0
 if PRINT:
     from s13_print import PARTS as DRUMS, GUIDE_EXTRA
-TAG = "S13P-open" if PRINT else "S13"
+TAG = "S13P-slim" if SLIM else ("S13P-open" if PRINT else "S13")
 FOLDER = OUT.parent / TAG.lower()
 FOLDER.mkdir(exist_ok=True)
 
@@ -105,6 +106,13 @@ def generate():
         volume=67.42541 if PRINT else 62.10581,
         routed=int(not PRINT and "--routed" in sys.argv),
     )
+    if SLIM:
+        from s13_slim import recess
+
+        spec["volume"] = 39.69724
+        spec["waists"] = [
+            dict(points=recess(c).tolist(), arcs=[0, 3, 6, 9]) for c in DRUMS[:-1]
+        ]
     source = Path(__file__).with_name("s13_native.py").read_text()
     (FOLDER / f"{TAG}.py").write_text(
         source.replace("S13", TAG)

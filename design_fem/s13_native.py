@@ -20,9 +20,13 @@ def verify(feature, title):
     return feature
 
 
-def meridian(root, i, row):
+def meridian(root, i, row, cut=False):
     sk = root.sketches.add(root.xZConstructionPlane)
-    sk.name = f"Rim {i:02} | cone faces and tangent blends"
+    sk.name = (
+        f"Waist {i:02} | rounded transitions"
+        if cut
+        else f"Rim {i:02} | cone faces and tangent blends"
+    )
 
     def point(zr):
         z, r = zr
@@ -42,10 +46,17 @@ def meridian(root, i, row):
     assert sk.profiles.count == 1, (i, sk.profiles.count)
     features = root.features.revolveFeatures
     spec = features.createInput(
-        sk.profiles.item(0), root.zConstructionAxis, OP.JoinFeatureOperation
+        sk.profiles.item(0),
+        root.zConstructionAxis,
+        OP.CutFeatureOperation if cut else OP.JoinFeatureOperation,
     )
     spec.setAngleExtent(False, V("360 deg"))
-    verify(features.add(spec), f"Chamber {i:02} | tapered rim and stop")
+    verify(
+        features.add(spec),
+        f"Recess {i:02} | split guide rings"
+        if cut
+        else f"Chamber {i:02} | tapered rim and stop",
+    )
     sk.isLightBulbOn = False
 
 
@@ -107,6 +118,8 @@ def run(context):
         meridian(r, i, row)
     print("Rims", r.bRepBodies.item(0).volume)
     guides(d, r)
+    for i, row in enumerate(SPEC.get("waists", []), 1):
+        meridian(r, i, row, cut=True)
     d.computeAll()
     b = r.bRepBodies.item(0)
     print(
@@ -170,8 +183,12 @@ def camera(app):
     cam = view.camera
     cam.cameraType = C.CameraTypes.OrthographicCameraType
     cam.eye = P(3.6, 58, 0)
+    if "waists" in SPEC:
+        cam.eye = P(20, 48, -19)
     cam.target = P(0, 0, SPEC["length"] / 20)
     cam.upVector = C.Vector3D.create(1, 0, 0)
+    if "waists" in SPEC:
+        cam.upVector = C.Vector3D.create(0.92, -0.38, 0.14)
     cam.isSmoothTransition = False
     cam.isFitView = True
     view.camera = cam
@@ -191,7 +208,14 @@ def archive(app, d, tag):
     view = camera(app)
     exp = d.exportManager
     assert exp.execute(exp.createFusionArchiveExportOptions(path + ".f3d"))
-    assert view.saveAsImageFile(path + ".png", 1800, 680)
+    if "waists" in SPEC:
+        opt = C.SaveImageFileOptions.create(path + ".png")
+        opt.width, opt.height = 2100, 710
+        opt.isAntiAliased = True
+        opt.isBackgroundTransparent = True
+        assert view.saveAsImageFileWithOptions(opt)
+    else:
+        assert view.saveAsImageFile(path + ".png", 1800, 680)
     print("Archive", tag, r.bRepBodies.count, d.timeline.count)
 
 
@@ -200,7 +224,9 @@ def finish(app, d):
     assert app.activeDocument.name.startswith("SpiRob S13") and r.bRepBodies.count == 1
     b = r.bRepBodies.item(0)
     b.name = "S13 | Single-piece pneumatic arm"
-    b.appearance = tint(app, d, "S13 ocean blue", (35, 92, 133))
+    b.appearance = tint(
+        app, d, "S13 ocean blue", (122, 198, 231) if "waists" in SPEC else (35, 92, 133)
+    )
     references(d, r)
     archive(app, d, "")
     exp = d.exportManager
