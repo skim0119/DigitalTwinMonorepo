@@ -4,12 +4,13 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 from visualization.interactive import InteractiveView
+from visualization.links import LINK_COLOR, tapered_link_mesh
 
 
 class ViewerTest(unittest.TestCase):
     def view(self, **options):
         robot = SimpleNamespace(length=0.3, n=2, tendon_angles=np.arange(6),
-                                radii=[0.01, 0.01], link_half_lengths=[0.05, 0.05],
+                                radii=[0.02, 0.01],
                                 advance_frame=MagicMock())
         server = MagicMock()
 
@@ -29,6 +30,17 @@ class ViewerTest(unittest.TestCase):
             csv.return_value.data = None
             view = InteractiveView(robot, server, **options)
             return view, robot, server
+
+    def test_force_view_uses_routed_link_geometry(self):
+        _, robot, server = self.view()
+        calls = server.scene.add_mesh_simple.call_args_list
+        self.assertEqual(len(calls), robot.n)
+        for i, call in enumerate(calls):
+            expected = tapered_link_mesh(robot.radii[i])
+            self.assertEqual(call.args[0], f"/arm/link_{i}")
+            np.testing.assert_array_equal(call.args[1], expected.vertices)
+            np.testing.assert_array_equal(call.args[2], expected.indices.reshape(-1, 3))
+            self.assertEqual(call.kwargs["color"], LINK_COLOR)
 
     def test_twin_viewer_has_no_tendon_controls_and_advances_passively(self):
         view, robot, server = self.view(csv_controls=False, tendon_controls=False)

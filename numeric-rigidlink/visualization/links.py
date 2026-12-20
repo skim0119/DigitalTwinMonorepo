@@ -3,6 +3,8 @@
 import newton
 import numpy as np
 
+LINK_COLOR = (0.45, 0.43, 0.98)
+
 
 def tapered_link_mesh(radius, *, tip_shape=None, sides=64):
     """Revolve a common asymmetric CAD cross-section scaled by the outer radius."""

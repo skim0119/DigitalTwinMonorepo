@@ -13,32 +13,7 @@ import numpy as np
 from spirob.geometry import MAX_TENDON_FORCE_N
 from visualization.interactive_csv import ActuationCSV, LinkPoseDownload
 from visualization.interactive_video import CSVVideoDownload
-
-
-def tapered_link_mesh(radius, half_length, sides=32):
-    """Create a recessed link with tapered sides and conical joint ends."""
-    angles = np.arange(sides) * (2.0 * np.pi / sides)
-    # The small axial gap and narrow ends leave room for neighboring links to bend.
-    rings = [
-        (-0.94 * half_length, 0.10 * radius),
-        (-0.30 * half_length, 0.94 * radius),
-        (0.30 * half_length, radius),
-        (0.94 * half_length, 0.10 * radius),
-    ]
-    vertices = [(r * np.cos(a), r * np.sin(a), z) for z, r in rings for a in angles]
-    vertices.extend([(0.0, 0.0, rings[0][0]), (0.0, 0.0, rings[-1][0])])
-    faces = []
-    for ring in range(len(rings) - 1):
-        for i in range(sides):
-            a, b = ring * sides + i, ring * sides + (i + 1) % sides
-            c, d = a + sides, b + sides
-            faces.extend((a, b, d, a, d, c))
-    for i in range(sides):
-        j = (i + 1) % sides
-        faces.extend((4 * sides, j, i, 4 * sides + 1, 3 * sides + i, 3 * sides + j))
-    return np.asarray(vertices, dtype=np.float32), np.asarray(
-        faces, dtype=np.uint32
-    ).reshape(-1, 3)
+from visualization.links import LINK_COLOR, tapered_link_mesh
 
 
 class InteractiveView:
@@ -60,13 +35,13 @@ class InteractiveView:
         self.meshes = []
         if model_viewer is None:
             for i, radius in enumerate(robot.radii):
-                vertices, faces = tapered_link_mesh(radius, robot.link_half_lengths[i])
+                mesh = tapered_link_mesh(radius)
                 self.meshes.append(
                     server.scene.add_mesh_simple(
                         f"/arm/link_{i}",
-                        vertices,
-                        faces,
-                        color=(174, 187, 202),
+                        mesh.vertices,
+                        mesh.indices.reshape(-1, 3).astype(np.uint32),
+                        color=LINK_COLOR,
                     )
                 )
         self.paused = server.gui.add_checkbox("Pause simulation", initial_value=False)

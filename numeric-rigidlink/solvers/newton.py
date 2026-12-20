@@ -187,7 +187,7 @@ class SpiRob:
                 ),
             )
             if self.measured_link_layout:
-                from visualization.routed import tapered_link_mesh
+                from visualization.links import LINK_COLOR, tapered_link_mesh
 
                 mesh = tapered_link_mesh(
                     r, tip_shape=self.tip_shape if i == links - 1 else None
@@ -195,7 +195,7 @@ class SpiRob:
                 builder.add_shape_mesh(
                     b,
                     mesh=mesh,
-                    color=(0.45, 0.43, 0.98),
+                    color=LINK_COLOR,
                     cfg=newton.ModelBuilder.ShapeConfig(
                         density=0,
                         has_shape_collision=False,
