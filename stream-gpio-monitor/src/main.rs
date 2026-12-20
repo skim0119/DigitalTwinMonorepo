@@ -525,6 +525,14 @@ fn receive_ssh(
     generation: u64,
 ) -> Result<(), Box<dyn Error>> {
     let (address, _tunnel) = Tunnel::connect(&target.host, target.port)?;
+    let forwarded = Target {
+        kind: TargetKind::Twin,
+        host: address.ip().to_string(),
+        port: address.port(),
+    };
+    if let Ok(snapshot) = twin_snapshot(&forwarded) {
+        return receive_twin(&forwarded, shared, generation, Some(snapshot));
+    }
     let tcp = TcpStream::connect_timeout(&address, TIMEOUT)?;
     receive(
         tcp,
@@ -550,7 +558,7 @@ fn receive_auto(
                 return Ok(());
             }
             receive_ssh(target, shared, generation)
-                .map_err(|ssh_error| format!("Twin: {twin_error}; Pi via SSH: {ssh_error}").into())
+                .map_err(|ssh_error| format!("Twin: {twin_error}; SSH: {ssh_error}").into())
         }
     }
 }
