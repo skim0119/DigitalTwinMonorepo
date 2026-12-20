@@ -158,16 +158,18 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
         def do_GET(self):
             if self.path == "/runs":
                 runs = sorted((run for run in runner.list() if run.get("label") == "LAN upload"),
-                              key=lambda run: run.get("created", ""), reverse=True)[:10]
+                              key=lambda run: run.get("created", ""), reverse=True)
                 recent = []
                 for run in runs:
                     run_id = run.get("id", "")
                     if not re.fullmatch(r"[0-9a-f]{32}", run_id):
                         continue
                     folder = runner.root / run_id
+                    if folder.is_symlink() or not folder.is_dir():
+                        continue
                     result = folder / "result.csv"
                     try:
-                        size = (result.stat().st_size if not folder.is_symlink() and not result.is_symlink()
+                        size = (result.stat().st_size if not result.is_symlink()
                                 and result.is_file() else None)
                     except OSError:
                         size = None
@@ -177,6 +179,8 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
                                        duration=run.get("table", {}).get("duration"),
                                        all_points_clouds=bool(run.get("all_points_clouds")),
                                        result_available=size is not None, result_size_bytes=size))
+                    if len(recent) == 10:
+                        break
                 return reply_json(self, 200, {"runs": recent})
             match = re.fullmatch(r"/runs/([0-9a-f]{32})/result\.csv", self.path)
             if match:

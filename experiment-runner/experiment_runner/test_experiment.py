@@ -22,6 +22,23 @@ EXAMPLE = HEADER + ZERO + b"0.15,2,0,0,0,0,0\n0.30,0,0,0,0,0,0\n"
 
 
 class ExportTest(unittest.TestCase):
+    def test_history_skips_removed_runs_before_limiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = Experiments(directory)
+            for index in range(11):
+                run_id = f"{index:032x}"
+                if index < 10:
+                    (runner.root / run_id).mkdir()
+                runner.runs[run_id] = dict(id=run_id, label="LAN upload", created=f"{index:02}", status="complete")
+            upload = handler(runner, tuple(range(6)))
+            request = SimpleNamespace(path="/runs", wfile=io.BytesIO(),
+                                      send_response=Mock(), send_header=Mock(), end_headers=Mock())
+            upload.do_GET(request)
+            runs = json.loads(request.wfile.getvalue())["runs"]
+            self.assertEqual(len(runs), 10)
+            self.assertNotIn(f"{10:032x}", [run["id"] for run in runs])
+            runner.close()
+
     def test_observation_exposes_latest_poses_and_motor_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = Experiments(directory)
