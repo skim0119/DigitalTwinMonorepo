@@ -26,7 +26,7 @@ def snapshot(shared, mocap, robot, settings):
     return data
 
 
-def monitor_handler(shared, mocap, robot, settings):
+def monitor_handler(shared, mocap, settings):
     class Monitor(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path).path
@@ -37,7 +37,7 @@ def monitor_handler(shared, mocap, robot, settings):
                 self.end_headers()
                 try:
                     while True:
-                        data = json.dumps(snapshot(shared, mocap, robot, settings), allow_nan=False)
+                        data = json.dumps(snapshot(shared, mocap, mocap.robot, settings), allow_nan=False)
                         self.wfile.write(f"data: {data}\n\n".encode())
                         self.wfile.flush()
                         time.sleep(0.1)
@@ -46,7 +46,7 @@ def monitor_handler(shared, mocap, robot, settings):
                 return
             if path != "/api/status":
                 return self.send_error(404)
-            data = json.dumps(snapshot(shared, mocap, robot, settings), allow_nan=False).encode()
+            data = json.dumps(snapshot(shared, mocap, mocap.robot, settings), allow_nan=False).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

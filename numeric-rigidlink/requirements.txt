@@ -5,3 +5,4 @@ cma
 numpy
 scipy
 click>=8.1
+trimesh>=4.5,<6

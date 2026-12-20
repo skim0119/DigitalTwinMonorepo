@@ -17,10 +17,12 @@ import viser
 import warp as wp
 
 from board_http import Handler as BoardHandler
+from environment import colliders, scene_data
 from rotations import inverse, rotate
 from simulation import build_simulation
 from spirob.config import load_config
 from visualization.interactive import InteractiveView
+from visualization.environment_editor import EnvironmentEditor
 
 from .board import Board
 from .config import load_settings
@@ -121,7 +123,7 @@ def main():
     metadata = dict(model=cfg, model_config=str(Path(args.config).resolve()),
                     twin_settings=settings, pins=pins, device=args.device,
                     revision=os.environ.get("TWIN_REVISION", "unknown"),
-                    clock="wall", calibrated=False)
+                    clock="wall", calibrated=False, scene=scene_data(()))
     with wp.ScopedDevice(args.device), ExitStack() as stack:
         robot = build_simulation(cfg)
         shared = Shared()
@@ -167,12 +169,29 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
+        def apply_scene(assets):
+            nonlocal robot
+            with runner.lock, actuator.lock:
+                if (actuator.owner is not None or not view.paused.value
+                        or (runner.worker and runner.worker.is_alive())):
+                    raise RuntimeError("Pause the idle twin before applying a scene")
+                updated = build_simulation(cfg, scene_objects=colliders(assets))
+                if model_viewer is not None:
+                    model_viewer.set_model(updated.model)
+                robot = plant.robot = mocap.robot = view.robot = updated
+                metadata["scene"] = scene_data(assets)
+                timings.clear()
+                reset()
+                view.paused.value = True
+
+        editor = EnvironmentEditor(view, apply_scene)
+
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         board_server.experiment_port = args.experiment_port
         serve(stack, ("0.0.0.0", args.experiment_port),
               upload_handler(runner, experiment_config, keep_runs=keep_runs))
         serve(stack, ("0.0.0.0", args.monitor_port),
-              monitor_handler(shared, mocap, robot, settings))
+              monitor_handler(shared, mocap, settings))
         logging.info("Twin ready. Viewer %s, experiment %s, debug %s, monitor %s",
                      args.port, args.experiment_port, args.debug_port, args.monitor_port)
 
@@ -195,6 +214,7 @@ def main():
                 view.paused.value = False
             view.reset_button.disabled = busy
             view.paused.disabled = busy
+            editor.process(busy or bool(runner.worker and runner.worker.is_alive()))
             try:
                 if not shared.fault:
                     if not actuator.supported:
@@ -225,6 +245,7 @@ def main():
                 if not shared.fault:
                     view.record_response()
                     view.render()
+                    editor.render()
                 display.update()
                 last_render = now
             deadline = max(deadline + robot.frame_dt, time.monotonic() - 0.1)

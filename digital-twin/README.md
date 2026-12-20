@@ -46,6 +46,42 @@ forward them through SSH to use the viewer from another computer. To stop the
 container, run `make stop-digital-twin`. Inspect messages with
 `make digital-twin-logs`.
 
+## Place objects around the arm
+
+Open **Environment → Edit scene and pause** in the [Viser viewer](http://127.0.0.1:8080/).
+This editor runs in the full digital twin with either the force or routed model.
+It is shared by all connected viewers. Finish active controls and experiments
+before editing.
+
+1. Choose a box, sphere, cylinder, capsule or **Post** and click **Add shape**.
+   Post places the existing routed example's 30 mm diameter cylinder beside the tip.
+   To use local CAD, click **Import STL or OBJ** in the browser connected to the
+   twin. The browser sends the file to that host, including when connected over SSH.
+2. Pick an object from the list. Drag the arrows and rotation arcs, or edit
+   XYZ position in mm and rotation in degrees. The arm hangs along negative Z
+   from the origin. Cylinders and capsules use local Z. Capsule height excludes
+   both end caps. A thin box works as a finite wall or floor.
+3. **Visible** controls the drawing. **Contact** independently makes a fixed
+   Newton collider. Orange objects have contact enabled. Teal objects are
+   visual references. Meshes start as references, centered on their bounds.
+   Set **mm per mesh unit** to 1 for mm or 1000 for metres. For contact, choose
+   a bounding box or a convex hull. Both fill openings and concavities.
+4. Use **Contact visualization** to inspect the collision geometry in green.
+   Avoid starting with the arm inside a collider. **Apply and reset arm** installs
+   the preview and resets the simulated motors and arm. Uncheck **Pause simulation**
+   to run. Resuming or starting control before applying discards the preview.
+   Contact points and fixed-length normals show touching arm/object pairs
+   in the applied scene. They do not measure force. Check timestep convergence
+   before interpreting contact motion quantitatively.
+
+**Save scene JSON** downloads the current scene (including any preview) with
+embedded mesh files. Use **Load scene JSON** while editing to replace the
+preview, then apply. Save before restarting the container. A new container
+starts with an empty editor. Each new experiment's `twin.json` includes the
+applied scene and its mesh data. Only upload assets you intend to share with
+the twin host and its users. Import reads geometry only. Limits are 8 MiB
+and 100,000 triangles per mesh, 32 objects and 24 MiB per encoded scene.
+
 ## Run an experiment
 
 Open the [control board](http://127.0.0.1:8010/), select **Experiments**, and
