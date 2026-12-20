@@ -30,9 +30,12 @@ make create-digital-twin
 - [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
   Continuous interaction, Visual winding and Homing. The Xbox controller tool
   is unavailable in the twin.
-- [Monitor](http://127.0.0.1:5050/) shows the live sensor, motor and pose
-  values. `GET /api/status` returns JSON and `GET /api/stream` streams the
-  same state as server-sent events every 100 ms.
+- Run the same [GPIO monitor](../stream-gpio-monitor/README.md) you use for
+  the Pi on your own computer. In its header, enter the workstation’s reachable
+  hostname or IP and port `5050`, then select **Connect**. For a local twin,
+  select **Local** and **Connect**. Port `5050` serves telemetry only.
+  `GET /api/status` returns JSON and `GET /api/stream` streams the same state
+  as server-sent events every 100 ms.
 - [Motion Board](../motion-board/README.md) reviews saved recordings separately.
 - The experiment server listens at `http://127.0.0.1:8000`.
 

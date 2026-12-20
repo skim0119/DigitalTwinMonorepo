@@ -2,7 +2,6 @@
 import json
 import time
 from http.server import BaseHTTPRequestHandler
-from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -45,16 +44,11 @@ def monitor_handler(shared, mocap, robot, settings):
                 except (BrokenPipeError, ConnectionResetError, TimeoutError):
                     pass
                 return
-            if path == "/":
-                data = (Path(__file__).with_name("monitor.html")).read_bytes()
-                content_type = "text/html; charset=utf-8"
-            elif path == "/api/status":
-                data = json.dumps(snapshot(shared, mocap, robot, settings), allow_nan=False).encode()
-                content_type = "application/json"
-            else:
+            if path != "/api/status":
                 return self.send_error(404)
+            data = json.dumps(snapshot(shared, mocap, robot, settings), allow_nan=False).encode()
             self.send_response(200)
-            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()

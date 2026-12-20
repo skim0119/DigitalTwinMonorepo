@@ -11,8 +11,9 @@ In fact, the motivation for this set of tools is to centralize experimental prot
 ## Run the digital twin locally
 
 Have Docker running with Compose v2. From the repository root run
-`make create-digital-twin`, then open the [3D viewer](http://127.0.0.1:8080/),
-[debug panel](http://127.0.0.1:8010/) and [sensor monitor](http://127.0.0.1:5050/).
+`make create-digital-twin`, then open the [3D viewer](http://127.0.0.1:8080/)
+and [debug panel](http://127.0.0.1:8010/). Run the [GPIO monitor](stream-gpio-monitor/README.md)
+separately and select **Local**, then **Connect**.
 Stop with `make stop-digital-twin`.
 The [digital twin](digital-twin/README.md) provides the 3D viewer, simulated
 sensors, debug controls and the experiment upload interface. Its model,
