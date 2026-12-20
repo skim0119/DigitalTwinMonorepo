@@ -16,6 +16,24 @@ class ConfigurationTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
         self.profile = manage.read_json(manage.DEFAULT_PROFILE)
+        tls = patch.object(manage, "TLS_DIR", self.folder / "tls")
+        tls.start()
+        self.addCleanup(tls.stop)
+
+    def test_https_requires_both_files_and_follows_compose_state(self):
+        self.assertNotIn(str(manage.TWIN / "https.yaml"), manage.compose_command({}))
+        manage.TLS_DIR.mkdir()
+        (manage.TLS_DIR / "viewer.pem").touch()
+        with patch.object(manage, "GENERATED", self.folder / "generated"):
+            with self.assertRaisesRegex(ValueError, "viewer.key"):
+                manage.start({"TWIN_SETTINGS": str(self.save(self.profile))})
+            (manage.TLS_DIR / "viewer.key").touch()
+            with patch.object(manage.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                manage.start({"TWIN_SETTINGS": str(self.save(self.profile))})
+                manage.other("stop")
+                for call in run.call_args_list[-2:]:
+                    self.assertIn(str(manage.TWIN / "https.yaml"), call.args[0])
+                    self.assertEqual(call.kwargs["env"]["TWIN_TLS_DIR"], str(manage.TLS_DIR))
 
     def save(self, profile):
         path = self.folder / "settings.json"

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TWIN = ROOT / "digital-twin"
 DATA = ROOT / "data"
 GENERATED = DATA / "digital-twin" / ".generated"
+TLS_DIR = Path.home() / ".config/spirob-twin/tls"
 DEFAULT_PROFILE = TWIN / "settings.json"
 PORT_NAMES = ("experiment", "debug_board", "monitor", "viewer")
 
@@ -116,8 +117,19 @@ def write_json_atomic(path, data):
     temporary.replace(path)
 
 
-def compose_command():
-    return ["docker", "compose", "--project-name", "digital-twin", "-f", str(TWIN / "compose.yaml")]
+def compose_command(variables):
+    command = ["docker", "compose", "--project-name", "digital-twin", "-f", str(TWIN / "compose.yaml")]
+    if "TWIN_TLS_DIR" in variables:
+        command += ["-f", str(TWIN / "https.yaml")]
+    return command
+
+
+def enable_https(variables):
+    if not all((TLS_DIR / name).is_file() for name in ("viewer.pem", "viewer.key")):
+        raise ValueError(f"Expected viewer.pem and viewer.key in {TLS_DIR}")
+    if any(key.startswith("TWIN_PORT_") and port == "8443" for key, port in variables.items()):
+        raise ValueError("Port 8443 is reserved for the HTTPS viewer")
+    variables["TWIN_TLS_DIR"] = str(TLS_DIR)
 
 
 def start(environ):
@@ -136,8 +148,10 @@ def start(environ):
         "TWIN_BIND_HOST": compose_host,
         **{f"TWIN_PORT_{key.upper()}": str(port) for key, port in runtime["ports"].items()},
     }
+    if TLS_DIR.exists():
+        enable_https(variables)
     environment = {**os.environ, **variables}
-    command = compose_command()
+    command = compose_command(variables)
     if runtime["device"].startswith("cuda"):
         command += ["-f", str(TWIN / "gpu.yaml")]
     command += ["up", "--build", "--wait", "--force-recreate"]
@@ -146,6 +160,8 @@ def start(environ):
     shown_host = "127.0.0.1" if host == "0.0.0.0" else "[::1]" if host == "::" else compose_host
     for name in ("viewer", "debug_board", "experiment"):
         print(f"{name.replace('_', ' ').title()}: http://{shown_host}:{runtime['ports'][name]}/", flush=True)
+    if "TWIN_TLS_DIR" in variables:
+        print("VR viewer: HTTPS on port 8443 (use the certificate hostname)", flush=True)
     print(f"GPIO monitor target: {shown_host}:{runtime['ports']['monitor']} (run stream-gpio-monitor separately)", flush=True)
     print(f"Recordings: {recordings}", flush=True)
 
@@ -160,13 +176,21 @@ def other(action):
         "TWIN_BIND_HOST": "127.0.0.1",
         **{f"TWIN_PORT_{key.upper()}": str(index + 1) for index, key in enumerate(PORT_NAMES)},
     }
-    command = compose_command() + (["down"] if action == "stop" else ["logs", "-f"])
+    if action == "https":
+        if not state.is_file():
+            raise ValueError("Start the twin before adding HTTPS")
+        enable_https(variables)
+        command = compose_command(variables) + ["up", "--no-deps", "--wait", "--force-recreate", "https"]
+        subprocess.run(command, env={**os.environ, **variables}, cwd=ROOT, check=True)
+        write_json_atomic(state, variables)
+        return
+    command = compose_command(variables) + (["down"] if action == "stop" else ["logs", "-f"])
     subprocess.run(command, env={**os.environ, **variables}, cwd=ROOT, check=True)
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("start", "stop", "logs"):
-        raise SystemExit("Usage: python3 digital-twin/manage.py {start|stop|logs}")
+    if len(sys.argv) != 2 or sys.argv[1] not in ("start", "stop", "logs", "https"):
+        raise SystemExit("Usage: python3 digital-twin/manage.py {start|stop|logs|https}")
     try:
         if sys.argv[1] == "start":
             start(os.environ)

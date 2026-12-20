@@ -55,22 +55,44 @@ Select **Immerse** and allow VR access. The arm appears at real scale about
 exit. The plots and controls stay in the browser and can be used from a
 second computer during VR.
 
-For a remote headset, use **HTTPS with a certificate the headset trusts**.
-Plain HTTP on a LAN address will hide **Immerse**, as will an unsupported
-browser. Keep the default loopback bindings and proxy only the viewer,
-including WebSocket upgrades. For example, with Caddy on the twin host,
-a hostname you control and trusted TLS configured, use this Caddyfile site:
+### Kole over HTTPS
 
-```caddyfile
-twin.example.org {
-    reverse_proxy 127.0.0.1:8080
-}
+Open [Kole’s VR viewer](https://kole.mechse.illinois.edu:8443/) from a network
+that can reach Kole. On each permitted headset, first transfer **SpiRob-CA.crt**
+from the issuing Mac over a trusted connection and install it as a trusted CA
+for the browser. The file is in `~/.config/spirob-twin/kole/` on that Mac.
+Verify its SHA-256 fingerprint before trusting it:
+
+```text
+DA:AE:BF:5A:26:7C:3D:79:45:03:EE:8F:7C:7D:B9:8A:9A:DA:A9:16:91:F9:10:CA:C9:B5:12:0E:86:1E:FF:15
 ```
 
-Replace the hostname with yours and open `https://twin.example.org/` on the
-headset. Restrict access to trusted users on your LAN or VPN. The viewer
-can pause, edit and reset the shared simulation. No other twin ports need
-to be exposed.
+Reload the page and check that it opens without a certificate warning. Plain
+HTTP on the LAN cannot enable **Immerse**. If the headset browser ignores
+user-installed CAs, use a certificate it already trusts.
+
+**Host setup.** On Kole, `make create-digital-twin` starts Nginx automatically
+when `~/.config/spirob-twin/tls/` contains `viewer.pem` and `viewer.key`.
+It uses the twin’s bind address and port 8443, forwarding HTTPS and secure
+WebSockets only to the viewer. Existing HTTP and control ports remain unchanged.
+Restrict access to trusted users. TLS does not authenticate users, and the
+viewer can pause or reset the shared simulation. `make stop-digital-twin`
+stops both containers and retains the certificates.
+
+**Renewal.** Before 20 March 2029, run the following on the issuing Mac
+with [mkcert](https://github.com/FiloSottile/mkcert). Keep the CA private key
+on that Mac. Reusing the same CA preserves headset trust.
+
+```sh
+export CAROOT="$HOME/.config/spirob-twin/ca"
+cd "$HOME/.config/spirob-twin/kole"
+test -f "$CAROOT/rootCA-key.pem" &&
+  mkcert -cert-file viewer.pem -key-file viewer.key kole.mechse.illinois.edu &&
+  scp viewer.pem viewer.key kole:.config/spirob-twin/tls/ &&
+  ssh kole 'cd ~/github/DigitalTwinMonorepo && python3 digital-twin/manage.py https'
+```
+
+The last command starts or replaces only Nginx while the twin is running.
 
 ## Place objects around the arm
 
