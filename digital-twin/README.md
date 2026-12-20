@@ -46,6 +46,32 @@ forward them through SSH to use the viewer from another computer. To stop the
 container, run `make stop-digital-twin`. Inspect messages with
 `make digital-twin-logs`.
 
+## View the live arm in VR
+
+Rebuild with `make create-digital-twin`. Open the viewer in a headset browser
+that supports [immersive WebXR](https://developer.mozilla.org/en-US/docs/Web/API/XRSystem/isSessionSupported).
+Select **Immerse** and allow VR access. The arm appears at real scale about
+65 cm ahead. Move your head to inspect it. Use the headset’s system menu to
+exit. The plots and controls stay in the browser and can be used from a
+second computer during VR.
+
+For a remote headset, use **HTTPS with a certificate the headset trusts**.
+Plain HTTP on a LAN address will hide **Immerse**, as will an unsupported
+browser. Keep the default loopback bindings and proxy only the viewer,
+including WebSocket upgrades. For example, with Caddy on the twin host,
+a hostname you control and trusted TLS configured, use this Caddyfile site:
+
+```caddyfile
+twin.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Replace the hostname with yours and open `https://twin.example.org/` on the
+headset. Restrict access to trusted users on your LAN or VPN. The viewer
+can pause, edit and reset the shared simulation. No other twin ports need
+to be exposed.
+
 ## Place objects around the arm
 
 Open **Environment → Edit scene and pause** in the [Viser viewer](http://127.0.0.1:8080/).

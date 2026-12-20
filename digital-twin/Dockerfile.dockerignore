@@ -4,3 +4,7 @@ numeric-rigidlink/**
 !numeric-rigidlink/requirements.txt
 !control_core/
 !control_core/**
+!digital-twin/
+digital-twin/**
+!digital-twin/webxr/
+!digital-twin/webxr/**
