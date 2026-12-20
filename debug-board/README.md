@@ -36,10 +36,11 @@ rigid-body poses. Then select **Run experiment**. Only one control tool or
 experiment can own the motors at a time.
 
 To draw a test instead, choose **Design profile**, set its duration and plot
-scale, then click a tendon graph to add points. Drag points or edit their time
-and force below the graphs. Unchecked tendons stay idle. Smooth curves are
-sampled at most 0.1 seconds apart and held between samples. The board converts
-the profile to a CSV and uses the same validation, run, and download workflow.
+scale, then click a tendon graph to add points. Drag points and their square
+Bézier handles, or edit their time and force below the graphs. Unchecked tendons
+stay idle. Curves are sampled at most 0.1 seconds apart and held between
+samples. The board converts the profile to a CSV and uses the same validation,
+run, and download workflow.
 
 The page lists the latest ten HTTP uploads, including runs started with
 `curl`, their status, recording time, CSV size, and a download button when the
