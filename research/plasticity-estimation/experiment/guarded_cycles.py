@@ -70,7 +70,7 @@ class CycleGuard(Guard):
 
     def update(self, entry, now):
         if any(
-            sum(row["name"] == name for row in entry["bodies"]) != 1 for name in BODIES
+            sum(row["name"] == name for row in entry["bodies"]) != 1 for name in self.markers
         ):
             raise RuntimeError("Missing or duplicate marker")
         self.timing(now, entry["stamp"])

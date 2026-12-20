@@ -76,6 +76,8 @@ def validate(steps):
 
 
 class Guard:
+    markers = BODIES
+
     def __init__(self):
         self.origin = self.previous = self.last = self.fresh = self.stable = None
         self.qualified = False
@@ -84,10 +86,10 @@ class Guard:
 
     def update(self, entry, now):
         bodies = {x["name"]: x for x in entry["bodies"]}
-        if any(key not in bodies for key in BODIES):
+        if any(key not in bodies for key in self.markers):
             raise RuntimeError("Missing marker")
         a = np.array(
-            [bodies[k]["position_m"] + bodies[k]["quaternion_xyzw"] for k in BODIES],
+            [bodies[k]["position_m"] + bodies[k]["quaternion_xyzw"] for k in self.markers],
             float,
         )
         if (
@@ -114,6 +116,9 @@ class Guard:
             self.fresh = now
             self.n += 1
         self.previous = (now, entry["stamp"])
+        self.geometry(a)
+
+    def geometry(self, a):
         r = Rotation.from_quat(a[:, 3:])
         p = r[0].inv().apply((a[3, :3] - a[0, :3]) * 1000)
         rel = r[2].inv() * r[3]
