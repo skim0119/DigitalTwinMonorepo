@@ -6,16 +6,36 @@ from pathlib import Path
 import numpy as np
 import gmsh as gm
 
-from direct_stack import ANGLE, LENGTH, OUT, assemble, cap, occ, ring, taper
+from direct_stack import ANGLE, OUT, assemble, cap, occ, ring, taper
 from fusion16.profile import GUIDE_Y, GUIDE_OFFSETS, GUIDE_RADII
-from spiral_stack import COUNT, DRUMS, EDGES, END, START, angle, profile, relief, root
+from spiral_stack import (
+    COUNT,
+    DRUMS,
+    EDGES,
+    END,
+    START,
+    FULL_BASE,
+    LENGTH,
+    SCALE,
+    airway,
+    angle,
+    profile,
+    relief,
+    root,
+)
 
 SLIM = "--slim" in sys.argv
-PRINT = SLIM or "--print" in sys.argv
+PRINT = SLIM or FULL_BASE or "--print" in sys.argv
+if FULL_BASE and SLIM:
+    raise ValueError("The full first link is for the standard S13P drums")
 GUIDE_EXTRA = 0.0
 if PRINT:
-    from s13_print import PARTS as DRUMS, GUIDE_EXTRA
-TAG = "S13P-slim" if SLIM else ("S13P-open" if PRINT else "S13")
+    from s13_print import PARTS as DRUMS, GUIDE_EXTRA, TAG
+
+    if SLIM:
+        TAG = "S13P-slim"
+else:
+    TAG = "S13"
 FOLDER = OUT.parent / TAG.lower()
 FOLDER.mkdir(exist_ok=True)
 
@@ -88,7 +108,7 @@ def prepare():
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add("S13 membrane core")
-    vol = assemble(DRUMS, True, EDGES[1:-1], core_end)
+    vol = assemble(DRUMS, True, EDGES[1:-1], core_end, end_z=LENGTH, airway=airway)
     print("Core mm3", occ.getMass(3, vol))
     gm.write(str(FOLDER / f"{TAG}-core.step"))
     gm.finalize()
@@ -99,13 +119,16 @@ def generate():
     spec = dict(
         rims=[sketch(c) for c in DRUMS],
         reference=reference(),
-        stations=[0, GUIDE_Y],
+        stations=[0, GUIDE_Y * SCALE],
         offsets=GUIDE_OFFSETS,
         radii=[r + GUIDE_EXTRA for r in GUIDE_RADII],
         length=LENGTH,
         volume=67.42541 if PRINT else 62.10581,
         routed=int(not PRINT and "--routed" in sys.argv),
     )
+    if FULL_BASE:
+        # Independently integrated volume of the S13P-full STEP in cm³.
+        spec["volume"] = 73.13789537
     if SLIM:
         from s13_slim import recess
 

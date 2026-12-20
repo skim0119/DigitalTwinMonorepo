@@ -221,7 +221,31 @@ SpiRob-S13.f3d contains one body. The imported base preserves the four-lobed mem
 
 Use the Python geometry source to change the spiral or membranes and regenerate the design. The native script checks the stock S13 volume against the independent STEP and checks feature health before export. Update that regression value only after verifying a new design. The blue and gold finishes are visual aids. They do not specify physical material properties.
 
-## S13P-open for the QIDI Q1 Pro
+## S13P with a full first link
+
+Use **S13P-full** for the current standard arm and four-chamber prototype. From the inlet face to the first pivot, link 1 takes the full spiral chord of 34.780787 mm. The first twelve link lengths follow `L[i] = L[1] × (tip_radius / base_radius)^((i−1)/12)` with one-based indexing. The existing terminal cut and seal are unchanged. For the actual end coordinates use `lengths.csv`. The full arm spans 283.189824 mm. The four-link sample spans 123.383350 mm plus the 9 mm hose barb.
+
+The outer radii remain 18.18067 and 6.72291 mm. The taper half-angle is now 2.348°. The straight guide and air passage profiles span the longer arm with the same endpoint dimensions. The two stop faces still sum to 30°. The smallest uninterrupted contact outside a guide is only 0.055 mm at the last joint. Check the printed stop and guide clearance before relying on the nominal curl. The CAD checks assume unloaded links with planar hinge rotation.
+
+Run in design_fem. Keep `--full-base` on each command so geometry, support painting and toolpath checks use the same dimensions.
+
+```sh
+python s13_print.py --full-base
+python s13_print.py --full-base --first-four
+python s13_hose.py --full-base
+python s13_hose.py --full-base --plate
+python s13_hose.py --full-base --slice
+python s13_hose.py --full-base --audit
+python s13_plate.py arm --full-base
+python s13_plate.py arm --full-base --slice
+python s13_audit.py arm --full-base
+python s13_fusion.py --full-base
+python s13_hose.py --full-base --fusion
+```
+
+STEP and STL files are under ../data/design_fem/direct/SpiRob-S13P-full*. The QIDI projects are in ../data/design_fem/s13p-full/arm/ and ../data/design_fem/s13p-full/first-four-hose/. Open the 3MF as a project to preserve support painting. The last two commands prepare S13P-full.py and first-four-hose/Prototype.py inside ../data/design_fem/s13p-full/ for execution in Fusion. The hose fitting is on the four-link sample only. The earlier short-base geometry and its files remain available with the commands below.
+
+## Earlier S13P-open for the QIDI Q1 Pro
 
 Use the `SpiRob-S13P-open` files. The older S13P plates allowed support edges inside the nominal guide envelope. S13P-open retains the S13 envelope, 30° stops and six cord paths. The only body is the arm. Install the tendons after printing. Each diaphragm targets 1.14 mm through the curved wall, equivalent to three nominal 0.38 mm tracks. The sampled minimum is 1.127 mm. The guide-to-chamber ligament and neck wall target at least 1.18 mm radially. This reduces the flexible span and wave height, especially near the tip. Expect a change in stiffness and pressure response. Earlier strain curves do not validate S13P.
 

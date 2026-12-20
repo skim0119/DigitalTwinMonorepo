@@ -7,7 +7,7 @@ import subprocess
 import sys
 import numpy as np
 from s13_print import sample, FOLDER, EDGES
-from direct_stack import LENGTH, guide, airway
+from spiral_stack import LENGTH, guide, airway
 from s13_plate import DIAGONAL
 
 XY = np.array(

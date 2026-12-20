@@ -3,12 +3,14 @@
 import sys
 import numpy as np
 from scipy.spatial import cKDTree
-from direct_stack import OUT, build, chamber, guide
+from direct_stack import OUT, build, chamber
 from direct_check import export, verify_body
-from spiral_stack import EDGES, DRUMS, rim
+from flange_check import bounds
+from spiral_stack import EDGES, DRUMS, rim, guide, airway, FULL_BASE, LENGTH
 from spiral_check import check, probe_step
 
-NAME = "SpiRob-S13P-open"
+TAG = "S13P-full" if FULL_BASE else "S13P-open"
+NAME = "SpiRob-" + TAG
 GUIDE_EXTRA = 0.14
 COUPON = NAME + "-coupon"
 TIP = NAME + "-tip"
@@ -24,10 +26,12 @@ PARTS = [
         thickness=WALL,
         seal=SEAL,
         guide_extra=GUIDE_EXTRA,
+        guide=guide,
+        airway=airway,
     )
     for c in DRUMS
 ]
-FOLDER = OUT.parent / "s13p-open"
+FOLDER = OUT.parent / TAG.lower()
 FOLDER.mkdir(exist_ok=True)
 
 
@@ -57,6 +61,39 @@ def dimensions(cells, extra=0.0):
     return np.array(rows)
 
 
+def report():
+    """Export the actual pivot spacing and the unloaded curl checks."""
+    lengths = np.c_[
+        [c.number for c in PARTS],
+        EDGES[:-1],
+        EDGES[1:],
+        np.diff(EDGES),
+        [2 * c.half for c in PARTS],
+    ]
+    gaps = bounds(PARTS, EDGES)
+    assert np.all(gaps[:, 2] > 0)
+    stops = check(PARTS, GUIDE_EXTRA)
+    print("Minimum non-neighbor gap bound", gaps[:, 2].min())
+    print("Stop contact / bore section / fold margins", stops[:, 4:].min(0))
+    for name, rows, header in [
+        ("lengths", lengths, "link,start_mm,end_mm,pitch_mm,diaphragm_land_spacing_mm"),
+        ("gaps", gaps, "from_link,to_link,lower_bound_mm"),
+        (
+            "stops",
+            stops,
+            "joint,pivot_mm,x_mm,y_mm,stop_contact_mm,guide_margin_mm,fold_margin_mm",
+        ),
+    ]:
+        np.savetxt(
+            FOLDER / f"{name}.csv",
+            rows,
+            delimiter=",",
+            header=header,
+            comments="",
+            fmt="%.8g",
+        )
+
+
 if __name__ == "__main__":
     cells, name = sample()
     if name != NAME:
@@ -70,9 +107,11 @@ if __name__ == "__main__":
             start_z=EDGES[i - 1],
             end_z=EDGES[j],
             guide_extra=GUIDE_EXTRA,
+            guide=guide,
+            airway=airway,
         )
         export(name, mesh_max=0.68, mesh_min=0.11, curvature=32)
-        verify_body(name, cells)
+        verify_body(name, cells, guide=guide)
         sys.exit()
     values = dimensions(PARTS, GUIDE_EXTRA)
     print(
@@ -89,12 +128,19 @@ if __name__ == "__main__":
         comments="",
         header="chamber,min_mm,median_mm,max_mm,guide_ligament_mm,wet_gap_bound_mm",
     )
-    print(
-        "Stop contact / bore section / fold margins",
-        check(PARTS, GUIDE_EXTRA)[:, 4:].min(0),
+    report()
+    build(
+        PARTS,
+        NAME,
+        True,
+        EDGES[1:-1],
+        rim,
+        guide_extra=GUIDE_EXTRA,
+        end_z=LENGTH,
+        guide=guide,
+        airway=airway,
     )
-    build(PARTS, NAME, True, EDGES[1:-1], rim, guide_extra=GUIDE_EXTRA)
     export(NAME, mesh_max=0.68, mesh_min=0.11, curvature=32)
-    verify_body(NAME, PARTS)
+    verify_body(NAME, PARTS, guide=guide)
     probe_step(NAME, GUIDE_EXTRA)
     print("STEP probes passed")

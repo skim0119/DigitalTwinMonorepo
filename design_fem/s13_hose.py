@@ -5,7 +5,8 @@ import json
 import sys
 import gmsh as gm
 import numpy as np
-from direct_stack import OUT, occ, airway
+from direct_stack import OUT, occ
+from spiral_stack import guide, airway
 from direct_check import export, verify_body
 from s13_print import NAME as STOCK, FOLDER as ROOT, PARTS
 
@@ -89,7 +90,7 @@ def build():
     finally:
         gm.finalize()
     export(NAME, mesh_max=0.68, mesh_min=0.11, curvature=32)
-    verify_body(NAME, CELLS)
+    verify_body(NAME, CELLS, guide=guide)
 
 
 if __name__ == "__main__":

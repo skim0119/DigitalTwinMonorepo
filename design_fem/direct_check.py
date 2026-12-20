@@ -73,7 +73,7 @@ def clearance(tri, xy, slope):
     return np.linalg.norm(v + t[:, :, None] * dv, axis=2).min()
 
 
-def verify_body(name, cells, *, guide_sets=None):
+def verify_body(name, cells, *, guide_sets=None, guide=guide):
     mesh = tm.load(OUT / (name + ".stl"))
     assert mesh.is_volume and mesh.body_count == 1
     assert mesh.euler_number == 2 - 2 * 6 * (

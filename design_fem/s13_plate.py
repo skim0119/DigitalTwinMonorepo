@@ -9,8 +9,8 @@ import uuid
 import zipfile
 import numpy as np
 import trimesh as tm
-from direct_stack import OUT, guide
-from cone_stack import SLOPE
+from direct_stack import OUT
+from spiral_stack import guide, SLOPE
 from s13_print import NAME, FOLDER, sample
 
 TEMPLATE = OUT.parent / "original/cycle/Ta/disk/R5KS/SpiRob-L1-L3-KS.3mf"

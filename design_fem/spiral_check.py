@@ -3,10 +3,16 @@
 import gmsh as gm
 import numpy as np
 from direct_check import CORD
-from direct_stack import ANGLE, LENGTH, OUT, guide, taper
+from direct_stack import ANGLE, OUT, taper
 from flange_check import bounds, fold_support
 from spiral_stack import (
     COUNT,
+    FULL_BASE,
+    LENGTH,
+    guide,
+    BASE,
+    TIP,
+    Q,
     DIRECTION,
     DISTAL,
     DRUMS,
@@ -41,11 +47,15 @@ def check(cells=DRUMS, extra=0.0):
     assert np.isclose(PROXIMAL + DISTAL, ANGLE)
     # Independently rebuild the curl by hinge rotations of the straight arm.
     directions = np.exp(1j * ANGLE * np.arange(COUNT))
-    rebuilt = MID[0] + DIRECTION[0] * np.cumsum(directions * LENGTHS)
+    start = VERTICES[0] if FULL_BASE else MID[0]
+    rebuilt = start + DIRECTION[0] * np.cumsum(directions * LENGTHS)
     assert np.allclose(rebuilt, np.r_[VERTICES[1:-1], MID[-1]])
-    # Locate the original midpoints, including the two cut planes.
-    midpoints = np.r_[START, (EDGES[1:-2] + EDGES[2:-1]) / 2, END]
-    assert np.allclose(taper(midpoints, DRUMS), [c.radius for c in DRUMS])
+    assert np.allclose(taper(np.array([START, END]), cells), [BASE, TIP])
+    if FULL_BASE:
+        assert np.allclose(np.diff(EDGES)[1:-1], Q * np.diff(EDGES)[:-2])
+    else:
+        midpoints = np.r_[START, (EDGES[1:-2] + EDGES[2:-1]) / 2, END]
+        assert np.allclose(taper(midpoints, DRUMS), [c.radius for c in DRUMS])
     result = []
     for j, (a, b, p) in enumerate(zip(cells, cells[1:], EDGES[1:-1]), 1):
         ray = -VERTICES[j] / abs(VERTICES[j])
@@ -59,8 +69,10 @@ def check(cells=DRUMS, extra=0.0):
         # The cubic blend stays behind the stop if all control points do.
         u = relief(a, p)
         assert np.all(u[:, 1] >= np.tan(DISTAL) * u[:, 0] - 1e-9)
-        allowance = np.ptp(guide_overlap(p)) / 2 - CORD
-        extent = np.ptp(contact(p, extra))
+        lo, hi = guide_overlap(p)
+        allowance = (hi - lo) / 2 - CORD
+        lo, hi = contact(p, extra)
+        extent = hi - lo
         fold = min(
             (p - a.station - a.half - fold_support(a, DISTAL, EDGES)) * np.cos(DISTAL),
             (b.station - b.half - p - fold_support(b, PROXIMAL, EDGES))

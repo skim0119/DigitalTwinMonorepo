@@ -16,7 +16,7 @@ def root(p):
     return np.subtract(*guide(p)) - 0.32
 
 
-def opening(p, side, edge=0, tangent=T):
+def opening(p, side, edge=0, tangent=T, *, guide=guide):
     """Radius where a guide center or its +/- radial boundary cuts the cone."""
     g, d = guide(p)
     g1, d1 = guide(p + 1)
@@ -41,12 +41,12 @@ def layout():
 DRUMS = layout()
 
 
-def profile(p, side, angle=HALF, cells=DRUMS):
+def profile(p, side, angle=HALF, cells=DRUMS, *, taper_slope=SLOPE):
     """Meridian (radius, distance into drum). side = +1 on the tip side."""
     slope = np.tan(angle)
-    radius = taper(p, cells) / (1 - side * SLOPE * slope)
+    radius = taper(p, cells) / (1 - side * taper_slope * slope)
     vertex = radius * np.array([1, slope])
-    wall = np.arctan2(1, side * SLOPE)
+    wall = np.arctan2(1, side * taper_slope)
     tangent = ROUND * np.tan((wall - angle) / 2)
     first = vertex - tangent * np.array([np.cos(angle), np.sin(angle)])
     center = first + ROUND * np.array([-np.sin(angle), np.cos(angle)])

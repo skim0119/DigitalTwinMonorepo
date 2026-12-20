@@ -1,24 +1,45 @@
-"""Unfold 13 consecutive spiral chords, trimming the two ends at their midpoints."""
+"""Unfold 13 spiral chords with an optional complete first chord."""
 
 import sys
 import numpy as np
 from cone_stack import opening as cone_opening, profile as cone_profile, rounded_cone
 from direct_check import export, route, verify_body
-from direct_stack import ANGLE, LENGTH, build, cap, chamber, occ, ring, taper
-from flange_stack import BASE, TIP, START, END
+import direct_stack as direct
+from direct_stack import ANGLE, build, cap, chamber, occ, ring, taper
+from flange_stack import BASE, TIP, START, END as REFERENCE_END
 
-NAME = "SpiRob-S13"
+FULL_BASE = "--full-base" in sys.argv
+NAME = "SpiRob-S13-full" if FULL_BASE else "SpiRob-S13"
 COUNT = 13
 Q = (TIP / BASE) ** (1 / (COUNT - 1))
 # Central spiral vertices and unit chord directions in the curl plane.
 VERTICES = (Q * np.exp(1j * ANGLE)) ** np.arange(COUNT + 1)
 chords = np.abs(np.diff(VERTICES))
-VERTICES *= (END - START) / (chords.sum() - (chords[0] + chords[-1]) / 2)
+VERTICES *= (REFERENCE_END - START) / (chords.sum() - (chords[0] + chords[-1]) / 2)
 DIRECTION = np.diff(VERTICES) / np.abs(np.diff(VERTICES))
 MID = (VERTICES[:-1] + VERTICES[1:]) / 2
 LENGTHS = np.abs(np.diff(VERTICES))
-LENGTHS[[0, -1]] *= 0.5
-EDGES = np.r_[0.0, START + np.cumsum(LENGTHS)[:-1], LENGTH]
+LENGTHS[-1] *= 0.5
+# The inlet face is the first vertex for the complete link. START is
+# still the first drum face, inset for the diaphragm and its inlet hub.
+if not FULL_BASE:
+    LENGTHS[0] *= 0.5
+ORIGIN = 0.0 if FULL_BASE else START
+END = ORIGIN + LENGTHS.sum() if FULL_BASE else REFERENCE_END
+LENGTH = direct.LENGTH + (END - REFERENCE_END)
+EDGES = np.r_[0.0, ORIGIN + np.cumsum(LENGTHS)[:-1], LENGTH]
+SLOPE = (TIP - BASE) / (END - START)
+SCALE = LENGTH / direct.LENGTH
+
+
+def guide(z):
+    return direct.guide(z / SCALE)
+
+
+def airway(z):
+    return direct.airway(z / SCALE)
+
+
 # The inward ray points from the pivot toward the spiral pole. Project it
 # into each link's axial and transverse frame to obtain its two end angles.
 rays = -VERTICES / abs(VERTICES)
@@ -31,7 +52,7 @@ def angle(side):
 
 
 def opening(p, side, edge=0):
-    return cone_opening(p, side, edge, np.tan(angle(side)))
+    return cone_opening(p, side, edge, np.tan(angle(side)), guide=guide)
 
 
 def guide_overlap(p):
@@ -55,7 +76,7 @@ def layout():
     hi = np.r_[pivots - root(pivots, -1) * np.tan(DISTAL) - recess, END]
     radii = BASE * abs(MID / MID[0])
     return [
-        chamber(i, (u + v) / 2, r, (v - u) / 2)
+        chamber(i, (u + v) / 2, r, (v - u) / 2, guide=guide, airway=airway)
         for i, (u, v, r) in enumerate(zip(lo, hi, radii), 1)
     ]
 
@@ -64,7 +85,7 @@ DRUMS = layout()
 
 
 def profile(p, side):
-    return cone_profile(p, side, angle(side), DRUMS)
+    return cone_profile(p, side, angle(side), DRUMS, taper_slope=SLOPE)
 
 
 def relief(c, p):
@@ -111,8 +132,8 @@ def rim(c, sign, z, outer, faces):
 
 
 if __name__ == "__main__":
-    build(DRUMS, NAME, True, EDGES[1:-1], rim)
-    if "--routed" in sys.argv:
+    build(DRUMS, NAME, True, EDGES[1:-1], rim, end_z=LENGTH, guide=guide, airway=airway)
+    if not FULL_BASE and "--routed" in sys.argv:
         route(NAME)
     export(NAME)
-    verify_body(NAME, DRUMS)
+    verify_body(NAME, DRUMS, guide=guide)

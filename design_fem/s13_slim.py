@@ -6,9 +6,12 @@ import gmsh as gm
 from direct_stack import OUT, occ, taper, guide
 from direct_check import export, verify_body
 from s13_print import PARTS, NAME as STOCK, SEAL, GUIDE_EXTRA, EDGES
-from spiral_stack import profile
+from spiral_stack import profile, FULL_BASE
 from spiral_check import check, probe_step
 from flange_check import bounds
+
+if FULL_BASE:
+    raise ValueError("Use s13_print.py --full-base for the standard S13P drums")
 
 NAME = "SpiRob-S13P-slim"
 FOLDER = OUT.parent / "s13p-slim"

@@ -71,7 +71,18 @@ def cells():
     return result
 
 
-def chamber(i, z, R, h, *, thickness=THICK, seal=0.0, guide_extra=0.0):
+def chamber(
+    i,
+    z,
+    R,
+    h,
+    *,
+    thickness=THICK,
+    seal=0.0,
+    guide_extra=0.0,
+    guide=guide,
+    airway=airway,
+):
     g, d = guide(z + h)
     cavity = g - d - guide_extra - max(0.80, 0.055 * R, seal)
     hub = max(0.096 * R + 1.01, airway(z - h) + seal)
@@ -146,7 +157,7 @@ def taper(z, group=CELLS):
     return first.radius + (last.radius - first.radius) * (z - start) / (end - start)
 
 
-def drum(c, tapered, group, rim_builder=None):
+def drum(c, tapered, group, rim_builder=None, *, airway=airway):
     faces = []
     ends = []
     for sign in (-1, 1):
@@ -180,14 +191,21 @@ def drum(c, tapered, group, rim_builder=None):
 
 
 def assemble(
-    group, tapered=False, joints=None, rim_builder=None, *, start_z=None, end_z=LENGTH
+    group,
+    tapered=False,
+    joints=None,
+    rim_builder=None,
+    *,
+    start_z=None,
+    end_z=LENGTH,
+    airway=airway,
 ):
     last_top = last_port = None
     faces = []
     for i, c in enumerate(group):
         print("cell", c.number, flush=True)
         part, ((bottom, inlet), (top, outlet)) = drum(
-            c, tapered, CELLS if joints is None else group, rim_builder
+            c, tapered, CELLS if joints is None else group, rim_builder, airway=airway
         )
         faces.extend(part)
         if not i:
@@ -242,17 +260,21 @@ def build(
     start_z=None,
     end_z=LENGTH,
     guide_extra=0.0,
+    guide=guide,
+    airway=airway,
 ):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add(name)
-    vol = assemble(group, tapered, joints, rim_builder, start_z=start_z, end_z=end_z)
+    vol = assemble(
+        group, tapered, joints, rim_builder, start_z=start_z, end_z=end_z, airway=airway
+    )
     if rim_builder:
         # A conical face intersects each tendon bore along a nonplanar curve.
         cutters = []
         for angle in np.arange(6) * np.pi / 3:
             wires = []
-            for z in (-1, LENGTH + 1):
+            for z in (-1, max(LENGTH, end_z) + 1):
                 g, d = guide(z)
                 edge = occ.addCircle(
                     g * np.cos(angle), g * np.sin(angle), z, d + guide_extra
