@@ -6,47 +6,53 @@ import numpy as np
 
 class PosePlots:
     def __init__(self, gui, settings):
-        names = tuple(settings["markers"])
+        self.names = tuple(settings["markers"])
+        self.frame = settings["frame"]
         self.history = deque(maxlen=51)
-        colors = ("#e45756", "#32ab67", "#4285ed", "#ad72de")
-
-        def chart(title, labels):
-            series = ({"label": "Time"},) + tuple(
-                {"label": label, "stroke": color, "width": 2}
-                for label, color in zip(labels, colors)
-            )
-            return gui.add_uplot(
-                tuple(np.zeros(1) for _ in series), title=title,
-                series=series, scales={"x": {"time": False}}, height=200,
-                visible=False,
-            )
-
+        colors = ("#4285ed", "#e45756", "#32ab67", "#ad72de", "#ed9918")
+        series = ({"label": "Time"},) + tuple(
+            {"label": name, "stroke": colors[i % len(colors)], "width": 2}
+            for i, name in enumerate(self.names)
+        )
+        titles = [f"Position {axis} (mm)" for axis in "XYZ"]
+        titles.extend(f"Quaternion Q{axis}" for axis in "xyzw")
         with gui.add_folder("Marker poses"):
-            self.marker = gui.add_dropdown(
-                "Marker", names, initial_value="arm_tip" if "arm_tip" in names else names[0]
-            )
             self.status = gui.add_markdown("Waiting for motion capture")
-            self.frame = settings["frame"]
-            self.position = chart("Position (mm) vs time (s)", ("X", "Y", "Z"))
-            self.orientation = chart("Quaternion vs time (s)", ("Qx", "Qy", "Qz", "Qw"))
+            self.charts = [
+                gui.add_uplot(
+                    tuple(np.zeros(1) for _ in series), title=f"{title} vs time (s)",
+                    series=series, scales={"x": {"time": False}}, height=200,
+                    visible=False,
+                )
+                for title in titles
+            ]
 
     def update(self, now, poses):
         if self.history and now < self.history[-1][0]:
             self.history.clear()
-        if not self.history or now > self.history[-1][0]:
-            self.history.append((now, poses))
+        if self.history and now == self.history[-1][0]:
+            self.history.pop()
+        sample = np.full((len(self.names), 7), np.nan)
+        missing = []
+        for i, name in enumerate(self.names):
+            if name in poses:
+                sample[i] = poses[name]
+            else:
+                missing.append(name)
+        sample[:, :3] *= 1000
+        self.history.append((now, sample))
         while self.history[0][0] < now - 5.0 - 1e-9:
             self.history.popleft()
 
-        name = self.marker.value
-        samples = []
-        for stamp, frame in reversed(self.history):
-            if name not in frame:
-                break
-            samples.append((stamp, *frame[name]))
-        self.position.visible = self.orientation.visible = bool(samples)
-        self.status.content = f"Capture frame: **{self.frame}**" if samples else "Marker not tracked"
-        if samples:
-            t, x, y, z, qx, qy, qz, qw = np.asarray(samples[::-1]).T
-            self.position.data = (t, x * 1000, y * 1000, z * 1000)
-            self.orientation.data = (t, qx, qy, qz, qw)
+        status = f"Capture frame: **{self.frame}**"
+        if missing:
+            status += " · Missing: " + ", ".join(missing)
+        self.status.content = status
+        times, samples = zip(*self.history)
+        times = np.asarray(times)
+        # Keep the same time axis for every trace, leaving gaps for lost markers.
+        values = np.asarray(samples).transpose(2, 1, 0).copy()
+        for chart, component in zip(self.charts, values):
+            chart.visible = bool(np.isfinite(component).any())
+            if chart.visible:
+                chart.data = (times, *component)

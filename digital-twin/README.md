@@ -26,9 +26,9 @@ make create-digital-twin
 
 - [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
   locations, tendon forces, motor steps, sensor readings and simulation speed
-  relative to real time. Under **Marker poses**, choose a marker to plot its
-  measured XYZ position (mm) and XYZW quaternion in the capture frame over
-  the last five seconds of simulation. A tracking loss clears its traces.
+  relative to real time. Under **Marker poses**, compare all markers on
+  seven plots covering XYZ position (mm) and XYZW quaternion in the capture
+  frame. Each marker keeps its color across the five-second plots.
 - [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
   Continuous interaction, Visual winding and Homing. The Xbox controller tool
   is unavailable in the twin.
