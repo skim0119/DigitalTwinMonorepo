@@ -108,3 +108,22 @@ The pair occupies 18.196 mm at rest with a 16.373 mm outer radius. Two mirrored 
 The 0–45 degree sweep covers the distinct phases of a four-lobed reflection-symmetric shape in half-degree steps. The minimum height on each sampled pressure face gives a conservative separation bound for the sampled points by summing their distances from the midplane. A positive bound precludes overlap there, without needing a contact force model. The hub limits all angles equally. As a tie-breaker, maximize the smallest axial spacing at corresponding material stations of the wavy band, reference radii 5–9 mm. This secondary measure is distinct from nearest surface distance. Rotation does not affect travel under these boundary conditions.
 
 The opposed folder under ../data/design_fem/ contains the FEM boundary states, pressure cycle CSV, phase sweep CSV, comparison plot and MP4. The movie interpolates quasi-static equilibria. Check clearances again for external loads or asymmetric deformation before fabrication.
+
+## D20 direct chamber stack
+
+D20 uses the 20 original 30° spiral stations from [the reference profile](fusion16/profile.py). The resting length is 268.29943 mm. The radii taper from 18.18067 to 6.72291 mm. The original spacing between consecutive rim centers decreases from 20.4632 to 7.5669 mm. This is the pitch of the arm, distinct from the shorter guide drum height. The arm axis in the exported models is +Z.
+
+Each guide drum contains two opposed four-lobed faces with a 45° relative rotation. Six dry guide passages run through the perimeter at 60° intervals. The shared central pneumatic path starts at a 2.7 mm diameter inlet and closes inside the distal hub. The tendons need external end stops at the last rim and payout during extension. The model omits fittings, stops and base hardware. The hollow waist between each pair of drums is the intended bending region.
+
+The faces use a nominal 0.74 mm thickness with a local slope correction. Wave depth reduces toward the tip to limit curvature. The earlier single-cell FEM used different dimensions and supports. Its predicted stroke does not transfer directly to this arm.
+
+Run in design_fem with the Python environment described above. The render step also requires POV-Ray on PATH.
+
+```sh
+python direct_stack.py
+python direct_check.py
+python direct_render.py
+python direct_layout.py
+```
+
+Generated files are in ../data/design_fem/direct/. SpiRob-D20.step is the continuous body. SpiRob-D20-routed.step adds six separate 0.78 mm reference cords. SpiRob-D20.stl contains the body only. The scripts check STEP readback, mesh topology and volume agreement, straight cable and bore clearance and the neighboring rim envelopes at an ideal 30° hinge. The bend view is an illustration. These checks do not establish printability, airtightness, usable loaded bend angle or simultaneous pressure and tendon performance.
