@@ -3,7 +3,7 @@
 import newton
 import numpy as np
 
-LINK_COLOR = (0.45, 0.43, 0.98)
+LINK_COLOR = (0.66, 0.68, 0.70)
 
 
 def tapered_link_mesh(radius, *, tip_shape=None, sides=64):
