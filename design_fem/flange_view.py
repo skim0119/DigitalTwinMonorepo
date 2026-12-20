@@ -1,4 +1,4 @@
-"""Static views of the D13 CAD mesh in straight and prescribed hinge poses."""
+"""Static views of the arm CAD mesh in straight and prescribed hinge poses."""
 
 import subprocess
 import sys
@@ -7,13 +7,26 @@ import trimesh
 from direct_stack import ANGLE, LENGTH, OUT, guide
 from direct_check import CORD
 
-CONES = "--cone" in sys.argv
-if CONES:
-    from cone_stack import DRUMS, EDGES, NAME, T, opening
+SPIRAL = "--spiral" in sys.argv
+CONES = SPIRAL or "--cone" in sys.argv
+if SPIRAL:
+    from spiral_stack import (
+        DRUMS,
+        EDGES,
+        NAME,
+        DISTAL,
+        PROXIMAL,
+        guide_overlap,
+        opening,
+    )
+elif CONES:
+    from cone_stack import DRUMS, EDGES, NAME, HALF, opening
+
+    DISTAL = PROXIMAL = HALF
 else:
     from flange_stack import DRUMS, EDGES, NAME
 
-FOLDER = OUT.parent / ("d13c" if CONES else "d13")
+FOLDER = OUT.parent / NAME.split("-")[-1].lower()
 FOLDER.mkdir(exist_ok=True)
 FACES = np.array([[c.station - c.half, c.station + c.half] for c in DRUMS])
 
@@ -28,7 +41,7 @@ def pose(vertices, angle, smooth=False):
         # Round the centerline only within the hollow neck for illustration.
         # The two straight tangents meet at the nominal pivot.
         for j, pivot in enumerate(EDGES[1:-1]):
-            width = 0.82 * (pivot - FACES[j, 1])
+            width = 0.82 * (pivot - FACES[j, 1] + (DRUMS[j].drop if SPIRAL else 0))
             mask = (abs(z - pivot) < width) & (
                 np.hypot(x, y) < min(DRUMS[j].hub, DRUMS[j + 1].hub)
             )
@@ -65,7 +78,8 @@ def cable(a, angle):
     if CONES:
         for side, start in ((-1, 2), (1, 3)):
             p = EDGES[1:-1]
-            z[start:-2:2] = p + side * T * opening(p, side)
+            t = np.tan(PROXIMAL if side > 0 else DISTAL)
+            z[start:-2:2] = p + side * t * opening(p, side)
     r = guide(z)[0]
     if CONES and a == 0 and angle == ANGLE:
         # Use a common point inside both guide openings where the cones close.
@@ -73,9 +87,12 @@ def cable(a, angle):
         p = EDGES[1:-1]
         z[2:-2:2] -= 1.5
         z[3:-2:2] += 1.5
-        z = np.sort(np.r_[z, p - T * guide(p)[0]])
+        r_seam = guide(p)[0]
+        if SPIRAL:
+            r_seam = np.mean(guide_overlap(p), axis=0) * np.cos(DISTAL)
+        z = np.sort(np.r_[z, p - np.tan(DISTAL) * r_seam])
         r = guide(z)[0]
-        r[3:-2:3] = guide(p)[0]
+        r[3:-2:3] = r_seam
     return pose(np.c_[r * np.cos(a), r * np.sin(a), z], angle)
 
 
@@ -137,15 +154,18 @@ def main():
         np.where(r > np.array([c.hub for c in DRUMS])[idx] + 0.005, 1, 2),
     )
     if CONES:
-        to_joint = np.minimum(
-            np.where(idx > 0, z - EDGES[idx], np.inf),
-            np.where(idx < len(DRUMS) - 1, EDGES[idx + 1] - z, np.inf),
+        base = (idx > 0) & (abs(z - EDGES[idx] - r * np.tan(PROXIMAL)) < 0.016)
+        tip = (idx < len(DRUMS) - 1) & (
+            abs(EDGES[idx + 1] - z - r * np.tan(DISTAL)) < 0.016
         )
-        colors[(colors == 0) & (abs(to_joint - r * T) < 0.016)] = 3
+        colors[(colors == 0) & (base | tip)] = 3
     write_mesh(mesh, colors, 0, "straight")
     render("straight", 0, [131, 0, 0], [-54, 20, -220], 281, 2810, 490)
     write_mesh(mesh, colors, ANGLE, "curl")
-    render("curl", ANGLE, [44, 46, 0], [-16, 14, -220], 108, 1296, 1656)
+    if SPIRAL:
+        render("curl", ANGLE, [25, 47, 0], [-9, 9, -230], 119, 1428, 1716)
+    else:
+        render("curl", ANGLE, [44, 46, 0], [-16, 14, -220], 108, 1296, 1656)
     render("section", 0, [34, 0, 0], [-26, 27, -190], 83, 1660, 840, True)
 
 

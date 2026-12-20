@@ -192,3 +192,23 @@ python cone_board.py
 The body STEP, routed STEP, body STL and stop CSV use ../data/design_fem/direct/SpiRob-D13C* and the static views use ../data/design_fem/d13c/. The original D13 commands still generate the flat version.
 
 At radius r each cone is r tan(15°) from its pivot. At 30° the inside generators coincide. At the guide azimuth the portion outside both openings measures 1.54 mm on the first joint and 0.51 mm on the last. This is nominal line contact. The cross-section check compares the overlap of the two openings with a reference cord at the pivot guide radius. The rigid model does not predict contact pressure, tendon friction, pinch under load or manufacturing errors. The smallest conservative fold clearance to the joint bisector is 0.099 mm. Check the tolerance stack and neck compliance before fabrication.
+
+## S13 asymmetric stops from the curled spiral
+
+S13 starts with a logarithmic spiral in the plane of the bend. It keeps the reference radii of 18.18067 and 6.72291 mm, the 268.29943 mm resting length, six guide paths and 13 chambers. Each chamber has two four-lobed diaphragms at a 45° phase offset.
+
+```sh
+python spiral_stack.py
+python spiral_check.py
+python flange_view.py --spiral
+python spiral_board.py
+```
+
+Read the straight body STEP, routed STEP, STL and stop measurements under ../data/design_fem/direct/SpiRob-S13*. The rendered straight and curled views, section, overview and spiral construction are in ../data/design_fem/s13/. Rendering uses POV-Ray.
+
+1. Put 13 consecutive chords at 30° angular intervals. Set the scale ratio to (6.72291 / 18.18067)^(1/12) = 0.92044028. Both chord lengths and the distances of the chord midpoints from the pole shrink by that factor. Assign taper radii in the same ratio at those midpoints.
+2. Cut the first and last chords at their midpoints for flat ends. Scale the remaining path to fit between the end faces, reserving 2.50 and 1.25 mm for the two end hubs. This choice leaves one full turn of heading change at the 12 joints. It uses the previous length to set the scale and leaves a gap between turns.
+3. At each pivot, project the ray toward the spiral pole into both local chord frames. The two stop angles from the transverse planes are 6.211° at the tip end of the preceding chamber and 23.789° at the base end of the following chamber. Unfold by accumulating chord lengths. Revolve the two inclined stop profiles about the straight axis, blend the outside edges at 0.35 mm radius and recess the shallow-side membrane mounts to clear the folds.
+4. Reconstruct the pivot positions from the straight lengths and rotations, check coincident rays and sample the STEP across each expected contact line. At a tendon guide the continuous outer contact line ranges from 0.927 mm down to 0.212 mm. The common bore interval is measured along the ray. The CSV allowance subtracts the nominal cord radius from half this interval.
+
+The nonadjacent envelope check gives a 4.46 mm lower bound for independent planar same-direction bends from 0° to 30° at zero extension. The views show prescribed rigid rotations and illustrative necks and cords. The narrow tip stop, tendon travel, loaded neck behavior and tolerances need physical or mechanical verification.

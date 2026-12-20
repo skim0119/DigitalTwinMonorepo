@@ -16,11 +16,11 @@ def root(p):
     return np.subtract(*guide(p)) - 0.32
 
 
-def opening(p, side, edge=0):
+def opening(p, side, edge=0, tangent=T):
     """Radius where a guide center or its +/- radial boundary cuts the cone."""
     g, d = guide(p)
     g1, d1 = guide(p + 1)
-    return (g + edge * d) / (1 - side * T * ((g1 - g) + edge * (d1 - d)))
+    return (g + edge * d) / (1 - side * tangent * ((g1 - g) + edge * (d1 - d)))
 
 
 def layout():
@@ -41,16 +41,17 @@ def layout():
 DRUMS = layout()
 
 
-def profile(p, side):
+def profile(p, side, angle=HALF, cells=DRUMS):
     """Meridian (radius, distance into drum). side = +1 on the tip side."""
-    radius = taper(p, DRUMS) / (1 - side * SLOPE * T)
-    vertex = radius * np.array([1, T])
+    slope = np.tan(angle)
+    radius = taper(p, cells) / (1 - side * SLOPE * slope)
+    vertex = radius * np.array([1, slope])
     wall = np.arctan2(1, side * SLOPE)
-    tangent = ROUND * np.tan((wall - HALF) / 2)
-    first = vertex - tangent * np.array([np.cos(HALF), np.sin(HALF)])
-    center = first + ROUND * np.array([-np.sin(HALF), np.cos(HALF)])
-    angle = np.linspace(HALF, wall, 33)
-    arc = center + ROUND * np.c_[np.sin(angle), -np.cos(angle)]
+    tangent = ROUND * np.tan((wall - angle) / 2)
+    first = vertex - tangent * np.array([np.cos(angle), np.sin(angle)])
+    center = first + ROUND * np.array([-np.sin(angle), np.cos(angle)])
+    theta = np.linspace(angle, wall, 33)
+    arc = center + ROUND * np.c_[np.sin(theta), -np.cos(theta)]
     return center, arc
 
 
@@ -63,11 +64,16 @@ def conical_rim(c, sign, z, outer, faces):
     p = EDGES[j]
     center, arc = profile(p, -sign)
     shoulder = ring(root(p), z)
-    start = ring(arc[0, 0], p - sign * arc[0, 1])
-    rim = ring(arc[-1, 0], p - sign * arc[-1, 1])
+    faces.append(cap(shoulder, outer))
+    return rounded_cone(p, -sign, shoulder, center, arc, faces)
+
+
+def rounded_cone(p, side, shoulder, center, arc, faces):
+    start = ring(arc[0, 0], p + side * arc[0, 1])
+    rim = ring(arc[-1, 0], p + side * arc[-1, 1])
 
     def point(v):
-        return occ.addPoint(v[0], 0, p - sign * v[1])
+        return occ.addPoint(v[0], 0, p + side * v[1])
 
     curve = occ.addCircleArc(point(arc[0]), point(center), point(arc[-1]))
     (fillet,) = [
@@ -75,7 +81,7 @@ def conical_rim(c, sign, z, outer, faces):
         for dim, tag in occ.revolve([(1, curve)], 0, 0, 0, 0, 0, 1, 2 * np.pi)
         if dim == 2
     ]
-    faces.extend([cap(shoulder, outer), loft(shoulder, start), fillet])
+    faces.extend([loft(shoulder, start), fillet])
     return rim
 
 

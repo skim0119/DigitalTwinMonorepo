@@ -1,0 +1,116 @@
+"""Unfold 13 consecutive spiral chords, trimming the two ends at their midpoints."""
+
+import numpy as np
+from cone_stack import opening as cone_opening, profile as cone_profile, rounded_cone
+from direct_check import export, route, verify_body
+from direct_stack import ANGLE, LENGTH, build, cap, chamber, occ, ring, taper
+from flange_stack import BASE, TIP, START, END
+
+NAME = "SpiRob-S13"
+COUNT = 13
+Q = (TIP / BASE) ** (1 / (COUNT - 1))
+# Central spiral vertices and unit chord directions in the curl plane.
+VERTICES = (Q * np.exp(1j * ANGLE)) ** np.arange(COUNT + 1)
+chords = np.abs(np.diff(VERTICES))
+VERTICES *= (END - START) / (chords.sum() - (chords[0] + chords[-1]) / 2)
+DIRECTION = np.diff(VERTICES) / np.abs(np.diff(VERTICES))
+MID = (VERTICES[:-1] + VERTICES[1:]) / 2
+LENGTHS = np.abs(np.diff(VERTICES))
+LENGTHS[[0, -1]] *= 0.5
+EDGES = np.r_[0.0, START + np.cumsum(LENGTHS)[:-1], LENGTH]
+# The inward ray points from the pivot toward the spiral pole. Project it
+# into each link's axial and transverse frame to obtain its two end angles.
+rays = -VERTICES / abs(VERTICES)
+PROXIMAL = np.angle(1j / (rays[0] / DIRECTION[0]))
+DISTAL = np.angle((rays[1] / DIRECTION[0]) / 1j)
+
+
+def angle(side):
+    return PROXIMAL if side > 0 else DISTAL
+
+
+def opening(p, side, edge=0):
+    return cone_opening(p, side, edge, np.tan(angle(side)))
+
+
+def guide_overlap(p):
+    # A radius on a cone projects onto the joint ray by sec(face angle).
+    def limits(side):
+        return np.array([opening(p, side, k) for k in (-1, 1)]) / np.cos(angle(side))
+
+    u, v = limits(-1), limits(1)
+    return np.maximum(u[0], v[0]), np.minimum(u[1], v[1])
+
+
+def root(p, side):
+    return opening(p, side, -1) - 0.24
+
+
+def layout():
+    pivots = EDGES[1:-1]
+    lo = np.r_[START, pivots + root(pivots, 1) * np.tan(PROXIMAL)]
+    # Set the shallow end back from its stop to clear the wavy diaphragm.
+    recess = 0.30 + 0.75 * np.clip((root(pivots, -1) - 7) / 6, 0, 1)
+    hi = np.r_[pivots - root(pivots, -1) * np.tan(DISTAL) - recess, END]
+    radii = BASE * abs(MID / MID[0])
+    return [
+        chamber(i, (u + v) / 2, r, (v - u) / 2)
+        for i, (u, v, r) in enumerate(zip(lo, hi, radii), 1)
+    ]
+
+
+DRUMS = layout()
+
+
+def profile(p, side):
+    return cone_profile(p, side, angle(side), DRUMS)
+
+
+def relief(c, p):
+    """Cubic shoulder tangent to the diaphragm land and shallow cone."""
+    outer = root(p, -1)
+    inner = c.cavity + 0.12
+    width = outer - inner
+    assert width > 0.25
+    depth = p - c.station - c.half
+    t = np.tan(DISTAL)
+    return np.array(
+        [
+            [inner, depth],
+            [inner + 0.4 * width, depth],
+            [outer - 0.4 * width, (outer - 0.4 * width) * t],
+            [outer, outer * t],
+        ]
+    )
+
+
+def rim(c, sign, z, outer, faces):
+    j = c.number if sign > 0 else c.number - 1
+    if j in (0, COUNT):
+        edge = ring(taper(z, DRUMS), z)
+        faces.append(cap(edge, outer))
+        return edge
+    p = EDGES[j]
+    side = -sign
+    center, arc = profile(p, side)
+    r = root(p, side)
+    edge = ring(r, p + side * r * np.tan(angle(side)))
+    if side > 0:
+        faces.append(cap(edge, outer))
+    else:
+        controls = relief(c, p)
+        faces.append(cap(ring(controls[0, 0], z), outer))
+        curve = occ.addBezier([occ.addPoint(x, 0, p - y) for x, y in controls])
+        faces.extend(
+            tag
+            for dim, tag in occ.revolve([(1, curve)], 0, 0, 0, 0, 0, 1, 2 * np.pi)
+            if dim == 2
+        )
+    return rounded_cone(p, side, edge, center, arc, faces)
+
+
+if __name__ == "__main__":
+    build(DRUMS, NAME, True, EDGES[1:-1], rim)
+    route(NAME)
+    export(NAME)
+    verify_body(NAME, DRUMS)

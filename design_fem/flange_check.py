@@ -42,7 +42,7 @@ def bounds(cells, edges, n=60):
     return np.array(out)
 
 
-def fold_support(c):
+def fold_support(c, angle=ANGLE / 2, edges=EDGES):
     """Upper bound on dry-face reach toward the joint bisector, all azimuths."""
     span = c.cavity - c.hub
     t = np.linspace(0, 1, 2001)
@@ -56,9 +56,9 @@ def fold_support(c):
     offset = THICK / 2 * (np.sqrt(1 + slope**2 + twist**2) - np.hypot(1, c.drop / span))
     rise = offset - c.drop * (1 - hi) + amp * fold
     assert rise.max() < min(
-        c.station - c.half - EDGES[c.number - 1], EDGES[c.number] - c.station - c.half
+        c.station - c.half - edges[c.number - 1], edges[c.number] - c.station - c.half
     )
-    return np.max(rise + (c.hub + span * hi) * np.tan(ANGLE / 2))
+    return np.max(rise + (c.hub + span * hi) * np.tan(angle))
 
 
 def stops():
