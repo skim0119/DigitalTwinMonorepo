@@ -183,7 +183,8 @@ std::string format_snapshot(uint32_t levels, const Hx711& hx711, const LocalTele
             steady_now - reading.received > 2s) {
             frame << "null";
         } else {
-            frame << "{\"raw\":" << reading.raw << ",\"kg\":" << reading.kg
+            frame << "{\"raw\":" << reading.raw << ",\"raw_kg\":" << reading.kg
+                  << ",\"kg\":" << reading.estimated_kg
                   << ",\"estimated_kg\":" << reading.estimated_kg
                   << ",\"flagged\":" << reading.flagged << '}';
         }

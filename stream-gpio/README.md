@@ -157,7 +157,9 @@ finally:
 ### C++ + direct Unix socket
 
 On Linux, each binary frame carries one HX711 conversion, with the motor
-index, monotonic timestamp, and calibrated load.
+index, monotonic timestamp, raw and validated loads, and disposition.
+Rebuild and restart both ends together. The v2 socket prevents older
+24-byte readers from interpreting 40-byte frames.
 
 Save as `read_hx711.cpp`, then build with
 `c++ -std=c++17 read_hx711.cpp -o read_hx711` and run `./read_hx711`.
@@ -177,10 +179,12 @@ Save as `read_hx711.cpp`, then build with
 struct Hx711Frame {
     std::uint64_t motor_index;
     std::int64_t timestamp_ns;
+    double raw_kgf;
     double force_kgf;
+    std::uint64_t disposition;
 };
 
-static_assert(sizeof(Hx711Frame) == 24);
+static_assert(sizeof(Hx711Frame) == 40);
 
 int main() {
     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -191,7 +195,7 @@ int main() {
 
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    const auto name = "spirob-hx711-" + std::to_string(geteuid()) + "-5050";
+    const auto name = "spirob-hx711-v2-" + std::to_string(geteuid()) + "-5050";
     // The leading zero identifies a Linux abstract Unix socket.
     std::memcpy(address.sun_path + 1, name.data(), name.size());
     const auto address_length = offsetof(sockaddr_un, sun_path) + 1 + name.size();
@@ -277,16 +281,24 @@ In matched three-minute runs on `spirob` with all six sensors, switching from
 userspace to kernel clocking reduced failed reads from 50 to 0. The longest
 interval between accepted reads fell from 100.12 ms to 16.33 ms.
 
-## HX711 spike estimate
+## HX711 spike validation
 
-The WebSocket field `estimated_kg` supplements the five-conversion `kg` mean.
-For each tendon, the streamer flags a nonzero magnitude at least four times
-the median of the previous five magnitudes. The first five readings after
-startup or acquisition failure seed the history. Every conversion enters
-the history. The field `flagged` counts candidates in each five-reading batch.
-With one or two candidates, the estimate averages the remaining readings.
-With three or more, it preserves the original mean.
+Each tendon compares the magnitude of each conversion to four times the
+median of the previous five magnitudes. The first five conversions after
+startup, a read failure or a gap of at least 250 ms pass through unchanged.
+Every valid conversion updates the history, including flagged values.
 
-Short physical loads can disappear from this estimate. Use it for diagnostics
-only. The controller still receives every raw conversion for overload checks.
+| Unix disposition | Validated load |
+| --- | --- |
+| 0, normal or warming up | Current conversion |
+| 1, first nonzero excursion at or above the threshold | Previous validated load |
+| 2, consecutive excursion | Current conversion |
+
+The local socket delivers each conversion immediately. WebSocket `kg` and
+`estimated_kg` average five validated loads. `raw_kg` preserves the original
+calibrated mean and `raw` the mean ADC count. `flagged` counts dispositions
+1 and 2 in that batch. UDP recording requests retain unmodified loads.
+
+A short physical transient can also trigger a hold. See the
+[controller overload policy](../control_core/README.md#pid-settings).
 Run the synthetic cases with `make test-spikes`.
