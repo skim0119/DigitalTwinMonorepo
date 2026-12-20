@@ -58,7 +58,7 @@ class SolverImplicitDrive(newton.solvers.SolverFeatherstone):
     No hidden angular damping or projection iterations are added.
     """
 
-    def __init__(self, model):
+    def __init__(self, model, *, use_tile_gemm=False):
         types = model.joint_type.numpy()
         supported = {
             newton.JointType.FIXED,
@@ -78,7 +78,10 @@ class SolverImplicitDrive(newton.solvers.SolverFeatherstone):
         for j in range(model.joint_count):
             count = starts[j + 1] - starts[j]
             coordinates[starts[j] : starts[j + 1]] = q_starts[j] + np.arange(count)
-        super().__init__(model, angular_damping=0.0, update_mass_matrix_interval=1)
+        super().__init__(
+            model, angular_damping=0.0, update_mass_matrix_interval=1,
+            use_tile_gemm=use_tile_gemm,
+        )
         self._coordinates = wp.array(coordinates, dtype=int, device=model.device)
         self._physical_armature = wp.clone(model.joint_armature)
         self.joint_armature_effective = wp.clone(model.joint_armature)

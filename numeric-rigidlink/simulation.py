@@ -49,6 +49,19 @@ def build_newton_robot(
         joint_damping=s.get("joint_damping", 0.15),
         velocity_annealing_rate_s_inv=s.get("velocity_annealing_rate_s_inv", 10.0),
     )
+    contact = s.get("contact") if scene_objects else None
+    if contact:
+        # Joint drives are implicit, but Newton evaluates contact forces explicitly.
+        options["substeps"] = max(options["substeps"], contact["minimum_substeps"])
+        # The 20-link twin's forward-only tiled solve fits in 99 KiB per block
+        # on Ampere. Keep the ordinary solve for other layouts and smaller GPUs.
+        device = wp.get_device(args.device)
+        options["use_tile_gemm"] = (
+            device.is_cuda
+            and device.arch >= 80
+            and device.max_shared_memory_per_block >= 99 * 1024
+            and options.get("links", 20) == 20
+        )
     material = {k: v for k, v in cfg["viscoelasticity"].items() if k != "model"}
     cls = SpiRob
     extra = {}
@@ -75,6 +88,12 @@ def build_newton_robot(
         arm = cls(
             **options, **extra, scene_objects=scene_objects, worlds=worlds, config=cfg
         )
+        if contact:
+            # Newton averages both shapes' gains. Keep the per-object friction
+            # coefficient (mu) independent of the tangential velocity gain.
+            arm.model.shape_material_ke.fill_(contact["stiffness"])
+            arm.model.shape_material_kd.fill_(contact["damping"])
+            arm.model.shape_material_kf.fill_(contact["friction_gain"])
     return arm, options, material
 
 

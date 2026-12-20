@@ -143,6 +143,13 @@ before editing.
    in the applied scene. They do not measure force. Check timestep convergence
    before interpreting contact motion quantitatively.
 
+The [default twin model](../numeric-rigidlink/configs/digital-twin.json)
+uses four physics substeps per frame in free space and at least ten when
+the scene includes a collider. Its `solver.contact` settings control normal
+stiffness (N/m), normal damping and tangential friction gain (N·s/m).
+The surface friction coefficient remains per object. These are numerical
+settings for interactive use. Expect slight indentation under load.
+
 **Save scene JSON** downloads the current scene (including any preview) with
 embedded mesh files. Use **Load scene JSON** while editing to replace the
 preview, then apply. Save before restarting the container. A new container

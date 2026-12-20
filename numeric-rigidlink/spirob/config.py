@@ -78,6 +78,7 @@ def validate_runtime(cfg):
         "name",
         "device",
         "substeps",
+        "contact",
         "integration",
         "velocity_annealing_rate_s_inv",
         "joint_damping",
@@ -88,6 +89,25 @@ def validate_runtime(cfg):
     steps = s.get("substeps", 64)
     if type(steps) is not int or steps < 1:
         raise ValueError("substeps must be a positive integer")
+    if "contact" in s:
+        contact = s["contact"]
+        fields = {"minimum_substeps", "stiffness", "damping", "friction_gain"}
+        if routed or not isinstance(contact, dict) or contact.keys() != fields:
+            raise ValueError(
+                "Expected implicit contact settings with " + ", ".join(sorted(fields))
+            )
+        minimum = contact["minimum_substeps"]
+        if type(minimum) is not int or minimum < 1:
+            raise ValueError("contact.minimum_substeps must be a positive integer")
+        for key in ("stiffness", "damping", "friction_gain"):
+            x = contact[key]
+            if (
+                type(x) not in (int, float)
+                or not math.isfinite(x)
+                or x < 0
+                or (key == "stiffness" and x == 0)
+            ):
+                raise ValueError(f"Invalid contact.{key}")
     for key in ("joint_damping", "velocity_annealing_rate_s_inv"):
         x = s.get(key, 0)
         if type(x) not in (int, float) or not math.isfinite(x) or x < 0:

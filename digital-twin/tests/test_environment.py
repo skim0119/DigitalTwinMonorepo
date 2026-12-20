@@ -73,6 +73,38 @@ class EnvironmentTests(unittest.TestCase):
                 robot.advance_frame(np.zeros(6))
                 self.assertTrue(np.isfinite(robot.state_0.body_q.numpy()).all())
 
+    def test_twin_pulls_into_presets_without_launching_arm(self):
+        cfg = load_config(CONFIGS / "digital-twin.json")
+        path = Path(__file__).resolve().parents[1] / "scene-presets.json"
+        presets = {a.name: a for a in load_scene(path.read_bytes())}
+        for names, tendon in [(("post", "capsule"), 0), (("box", "sphere"), 0),
+                              (("box", "sphere"), 3)]:
+            with self.subTest(names=names, tendon=tendon), wp.ScopedDevice("cpu"):
+                assets = [presets[name] for name in names]
+                robot = build_simulation(cfg, scene_objects=colliders(assets))
+                tips, touching_frames = [], 0
+                # Ramp to 10 N, then hold. Scoring only the final pose misses rebounds.
+                for i in range(60):
+                    robot.applied_tensions[tendon] = min(10., i * .4)
+                    robot.advance_frame()
+                    poses = robot.state_0.body_q.numpy()[robot.body_indices]
+                    tips.append(robot.link_endpoints(poses)[-1])
+                    touching_frames += bool(len(touching(robot, assets)[0]))
+                motion = np.linalg.norm(np.diff(tips, axis=0), axis=1)
+                self.assertGreater(touching_frames, 35)
+                self.assertLess(motion.max(), .010)
+                self.assertLess(motion[-10:].max(), .003)
+
+    def test_visual_only_keeps_free_arm_timestep(self):
+        cfg = load_config(CONFIGS / "digital-twin.json")
+        with wp.ScopedDevice("cpu"):
+            assets = [Asset("Reference", "Box", contact=False)]
+            robot = build_simulation(cfg, scene_objects=colliders(assets))
+            self.assertEqual(robot.substeps, cfg["solver"]["substeps"])
+            cfg["solver"]["substeps"] = 24
+            robot = build_simulation(cfg, scene_objects=colliders([replace(assets[0], contact=True)]))
+            self.assertEqual(robot.substeps, 24)
+
 
 class EditorTests(unittest.TestCase):
     def setUp(self):

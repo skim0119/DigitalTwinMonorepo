@@ -50,6 +50,7 @@ class SpiRob:
         velocity_annealing_rate_s_inv=10.0,
         joint_damping=0.15,
         integration="implicit",
+        use_tile_gemm=False,
         worlds=1,
         config=None,
         scene_objects=(),
@@ -66,6 +67,7 @@ class SpiRob:
         if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
             raise ValueError("substeps must be a positive integer")
         self.integration = integration
+        self.use_tile_gemm = use_tile_gemm
         if (
             not math.isfinite(velocity_annealing_rate_s_inv)
             or velocity_annealing_rate_s_inv < 0
@@ -352,7 +354,7 @@ class SpiRob:
         if self.integration == "implicit":
             from solvers.implicit import SolverImplicitDrive
 
-            return SolverImplicitDrive(self.model)
+            return SolverImplicitDrive(self.model, use_tile_gemm=self.use_tile_gemm)
         return newton.solvers.SolverXPBD(self.model, iterations=24)
 
     def link_endpoints(self, poses):
