@@ -156,3 +156,24 @@ The first numerical argument is the nominal background mesh spacing in mm. The s
 * **Bending.** The first circumferential harmonic of the linear elastic solid is statically condensed onto 20 relative rotations with inextensible station spacing. The dynamics integrate finite planar rotations, lumped mass and rotary inertia, with damping 12 M + 0.006 K in seconds-based units. One frictionless tendon ramps at 0.40 N/s. Stop at first rim-envelope contact or 30° at any joint. Check the recovered bending-plane boundaries for overlap. The local stress recovery is linear even at large gross rotation. This is a transient first-contact estimate, with no post-contact solution.
 * **Extension.** A fixed inlet, free end and untensioned tendons isolate the pressure response. The axisymmetric compressible neo-Hookean solid uses follower pressure, consistent mass, damping 18 M + 0.0002 K and backward Euler integration. Uniform gauge pressure rises over 0.25 s to the previous 5 psi study ceiling, holds to 0.47 s and vents to zero by 0.72 s. The remaining time captures relaxation. The pressure ceiling and damping are modeling assumptions.
 * **Stress.** Colors show element averages of von Mises stress at quadrature points. Bending uses cosine and sine harmonics for the angular recovery. The CSV records peak meridian element averages, not individual quadrature extrema. Displayed peaks are sensitive to mesh spacing and sharp root corners. Between the 0.54 and 0.40 mm runs, peak extension changed from 68.06 to 68.27 mm, bend at contact from 358.37° to 357.54° and maximum pressure-cycle element stress from 2.49 to 2.66 MPa. Do not use these peak values as validated material or hardware limits.
+
+## D13 full arm with 30° flange stops
+
+Use D13 for the unextended curl study. D20T has interference between turns. Its pressure and bend predictions do not transfer to D13.
+
+```sh
+python flange_stack.py
+python flange_check.py
+python flange_view.py
+python flange_board.py
+```
+
+The first two commands write the body STEP and STL, routed STEP, station dimensions, stop checks and nonadjacent clearances under ../data/design_fem/direct/SpiRob-D13*. The renders require POV-Ray. See ../data/design_fem/d13/overview.png for the full design.
+
+D13 retains the 268.30 mm length and the original end radii, inlet and six tapering guides. Thirteen chambers each have two opposing four-lobed diaphragms. The 12 joints span one full turn at the stops. Each successive pivot interval is 90% of the preceding one, giving a discrete logarithmic spiral at equal angles. The diameter follows a single straight taper between the end faces. Chamber walls occupy 72.3% of the resting length, up from 40.0% on D20T. The remaining gaps allow bending.
+
+Each neighboring pair has flat faces at equal distance d from the neck pivot. For the smaller face radius R, d = R tan(15°). The smaller inside corner contacts the larger annulus exactly at 30°. The stop check uses the guide opening nearest that point and bounds the opposed folded surfaces over all azimuths. It excludes the shared flexible neck. Minimum radial distance from the stop to the larger face's guide opening is 0.755 mm. The nominal membrane clearance bound against the opposite membrane or rim is 0.797 mm.
+
+For non-neighbors, flange_check.py encloses each chamber in a pivot-to-pivot frustum. It tests planar, same-direction bends with each joint independently between 0° and 30°. A dynamic program bounds the projected gap for each pair, allowing a different separating axis for each terminal heading. The 0.5° absolute heading grid includes an angular rounding allowance. The smallest lower bound is 3.83 mm between chambers 11 and 13.
+
+These are rigid geometric limits at zero extension. The curl view rounds the necks for display and connects tendon centers between guides. It omits contact mechanics, neck deformation under load, cord friction, tendon anchors, tolerances and stop compression. The model does not establish achievable curl under tension, pressure stroke or clearance in a spatial or reversing bend.

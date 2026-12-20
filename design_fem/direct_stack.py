@@ -65,15 +65,19 @@ def cells():
     for i, (_, b, c, _) in enumerate(BODIES, 1):
         z, R = (b[0] + c[0]) / 2, b[1]
         h = 0.232 * R
-        g, d = guide(z + h)
-        cavity = g - d - max(0.80, 0.055 * R)
-        hub = 0.096 * R + 1.01
-        span = cavity - hub
-        drop = min(0.245 * span, h - 1.39)
-        # Limit curvature as the span shrinks instead of scaling the sealing wall.
-        scale = min(span / 8.18, (span / 8.18) ** 2)
-        result.append(Cell(i, z, R, h, hub, cavity, drop, 1.33 * scale, 0.55 * scale))
+        result.append(chamber(i, z, R, h))
     return result
+
+
+def chamber(i, z, R, h):
+    g, d = guide(z + h)
+    cavity = g - d - max(0.80, 0.055 * R)
+    hub = 0.096 * R + 1.01
+    span = cavity - hub
+    drop = min(0.245 * span, h - 1.39)
+    # Limit curvature as the span shrinks instead of scaling the sealing wall.
+    scale = min(span / 8.18, (span / 8.18) ** 2)
+    return Cell(i, z, R, h, hub, cavity, drop, 1.33 * scale, 0.55 * scale)
 
 
 CELLS = cells()
@@ -121,21 +125,21 @@ def skin(c, sign, dry):
     return face, *planar
 
 
-def taper(z):
-    first, last = CELLS[0], CELLS[-1]
+def taper(z, group=CELLS):
+    first, last = group[0], group[-1]
     start = first.station - first.half
     end = last.station + last.half
     return first.radius + (last.radius - first.radius) * (z - start) / (end - start)
 
 
-def drum(c, tapered=False):
+def drum(c, tapered, group):
     faces = []
     ends = []
     for sign in (-1, 1):
         dry, hub, outer = skin(c, sign, True)
         wet, inner, wall = skin(c, sign, False)
         z = c.station + sign * c.half
-        rim = ring(taper(z) if tapered else c.radius, z)
+        rim = ring(taper(z, group) if tapered else c.radius, z)
         guides = []
         g, d = guide(z)
         for angle in np.arange(6) * np.pi / 3:
@@ -146,7 +150,7 @@ def drum(c, tapered=False):
     ports = []
     for j, (hub, inner, *_) in enumerate(ends):
         z = occ.getCenterOfMass(1, inner)[2]
-        if c.number == len(CELLS) and j == 1:
+        if c is group[-1] and j == 1:
             faces.append(cap(inner))
             ports.append((hub, None))
         else:
@@ -156,12 +160,14 @@ def drum(c, tapered=False):
     return faces, ports
 
 
-def assemble(group, tapered=False):
+def assemble(group, tapered=False, joints=None):
     last_top = last_port = None
     faces = []
     for i, c in enumerate(group):
         print("cell", c.number, flush=True)
-        part, ((bottom, inlet), (top, outlet)) = drum(c, tapered)
+        part, ((bottom, inlet), (top, outlet)) = drum(
+            c, tapered, CELLS if joints is None else group
+        )
         faces.extend(part)
         if not i:
             z = 0 if c.number == 1 else c.station - 0.55 * c.radius
@@ -174,6 +180,8 @@ def assemble(group, tapered=False):
             z = prev.station + (c.station - prev.station) * prev.radius / (
                 prev.radius + c.radius
             )
+            if joints is not None:
+                z = joints[i - 1]
             neck = ring(airway(z) + 0.86, z)
             faces.extend(
                 [loft(last_top, neck), loft(neck, bottom), loft(last_port, inlet)]
@@ -201,11 +209,11 @@ def assemble(group, tapered=False):
     return vol
 
 
-def build(group, name, tapered=False):
+def build(group, name, tapered=False, joints=None):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add(name)
-    vol = assemble(group, tapered)
+    vol = assemble(group, tapered, joints)
     mass = occ.getMass(3, vol)
     print("volume", mass, flush=True)
     assert mass > 0

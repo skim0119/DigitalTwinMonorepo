@@ -11,11 +11,11 @@ NAME = "SpiRob-D20T" if TAPER else "SpiRob-D20"
 CORD = 0.39
 
 
-def export():
+def export(name=NAME):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     occ = gm.model.occ
-    body = occ.importShapes(str(OUT / (NAME + ".step")))
+    body = occ.importShapes(str(OUT / (name + ".step")))
     occ.synchronize()
     for key, val in dict(
         MeshSizeMax=0.58,
@@ -27,7 +27,7 @@ def export():
     ).items():
         gm.option.setNumber("Mesh." + key, val)
     gm.model.mesh.generate(2)
-    f = OUT / (NAME + ".stl")
+    f = OUT / (name + ".stl")
     gm.write(str(f))
     m = tm.load(f)
     assert abs(m.volume / occ.getMass(*body[0]) - 1) < 0.005
@@ -35,11 +35,11 @@ def export():
     gm.finalize()
 
 
-def route():
+def route(name=NAME):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     occ = gm.model.occ
-    occ.importShapes(str(OUT / (NAME + ".step")))
+    occ.importShapes(str(OUT / (name + ".step")))
     for a in np.arange(6) * np.pi / 3:
         direction = np.array([np.cos(a), np.sin(a)])
         start = -5
@@ -48,7 +48,7 @@ def route():
         dxy = guide(LENGTH)[0] * direction - xy
         occ.addCylinder(*xy, start, *dxy, dz, CORD)
     occ.synchronize()
-    routed = str(OUT / (NAME + "-routed.step"))
+    routed = str(OUT / (name + "-routed.step"))
     gm.write(routed)
     gm.clear()
     gm.model.add("verify")
@@ -73,10 +73,10 @@ def clearance(tri, xy, slope):
     return np.linalg.norm(v + t[:, :, None] * dv, axis=2).min()
 
 
-def verify():
-    mesh = tm.load(OUT / (NAME + ".stl"))
+def verify_body(name, cells):
+    mesh = tm.load(OUT / (name + ".stl"))
     assert mesh.is_volume and mesh.body_count == 1
-    assert mesh.euler_number == 2 - 2 * 6 * len(CELLS)
+    assert mesh.euler_number == 2 - 2 * 6 * len(cells)
     tri = mesh.triangles
     gaps = []
     for a in np.arange(6) * np.pi / 3:
@@ -85,9 +85,16 @@ def verify():
         gaps.append(clearance(tri, guide(0)[0] * unit, slope * unit) - CORD)
     assert min(gaps) > 0
     # The tip seal is the only material crossing the axial line.
-    before = tri[tri[:, :, 2].min(1) < CELLS[-1].station]
+    before = tri[tri[:, :, 2].min(1) < cells[-1].station]
     bore = clearance(before, np.zeros(2), np.zeros(2))
     assert bore > 0.6
+    print("Volume mm^3", mesh.volume, "Euler", mesh.euler_number)
+    print("Six radial cord clearances mm", np.round(gaps, 4))
+    print("Airway radial clearance mm", bore)
+
+
+def verify():
+    verify_body(NAME, CELLS)
     # Each pair is hinged at the neck, with the rim planes tilted equally
     # about the bisector. Positive support-plane separation rules out rim contact.
     bend = []
@@ -104,9 +111,7 @@ def verify():
             * np.sin(ANGLE / 2)
         )
     assert min(bend) > 0
-    print("Volume mm^3", mesh.volume, "Euler", mesh.euler_number)
-    print("Six radial cord clearances mm", np.round(gaps, 4))
-    print("Airway radial clearance mm", bore, "minimum 30 degree rim gap mm", min(bend))
+    print("Minimum 30 degree rim gap mm", min(bend))
     print(
         "Outer ligament mm",
         min(
