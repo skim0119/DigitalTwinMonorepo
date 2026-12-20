@@ -4,9 +4,10 @@ import sys
 import numpy as np
 import gmsh as gm
 import trimesh as tm
-from direct_stack import CELLS, OUT, ANGLE, LENGTH, guide
+from direct_stack import CELLS, OUT, ANGLE, LENGTH, guide, taper
 
-NAME = "SpiRob-D20"
+TAPER = "--taper" in sys.argv
+NAME = "SpiRob-D20T" if TAPER else "SpiRob-D20"
 CORD = 0.39
 
 
@@ -95,7 +96,12 @@ def verify():
         assert abs(b.radius / a.radius - np.exp(-0.1 * ANGLE)) < 2e-6
         bend.append(
             (pitch - a.half - b.half) * np.cos(ANGLE / 2)
-            - (a.radius + b.radius) * np.sin(ANGLE / 2)
+            - (
+                (taper(a.station + a.half) + taper(b.station - b.half))
+                if TAPER
+                else (a.radius + b.radius)
+            )
+            * np.sin(ANGLE / 2)
         )
     assert min(bend) > 0
     print("Volume mm^3", mesh.volume, "Euler", mesh.euler_number)
@@ -103,7 +109,11 @@ def verify():
     print("Airway radial clearance mm", bore, "minimum 30 degree rim gap mm", min(bend))
     print(
         "Outer ligament mm",
-        min(c.radius - sum(guide(c.station - c.half)) for c in CELLS),
+        min(
+            (taper(z) if TAPER else c.radius) - sum(guide(z))
+            for c in CELLS
+            for z in (c.station - c.half, c.station + c.half)
+        ),
     )
     print(
         "Air-side ligament mm",

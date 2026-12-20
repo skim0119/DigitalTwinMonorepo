@@ -1,11 +1,16 @@
 """Render the assembled D20 surface and two detail views using POV-Ray."""
 
 import subprocess
+import sys
 import numpy as np
 from direct_stack import CELLS, OUT, guide
 import trimesh as tm
 
-m = tm.load(OUT / "SpiRob-D20.stl")
+tapered = "--taper" in sys.argv
+m = tm.load(OUT / ("SpiRob-D20T.stl" if tapered else "SpiRob-D20.stl"))
+if tapered:
+    OUT = OUT.parent / "d20t"
+    OUT.mkdir(exist_ok=True)
 m.apply_transform([[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 1]])
 x, y, z = m.triangles_center.T
 r = np.hypot(y, z)

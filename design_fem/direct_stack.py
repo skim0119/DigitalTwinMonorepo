@@ -121,14 +121,21 @@ def skin(c, sign, dry):
     return face, *planar
 
 
-def drum(c):
+def taper(z):
+    first, last = CELLS[0], CELLS[-1]
+    start = first.station - first.half
+    end = last.station + last.half
+    return first.radius + (last.radius - first.radius) * (z - start) / (end - start)
+
+
+def drum(c, tapered=False):
     faces = []
     ends = []
     for sign in (-1, 1):
         dry, hub, outer = skin(c, sign, True)
         wet, inner, wall = skin(c, sign, False)
         z = c.station + sign * c.half
-        rim = ring(c.radius, z)
+        rim = ring(taper(z) if tapered else c.radius, z)
         guides = []
         g, d = guide(z)
         for angle in np.arange(6) * np.pi / 3:
@@ -149,12 +156,12 @@ def drum(c):
     return faces, ports
 
 
-def assemble(group):
+def assemble(group, tapered=False):
     last_top = last_port = None
     faces = []
     for i, c in enumerate(group):
         print("cell", c.number, flush=True)
-        part, ((bottom, inlet), (top, outlet)) = drum(c)
+        part, ((bottom, inlet), (top, outlet)) = drum(c, tapered)
         faces.extend(part)
         if not i:
             z = 0 if c.number == 1 else c.station - 0.55 * c.radius
@@ -194,11 +201,11 @@ def assemble(group):
     return vol
 
 
-def build(group, name):
+def build(group, name, tapered=False):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add(name)
-    vol = assemble(group)
+    vol = assemble(group, tapered)
     mass = occ.getMass(3, vol)
     print("volume", mass, flush=True)
     assert mass > 0
@@ -223,7 +230,9 @@ if __name__ == "__main__":
         writer = csv.DictWriter(f, fieldnames=asdict(CELLS[0]))
         writer.writeheader()
         writer.writerows(map(asdict, CELLS))
-    if "test" in sys.argv:
+    if "--taper" in sys.argv:
+        build(CELLS, "SpiRob-D20T", True)
+    elif "test" in sys.argv:
         build(CELLS[:2], "test")
     else:
         build(CELLS, "SpiRob-D20")

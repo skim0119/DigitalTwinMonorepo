@@ -127,3 +127,32 @@ python direct_layout.py
 ```
 
 Generated files are in ../data/design_fem/direct/. SpiRob-D20.step is the continuous body. SpiRob-D20-routed.step adds six separate 0.78 mm reference cords. SpiRob-D20.stl contains the body only. The scripts check STEP readback, mesh topology and volume agreement, straight cable and bore clearance and the neighboring rim envelopes at an ideal 30° hinge. The bend view is an illustration. These checks do not establish printability, airtightness, usable loaded bend angle or simultaneous pressure and tendon performance.
+
+## D20T tapered drums and transient stress maps
+
+D20T places both ends of each drum on one conical envelope. It runs from radius 18.18067 mm at the proximal face of drum 1 to 6.72291 mm at the distal face of drum 20. The 2.537° half-angle leaves the gaps open for bending. The original D20 geometry remains available without the taper flag. The STEP and STL exports include all six guide passages. The routed STEP adds separate illustrative cords.
+
+Use the project environment on macOS with Accelerate, clang++, FFmpeg and Arial. CAD files go under ../data/design_fem/direct/ and transient results under ../data/design_fem/d20t/. The optional CAD render needs POV-Ray.
+
+```sh
+python direct_stack.py --taper
+python direct_check.py --taper
+python direct_render.py --taper
+out=../data/design_fem/d20t
+mkdir -p "$out"
+clang++ -std=c++17 -O3 -dynamiclib -framework Accelerate cycle/native.cpp -o "$out/native.dylib"
+clang++ -std=c++17 -O3 -dynamiclib thermal.cpp -o "$out/thermal.dylib"
+python pressure_transient.py .54 .0025
+python pressure_transient.py .40 .00125
+python bend_transient.py .54
+python bend_transient.py .40
+python tapered_results.py
+python tapered_movie.py bend movie
+python tapered_movie.py extend movie
+```
+
+The first numerical argument is the nominal background mesh spacing in mm. The second pressure argument is the maximum time step in seconds. Both studies use quadratic meridional elements, an angular average of the four-lobe diaphragm profiles, solid rims without guide holes, E = 20 MPa, Poisson ratio 0.47 and density 1200 kg/m³. The 3D cutaways reconstruct these reduced fields. They cannot resolve local stresses at guide holes, angular lobe interactions, friction, seal defects or anisotropic printing.
+
+* **Bending.** The first circumferential harmonic of the linear elastic solid is statically condensed onto 20 relative rotations with inextensible station spacing. The dynamics integrate finite planar rotations, lumped mass and rotary inertia, with damping 12 M + 0.006 K in seconds-based units. One frictionless tendon ramps at 0.40 N/s. Stop at first rim-envelope contact or 30° at any joint. Check the recovered bending-plane boundaries for overlap. The local stress recovery is linear even at large gross rotation. This is a transient first-contact estimate, with no post-contact solution.
+* **Extension.** A fixed inlet, free end and untensioned tendons isolate the pressure response. The axisymmetric compressible neo-Hookean solid uses follower pressure, consistent mass, damping 18 M + 0.0002 K and backward Euler integration. Uniform gauge pressure rises over 0.25 s to the previous 5 psi study ceiling, holds to 0.47 s and vents to zero by 0.72 s. The remaining time captures relaxation. The pressure ceiling and damping are modeling assumptions.
+* **Stress.** Colors show element averages of von Mises stress at quadrature points. Bending uses cosine and sine harmonics for the angular recovery. The CSV records peak meridian element averages, not individual quadrature extrema. Displayed peaks are sensitive to mesh spacing and sharp root corners. Between the 0.54 and 0.40 mm runs, peak extension changed from 68.06 to 68.27 mm, bend at contact from 358.37° to 357.54° and maximum pressure-cycle element stress from 2.49 to 2.66 MPa. Do not use these peak values as validated material or hardware limits.
