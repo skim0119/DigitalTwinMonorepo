@@ -394,6 +394,292 @@
 
   const designer = createDesigner();
 
+  function createPreview() {
+    const panel = document.querySelector('#preview');
+    const title = document.querySelector('#preview-title');
+    const status = document.querySelector('#preview-status');
+    const content = document.querySelector('#preview-content');
+    const body = document.querySelector('#preview-body');
+    const bodyMode = document.querySelector('#preview-body-mode');
+    const tendon = document.querySelector('#preview-tendon');
+    const cursor = document.querySelector('#preview-cursor');
+    const time = document.querySelector('#preview-time');
+    const values = document.querySelector('#preview-values');
+    const positionTitle = document.querySelector('#preview-position-title');
+    const position = document.querySelector('#preview-position');
+    const force = document.querySelector('#preview-force');
+    const motor = document.querySelector('#preview-motor');
+    const cloud = document.querySelector('#preview-cloud');
+    const cloudSection = document.querySelector('#preview-cloud-section');
+    const svgNS = 'http://www.w3.org/2000/svg';
+    let data, controller, revision = 0, cursorLines = [], runId = null, trigger = null;
+
+    function number(value) {
+      if (value === undefined || !value.trim()) return null;
+      const result = Number(value);
+      return Number.isFinite(result) ? result : null;
+    }
+
+    async function readCsv(response) {
+      let header, timeIndex, indices = [], bodies = [], tendons = [], cloudIndex = -1;
+      let rows = [], last, total = 0, stride = 1, lastTime = -Infinity;
+      let field = '', cells = [], state = 'plain', skipLF = false;
+
+      function acceptRow(row) {
+        if (!header) {
+          header = row.map((value, index) => index ? value : value.replace(/^\uFEFF/, ''));
+          timeIndex = header.indexOf('elapsed_s');
+          if (timeIndex < 0) throw Error('This result does not contain elapsed time.');
+          function pick(name) {
+            const original = header.indexOf(name);
+            if (original < 0) return -1;
+            let index = indices.indexOf(original);
+            if (index < 0) { index = indices.length; indices.push(original); }
+            return index + 1;
+          }
+          bodies = header.filter(name => name.endsWith('_x_m') && !/^point_\d+_x_m$/.test(name))
+            .map(name => name.slice(0, -4))
+            .filter(name => header.includes(`${name}_y_m`) && header.includes(`${name}_z_m`))
+            .map(name => ({name, axes: ['x', 'y', 'z'].map(axis => pick(`${name}_${axis}_m`))}));
+          tendons = Array.from({length: 6}, (_, index) => {
+            const name = `tendon_${index + 1}`;
+            return {name, target: pick(`${name}_target_kgf`), load: pick(`${name}_load_kgf`),
+                    steps: pick(`${name}_position_steps`)};
+          }).filter(item => item.target >= 0 || item.load >= 0 || item.steps >= 0);
+          cloudIndex = pick('point_cloud_count');
+          return;
+        }
+        if (row.length === 1 && !row[0].trim()) return;
+        const stamp = number(row[timeIndex]);
+        if (stamp === null || stamp < 0) return;
+        if (stamp < lastTime) throw Error('The result contains out-of-order timestamps.');
+        lastTime = stamp;
+        last = [stamp, ...indices.map(index => number(row[index]))];
+        if (total % stride === 0) rows.push(last);
+        total++;
+        if (rows.length > 5000) { rows = rows.filter((_, index) => index % 2 === 0); stride *= 2; }
+      }
+
+      function consume(text) {
+        for (const char of text) {
+          if (skipLF) { skipLF = false; if (char === '\n') continue; }
+          if (state === 'quoted') {
+            if (char === '"') state = 'after';
+            else field += char;
+          } else if (state === 'after' && char === '"') {
+            field += '"'; state = 'quoted';
+          } else if (char === ',') {
+            cells.push(field); field = ''; state = 'plain';
+          } else if (char === '\r' || char === '\n') {
+            cells.push(field); acceptRow(cells); cells = []; field = ''; state = 'plain';
+            skipLF = char === '\r';
+          } else if (state === 'after') {
+            throw Error('The result contains malformed CSV.');
+          } else if (char === '"' && !field) {
+            state = 'quoted';
+          } else {
+            field += char;
+          }
+        }
+      }
+
+      if (response.body) {
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          consume(decoder.decode(chunk.value, {stream: true}));
+        }
+        consume(decoder.decode());
+      } else consume(await response.text());
+      if (state === 'quoted') throw Error('The result contains an unfinished CSV field.');
+      if (field || cells.length || state === 'after') { cells.push(field); acceptRow(cells); }
+      if (!header) throw Error('The result CSV is empty.');
+      if (last && rows[rows.length - 1] !== last) rows.push(last);
+      return {rows, total, bodies, tendons, cloudIndex};
+    }
+
+    function node(name, attributes, text) {
+      const element = document.createElementNS(svgNS, name);
+      for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function format(value) {
+      return value == null ? '—' : String(Number(value.toPrecision(4)));
+    }
+
+    function plot(target, name, series, includeZero = false, dots = false) {
+      target.replaceChildren();
+      const available = series.filter(item => item.index >= 0 && data.rows.some(row => row[item.index] != null));
+      if (!available.length) { target.textContent = 'No samples recorded.'; return; }
+      const valueAt = (row, item) => row[item.index] == null ? null : (row[item.index] - (item.offset || 0)) * (item.scale || 1);
+      let low = Infinity, high = -Infinity;
+      for (const row of data.rows) for (const item of available) {
+        const value = valueAt(row, item);
+        if (value != null) { low = Math.min(low, value); high = Math.max(high, value); }
+      }
+      if (includeZero) { low = Math.min(0, low); high = Math.max(0, high); }
+      const padding = high === low ? Math.max(Math.abs(high) * 0.05, 0.001) : (high - low) * 0.05;
+      low -= padding; high += padding;
+      const width = Math.max(320, target.clientWidth || 720);
+      const left = 58, right = width - 15, top = 12, bottom = 145;
+      const first = data.rows[0][0], last = data.rows[data.rows.length - 1][0];
+      const x = value => left + (value - first) / (last - first || 1) * (right - left);
+      const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+      const svg = node('svg', {viewBox: `0 0 ${width} 175`, role: 'img', 'aria-label': `${name} over time`});
+      for (let i = 0; i <= 2; i++) {
+        const v = low + (high - low) * i / 2, t = first + (last - first) * i / 2;
+        svg.append(node('line', {x1: left, y1: y(v), x2: right, y2: y(v), stroke: '#dce5e0'}));
+        svg.append(node('text', {x: left - 6, y: y(v) + 4, 'text-anchor': 'end'}, format(v)));
+        svg.append(node('text', {x: x(t), y: bottom + 18, 'text-anchor': 'middle'}, `${format(t)} s`));
+      }
+      for (const item of available) {
+        let path = '', connected = false;
+        for (const row of data.rows) {
+          const value = valueAt(row, item);
+          if (value == null) { connected = false; continue; }
+          const px = x(row[0]).toFixed(2), py = y(value).toFixed(2);
+          if (dots) svg.append(node('circle', {cx: px, cy: py, r: 2, fill: item.color}));
+          else { path += connected ? (item.stepped ? ` H ${px} V ${py}` : ` L ${px} ${py}`) : ` M ${px} ${py} l 0.01 0`; connected = true; }
+        }
+        if (path) svg.append(node('path', {d: path, fill: 'none', stroke: item.color,
+                                           'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}));
+      }
+      const line = node('line', {x1: left, x2: left, y1: top, y2: bottom, stroke: '#394f47', 'stroke-dasharray': '4 3'});
+      svg.append(line);
+      cursorLines.push({line, x});
+      const legend = document.createElement('div');
+      legend.className = 'preview-legend';
+      for (const item of available) {
+        const entry = document.createElement('span');
+        entry.style.setProperty('--color', item.color);
+        entry.textContent = item.label;
+        legend.append(entry);
+      }
+      target.append(svg, legend);
+    }
+
+    function updateCursor() {
+      if (!data || !data.rows.length) return;
+      const selected = Number(cursor.value), rows = data.rows;
+      let low = 0, high = rows.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (rows[middle][0] < selected) low = middle + 1; else high = middle;
+      }
+      const next = rows[Math.min(low, rows.length - 1)], previous = rows[Math.max(0, low - 1)];
+      const row = Math.abs(previous[0] - selected) <= Math.abs(next[0] - selected) ? previous : next;
+      const chosenBody = data.bodies.find(item => item.name === body.value);
+      const chosenTendon = data.tendons.find(item => item.name === tendon.value);
+      const parts = [];
+      if (chosenBody) parts.push(`${chosenBody.name}: ${chosenBody.axes.map(index => format(row[index])).join(', ')} m`);
+      if (chosenTendon) parts.push(`${chosenTendon.name}: target ${format(row[chosenTendon.target])} kgf, load ${format(row[chosenTendon.load])} kgf, ${format(row[chosenTendon.steps])} steps`);
+      time.textContent = `${format(selected)} s`;
+      values.textContent = `Nearest sample at ${format(row[0])} s${parts.length ? ' · ' + parts.join(' · ') : ''}`;
+      for (const item of cursorLines) {
+        const at = item.x(selected);
+        item.line.setAttribute('x1', at); item.line.setAttribute('x2', at);
+      }
+    }
+
+    function render() {
+      cursorLines = [];
+      const chosenBody = data.bodies.find(item => item.name === body.value);
+      const chosenTendon = data.tendons.find(item => item.name === tendon.value);
+      const displacement = bodyMode.value === 'displacement';
+      positionTitle.textContent = displacement ? 'Body displacement from first sample (mm)' : 'Body position (m)';
+      plot(position, 'Body position', chosenBody ? chosenBody.axes.map((index, i) =>
+        ({index, label: ['X', 'Y', 'Z'][i], color: ['#2456a6', '#b85b2a', '#24734c'][i],
+          offset: displacement ? data.rows.find(row => row[index] != null)?.[index] || 0 : 0,
+          scale: displacement ? 1000 : 1})) : []);
+      plot(force, 'Tendon force', chosenTendon ? [
+        {index: chosenTendon.target, label: 'Target', color: '#225846', stepped: true},
+        {index: chosenTendon.load, label: 'Measured', color: '#2b6fab'},
+      ] : [], true);
+      plot(motor, 'Motor position', chosenTendon ? [{index: chosenTendon.steps, label: 'Steps', color: '#7752a0'}] : []);
+      cloudSection.hidden = data.cloudIndex < 0;
+      if (data.cloudIndex >= 0) plot(cloud, 'Mocap marker count',
+        [{index: data.cloudIndex, label: 'Marker count', color: '#a65b27'}], true, true);
+      updateCursor();
+    }
+
+    function options(select, items, selected) {
+      select.replaceChildren(...items.map(item => {
+        const option = document.createElement('option');
+        option.value = item.name;
+        option.textContent = item.name.replace(/^tendon_/, 'Tendon ');
+        return option;
+      }));
+      select.disabled = !items.length;
+      if (items.length) select.value = selected;
+    }
+
+    function close() {
+      revision++;
+      if (controller) controller.abort();
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+      panel.hidden = true;
+      data = null;
+      runId = null;
+      trigger = null;
+    }
+
+    async function open(run, row, button) {
+      if (runId === run.id && !panel.hidden) { close(); return; }
+      const request = ++revision;
+      if (controller) controller.abort();
+      controller = new AbortController();
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+      trigger = button;
+      trigger.setAttribute('aria-expanded', 'true');
+      runId = run.id;
+      data = null;
+      content.hidden = true;
+      title.textContent = run.filename || 'Experiment preview';
+      status.className = '';
+      status.textContent = 'Loading preview…';
+      panel.hidden = false;
+      row.after(panel);
+      panel.scrollIntoView({block: 'start'});
+      try {
+        const response = await fetch(`${api}/runs/${encodeURIComponent(run.id)}/result.csv`, {signal: controller.signal});
+        if (!response.ok) throw Error('Could not load this result.');
+        const result = await readCsv(response);
+        if (request !== revision) return;
+        if (!result.rows.length) throw Error('This result contains no recorded samples.');
+        data = result;
+        const chosenBody = data.bodies.find(item => item.name === 'arm_tip') ||
+          data.bodies.find(item => item.name === 'arm_L3') || data.bodies[0];
+        const chosenTendon = data.tendons.find(item => item.target >= 0 && data.rows.some(row => row[item.target] != null)) || data.tendons[0];
+        options(body, data.bodies, chosenBody?.name);
+        options(tendon, data.tendons, chosenTendon?.name);
+        cursor.min = data.rows[0][0];
+        cursor.max = data.rows[data.rows.length - 1][0];
+        cursor.value = cursor.min;
+        status.textContent = data.rows.length < data.total
+          ? `Showing ${data.rows.length} of ${data.total} samples.` : `${data.total} samples.`;
+        content.hidden = false;
+        render();
+      } catch (error) {
+        if (request !== revision || error.name === 'AbortError') return;
+        status.className = 'error';
+        status.textContent = error.message || 'Could not load this result.';
+      }
+    }
+
+    document.querySelector('#preview-close').addEventListener('click', close);
+    body.addEventListener('change', render);
+    bodyMode.addEventListener('change', render);
+    tendon.addEventListener('change', render);
+    cursor.addEventListener('input', updateCursor);
+    window.addEventListener('resize', () => { if (data && !panel.hidden) render(); });
+    return {open, close, element: panel, current: () => runId, bind: button => { trigger = button; }};
+  }
+
+  const preview = createPreview();
+
   function scheduleValidation(delay = 200) {
     if (source !== 'design') return;
     clearTimeout(validationTimer);
@@ -469,7 +755,8 @@
       const updated = JSON.stringify(data.runs);
       if (updated === lastHistory) return;
       lastHistory = updated;
-      const entries = data.runs.map(run => {
+      if (preview.current() && !data.runs.some(run => run.id === preview.current() && run.result_available)) preview.close();
+      const entries = data.runs.flatMap(run => {
         const row = document.createElement('div');
         row.className = 'run';
         const description = document.createElement('div');
@@ -497,14 +784,25 @@
         }
         row.append(description);
         if (run.result_available) {
+          const actions = document.createElement('div');
+          actions.className = 'run-actions';
+          const open = document.createElement('button');
+          open.type = 'button';
+          open.className = 'secondary';
+          open.textContent = 'Preview';
+          open.setAttribute('aria-controls', 'preview');
+          open.setAttribute('aria-expanded', String(preview.current() === run.id));
+          if (preview.current() === run.id) preview.bind(open);
+          open.addEventListener('click', () => preview.open(run, row, open));
           const download = document.createElement('a');
           download.className = 'download';
           download.href = `${api}/runs/${encodeURIComponent(run.id)}/result.csv`;
           download.textContent = 'Download CSV';
           download.setAttribute('download', '');
-          row.append(download);
+          actions.append(open, download);
+          row.append(actions);
         }
-        return row;
+        return preview.current() === run.id ? [row, preview.element] : [row];
       });
       history.replaceChildren(...entries);
       if (!entries.length) history.textContent = 'No experiments yet.';

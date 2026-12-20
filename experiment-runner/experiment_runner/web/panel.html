@@ -70,6 +70,33 @@
     <div id="history" aria-live="polite">Loading experiments…</div>
   </section>
 </main>
+<div id="preview" role="region" aria-labelledby="preview-title" aria-live="off" hidden>
+  <div class="preview-heading">
+    <h2 id="preview-title">Experiment preview</h2>
+    <button id="preview-close" type="button" class="secondary">Close</button>
+  </div>
+  <p id="preview-status" role="status">Loading…</p>
+  <div id="preview-content" hidden>
+    <div class="preview-settings">
+      <label>Rigid body<select id="preview-body"></select></label>
+      <label>Body plot<select id="preview-body-mode">
+        <option value="displacement">Displacement (mm)</option>
+        <option value="position">Position (m)</option>
+      </select></label>
+      <label>Tendon<select id="preview-tendon"></select></label>
+    </div>
+    <label class="preview-timeline">Time <output id="preview-time"></output>
+      <input id="preview-cursor" type="range" min="0" max="1" step="any" value="0">
+    </label>
+    <p id="preview-values"></p>
+    <h3 id="preview-position-title">Body displacement from first sample (mm)</h3><div id="preview-position" class="preview-plot"></div>
+    <h3>Tendon force (kgf)</h3><div id="preview-force" class="preview-plot"></div>
+    <h3>Motor position (steps)</h3><div id="preview-motor" class="preview-plot"></div>
+    <div id="preview-cloud-section" hidden>
+      <h3>Mocap marker count</h3><div id="preview-cloud" class="preview-plot"></div>
+    </div>
+  </div>
+</div>
 <script src="/experiment-panel.js"></script>
 </body>
 </html>

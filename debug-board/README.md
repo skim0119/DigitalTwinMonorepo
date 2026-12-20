@@ -3,7 +3,8 @@
 ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Web UI](https://img.shields.io/badge/Web_UI-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
 
 **Uses on the Pi** [`control_core`](../control_core/README.md) · [`debug`](../debug/README.md) · [`experiment-runner`](../experiment-runner/README.md)<br>
-**Simulation backend** [`digital-twin`](../digital-twin/README.md), which uses [`numeric-rigidlink`](../numeric-rigidlink/README.md)
+**Simulation backend** [`digital-twin`](../digital-twin/README.md), which uses [`numeric-rigidlink`](../numeric-rigidlink/README.md)<br>
+**Recording review** [`motion-board`](../motion-board/README.md) provides a separate 3D viewer and editing tools.
 
 The control board was previously called the debug board. Its directory and
 service names remain `debug-board` and `spirob-debug-board`.
@@ -43,8 +44,10 @@ samples. The board converts the profile to a CSV and uses the same validation,
 run, and download workflow.
 
 The page lists the latest ten HTTP uploads, including runs started with
-`curl`, their status, recording time, CSV size, and a download button when the
-result is ready. Recording duration spans the first and last saved pose samples.
+`curl`, their status, recording time, CSV size, and download and preview buttons
+when the result is ready. The preview plots body positions, tendon force and
+motor steps from the result CSV; the full recording is available to download.
+Recording duration spans the first and last saved pose samples.
 Older runs without recording metadata show submission time and planned duration.
 The run continues if the page is closed; reopen it to download the result. Input forces
 are in kgf. An omitted tendon column or an empty tendon cell leaves that

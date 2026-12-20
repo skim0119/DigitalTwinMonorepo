@@ -12,14 +12,17 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
       this.listeners = {};
       this.attributes = {};
       this.classList = {toggle() {}};
+      this.style = {setProperty() {}};
       this.files = [];
       this.value = '';
       this.disabled = true;
     }
     addEventListener(name, listener) { this.listeners[name] = listener; }
     setAttribute(name, value) { this.attributes[name] = String(value); }
-    append(...items) { this.children.push(...items); }
-    replaceChildren(...items) { this.children = items; }
+    append(...items) { for (const item of items) { item.parent = this; this.children.push(item); } }
+    replaceChildren(...items) { this.children = []; this.append(...items); }
+    after(item) { const index = this.parent.children.indexOf(this); item.parent = this.parent; this.parent.children.splice(index + 1, 0, item); }
+    scrollIntoView() {}
     getBoundingClientRect() { return {left: 0, top: 0, width: 360, height: 174}; }
     setPointerCapture() {}
     focus() { this.focused = true; }
@@ -28,10 +31,14 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
 
   const ids = ['csv', 'check', 'run', 'message', 'history', 'clouds', 'upload-mode', 'design-mode',
     'upload-source', 'design-source', 'profile-duration', 'profile-maximum', 'profile-plots',
-    'point-label', 'point-part', 'point-time', 'point-force', 'add-point', 'remove-point'];
+    'point-label', 'point-part', 'point-time', 'point-force', 'add-point', 'remove-point',
+    'preview', 'preview-title', 'preview-status', 'preview-content', 'preview-body', 'preview-body-mode', 'preview-tendon',
+    'preview-cursor', 'preview-time', 'preview-values', 'preview-position', 'preview-force',
+    'preview-position-title', 'preview-motor', 'preview-cloud', 'preview-cloud-section', 'preview-close'];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements['profile-duration'].value = '0.5';
   elements['profile-maximum'].value = '1';
+  elements['preview-body-mode'].value = 'displacement';
   elements['point-part'].options = [new Element(), new Element(), new Element()];
   elements['point-part'].value = 'anchor';
   const document = {
@@ -41,10 +48,17 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
     createTextNode: text => ({textContent: text}),
   };
   let nextTimer = 0, checkedFile, submittedFile;
+  const run = {id: 'a'.repeat(32), filename: 'result.csv', created: '2026-01-01T00:00:00Z',
+    status: 'complete', result_available: true, result_size_bytes: 200};
+  const resultCsv = 'elapsed_s,frame,arm_L3_x_m,arm_L3_y_m,arm_L3_z_m,tendon_1_target_kgf,tendon_1_load_kgf,tendon_1_position_steps,point_cloud_count\r\n' +
+    '0,"world,first",0.1,0.2,0.3,0,0.02,0,\r\n' +
+    '0.1,"world\n""two""",0.15,0.25,0.35,0.5,0.4,5,3\r\n' +
+    '0.2,world,0.2,0.3,0.4,,0.1,10,\r\n';
   const timers = new Map();
   const fetch = async (url, options = {}) => {
     if (url.endsWith('/status')) return {ok: true, json: async () => ({state: 'ready'})};
-    if (url.endsWith('/runs')) return {ok: true, json: async () => ({runs: []})};
+    if (url.endsWith('/runs')) return {ok: true, json: async () => ({runs: [run]})};
+    if (url.endsWith('/result.csv')) return new Response(resultCsv);
     if (url.endsWith('/validate')) {
       checkedFile = options.body;
       return {ok: true, json: async () => ({rows: 8, duration_s: 0.5})};
@@ -56,7 +70,7 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
     throw Error(`Unexpected request: ${url}`);
   };
   const context = {
-    document, fetch, File,
+    document, fetch, File, AbortController, TextDecoder, window: {addEventListener() {}},
     setTimeout(fn, delay) { const id = ++nextTimer; if (delay < 2000) timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
   };
@@ -70,6 +84,27 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'panel.js'), 'utf8'), context);
   await settle();
+  const actions = elements.history.children[0].children[1];
+  assert.equal(actions.children[0].textContent, 'Preview');
+  assert.equal(actions.children[1].textContent, 'Download CSV');
+  await actions.children[0].emit('click');
+  assert.equal(elements.preview.hidden, false);
+  assert.equal(actions.children[0].attributes['aria-expanded'], 'true');
+  assert.equal(elements['preview-status'].textContent, '3 samples.');
+  assert.equal(elements['preview-body'].value, 'arm_L3');
+  assert.equal(elements['preview-tendon'].value, 'tendon_1');
+  assert.equal(elements['preview-cloud-section'].hidden, false);
+  assert.equal(elements['preview-position'].children[0].attributes.role, 'img');
+  assert.match(elements['preview-position-title'].textContent, /displacement/);
+  elements['preview-body-mode'].value = 'position';
+  elements['preview-body-mode'].emit('change');
+  assert.equal(elements['preview-position-title'].textContent, 'Body position (m)');
+  elements['preview-cursor'].value = '0.1';
+  elements['preview-cursor'].emit('input');
+  assert.match(elements['preview-values'].textContent, /target 0.5 kgf, load 0.4 kgf, 5 steps/);
+  elements['preview-close'].emit('click');
+  assert.equal(elements.preview.hidden, true);
+  assert.equal(actions.children[0].attributes['aria-expanded'], 'false');
   elements['upload-mode'].emit('keydown', {key: 'ArrowRight'});
   await settle();
   assert.equal(elements['design-mode'].attributes['aria-selected'], 'true');
