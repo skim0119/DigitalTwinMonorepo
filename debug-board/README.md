@@ -45,8 +45,9 @@ run, and download workflow.
 
 The page lists the latest ten HTTP uploads, including runs started with
 `curl`, their status, recording time, CSV size, and download and preview buttons
-when the result is ready. The preview plots body positions, tendon force and
-motor steps from the result CSV; the full recording is available to download.
+when the result is ready. The preview opens in a separate tab and plots body
+positions, tendon force and motor steps from the result CSV; the full recording
+is available to download.
 Recording duration spans the first and last saved pose samples.
 Older runs without recording metadata show submission time and planned duration.
 The run continues if the page is closed; reopen it to download the result. Input forces
