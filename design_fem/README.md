@@ -227,23 +227,27 @@ Use the `SpiRob-S13P-open` files. The older S13P plates allowed support edges in
 
 Open the 3MF as a **project** in QIDI Studio. Keep manual support painting enabled. The paint selects underside faces in a strip between the lowest guides. There are no modifier solids. The STEP and STL omit support settings. Changing support generation or orientation requires a fresh check. The 268.30 mm arm lies diagonally on its side, pitched along the taper and rolled 30° to keep supports clear of the cords. The project uses a 0.4 mm nozzle, Generic TPU 95A, 0.20 mm first layer, 0.12 mm subsequent layers, Arachne walls, three loops, zero seam gap, 100% infill, a 5 mm outer brim and build-plate supports. Track count varies around folds. Match flow and temperature to the actual spool and inspect the new slice after changing settings.
 
-The body files are under ../data/design_fem/direct/SpiRob-S13P-open*. The local QIDI projects, audit tables and sections are under ../data/design_fem/s13p-open/q1/. Use the tip sample first to check the tightest passages and support removal. Its inlet is 1.505 mm in diameter. The base sample has the full arm's 2.70 mm inlet and largest roof spans. Both reproduce two chambers, four membranes, one joint and a sealed end. Check all six routes with the 0.78 mm cord. Compare pressure decay against the capped supply alone after settling, inspect the fitting, neck, seams and guides for leakage, and repeat after flexing. A passed sample still requires a full-arm leak check. There is no pressure rating.
+The body files are under ../data/design_fem/direct/SpiRob-S13P-open*. The local QIDI projects, audit tables and sections are under ../data/design_fem/s13p-open/q1/. Use the tip sample first to check the tightest passages and support removal. Its inlet is 1.505 mm in diameter. The base sample has the full arm's 2.70 mm inlet and largest roof spans. Both reproduce two chambers, four membranes, one joint and a sealed end. The longer `--first-four` sample preserves chambers 1–4, eight membranes and three joints, with a sealed hub after the fourth chamber. Check all six routes with the 0.78 mm cord. Compare pressure decay against the capped supply alone after settling, inspect the fitting, neck, seams and guides for leakage, and repeat after flexing. A passed sample still requires a full-arm leak check. There is no pressure rating.
 
 To rebuild locally on macOS, use the Python environment above, clang++ and QIDI Studio 02.07.02.73. Plate generation reads the archived profile from ../data/design_fem/original/cycle/Ta/disk/R5KS/SpiRob-L1-L3-KS.3mf. Generated data and this archive stay outside Git. Run the following from design_fem.
 
 ```sh
 python s13_print.py
 python s13_print.py --coupon
+python s13_print.py --first-four
 python s13_print.py --tip
 python s13_fusion.py --print
 python s13_plate.py q1/arm
 python s13_plate.py q1/coupon --coupon
+python s13_plate.py q1/first-four --first-four
 python s13_plate.py q1/tip --tip
 python s13_plate.py q1/arm --slice
 python s13_plate.py q1/coupon --coupon --slice
+python s13_plate.py q1/first-four --first-four --slice
 python s13_plate.py q1/tip --tip --slice
 python s13_audit.py q1/arm
 python s13_audit.py q1/coupon --coupon
+python s13_audit.py q1/first-four --first-four
 python s13_audit.py q1/tip --tip
 python s13_sections.py
 ```

@@ -32,6 +32,8 @@ FOLDER.mkdir(exist_ok=True)
 
 
 def sample():
+    if "--first-four" in sys.argv:
+        return PARTS[:4], NAME + "-1-4"
     if "--coupon" in sys.argv:
         return PARTS[:2], COUPON
     if "--tip" in sys.argv:
@@ -58,15 +60,15 @@ def dimensions(cells, extra=0.0):
 if __name__ == "__main__":
     cells, name = sample()
     if name != NAME:
-        i = cells[0].number
+        i, j = cells[0].number, cells[-1].number
         build(
             cells,
             name,
             True,
-            EDGES[i : i + 1],
+            EDGES[i:j],
             rim,
             start_z=EDGES[i - 1],
-            end_z=EDGES[i + 1],
+            end_z=EDGES[j],
             guide_extra=GUIDE_EXTRA,
         )
         export(name, mesh_max=0.68, mesh_min=0.11, curvature=32)
