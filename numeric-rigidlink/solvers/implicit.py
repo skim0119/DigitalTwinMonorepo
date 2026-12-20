@@ -18,6 +18,35 @@ import warp as wp
 
 
 @wp.kernel
+def resolve_static_contact_points(
+    count: wp.array(dtype=int),
+    bodies: wp.array(dtype=int),
+    shape0: wp.array(dtype=int),
+    shape1: wp.array(dtype=int),
+    point0: wp.array(dtype=wp.vec3),
+    point1: wp.array(dtype=wp.vec3),
+    offset0: wp.array(dtype=wp.vec3),
+    offset1: wp.array(dtype=wp.vec3),
+    margin0: wp.array(dtype=float),
+    margin1: wp.array(dtype=float),
+):
+    # Newton 1.8 Featherstone applies the normal offset only for body-backed
+    # shapes. World-fixed capsules and spheres otherwise act at their cores.
+    # Consume the signed world offset once, even if the buffer is reused.
+    i = wp.tid()
+    if i >= count[0]:
+        return
+    if shape0[i] >= 0 and bodies[shape0[i]] == -1 and margin0[i] != 0.0:
+        point0[i] = point0[i] + offset0[i]
+        offset0[i] = wp.vec3(0.0)
+        margin0[i] = 0.0
+    if shape1[i] >= 0 and bodies[shape1[i]] == -1 and margin1[i] != 0.0:
+        point1[i] = point1[i] + offset1[i]
+        offset1[i] = wp.vec3(0.0)
+        margin1[i] = 0.0
+
+
+@wp.kernel
 def prepare_drives(
     q: wp.array(dtype=float),
     velocity: wp.array(dtype=float),
@@ -115,4 +144,22 @@ class SolverImplicitDrive(newton.solvers.SolverFeatherstone):
             outputs=[self.joint_armature_effective, self._implicit_control.joint_f],
             device=model.device,
         )
+        if contacts is not None and contacts.rigid_contact_max:
+            wp.launch(
+                resolve_static_contact_points,
+                dim=contacts.rigid_contact_max,
+                inputs=[
+                    contacts.rigid_contact_count,
+                    model.shape_body,
+                    contacts.rigid_contact_shape0,
+                    contacts.rigid_contact_shape1,
+                    contacts.rigid_contact_point0,
+                    contacts.rigid_contact_point1,
+                    contacts.rigid_contact_offset0,
+                    contacts.rigid_contact_offset1,
+                    contacts.rigid_contact_margin0,
+                    contacts.rigid_contact_margin1,
+                ],
+                device=model.device,
+            )
         super().step(state_in, state_out, self._implicit_control, contacts, dt)

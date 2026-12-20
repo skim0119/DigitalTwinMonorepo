@@ -23,18 +23,15 @@ def touching(robot, assets):
     indices = np.flatnonzero(first | second)
     if not len(indices):
         return empty, empty
-    # Static shapes use world points. Arm points are in link coordinates.
+    # Include both surface offsets before transforming the link point.
+    # Newton stores the capsule's core and sphere's center separately from the radius.
     on_first = first[indices, None]
-    p0 = c.rigid_contact_point0.numpy()[indices]
-    p1 = c.rigid_contact_point1.numpy()[indices]
+    p0 = c.rigid_contact_point0.numpy()[indices] + c.rigid_contact_offset0.numpy()[indices]
+    p1 = c.rigid_contact_point1.numpy()[indices] + c.rigid_contact_offset1.numpy()[indices]
     surface = np.where(on_first, p0, p1)
     link = np.where(on_first, p1, p0)
     poses = robot.state_0.body_q.numpy()[bodies[np.where(first, s1, s0)[indices]]]
     world = Rotation.from_quat(poses[:, 3:]).apply(link) + poses[:, :3]
     normal = c.rigid_contact_normal.numpy()[indices] * np.where(on_first, 1.0, -1.0)
-    margins = (
-        c.rigid_contact_margin0.numpy()[indices]
-        + c.rigid_contact_margin1.numpy()[indices]
-    )
-    mask = np.sum((world - surface) * normal, axis=1) <= margins + 1.0e-6
+    mask = np.sum((world - surface) * normal, axis=1) <= 1.0e-6
     return surface[mask], normal[mask].astype(np.float32)

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 import trimesh
 import warp as wp
 
@@ -104,6 +105,49 @@ class EnvironmentTests(unittest.TestCase):
             cfg["solver"]["substeps"] = 24
             robot = build_simulation(cfg, scene_objects=colliders([replace(assets[0], contact=True)]))
             self.assertEqual(robot.substeps, 24)
+
+    def test_capsule_resists_a_direct_pull_at_its_surface(self):
+        cfg = load_config(CONFIGS / "digital-twin.json")
+        path = Path(__file__).resolve().parents[1] / "scene-presets.json"
+        capsule = next(a for a in load_scene(path.read_bytes()) if a.name == "capsule")
+        radius = capsule.radius_mm * .001
+        half = capsule.height_mm * .0005
+        axis = capsule.rotation.apply([0., 0., 1.])
+        core = capsule.position + np.linspace(-half, half, 121)[:, None] * axis
+        with wp.ScopedDevice("cpu"):
+            robot = build_simulation(cfg, scene_objects=colliders([capsule]))
+            peak = 0.
+            for frame in range(90):
+                robot.applied_tensions[[4, 5]] = min(10., frame / 3)
+                robot.advance_frame()
+                # Independently sample the capsule axis against the finite link
+                # cylinders. A correct contact count alone misses delayed forces.
+                poses = robot.state_0.body_q.numpy()[robot.body_indices]
+                rotation = Rotation.from_quat(poses[:, 3:]).as_matrix()
+                local = (core - poses[:, None, :3]) @ rotation
+                radial = np.hypot(local[:, :, 0], local[:, :, 1]) - robot.radii[:, None]
+                axial = np.abs(local[:, :, 2]) - robot.link_half_lengths[:, None]
+                gap = np.hypot(np.maximum(radial, 0), np.maximum(axial, 0)).min()
+                peak = max(peak, radius - gap)
+            self.assertLess(peak, .0025)
+            points, normals = touching(robot, [capsule])
+            self.assertGreater(len(points), 0)
+            along = np.clip((points - capsule.position) @ axis, -half, half)
+            centers = capsule.position + along[:, None] * axis
+            np.testing.assert_allclose(points - centers, radius * normals, atol=.00005)
+
+    def test_round_end_and_sphere_markers_include_radius(self):
+        cfg = load_config(CONFIGS / "digital-twin.json")
+        for kind, x in (("Capsule", 40), ("Sphere", 20)):
+            with self.subTest(kind=kind), wp.ScopedDevice("cpu"):
+                shape = Asset("fixture", kind, position_mm=(x, 0, -140),
+                              rotation_deg=(0, 90, 0), height_mm=40, radius_mm=12)
+                robot = build_simulation(cfg, scene_objects=colliders([shape]))
+                points, normals = touching(robot, [shape])
+                self.assertGreater(len(points), 0)
+                np.testing.assert_allclose(points - .012 * normals,
+                                           np.tile([.020, 0, -.140], (len(points), 1)),
+                                           atol=.00005)
 
 
 class EditorTests(unittest.TestCase):
