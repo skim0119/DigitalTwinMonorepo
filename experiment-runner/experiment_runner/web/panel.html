@@ -10,11 +10,11 @@
 <main>
   <section>
     <h1>Run an experiment</h1>
-    <div class="source-tabs" role="group" aria-label="Experiment source">
-      <button id="upload-mode" type="button" aria-pressed="true">Upload CSV</button>
-      <button id="design-mode" type="button" aria-pressed="false">Design profile</button>
+    <div class="source-tabs" role="tablist" aria-label="Experiment source">
+      <button id="upload-mode" type="button" role="tab" aria-controls="upload-source" aria-selected="true" tabindex="0">Upload CSV</button>
+      <button id="design-mode" type="button" role="tab" aria-controls="design-source" aria-selected="false" tabindex="-1">Design profile</button>
     </div>
-    <div id="upload-source">
+    <div id="upload-source" role="tabpanel" aria-labelledby="upload-mode">
       <details>
         <summary>CSV format and curl</summary>
         <p>Use a UTF-8 CSV up to 8 MiB. Start with <code>time_s</code>, followed by
@@ -38,7 +38,7 @@
       <label class="file-label" for="csv">Actuation CSV</label>
       <input id="csv" type="file" accept=".csv,text/csv">
     </div>
-    <div id="design-source" hidden>
+    <div id="design-source" role="tabpanel" aria-labelledby="design-mode" hidden>
       <div class="profile-settings">
         <label>Duration (s)<input id="profile-duration" type="number" min="0.1" max="600" step="any" value="10"></label>
         <label>Plot maximum (kgf)<input id="profile-maximum" type="number" min="0.001" step="any" value="1"></label>

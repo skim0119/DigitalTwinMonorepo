@@ -22,6 +22,7 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
     replaceChildren(...items) { this.children = items; }
     getBoundingClientRect() { return {left: 0, top: 0, width: 360, height: 174}; }
     setPointerCapture() {}
+    focus() { this.focused = true; }
     emit(name, event = {}) { return this.listeners[name]?.({preventDefault() {}, ...event}); }
   }
 
@@ -67,8 +68,15 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'panel.js'), 'utf8'), context);
   await settle();
-  elements['design-mode'].emit('click');
+  elements['upload-mode'].emit('keydown', {key: 'ArrowRight'});
   await settle();
+  assert.equal(elements['design-mode'].attributes['aria-selected'], 'true');
+  assert.equal(elements['upload-mode'].attributes['aria-selected'], 'false');
+  assert.equal(elements['design-source'].hidden, false);
+  assert.equal(elements['upload-source'].hidden, true);
+  assert.equal(elements['design-mode'].tabIndex, 0);
+  assert.equal(elements['upload-mode'].tabIndex, -1);
+  assert.equal(elements['design-mode'].focused, true);
   assert.equal(elements.run.disabled, true);
 
   const cards = elements['profile-plots'].children;
@@ -111,8 +119,11 @@ test('drawn profiles submit the checked CSV with other tendons idle', async () =
 
   const upload = new File(['time_s,tendon_1\n0,0\n1,0\n'], 'manual.csv', {type: 'text/csv'});
   elements.csv.files = [upload];
-  elements['upload-mode'].emit('click');
+  elements['design-mode'].emit('keydown', {key: 'Home'});
   await settle();
+  assert.equal(elements['upload-mode'].attributes['aria-selected'], 'true');
+  assert.equal(elements['upload-source'].hidden, false);
+  assert.equal(elements['design-source'].hidden, true);
   assert.equal(elements.run.disabled, false);
   await elements.run.emit('click');
   assert.equal(submittedFile, upload);
