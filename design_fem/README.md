@@ -212,3 +212,11 @@ Read the straight body STEP, routed STEP, STL and stop measurements under ../dat
 4. Reconstruct the pivot positions from the straight lengths and rotations, check coincident rays and sample the STEP across each expected contact line. At a tendon guide the continuous outer contact line ranges from 0.927 mm down to 0.212 mm. The common bore interval is measured along the ray. The CSV allowance subtracts the nominal cord radius from half this interval.
 
 The nonadjacent envelope check gives a 4.46 mm lower bound for independent planar same-direction bends from 0° to 30° at zero extension. The views show prescribed rigid rotations and illustrative necks and cords. The narrow tip stop, tendon travel, loaded neck behavior and tolerances need physical or mechanical verification.
+
+## S13 in Autodesk Fusion
+
+Run `python s13_fusion.py` from design_fem to generate S13-core.step and S13.py under ../data/design_fem/s13/. Run that generated Python script inside Fusion on the same machine. It opens a new design and writes local archives. The generated file embeds the absolute output path and the computed meridians. Regenerate it after moving the checkout. The s13_native.py file is the template.
+
+SpiRob-S13.f3d contains one body. The imported base preserves the four-lobed membranes, their shoulders, flexible necks and pneumatic passage. Each outer rim has its own editable meridian sketch and joined revolve. The first bore is a loft with a sixfold pattern. BaseGuideDiameter and TipGuideDiameter control the diameters on the 0 and 270 mm reference planes. SpiRob-S13-routed.f3d adds six separate reference solids with a shared CordDiameter. The two axial section analyses and the Full curl reference sketch are initially hidden. The sketch is a static layout, independent of the solid history.
+
+Use the Python geometry source to change the spiral or membranes and regenerate the design. The native script checks the stock S13 volume against the independent STEP and checks feature health before export. Update that regression value only after verifying a new design. The blue and gold finishes are visual aids. They do not specify physical material properties.
