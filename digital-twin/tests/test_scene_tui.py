@@ -81,6 +81,52 @@ class ScenePanelTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "active control"):
             self.editor.command({"action": "patch", "changes": p.changes()}, True)
 
+    def test_space_sends_both_presets_without_enter_or_unrelated_edits(self):
+        p = self.panel
+        self.editor.active = (Asset("post", "Cylinder"),)
+        self.sync(p)
+        p.key(curses.KEY_UP)
+        p.key(ord("+"))
+        p.key(curses.KEY_DOWN)
+        p.key(ord(" "))
+        p.key(curses.KEY_DOWN)
+        p.key(ord(" "))
+        request = p.start_patch()
+        self.assertEqual(set(request["changes"]), {"box", "sphere"})
+        p.acknowledge(wire(self.editor.command(wire(request), False)))
+        self.editor.apply_scene.assert_called_once()
+        self.assertEqual(set(p.live), {"post", "box", "sphere"})
+        self.assertEqual(set(p.changes()), {"post"})
+        self.assertTrue(all(p.live[k]["visible"] for k in ("box", "sphere")))
+
+    def test_space_targets_live_state_after_restart_and_during_apply(self):
+        p = self.panel
+        self.sync(p)
+        p.key(ord(" "))
+        p.acknowledge(wire(self.editor.command(wire(p.start_patch()), False)))
+        self.editor.active = ()
+        restored = Panel("kole", PRESETS, self.path)
+        self.sync(restored)
+        self.assertTrue(restored.states["box"]["enabled"])
+        restored.key(ord(" "))
+        request = restored.start_patch()
+        self.assertTrue(request["changes"]["box"]["after"]["visible"])
+        restored.key(ord(" "))
+        restored.acknowledge(wire(self.editor.command(wire(request), False)))
+        restored.acknowledge(wire(self.editor.command(wire(restored.start_patch()), False)))
+        self.assertFalse(restored.live)
+        self.assertFalse(restored.changes())
+
+    def test_space_cancels_quick_double_tap_and_never_sends_offline_edits(self):
+        p = self.panel
+        p.key(ord(" "))
+        self.sync(p)
+        self.assertFalse(p.queued)
+        p.key(ord(" "))
+        p.key(ord(" "))
+        self.assertIsNone(p.start_patch())
+        self.editor.apply_scene.assert_not_called()
+
     def test_scene_as_palette_and_scale_bounds(self):
         path = self.path.with_name("palette.json")
         path.write_text(json.dumps(scene_data([Asset("pole", "Capsule", radius_mm=7,

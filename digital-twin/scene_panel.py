@@ -121,7 +121,9 @@ class Panel:
         self.step = 1
         self.entry = None
         self.message = "Connecting to the twin…"
-        self.applying = False
+        self.applying = {}
+        self.queued = {}
+        self.send_at = 0.
 
     @property
     def name(self):
@@ -151,6 +153,34 @@ class Panel:
                 if not same_object(after, before):
                     changes[name] = dict(before=before, after=after)
         return changes
+
+    def queue_toggle(self):
+        # Snapshot only this preset. Other cached edits still need Enter.
+        name = self.name
+        state = self.states[name]
+        after = transformed(self.items[name], state) if state["enabled"] else None
+        self.queued[name] = dict(before=self.live.get(name), after=after)
+        self.send_at = time.monotonic() + .35
+        self.message = "Sending toggles to the idle twin…"
+
+    def start_patch(self):
+        self.applying = {name: edit for name, edit in self.queued.items()
+                         if not same_object(edit["after"], edit["before"])}
+        self.queued.clear()
+        if self.applying:
+            self.message = "Applying scene…"
+            return dict(action="patch", changes=self.applying)
+        self.message = "No change to the live scene."
+
+    def acknowledge(self, result):
+        self.update_live(result)
+        # Repeated taps while a reset is in progress must target the new live state.
+        for name in self.applying.keys() & self.queued.keys():
+            self.queued[name]["before"] = self.live.get(name)
+        self.applying = {}
+        self.touched.intersection_update(self.changes())
+        self.persist()
+        self.message = "Live on " + self.host + " · " + (", ".join(self.live) or "no objects")
 
     def adjust(self, value):
         maximum = 10000 if self.field < 3 else 36000
@@ -190,14 +220,19 @@ class Panel:
         elif enter:
             if self.live is None:
                 self.message = "Waiting for connection. Press Enter again when online."
-            elif not self.changes():
-                self.message = "No changes to apply. Space turns the selected preset on."
-            elif not self.applying:
+            elif self.changes() or self.queued:
                 return "apply"
+            else:
+                self.message = "No pending changes."
             return
         elif key in (ord(" "), ord("c"), ord("v")):
             field = {ord(" "): "enabled", ord("c"): "contact", ord("v"): "visible"}[key]
-            state[field] = not state[field]
+            if (field == "enabled" and self.live is not None
+                    and self.name not in self.queued and self.name not in self.applying):
+                # After a twin restart, cached ON can still mean absent on the server.
+                state[field] = self.name not in self.live
+            else:
+                state[field] = not state[field]
         elif key == ord("r"):
             state["values"] = initial(self.items[self.name])["values"]
         elif key in (ord("+"), ord("="), ord("-")):
@@ -207,6 +242,12 @@ class Panel:
         self.fresh.discard(self.name)
         self.touched.add(self.name)
         self.persist()
+        if key == ord(" "):
+            if self.live is None:
+                self.message = "Offline. Saved locally. Press Enter once connected."
+            else:
+                self.queue_toggle()
+            return
         self.message = "Saved locally. Enter applies all marked changes." if state["enabled"] else (
             "Saved locally. This object is off.")
 
@@ -260,7 +301,7 @@ class Panel:
             line(y+2, x, f"{value:^8.6g}", curses.A_REVERSE if i == self.field else curses.A_BOLD)
         line(y+4, 1, f"Set {FIELDS[self.field]}  {self.entry}_   Enter accept   Esc cancel"
              if self.entry is not None else self.message, accent)
-        line(y+5, 1, "Up/down object   Space on/off   v visible   c contact   q quit")
+        line(y+5, 1, "Up/down object   Space live on/off   v visible  c contact  q quit")
         line(y+6, 1, "Left/right field   +/- adjust   [ ] step   e value   r reset")
         line(y+7, 1, f"Enter  Apply {len(changes)} marked (*) and reset idle arm", curses.A_BOLD)
         screen.refresh()
@@ -310,49 +351,52 @@ def dashboard(screen, panel, connection):
     pool = ThreadPoolExecutor(max_workers=1)
     pending = None
     refresh = 0
-    submit = None
+    quitting = False
     try:
         while True:
             if pending and pending.done():
                 try:
                     result = pending.result()
                     if "error" in result:
-                        panel.message = result["error"]
+                        panel.queued.clear()
+                        panel.message = "Not applied. " + result["error"]
+                        quitting = False
+                    elif panel.applying:
+                        panel.acknowledge(result)
                     else:
-                        if panel.applying:
-                            panel.message = "Applied. The twin kept its previous pause state."
-                        elif panel.live is None:
-                            panel.message = "Connected. Changes stay local until Enter."
+                        if panel.live is None:
+                            panel.message = "Space toggles live and resets the idle arm. Enter applies edits."
                         panel.update_live(result)
-                        if panel.applying:
-                            panel.touched.intersection_update(panel.changes())
-                            panel.persist()
                 except (OSError, ValueError) as exc:
                     connection.close()
                     panel.live = None
+                    panel.queued.clear()
                     panel.message = f"Retrying. {exc}"
                 pending = None
                 refresh = time.monotonic() + 3
-                panel.applying = False
-            if not pending and (submit or time.monotonic() >= refresh):
-                if submit and panel.live is not None:
-                    request = dict(action="patch", changes=submit)
-                    panel.applying = True
-                    panel.message = "Applying scene…"
-                else:
-                    request = dict(action="status")
-                pending = pool.submit(connection.send, request)
-                submit = None
+                panel.applying = {}
+            if quitting and not panel.queued and not panel.applying:
+                break
+            if not pending:
+                now = time.monotonic()
+                if panel.queued and now >= panel.send_at:
+                    request = panel.start_patch()
+                    if request:
+                        pending = pool.submit(connection.send, request)
+                elif now >= refresh:
+                    pending = pool.submit(connection.send, dict(action="status"))
             panel.draw(screen)
             key = screen.getch()
-            if key == -1:
+            if key == -1 or quitting:
                 continue
             try:
                 command = panel.key(key)
                 if command == "quit":
-                    break
+                    quitting = True
+                    panel.send_at = 0
                 if command == "apply":
-                    submit = panel.changes()
+                    panel.queued.update(panel.changes())
+                    panel.send_at = 0
             except (ValueError, OSError) as error:
                 panel.message = str(error)
     finally:

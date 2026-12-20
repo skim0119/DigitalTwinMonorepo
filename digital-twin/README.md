@@ -140,15 +140,17 @@ panel uses Python 3.9+ with curses and needs no extra network port.
 python3 digital-twin/scene_tui.py kole
 ```
 
-For the first box, press **Space** then **Enter**. Keep the panel open
-alongside Viser. **Local** shows the desired state and **Live** shows which
-names are present on the twin. An asterisk marks a pending change.
+Wait for **CONNECTED**, then press **Space** on the box. Press **↓** and
+**Space** to add the sphere. The panel sends toggles automatically, grouping
+quick taps into one simulated arm reset. **Local** shows the desired state
+and **Live** shows which objects the twin has confirmed. An asterisk marks
+a pending change.
 
 | Keys | Action |
 | --- | --- |
 | ↑ / ↓ | Select a box, sphere, cylinder, capsule or post |
-| Space | Turn the object on or off, keeping its settings |
-| v / c | Toggle visibility or contact independently |
+| Space | Toggle the selected object on the live twin using its saved settings |
+| v / c | Edit visibility or contact independently, then press Enter |
 | ← / → | Select X, Y, Z (mm), RX, RY, RZ (degrees) or uniform scale |
 | + / − | Increase or decrease the selected value |
 | [ / ] | Change the adjustment step |
@@ -159,7 +161,10 @@ names are present on the twin. An asterisk marks a pending change.
 
 The panel saves edits locally as you make them in the Git-ignored
 `data/digital-twin/scene-tui/` directory, separately for each host and preset
-file. Reopening restores those settings. Enter applies them to the idle twin.
+file. Reopening restores those settings. Enter applies pending edits to the idle twin.
+After a restart, if **Local** is on and **Live** is off, Space restores that
+object. Enter restores all marked objects. If the twin is busy or offline,
+apply pending changes with Enter once it is available.
 The panel reconnects automatically and never submits edits on connection.
 Finish GUI edits and control sessions before applying. An object switched
 off stays in the preset list and leaves the simulation entirely.
