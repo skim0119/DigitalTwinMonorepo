@@ -1,13 +1,19 @@
 """Static views of the D13 CAD mesh in straight and prescribed hinge poses."""
 
 import subprocess
+import sys
 import numpy as np
 import trimesh
 from direct_stack import ANGLE, LENGTH, OUT, guide
 from direct_check import CORD
-from flange_stack import DRUMS, EDGES, NAME
 
-FOLDER = OUT.parent / "d13"
+CONES = "--cone" in sys.argv
+if CONES:
+    from cone_stack import DRUMS, EDGES, NAME, T, opening
+else:
+    from flange_stack import DRUMS, EDGES, NAME
+
+FOLDER = OUT.parent / ("d13c" if CONES else "d13")
 FOLDER.mkdir(exist_ok=True)
 FACES = np.array([[c.station - c.half, c.station + c.half] for c in DRUMS])
 
@@ -42,7 +48,7 @@ def write_mesh(mesh, colors, angle, name):
         f.write("mesh2{vertex_vectors{" + str(len(mesh.vertices)) + ",\n")
         np.savetxt(f, pose(mesh.vertices, angle, True), fmt="<%.6f,%.6f,%.6f>,")
         f.write(
-            "} texture_list {3, texture{R},texture{M},texture{J}} face_indices{"
+            "} texture_list {4, texture{R},texture{M},texture{J},texture{S}} face_indices{"
             + str(len(mesh.faces))
             + ",\n"
         )
@@ -54,12 +60,32 @@ def vector(v):
     return "<%.6f,%.6f,%.6f>" % tuple(v)
 
 
+def cable(a, angle):
+    z = np.r_[-4, FACES.ravel(), LENGTH]
+    if CONES:
+        for side, start in ((-1, 2), (1, 3)):
+            p = EDGES[1:-1]
+            z[start:-2:2] = p + side * T * opening(p, side)
+    r = guide(z)[0]
+    if CONES and a == 0 and angle == ANGLE:
+        # Use a common point inside both guide openings where the cones close.
+        # Return to the guide center 1.5 mm inside each bore.
+        p = EDGES[1:-1]
+        z[2:-2:2] -= 1.5
+        z[3:-2:2] += 1.5
+        z = np.sort(np.r_[z, p - T * guide(p)[0]])
+        r = guide(z)[0]
+        r[3:-2:3] = guide(p)[0]
+    return pose(np.c_[r * np.cos(a), r * np.sin(a), z], angle)
+
+
 def render(name, angle, target, eye, width, w, h, cut=False):
     with (FOLDER / (name + ".pov")).open("w") as f:
         f.write("""#version 3.7;
 global_settings {assumed_gamma 1.0}
 background{color rgb 1}
 #declare R=texture{pigment{rgb <.045,.155,.256>}finish{ambient .25 diffuse .78 specular .31 roughness .04}}
+#declare S=texture{pigment{rgb <.10,.34,.47>}finish{ambient .37 diffuse .80 specular .27}}
 #declare M=texture{pigment{rgb <.032,.56,.44>}finish{ambient .28 diffuse .82 specular .22}}
 #declare J=texture{pigment{rgb <.25,.45,.54>}finish{ambient .29 diffuse .75 specular .18}}
 #declare T=texture{pigment{rgb <1,.32,.018>}finish{ambient .35 diffuse .81 specular .22}}
@@ -80,9 +106,7 @@ light_source{<120,100,180> rgb .72}
         for a in np.arange(6) * np.pi / 3:
             if cut and np.sin(a) < -0.01:
                 continue
-            z = np.r_[-4, FACES.ravel(), LENGTH]
-            r = guide(z)[0]
-            pts = pose(np.c_[r * np.cos(a), r * np.sin(a), z], angle)
+            pts = cable(a, angle)
             for p, q in zip(pts, pts[1:]):
                 f.write(f"cylinder{{{vector(p)},{vector(q)},{CORD} texture{{T}}}}\n")
                 f.write(f"sphere{{{vector(q)},{CORD} texture{{T}}}}\n")
@@ -112,6 +136,12 @@ def main():
         0,
         np.where(r > np.array([c.hub for c in DRUMS])[idx] + 0.005, 1, 2),
     )
+    if CONES:
+        to_joint = np.minimum(
+            np.where(idx > 0, z - EDGES[idx], np.inf),
+            np.where(idx < len(DRUMS) - 1, EDGES[idx + 1] - z, np.inf),
+        )
+        colors[(colors == 0) & (abs(to_joint - r * T) < 0.016)] = 3
     write_mesh(mesh, colors, 0, "straight")
     render("straight", 0, [131, 0, 0], [-54, 20, -220], 281, 2810, 490)
     write_mesh(mesh, colors, ANGLE, "curl")

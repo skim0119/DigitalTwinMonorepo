@@ -177,3 +177,18 @@ Each neighboring pair has flat faces at equal distance d from the neck pivot. Fo
 For non-neighbors, flange_check.py encloses each chamber in a pivot-to-pivot frustum. It tests planar, same-direction bends with each joint independently between 0° and 30°. A dynamic program bounds the projected gap for each pair, allowing a different separating axis for each terminal heading. The 0.5° absolute heading grid includes an angular rounding allowance. The smallest lower bound is 3.83 mm between chambers 11 and 13.
 
 These are rigid geometric limits at zero extension. The curl view rounds the necks for display and connects tendon centers between guides. It omits contact mechanics, neck deformation under load, cord friction, tendon anchors, tolerances and stop compression. The model does not establish achievable curl under tension, pressure stroke or clearance in a spatial or reversing bend.
+
+## D13C conical flange interfaces
+
+D13C keeps the D13 pivot positions and full-arm taper. Each facing rim has a conical stop inclined 15° from a transverse plane, with a tangent 0.35 mm radius blend into the outer wall. A short flat shoulder supports the membrane inside the tendon holes. The shoulders move closer together. The arch and lobe amplitudes in the two largest chambers use 90% of the usual span-based values to clear the stops.
+
+```sh
+python cone_stack.py
+python cone_check.py
+python flange_view.py --cone
+python cone_board.py
+```
+
+The body STEP, routed STEP, body STL and stop CSV use ../data/design_fem/direct/SpiRob-D13C* and the static views use ../data/design_fem/d13c/. The original D13 commands still generate the flat version.
+
+At radius r each cone is r tan(15°) from its pivot. At 30° the inside generators coincide. At the guide azimuth the portion outside both openings measures 1.54 mm on the first joint and 0.51 mm on the last. This is nominal line contact. The cross-section check compares the overlap of the two openings with a reference cord at the pivot guide radius. The rigid model does not predict contact pressure, tendon friction, pinch under load or manufacturing errors. The smallest conservative fold clearance to the joint bisector is 0.099 mm. Check the tolerance stack and neck compliance before fabrication.

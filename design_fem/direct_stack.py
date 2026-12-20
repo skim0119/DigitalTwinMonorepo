@@ -132,19 +132,24 @@ def taper(z, group=CELLS):
     return first.radius + (last.radius - first.radius) * (z - start) / (end - start)
 
 
-def drum(c, tapered, group):
+def drum(c, tapered, group, rim_builder=None):
     faces = []
     ends = []
     for sign in (-1, 1):
         dry, hub, outer = skin(c, sign, True)
         wet, inner, wall = skin(c, sign, False)
         z = c.station + sign * c.half
-        rim = ring(taper(z, group) if tapered else c.radius, z)
-        guides = []
-        g, d = guide(z)
-        for angle in np.arange(6) * np.pi / 3:
-            guides.append(occ.addCircle(g * np.cos(angle), g * np.sin(angle), z, d))
-        faces.extend([dry, wet, cap(rim, outer, *guides)])
+        faces.extend([dry, wet])
+        if rim_builder:
+            rim = rim_builder(c, sign, z, outer, faces)
+            guides = []
+        else:
+            rim = ring(taper(z, group) if tapered else c.radius, z)
+            guides = []
+            g, d = guide(z)
+            for angle in np.arange(6) * np.pi / 3:
+                guides.append(occ.addCircle(g * np.cos(angle), g * np.sin(angle), z, d))
+            faces.append(cap(rim, outer, *guides))
         ends.append([hub, inner, wall, rim, *guides])
     faces.extend(loft(a, b) for a, b in zip(ends[0][2:], ends[1][2:]))
     ports = []
@@ -160,13 +165,13 @@ def drum(c, tapered, group):
     return faces, ports
 
 
-def assemble(group, tapered=False, joints=None):
+def assemble(group, tapered=False, joints=None, rim_builder=None):
     last_top = last_port = None
     faces = []
     for i, c in enumerate(group):
         print("cell", c.number, flush=True)
         part, ((bottom, inlet), (top, outlet)) = drum(
-            c, tapered, CELLS if joints is None else group
+            c, tapered, CELLS if joints is None else group, rim_builder
         )
         faces.extend(part)
         if not i:
@@ -209,11 +214,25 @@ def assemble(group, tapered=False, joints=None):
     return vol
 
 
-def build(group, name, tapered=False, joints=None):
+def build(group, name, tapered=False, joints=None, rim_builder=None):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add(name)
-    vol = assemble(group, tapered, joints)
+    vol = assemble(group, tapered, joints, rim_builder)
+    if rim_builder:
+        # A conical face intersects each tendon bore along a nonplanar curve.
+        cutters = []
+        for angle in np.arange(6) * np.pi / 3:
+            wires = []
+            for z in (-1, LENGTH + 1):
+                g, d = guide(z)
+                edge = occ.addCircle(g * np.cos(angle), g * np.sin(angle), z, d)
+                wires.append(occ.addWire([edge]))
+            cutters.extend(occ.addThruSections(wires, makeSolid=True, makeRuled=True))
+        solids, _ = occ.cut([(3, vol)], cutters)
+        assert len(solids) == 1 and solids[0][0] == 3
+        vol = solids[0][1]
+        occ.synchronize()
     mass = occ.getMass(3, vol)
     print("volume", mass, flush=True)
     assert mass > 0
