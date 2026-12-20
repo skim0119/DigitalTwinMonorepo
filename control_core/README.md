@@ -229,12 +229,18 @@ session. A force-limit fault or expired command also ends the session.
 
 ## PID settings
 
-Each tendon compares the absolute force with four times the median of the
-previous five absolute readings. A nonzero reading at or above that threshold
-holds the previous filtered force for one conversion. Consecutive excursions
-resume normal exponential smoothing from the second reading. All fresh readings
-enter the history. The first five after startup or a pause pass through to
-normal smoothing. A single raw over-limit conversion still stops motion.
+The controller smooths the validated force from the
+[streamer](../stream-gpio/README.md#hx711-spike-validation). Install both
+v2 socket endpoints together. A validated load at or above the configured
+limit stops the session immediately.
+
+When the streamer holds a first excursion and its raw load reaches the
+limit, all enabled motors inhibit tightening. Loosening remains available.
+The next fresh conversion on that tendon must be below the limit within
+250 ms. A repeated overload, invalid reading or verification timeout ends
+the session, even when missing sensors are otherwise allowed. Duplicate
+timestamps cannot clear the inhibit. A real one-conversion overload can
+therefore inhibit tightening without latching a fault.
 
 Set per-motor `pid.kp`, `pid.ki`, `pid.kd`, and optional `pid.kff` in
 `pins.json`. Shared settings include the force deadband in grams

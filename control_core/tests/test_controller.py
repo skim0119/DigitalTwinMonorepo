@@ -20,7 +20,7 @@ class NativeControllerTest(unittest.TestCase):
         self.streaming = threading.Event()
         self.streaming.set()
         self.port = 1 + os.getpid() % 65535
-        name = f"spirob-hx711-{os.geteuid()}-{self.port}"
+        name = f"spirob-hx711-v2-{os.geteuid()}-{self.port}"
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         address = "\0" + name if sys.platform == "linux" else "/tmp/" + name + ".sock"
         self.addCleanup(self.socket.close)
@@ -55,9 +55,15 @@ class NativeControllerTest(unittest.TestCase):
                     if self.publish:
                         stamp = time.clock_gettime_ns(clock)
                     force = self.force() if callable(self.force) else self.force
-                    frames = [struct.pack("=Qqd", i, stamp, force)
-                              if self.motor_only in (None, i) and i != self.missing_motor
-                              else struct.pack("=Qqd", i, 0, 0) for i in range(6)]
+                    frames = []
+                    for i in range(6):
+                        if self.motor_only not in (None, i) or i == self.missing_motor:
+                            frames.append(struct.pack("=QqddQ", i, 0, 0, 0, 0))
+                            continue
+                        sample = (force, force, 0)
+                        if isinstance(force, tuple):
+                            sample = force if i == 0 else (.05, .05, 0)
+                        frames.append(struct.pack("=QqddQ", i, stamp, *sample))
                     try:
                         conn.sendall(b"".join(frames))
                     except (BrokenPipeError, ConnectionResetError):
@@ -205,32 +211,49 @@ class NativeControllerTest(unittest.TestCase):
         self.wait_for(lambda: self.controller.status()[2][2] == 0)
         self.assertEqual(self.controller.status()[1], (0, 0, 0))
 
-    def test_median_rejects_isolated_spikes_but_tracks_a_step(self):
-        # Include the exact 4x boundary and a negative spike.
-        samples = iter(([0.05] * 6 + [0.20] + [0.05] * 6 + [-0.65]) * 3)
-        done = threading.Event()
+    def test_unflagged_step_is_used_without_local_median(self):
+        time.sleep(.08)
+        samples = iter([.35])
+        self.force = lambda: next(samples, .05)
+        self.wait_for(lambda: self.controller.pid_status()[0][0] > .06)
 
-        def stream_force():
-            value = next(samples, None)
-            if value is None:
-                done.set()
-                return 0.05
-            return value
+    def hold_suspect(self):
+        # Freeze the timestamp after one suspect conversion.
+        def suspect():
+            self.publish = False
+            return (20.93125, .05, 1)
+        self.force = suspect
+        self.wait_for(lambda: not self.publish)
+        time.sleep(.02)
 
-        self.force = stream_force
-        def check_force():
-            self.assertAlmostEqual(self.controller.pid_status()[0][0], 0.05)
-            return done.is_set()
+    def test_isolated_overload_inhibits_then_resumes(self):
+        self.hold_suspect()
+        self.controller.command([.5] * 6, command_timeout_s=.25)
+        time.sleep(.05)
+        self.assertEqual([row[1] for row in self.controller.status()], [0] * 6)
+        self.assertAlmostEqual(self.controller.pid_status()[0][0], .05)
+        self.force = .05
+        self.publish = True
+        self.wait_for(lambda: self.controller.tightening_steps(0) > 0)
 
-        self.wait_for(check_force)
-        self.assertAlmostEqual(self.controller.pid_status()[0][0], 0.05)
-        self.force = 0.35
-        self.wait_for(lambda: self.controller.pid_status()[0][0] > 0.34)
+    def test_sustained_overload_trips(self):
+        self.hold_suspect()
+        self.force = (1.1, 1.1, 2)
+        self.publish = True
+        with self.assertRaisesRegex(RuntimeError, "configured limit"):
+            self.wait_for(lambda: not self.controller.ready())
 
-    def test_below_four_times_median_passes_single_sample(self):
-        samples = iter([0.05] * 6 + [0.19])
-        self.force = lambda: next(samples, 0.05)
-        self.wait_for(lambda: self.controller.pid_status()[0][0] > 0.06)
+    def test_invalid_conversion_during_verification_faults(self):
+        self.hold_suspect()
+        self.missing_motor = 0
+        with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+            self.wait_for(lambda: not self.controller.ready())
+
+    def test_unresolved_overload_faults_even_with_duplicate_frames(self):
+        self.hold_suspect()
+        time.sleep(.27)
+        with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+            self.controller.ready()
 
     def test_over_tension_uses_unfiltered_conversion(self):
         self.controller.command([0.2] * 6, command_timeout_s=0.2)
