@@ -27,12 +27,17 @@ class TwinExperiments(Experiments):
         return runs
 
 
-def upload_handler(runner, config_path, *, keep_runs):
+def motor_mapping(config_path):
     config = configparser.ConfigParser()
     with Path(config_path).open() as stream:
         config.read_file(stream)
     mapping = tuple(map(int, config["actuation"]["motors"].split(",")))
     if sorted(mapping) != list(range(6)):
         raise ValueError("Experiment mapping must list motors 0 through 5 once")
+    return mapping
+
+
+def upload_handler(runner, config_path, *, keep_runs):
+    mapping = motor_mapping(config_path)
     return handler(runner, mapping, keep_runs=keep_runs,
                    prune_eligible=lambda run: run.get("auto_prune") is True)

@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import numpy as np
 
 from rotations import product, rotate, rotation_exp
-from simulation import TENDON_ORDER
 from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
 
 
 class Plant:
-    def __init__(self, robot, shared, settings):
+    def __init__(self, robot, shared, settings, motor_mapping):
         self.robot, self.shared, self.settings = robot, shared, settings
+        self.motor_mapping = list(motor_mapping)
         self.commands = deque()
         self.last_steps = np.zeros(6)
         self.effective_steps = np.zeros(6)
@@ -47,7 +47,7 @@ class Plant:
             self.effective_steps += direction * (np.abs(movement) - used)
             self.direction = np.where(direction != 0, direction, self.direction)
             self.last_steps = delayed
-        motor_position = self.effective_steps[list(TENDON_ORDER)]
+        motor_position = self.effective_steps[self.motor_mapping]
         if hasattr(self.robot, "cables"):
             pull_mm = np.clip(motor_position / self.settings["steps_per_mm"], 0, self.robot.max_pull * 1000)
             self.robot.applied_tensions = pull_mm
@@ -61,7 +61,7 @@ class Plant:
         if not np.isfinite(model_load).all():
             raise RuntimeError("The numeric model produced a non-finite tendon load")
         loads = np.empty(6)
-        loads[list(TENDON_ORDER)] = model_load
+        loads[self.motor_mapping] = model_load
         with self.shared.lock:
             self.shared.true_kgf = loads
             self.shared.steps = positions

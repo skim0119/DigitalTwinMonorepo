@@ -152,8 +152,9 @@ Add simulation models and their parameters in numeric-rigidlink. The twin
 constructs the selected model through its existing configuration loader and
 simulation builder. The force and routed actuator interfaces are supported.
 Shared rig limits and PID defaults remain in [pins.json](../pins.json). The
-experiment motor mapping remains in the runner's
-[config.ini](../experiment-runner/experiment_runner/config.ini). Calibrate
+twin uses the runner's motor mapping in
+[config.ini](../experiment-runner/experiment_runner/config.ini) for both
+experiment playback and control-board interaction. Calibrate
 the twin profile against measured step, load and mocap recordings.
 
 The force model approximates tendon tension from motor position using a

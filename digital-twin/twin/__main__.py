@@ -25,7 +25,7 @@ from visualization.interactive import InteractiveView
 from .board import Board
 from .config import load_settings
 from .control import Actuator, Feedback, Shared
-from .experiment import TwinExperiments, upload_handler
+from .experiment import TwinExperiments, motor_mapping, upload_handler
 from .monitor import monitor_handler
 from .plant import Mocap, Plant
 
@@ -132,7 +132,8 @@ def main():
         runner = TwinExperiments(args.runs, actuator, metadata)
         stack.callback(runner.close)
         mocap = Mocap(robot, runner, settings["mocap"], settings["seed"] + 1)
-        plant = Plant(robot, shared, settings["motor"])
+        experiment_config = "/repo/experiment-runner/experiment_runner/config.ini"
+        plant = Plant(robot, shared, settings["motor"], motor_mapping(experiment_config))
         board = Board(actuator, shared, mocap, args.runs)
         stack.callback(board.close)
 
@@ -169,7 +170,7 @@ def main():
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         board_server.experiment_port = args.experiment_port
         serve(stack, ("0.0.0.0", args.experiment_port),
-              upload_handler(runner, "/repo/experiment-runner/experiment_runner/config.ini", keep_runs=keep_runs))
+              upload_handler(runner, experiment_config, keep_runs=keep_runs))
         serve(stack, ("0.0.0.0", args.monitor_port),
               monitor_handler(shared, mocap, robot, settings))
         logging.info("Twin ready. Viewer %s, experiment %s, debug %s, monitor %s",
