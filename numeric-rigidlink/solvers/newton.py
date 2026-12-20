@@ -190,7 +190,7 @@ class SpiRob:
                 from visualization.links import LINK_COLOR, tapered_link_mesh
 
                 mesh = tapered_link_mesh(
-                    r, tip_shape=self.tip_shape if i == links - 1 else None
+                    r, h, tip_shape=self.tip_shape if i == links - 1 else None
                 )
                 builder.add_shape_mesh(
                     b,

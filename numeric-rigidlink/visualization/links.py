@@ -6,7 +6,7 @@ import numpy as np
 LINK_COLOR = (0.66, 0.68, 0.70)
 
 
-def tapered_link_mesh(radius, *, tip_shape=None, sides=64):
+def tapered_link_mesh(radius, half_length, *, tip_shape=None, sides=64):
     """Revolve a common asymmetric CAD cross-section scaled by the outer radius."""
     # Ordered from the lower shoulder up the outer wall, then back down the bore.
     # Visual height follows the printed taper, including at the terminal link
@@ -26,6 +26,14 @@ def tapered_link_mesh(radius, *, tip_shape=None, sides=64):
     if tip_shape != "round":
         section.append((-0.58, 0.11))
     heights, radii = radius * np.asarray(section).T
+    # Follow the arm envelope (~0.93 mm radius loss per 20.05 mm pitch).
+    # Keep the maximum diameter at the proximal edge of the outer wall.
+    wall = radii > 0.22 * radius
+    radii[wall] *= 1.0 - 0.046 * np.maximum(0.17 - heights[wall] / radius, 0.0)
+
+    # Anchor the neck at the proximal joint. The terminal 0.4 mm interval
+    # locates the simulated endpoint, not the center of the printed cap.
+    heights -= max(0.0, 0.58 * radius - float(half_length))
     angles = np.arange(sides) * (2 * np.pi / sides)
     x = radii[:, None] * np.cos(angles)
     y = radii[:, None] * np.sin(angles)

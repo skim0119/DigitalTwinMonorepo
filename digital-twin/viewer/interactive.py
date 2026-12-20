@@ -35,7 +35,7 @@ class InteractiveView:
         self.meshes = []
         if model_viewer is None:
             for i, radius in enumerate(robot.radii):
-                mesh = tapered_link_mesh(radius)
+                mesh = tapered_link_mesh(radius, robot.link_half_lengths[i])
                 self.meshes.append(
                     server.scene.add_mesh_simple(
                         f"/arm/link_{i}",
