@@ -52,7 +52,11 @@ extern "C" double assemble(int ne,int nb,int mode,int nq,int* ids,double* grad,d
     double a=h[0],b=h[1],d=h[2];
     Mat* L=D+dof*i;
     for(int k=0;k<dof;k++)L[k]={basis[k]*a,basis[k]*b,deriv[k]*d};
+#ifdef SHAPES
+    for(int k=0;k<dof;k++)B=B+L[k]*warp[dof*j+k];
+#else
     B=B+L[3]*warp[j];
+#endif
     for(int k=0;k<dof;k++)A=A+L[k]*u[dof*j+k];
    }
    // Optional second variation in a different angular subspace.
@@ -88,7 +92,11 @@ extern "C" double assemble(int ne,int nb,int mode,int nq,int* ids,double* grad,d
     int j=edge[e*3+i];
     for(int k=0;k<dof;k++){
      int h=dof*i+k;
+#ifdef SHAPES
+     double t=u[dof*j+k]+(k<2?X[2*j+k]:0)+warp[dof*j+k];
+#else
      double t=u[dof*j+k]+(k<2?X[2*j+k]:(k==3?warp[j]:0));
+#endif
      y[h]=basis[k]*N[i];ds[h]=basis[k]*D[i];dt[h]=deriv[k]*N[i];
      a=a+ds[h]*t;b=b+dt[h]*t;
      if(probe){y[h]=test[k]*N[i];ds[h]=test[k]*D[i];dt[h]=gradtest[k]*N[i];}

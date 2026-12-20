@@ -77,3 +77,19 @@ K uses a 2.05 mm hub drop and an outward 1.33 mm arch. The additional vertical d
 The primary solve includes the mean and circumferential orders 4 and 8. The comparison uses the average shoulder travel. The linearity metric is the largest sampled deviation from the endpoint line divided by travel at 5 psi. The finer meridian mesh with only order 4 provides a sensitivity check. Solver files store pressure, mean travel, negative tangent pivot count, residual norm and first harmonic axial tip coefficient in rows. The CSV pairs loading and unloading at matched pressures.
 
 The stability script uses the K loading states, the same mesh and projected tangents for coupled orders 1 and 3 and both reflection phases of 2 and 6. It reports pressure, mode selector and negative pivot count. The symmetry check and zero-threshold LU factorization with matching row and column permutations support the pivot test. These probes constrain transverse motion on the axis and omit other angular couplings. Stability results are local to sampled equilibria. The model cannot rule out separate branches, contact, dynamic instability or polymer hysteresis. A failed pressure step alone does not establish a fold.
+
+## Combining four and eight lobes
+
+Start with the K reference cycle and saved loading states above. Run from this directory on macOS with the same environment. The study uses the existing order-two library and a second build that accepts a vector of reference shape changes per node.
+
+```sh
+clang++ -std=c++17 -O3 -dynamiclib -DORDER=2 -DSHAPES harmonic.cpp -o ../data/design_fem/solid/shapes.dylib
+ORDER=2 python lobes.py screen
+ORDER=2 python lobes.py refine
+ORDER=2 python lobes.py run
+python compare_lobes.py
+```
+
+The extra displacement of each diaphragm face is a sum of nine terms in mm. Each term is sin²(πt) cos(jπt) cos(kθ), with j = 0, 1, 2 and k = 0, 4, 8. The model retains the K outline and pressure boundary. The optimizer estimates travel sensitivity by solving one adjoint system per pressure and differencing the residual at fixed displacement. It minimizes the largest estimated departure from the endpoint line subject to travel and sampled face separation constraints. A second pass updates sensitivities around opt0.07. Nonlinear pressure cycles evaluate the selected designs.
+
+Double wave A is opt0.1 and B is ref0.035. Their nine coefficients are saved in the coeff arrays under ../data/design_fem/solid/lobes/. The separation constraint uses a discrete grid. The denser verification samples can fall slightly below the 0.649 mm target. The reported distances are estimates, not guaranteed wall thicknesses. The order-two solve omits higher angular harmonics that could couple to the eight-lobe pattern. Small differences in predicted travel need further verification.

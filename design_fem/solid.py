@@ -82,7 +82,7 @@ class Solid:
         self.f.fill(0)
         if tan:
             self.K.fill(0)
-        J = lib.assemble(
+        J = getattr(self, "kernel", lib).assemble(
             *self.args,
             ptr(u),
             ct.c_double(p * PSI),
