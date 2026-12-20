@@ -42,8 +42,6 @@
         <label>Duration (s)<input id="profile-duration" type="number" min="0.1" max="600" step="any" value="10"></label>
         <label>Plot maximum (kgf)<input id="profile-maximum" type="number" min="0.001" step="any" value="1"></label>
       </div>
-      <p class="hint">Click a plot to add a point and enable that tendon. Drag a point or its square Bézier handles to shape the curve.
-        An unchecked tendon stays idle; zero commands zero force.</p>
       <div id="profile-plots" class="profile-plots"></div>
       <div class="point-editor" aria-label="Selected profile point">
         <strong id="point-label">Tendon 1 · start</strong>
@@ -57,7 +55,6 @@
         <button id="add-point" type="button" class="secondary">Add point</button>
         <button id="remove-point" type="button" class="secondary">Remove point</button>
       </div>
-      <p class="hint">Curves are sampled at most 0.1 s apart and held between samples, like an uploaded CSV.</p>
     </div>
     <p id="check" role="status">Choose a CSV file to check it.</p>
     <label class="toggle"><input id="clouds" type="checkbox">

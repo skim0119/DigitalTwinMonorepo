@@ -17,7 +17,6 @@ input[type=file] { max-width: 100%; padding: .5rem 0; font: inherit; }
 .profile-settings label, .point-editor label { display: grid; gap: .2rem; font-weight: 600; }
 .profile-settings input, .point-editor input, .point-editor select { width: 8rem; max-width: 100%; min-height: 40px; padding: .35rem .5rem; border: 1px solid #9bada4; border-radius: .3rem; font: inherit; }
 .point-editor select { width: auto; }
-.hint { font-size: .9rem; margin: .65rem 0; }
 .profile-plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: .75rem 0; }
 .profile-plot { border: 1px solid #d1dcd6; border-radius: .4rem; padding: .55rem; min-width: 0; }
 .profile-plot.selected { border-color: #225846; box-shadow: 0 0 0 1px #225846; }
