@@ -53,7 +53,7 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 .board-tabs [role=tab]:hover{background:#e3ebe6}
 .board-tabs [role=tab]:focus-visible{outline:2px solid #225846;outline-offset:-3px}
 #experiments-panel{padding:0;overflow:hidden;border:0;border-radius:0;background:transparent}
-#experiments-panel iframe{display:block;width:100%;height:52rem;border:0}
+#experiments-panel iframe{display:block;width:100%;height:1px;border:0}
 </style>
 <main><header><strong>SpiRob</strong><h1>Control board</h1>
 <div class="status"><span id="status" role="status">Connecting…</span><button id="stop" disabled>Stop tool</button></div>
@@ -97,7 +97,7 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <p>Closing this page leaves the active tool running.</p>
 </div>
 <section id="experiments-panel" role="tabpanel" aria-labelledby="experiments-tab" hidden>
-<iframe title="Experiment runner"></iframe>
+<iframe title="Experiment runner" scrolling="no"></iframe>
 </section>
 </main>
 <script src="/controls.js"></script>
@@ -109,6 +109,22 @@ const names={homing:'Homing',continuous:'Continuous interaction',pid:'PID Multi'
 const runner=document.querySelector('#runner');
 const toolsTab=document.querySelector('#tools-tab'), experimentsTab=document.querySelector('#experiments-tab');
 const toolsPanel=document.querySelector('#tools-panel'), experimentsPanel=document.querySelector('#experiments-panel');
+const experimentFrame=experimentsPanel.querySelector('iframe');
+let experimentObserver;
+function sizeExperimentFrame(){
+  const page=experimentFrame.contentDocument;
+  if(experimentsPanel.hidden||!page?.body)return;
+  experimentFrame.style.height=(Math.ceil(page.documentElement.getBoundingClientRect().height)+1)+'px';
+}
+experimentFrame.addEventListener('load',()=>{
+  experimentObserver?.disconnect();
+  const body=experimentFrame.contentDocument?.body;
+  if(!body)return;
+  experimentObserver=new ResizeObserver(sizeExperimentFrame);
+  experimentObserver.observe(body);
+  sizeExperimentFrame();
+});
+window.addEventListener('resize',sizeExperimentFrame);
 function selectPage(experiments){
   toolsPanel.hidden=experiments;
   experimentsPanel.hidden=!experiments;
@@ -116,8 +132,8 @@ function selectPage(experiments){
   experimentsTab.setAttribute('aria-selected',String(experiments));
   toolsTab.tabIndex=experiments?-1:0;
   experimentsTab.tabIndex=experiments?0:-1;
-  const frame=experimentsPanel.querySelector('iframe');
-  if(experiments&&!frame.hasAttribute('src'))frame.src='/experiment-panel';
+  if(experiments&&!experimentFrame.hasAttribute('src'))experimentFrame.src='/experiment-panel';
+  else if(experiments)sizeExperimentFrame();
 }
 toolsTab.onclick=()=>selectPage(false);
 experimentsTab.onclick=()=>selectPage(true);
