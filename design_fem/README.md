@@ -47,3 +47,33 @@ The arguments specify background mesh size and axial displacement increment in m
 The section approximates the middle R5 body with straight wall segments, a sealed distal end, an open supply port and a fixed annular base. The axis has zero radial displacement. The inherited axisymmetric solid formulation includes hoop stretch and integrates pressure normal to the deformed cavity from inlet to cap. Travel is the displacement at the outer edge of the top shoulder. The movie mirrors the section about its rotation axis and interpolates quasi-static equilibria. A dashed horizontal line marks the resting shoulder.
 
 Case parameters are wave count, inward depth and hub drop in mm. Negative depth forms an outward arch. The 0.72 mm membrane uses normal offsets over an 8.18 mm corrugated span. Depth varies with count to avoid offset cusps. Tests compare feasible combinations of these parameters, without controlling for material volume. The a14 arch rises 1.4 mm above a slope with 1.5 mm hub drop. From 0 to 5 psi its maximum departure from the straight line between endpoints is about 5.4% of final travel. Exclude nonmonotone paths from pressure interpolation. The screen does not model contact, polymer hysteresis, print anisotropy or non-axisymmetric buckling.
+
+## Three-dimensional chamber cycles
+
+The Fourier solid model retains the chamber outline, clamped inlet, free tip, material and follower pressure in the complete-chamber study. Each quadratic triangle sweeps around the axis. The radial and axial fields contain a mean plus cosine harmonics and the tangential field uses sine harmonics. The C++ kernel integrates the 3D compressible neo-Hookean stress and consistent tangent including the deformed pressure surface. Pressure is prescribed, with Newton equilibrium continued from 0 to 5 psi and back. The unloading branch starts at the peak and is solved independently at each decreasing pressure.
+
+Run on macOS after installing the Python dependencies above. The arguments specify the meridian case, lobe count, modulation in mm, background mesh size in mm, angular quadrature count and pressure step in psi. Keep the numeric spellings below because the plotting script uses them in filenames. FFmpeg is needed for the movie.
+
+```sh
+out=../data/design_fem/solid
+mkdir -p "$out"
+clang++ -std=c++17 -O3 -dynamiclib harmonic.cpp -o "$out/harmonic.dylib"
+clang++ -std=c++17 -O3 -dynamiclib -DORDER=2 harmonic.cpp -o "$out/harmonic2.dylib"
+python check_solid.py
+ORDER=2 python check_solid.py
+for name in R5 four a14
+do
+    python solid.py "$name" 3 0 .95 3 .25
+done
+python solid.py one 3 0 .95 3 .125
+python solid.py K 4 .55 .55 6 .25
+SAVE_STATES=1 ORDER=2 python solid.py K 4 .55 .95 7 .25
+ORDER=2 python stability.py
+python show_solid.py K movie
+```
+
+K uses a 2.05 mm hub drop and an outward 1.33 mm arch. The additional vertical displacement is 0.55 sin²(πt) cos(4θ) mm with t spanning the diaphragm from radius 2.82 to 11 mm. It vanishes at both lands. Applying the same vertical shift to both faces preserves the axial thickness profile but varies the local normal thickness. The 0.72 mm starting wall reaches about 0.65 mm sampled separation. Verify fabrication limits before using this geometry.
+
+The primary solve includes the mean and circumferential orders 4 and 8. The comparison uses the average shoulder travel. The linearity metric is the largest sampled deviation from the endpoint line divided by travel at 5 psi. The finer meridian mesh with only order 4 provides a sensitivity check. Solver files store pressure, mean travel, negative tangent pivot count, residual norm and first harmonic axial tip coefficient in rows. The CSV pairs loading and unloading at matched pressures.
+
+The stability script uses the K loading states, the same mesh and projected tangents for coupled orders 1 and 3 and both reflection phases of 2 and 6. It reports pressure, mode selector and negative pivot count. The symmetry check and zero-threshold LU factorization with matching row and column permutations support the pivot test. These probes constrain transverse motion on the axis and omit other angular couplings. Stability results are local to sampled equilibria. The model cannot rule out separate branches, contact, dynamic instability or polymer hysteresis. A failed pressure step alone does not establish a fold.
