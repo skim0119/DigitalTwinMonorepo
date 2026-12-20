@@ -392,8 +392,10 @@
 
   function selectSource(next) {
     source = next;
-    uploadMode.setAttribute('aria-pressed', String(source === 'upload'));
-    designMode.setAttribute('aria-pressed', String(source === 'design'));
+    uploadMode.setAttribute('aria-selected', String(source === 'upload'));
+    designMode.setAttribute('aria-selected', String(source === 'design'));
+    uploadMode.tabIndex = source === 'upload' ? 0 : -1;
+    designMode.tabIndex = source === 'design' ? 0 : -1;
     document.querySelector('#upload-source').hidden = source !== 'upload';
     document.querySelector('#design-source').hidden = source !== 'design';
     message.textContent = '';
@@ -403,6 +405,14 @@
 
   uploadMode.addEventListener('click', () => selectSource('upload'));
   designMode.addEventListener('click', () => selectSource('design'));
+  for (const tab of [uploadMode, designMode]) tab.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const next = event.key === 'Home' ? 'upload' : event.key === 'End' ? 'design'
+      : tab === uploadMode ? 'design' : 'upload';
+    event.preventDefault();
+    selectSource(next);
+    (next === 'upload' ? uploadMode : designMode).focus();
+  });
   fileInput.addEventListener('change', validate);
   button.addEventListener('click', async () => {
     const file = validFile;

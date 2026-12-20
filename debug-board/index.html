@@ -47,8 +47,11 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 #homing canvas{width:100%;display:block;margin:.35rem 0 1rem}
 #homing h3{font:normal 1.1rem "Times New Roman",serif;margin:.4rem 0}
 #arm-view{touch-action:pan-y;cursor:ew-resize}
-.board-tabs{display:flex;gap:.5rem;margin:1rem 0}
-.board-tabs button[aria-pressed=false]{background:white;color:#225846}
+.board-tabs{display:flex;gap:.75rem;margin:1rem 0 0;border-bottom:1px solid #bac7c0}
+.board-tabs [role=tab]{margin:0 0 -1px;padding:.6rem .75rem;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:#52645b}
+.board-tabs [role=tab][aria-selected=true]{border-bottom-color:#225846;color:#193f32}
+.board-tabs [role=tab]:hover{background:#e3ebe6}
+.board-tabs [role=tab]:focus-visible{outline:2px solid #225846;outline-offset:-3px}
 #experiments-panel{padding:0;overflow:hidden}
 #experiments-panel iframe{display:block;width:100%;height:52rem;border:0}
 </style>
@@ -56,11 +59,11 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 <div class="status"><span id="status" role="status">Connecting…</span><button id="stop" disabled>Stop tool</button></div>
 <div id="runner" role="status">Experiment runner · Checking…</div>
 <div id="error" role="alert"></div></header>
-<nav class="board-tabs" aria-label="Board pages">
-<button id="tools-tab" type="button" aria-pressed="true">Motor controls</button>
-<button id="experiments-tab" type="button" aria-pressed="false">Experiments</button>
+<nav class="board-tabs" role="tablist" aria-label="Board pages">
+<button id="tools-tab" type="button" role="tab" aria-controls="tools-panel" aria-selected="true" tabindex="0">Motor controls</button>
+<button id="experiments-tab" type="button" role="tab" aria-controls="experiments-panel" aria-selected="false" tabindex="-1">Experiments</button>
 </nav>
-<div id="tools-panel">
+<div id="tools-panel" role="tabpanel" aria-labelledby="tools-tab">
 <div class="workspace">
 <aside aria-label="Debug tools and posture">
 <section aria-label="Debug tools">
@@ -93,7 +96,7 @@ button{background:#225846;color:white;font-weight:650;cursor:pointer}button:disa
 </div>
 <p>Closing this page leaves the active tool running.</p>
 </div>
-<section id="experiments-panel" hidden aria-label="Experiments">
+<section id="experiments-panel" role="tabpanel" aria-labelledby="experiments-tab" hidden>
 <iframe title="Experiment runner"></iframe>
 </section>
 </main>
@@ -109,13 +112,22 @@ const toolsPanel=document.querySelector('#tools-panel'), experimentsPanel=docume
 function selectPage(experiments){
   toolsPanel.hidden=experiments;
   experimentsPanel.hidden=!experiments;
-  toolsTab.setAttribute('aria-pressed',String(!experiments));
-  experimentsTab.setAttribute('aria-pressed',String(experiments));
+  toolsTab.setAttribute('aria-selected',String(!experiments));
+  experimentsTab.setAttribute('aria-selected',String(experiments));
+  toolsTab.tabIndex=experiments?-1:0;
+  experimentsTab.tabIndex=experiments?0:-1;
   const frame=experimentsPanel.querySelector('iframe');
   if(experiments&&!frame.hasAttribute('src'))frame.src='/experiment-panel';
 }
 toolsTab.onclick=()=>selectPage(false);
 experimentsTab.onclick=()=>selectPage(true);
+for(const tab of [toolsTab,experimentsTab])tab.addEventListener('keydown',event=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  const experiments=event.key==='Home'?false:event.key==='End'?true:tab===toolsTab;
+  event.preventDefault();
+  selectPage(experiments);
+  (experiments?experimentsTab:toolsTab).focus();
+});
 function showRunner(state){
   runner.dataset.state=state;
   runner.textContent='Experiment runner · '+({ready:'Ready',running:'Experiment running',paused:'Paused — motors in use',unavailable:'Unavailable'}[state]);
