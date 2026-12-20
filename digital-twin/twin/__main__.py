@@ -50,6 +50,10 @@ class TwinDisplay:
     def __init__(self, view, mocap, shared):
         self.view, self.mocap, self.shared = view, mocap, shared
         self.speed = view.server.gui.add_markdown("**Simulation speed:** waiting for data", order=-1000)
+        self.pose_plots = None
+        if mocap.settings["markers"]:
+            from .pose_plots import PosePlots
+            self.pose_plots = PosePlots(view.server.gui, mocap.settings)
         with view.server.gui.add_folder("Virtual sensors and motors"):
             self.info = view.server.gui.add_markdown("Waiting for simulated sensor data.")
             self.show_markers = view.server.gui.add_checkbox("Show measured mocap markers", initial_value=True)
@@ -61,6 +65,8 @@ class TwinDisplay:
 
     def update(self):
         mocap = self.mocap
+        if self.pose_plots:
+            self.pose_plots.update(self.view.robot.sim_time, mocap.latest)
         for name, marker in self.markers.items():
             pose = mocap.latest.get(name)
             marker.visible = bool(pose is not None and self.show_markers.value)

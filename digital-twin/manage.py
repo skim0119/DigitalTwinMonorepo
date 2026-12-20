@@ -146,7 +146,6 @@ def start(environ):
     shown_host = "127.0.0.1" if host == "0.0.0.0" else "[::1]" if host == "::" else compose_host
     for name in ("viewer", "debug_board", "experiment"):
         print(f"{name.replace('_', ' ').title()}: http://{shown_host}:{runtime['ports'][name]}/", flush=True)
-    print(f"Marker poses: http://{shown_host}:{runtime['ports']['monitor']}/markers", flush=True)
     print(f"GPIO monitor target: {shown_host}:{runtime['ports']['monitor']} (run stream-gpio-monitor separately)", flush=True)
     print(f"Recordings: {recordings}", flush=True)
 

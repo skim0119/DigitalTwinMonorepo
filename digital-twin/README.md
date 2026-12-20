@@ -26,11 +26,9 @@ make create-digital-twin
 
 - [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
   locations, tendon forces, motor steps, sensor readings and simulation speed
-  relative to real time.
-- [Marker poses](http://127.0.0.1:5050/markers) shows each simulated rigid
-  body's measured position in metres and quaternion (x, y, z, w) in the
-  capture frame. This read-only page updates every 100 ms independently of
-  recording and the viewer's marker visibility setting.
+  relative to real time. Under **Marker poses**, choose a marker to plot its
+  measured XYZ position (mm) and XYZW quaternion in the capture frame over
+  the last five seconds of simulation. A tracking loss clears its traces.
 - [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
   Continuous interaction, Visual winding and Homing. The Xbox controller tool
   is unavailable in the twin.
@@ -154,8 +152,9 @@ Add simulation models and their parameters in numeric-rigidlink. The twin
 constructs the selected model through its existing configuration loader and
 simulation builder. The force and routed actuator interfaces are supported.
 Shared rig limits and PID defaults remain in [pins.json](../pins.json). The
-experiment motor mapping remains in the runner's
-[config.ini](../experiment-runner/experiment_runner/config.ini). Calibrate
+twin uses the runner's motor mapping in
+[config.ini](../experiment-runner/experiment_runner/config.ini) for both
+experiment playback and control-board interaction. Calibrate
 the twin profile against measured step, load and mocap recordings.
 
 The force model approximates tendon tension from motor position using a
