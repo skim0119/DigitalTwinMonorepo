@@ -59,6 +59,8 @@ private:
         std::string scale_path, gain64_scale;
         SpikeEstimate estimate;
         int32_t sum = 0;
+        double validated_sum = 0;
+        unsigned flagged = 0;
         int count = 0;
         unsigned accepted = 0, spikes = 0;
         uint64_t recent_failures = 0;

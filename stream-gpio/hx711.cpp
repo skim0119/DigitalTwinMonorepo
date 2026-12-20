@@ -67,7 +67,7 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
     if (endpoint) {
 #ifdef __linux__
         // Abstract Unix sockets disappear when the service exits.
-        const auto name = std::string(1, '\0') + "spirob-hx711-" +
+        const auto name = std::string(1, '\0') + "spirob-hx711-v2-" +
                           std::to_string(geteuid()) + "-" + std::to_string(endpoint->port());
         control_listener_.emplace(io, asio::local::stream_protocol::endpoint(name));
 #endif
@@ -130,13 +130,16 @@ void Hx711::push(std::size_t motor, const Reading& reading) {
     if (!control_.is_open()) return;
     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         reading.received.time_since_epoch()).count();
-    // Local fixed-width frame: motor index, monotonic timestamp, calibrated force.
+    // Local fixed-width frame: motor index, monotonic timestamp, raw kgf, validated kgf, disposition.
     const uint64_t index = motor;
-    std::array<unsigned char, 24> frame;
+    std::array<unsigned char, 40> frame;
     static_assert(sizeof(double) == 8);
     std::memcpy(frame.data(), &index, 8);
     std::memcpy(frame.data() + 8, &ns, 8);
     std::memcpy(frame.data() + 16, &reading.kg, 8);
+    std::memcpy(frame.data() + 24, &reading.estimated_kg, 8);
+    const uint64_t disposition = reading.flagged;
+    std::memcpy(frame.data() + 32, &disposition, 8);
     boost::system::error_code error;
     if (control_.write_some(asio::buffer(frame), error) != frame.size() || error)
         control_.close(error); // Slow receiver faults rather than silently skipping conversions.
@@ -187,6 +190,8 @@ void Hx711::poll() {
             state.previous_force.reset();
             state.previous_delta.reset();
             state.sum = 0;
+            state.validated_sum = 0;
+            state.flagged = 0;
             state.count = 0;
             state.estimate = {};
             state.gain_selected = false;
@@ -202,10 +207,16 @@ void Hx711::poll() {
         }
         latest_conversions_[motor] = {double(raw), (raw - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                       std::chrono::steady_clock::now()};
-        const auto& reading = latest_conversions_[motor];
+        auto& reading = latest_conversions_[motor];
         if (state.previous_time != std::chrono::steady_clock::time_point{}) {
             const double dt = std::chrono::duration<double, std::milli>(
                 reading.received - state.previous_time).count();
+            if (dt >= 250) {
+                state.estimate = {};
+                state.count = state.sum = 0;
+                state.validated_sum = 0;
+                state.flagged = 0;
+            }
             if (state.min_ms == 0 || dt < state.min_ms) state.min_ms = dt;
             state.max_ms = std::max(state.max_ms, dt);
         }
@@ -222,17 +233,22 @@ void Hx711::poll() {
         }
         state.previous_force = reading.kg;
         ++state.accepted;
-        push(motor, latest_conversions_[motor]);
-        state.estimate.observe(reading.kg);
+        reading.flagged = state.estimate.observe(reading.kg);
+        reading.estimated_kg = state.estimate.validated;
+        push(motor, reading);
+        state.validated_sum += reading.estimated_kg;
+        state.flagged += reading.flagged != 0;
         state.sum += raw;
         if (++state.count == conversions_per_average) {
             const double mean = static_cast<double>(state.sum) / conversions_per_average;
             averaged_readings_[motor] = {mean, (mean - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                          std::chrono::steady_clock::now()};
             auto& batch = averaged_readings_[motor];
-            batch.flagged = state.estimate.flagged;
-            batch.estimated_kg = state.estimate.finish(batch.kg);
+            batch.flagged = state.flagged;
+            batch.estimated_kg = state.validated_sum / conversions_per_average;
             state.sum = 0;
+            state.validated_sum = 0;
+            state.flagged = 0;
             state.count = 0;
         }
     }

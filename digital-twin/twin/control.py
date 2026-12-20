@@ -41,7 +41,7 @@ class Feedback:
         self.port = port
         self.stop_event = threading.Event()
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        name = f"spirob-hx711-{os.geteuid()}-{port}"
+        name = f"spirob-hx711-v2-{os.geteuid()}-{port}"
         self.address = "\0" + name if sys.platform == "linux" else "/tmp/" + name + ".sock"
         self.socket.bind(self.address)
         self.socket.listen(1)
@@ -83,7 +83,7 @@ class Feedback:
             if connection is not None:
                 stamp = time.clock_gettime_ns(clock)
                 try:
-                    connection.sendall(b"".join(struct.pack("=Qqd", i, stamp, float(value))
+                    connection.sendall(b"".join(struct.pack("=QqddQ", i, stamp, float(value), float(value), 0)
                                                 for i, value in enumerate(measured)))
                 except OSError:
                     connection.close()

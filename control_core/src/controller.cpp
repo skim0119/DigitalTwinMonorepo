@@ -102,6 +102,7 @@ struct Channel {
     std::thread thread;
     Reading reading;
     bool pending = false;
+    Clock::time_point verify_by{};
     Clock::time_point last_usable{};
     int samples_to_recover = 0;
     double target = 0, force = 0, speed = 0;
@@ -128,6 +129,7 @@ class Controller {
     std::unique_ptr<Gpio> gpio;
     std::thread acquisition, telemetry;
     int receiver = -1;
+    std::atomic<unsigned> inhibited{0}; // One bit per unresolved overload.
     std::atomic<bool> stopping{false};
     std::atomic<const char*> fault{nullptr};
     char tension_fault[160]{};
@@ -173,8 +175,8 @@ class Controller {
 
     void receive() {
         while (!stopping) {
-            struct Frame { uint64_t motor; int64_t ns; double force; } frame{};
-            static_assert(sizeof(Frame) == 24);
+            struct Frame { uint64_t motor; int64_t ns; double raw, force; uint64_t disposition; } frame{};
+            static_assert(sizeof(Frame) == 40);
             const auto n = recv(receiver, &frame, sizeof(frame), MSG_WAITALL);
             if (n < 0 && errno == EINTR) continue;
             if (n != sizeof(frame)) {
@@ -185,7 +187,8 @@ class Controller {
             Reading reading{Clock::time_point(std::chrono::duration_cast<Clock::duration>(
                                 std::chrono::nanoseconds(frame.ns))), frame.force};
             if (frame.motor >= channels.size() || frame.ns < 0 || reading.stamp > Clock::now() ||
-                !std::isfinite(frame.force)) {
+                !std::isfinite(frame.force) || !std::isfinite(frame.raw) || frame.disposition > 2 ||
+                (frame.disposition != 1 && frame.raw != frame.force)) {
                 fail("Invalid HX711 feedback");
                 return;
             }
@@ -193,17 +196,31 @@ class Controller {
             auto& channel = channels[i];
             std::unique_lock lock(channel.mutex);
             if (reading.stamp == channel.reading.stamp) continue;
-            if (reading.stamp != Clock::time_point{} && reading.force >= max_force) {
+            const bool verifying = channel.verify_by != Clock::time_point{};
+            if (verifying && (Clock::now() >= channel.verify_by || reading.stamp <= channel.reading.stamp)) {
+                fail("HX711 overload could not be verified");
+                return;
+            }
+            const bool suspect = frame.disposition == 1 && frame.raw >= max_force;
+            if (reading.stamp != Clock::time_point{} &&
+                (reading.force >= max_force || (verifying && frame.raw >= max_force))) {
                 std::snprintf(tension_fault, sizeof(tension_fault),
                               "Measured tension reached the configured limit on motor %zu "
                               "(tendon_%zu): unfiltered %.9g kgf, limit %.9g kgf",
-                              i, i + 1, reading.force, max_force);
+                              i, i + 1, frame.raw, max_force);
                 fail(tension_fault);
                 return;  // Keep the published fault message immutable.
             }
             if (channel.pending) {
                 fail("HX711 feedback overrun");
                 return;
+            }
+            if (suspect && reading.stamp != Clock::time_point{}) {
+                inhibited.fetch_or(1u << i);
+                channel.verify_by = reading.stamp + pause_age;
+            } else if (verifying) {
+                channel.verify_by = {};
+                inhibited.fetch_and(~(1u << i));
             }
             if (reading.stamp == Clock::time_point{}) {
                 channel.samples_to_recover = 2;
@@ -221,9 +238,6 @@ class Controller {
         auto& channel = channels[i];
         Clock::time_point last_sample_stamp{}, last_step{}, earliest_step_edge{}, rate_update = Clock::now();
         double integral = 0, filtered = 0, output = 0, force_rate = 0, applied_rate = 0;
-        std::array<double, 5> amplitudes{};
-        size_t next = 0, count = 0;
-        bool above_threshold = false;
         int active_direction = 0, dir_pin_direction = 0;
         bool sensor_paused = false;
         std::unique_lock lock(channel.mutex);
@@ -233,6 +247,10 @@ class Controller {
             rate_update = now;
             const auto reading = channel.reading;
             channel.pending = false;
+            if (channel.verify_by != Clock::time_point{} && now >= channel.verify_by) {
+                fail("HX711 overload could not be verified");
+                break;
+            }
             if (expires != Clock::time_point{} && now >= expires && (!manual || channel.manual_rate != 0)) {
                 fail("Motion command expired");
                 break;
@@ -255,7 +273,9 @@ class Controller {
                     channel.speed = 0;
                     applied_rate = force_rate = 0;
                     channel.terms = {};
-                    if (allow_missing_sensors) {
+                    if (channel.verify_by != Clock::time_point{}) {
+                        channel.wake.wait_until(lock, std::min(expires, channel.verify_by));
+                    } else if (allow_missing_sensors) {
                         integral = output = 0;
                         active_direction = 0;
                         channel.wake.wait_until(lock, expires);
@@ -272,26 +292,7 @@ class Controller {
                     std::chrono::duration<double>(reading.stamp - last_sample_stamp).count();
                 sensor_paused = false;
                 const double previous_measured = std::max(0.0, filtered);
-                // receive() has already checked the raw conversion against max_force.
-                if (dt <= 0 || reading.stamp - last_sample_stamp >= pause_age) {
-                    next = count = 0;
-                    above_threshold = false;
-                }
-                // Compare against prior conversions only. Hold at most one update
-                // so a sustained change cannot leave the PID on an old reading.
-                const double amplitude = std::abs(reading.force);
-                bool high = false;
-                if (count == amplitudes.size()) {
-                    auto sorted = amplitudes;
-                    std::sort(sorted.begin(), sorted.end());
-                    high = amplitude >= 4.0 * sorted[2] && amplitude > 0;
-                }
-                if (!high || above_threshold)
-                    filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
-                above_threshold = high;
-                amplitudes[next] = amplitude;
-                next = (next + 1) % amplitudes.size();
-                count = std::min(count + 1, amplitudes.size());
+                filtered = dt <= 0 ? reading.force : filtered + alpha * (reading.force - filtered);
                 last_sample_stamp = reading.stamp;
                 channel.force = filtered;
                 if (channel.has_target && expires != Clock::time_point{}) {
@@ -360,6 +361,10 @@ class Controller {
                     speed = applied_rate;
                 }
             }
+            if (speed > 0 && inhibited.load()) {
+                speed = applied_rate = 0;
+                wake_deadline = std::min(wake_deadline, now + 1ms);
+            }
             const int direction = speed > 0 ? 1 : -1;
             channel.speed = 0;
             if (std::abs(speed) >= 0.3 &&
@@ -375,7 +380,7 @@ class Controller {
                         earliest_step_edge = Clock::now() + edge_guard;
                         continue;
                     }
-                    if (stopping || Clock::now() >= wake_deadline) continue;
+                    if (stopping || (direction > 0 && inhibited.load()) || Clock::now() >= wake_deadline) continue;
                     gpio->write(step_pin, true);
                     last_step = Clock::now();
                     while (Clock::now() - last_step < edge_guard) {}
@@ -444,7 +449,7 @@ public:
                 if (receiver < 0) throw std::runtime_error("Cannot open HX711 feedback socket");
                 sockaddr_un address{};
                 address.sun_family = AF_UNIX;
-                std::string name = "spirob-hx711-" + std::to_string(geteuid()) + "-" + std::to_string(port);
+                std::string name = "spirob-hx711-v2-" + std::to_string(geteuid()) + "-" + std::to_string(port);
 #ifdef __linux__
                 name.insert(0, 1, '\0');
 #else

@@ -1,25 +1,25 @@
 #include "spike-estimate.hpp"
 #include <cassert>
-#include <numeric>
 
 int main() {
     SpikeEstimate filter;
-    auto batch = [&](std::array<double,5> values, unsigned flags, double expected) {
-        for (double x : values) filter.observe(x);
-        assert(filter.flagged == flags);
-        double mean = std::accumulate(values.begin(), values.end(), 0.) / values.size();
-        double result = filter.finish(mean);
-        assert(std::abs(result - expected) < 1e-9);
+    auto check = [&](double raw, unsigned disposition, double validated) {
+        assert(filter.observe(raw) == disposition);
+        assert(filter.validated == validated);
     };
-    batch({.5,.5,.5,.5,.5},0,.5);
-    batch({.5,.5,.5,.5,1.99},0,.798);
-    batch({2,.5,.5,.5,.5},1,.5);
-    batch({6.041,123.238,.5,.5,.5},2,.5);
-    batch({.5,.5,.5,.5,-3},1,.5);
-    batch({3,.5,.5,.5,.5},1,.5);
-    // A real two-conversion overload disappears from the estimate too.
-    batch({.5,3,3,.5,.5},2,.5);
-    batch({.5,.5,.5,.5,.5},0,.5);
-    batch({3,3,3,.5,.5},3,2.);
-    batch({3,3,3,3,3},0,3.);
+    for (int i = 0; i < 5; ++i) check(.5, 0, .5);
+    check(2, 1, .5); // Exact boundary
+    check(.5, 0, .5);
+    check(-3, 1, .5);
+    check(.5, 0, .5);
+    check(1.99, 0, 1.99);
+    filter = {};
+    for (int i = 0; i < 5; ++i) check(-.025, 0, -.025);
+    check(20.93125, 1, -.025);
+    check(-.024, 0, -.024);
+    check(20, 1, -.024);
+    check(21, 2, 21);
+    check(22, 0, 22); // Median has followed the step
+    filter = {};
+    check(20, 0, 20); // No suppression during warmup
 }
