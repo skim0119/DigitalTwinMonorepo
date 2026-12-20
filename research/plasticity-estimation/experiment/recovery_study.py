@@ -22,6 +22,58 @@ DESIGN = (
 )
 
 
+class ThreeMarkerGuard(CycleGuard):
+    """Only for a physically removed L3 cluster. Never auto-select on dropout."""
+
+    markers = ("arm_base", "arm_L1", "arm_tip")
+
+    def update(self, entry, now):
+        if any(b["name"] == "arm_L3" for b in entry["bodies"]):
+            raise RuntimeError("Unexpected L3 in three-marker configuration")
+        super().update(entry, now)
+
+    def geometry(self, a):
+        from scipy.spatial.transform import Rotation
+
+        r = Rotation.from_quat(a[:, 3:])
+        p = r[0].inv().apply((a[2, :3] - a[0, :3]) * 1000)
+        rel = r[:2].inv() * r[2]
+        spans = np.linalg.norm(np.diff(a[:, :3], axis=0), axis=1) * 1000
+        if self.origin is None:
+            self.origin = p, rel, spans
+        travel = np.linalg.norm(p - self.origin[0])
+        angle = np.max(np.degrees((self.origin[1].inv() * rel).magnitude()))
+        shortening = self.origin[2] - spans
+        radius = np.linalg.norm(p[:2])
+        if (
+            (spans > [59, 219]).any()
+            or (spans < [50, 190]).any()
+            or (shortening > 4).any()
+            or angle > 26
+            or travel > 70
+            or radius > 75
+            or p[2] > -235
+        ):
+            raise RuntimeError(
+                f"Three-marker motion limit {spans} {angle} {travel} {p}"
+            )
+        self.factor = float(
+            np.clip(
+                min(
+                    1.0,
+                    1 - (spans[0] - 58.35) * 0.55,
+                    1 - (max(shortening) - 2) * 0.4,
+                    1 - (travel - 52) * 0.035,
+                    1 - (radius - 56) * 0.04,
+                    1 - (angle - 12) * 0.08,
+                    1 - (p[2] + 240) * 0.1,
+                ),
+                0.35,
+                1.0,
+            )
+        )
+
+
 def schedule(block):
     if block not in (1, 2):
         raise ValueError("Expected block 1 or 2")
@@ -101,6 +153,9 @@ def main():
     )
     ap.add_argument("--block", type=int, choices=(1, 2), default=1)
     ap.add_argument("--log", type=Path)
+    ap.add_argument(
+        "--l3-removed", action="store_true", help="Only with L3 physically removed"
+    )
     args = ap.parse_args()
     if args.mode == "score":
         if not args.log:
@@ -121,8 +176,14 @@ def main():
 
     dest = Path.home() / "plasticity-estimation" / "recovery"
     dest.mkdir(parents=True, exist_ok=True)
+    guard = ThreeMarkerGuard() if args.l3_removed else CycleGuard()
+
+    def collect(rig):
+        rig.log(dict(kind="marker_layout", names=list(guard.markers)))
+        record(rig, steps, False, cycles=guard)
+
     run_on_hardware(
-        lambda rig: record(rig, steps, False, cycles=CycleGuard()),
+        collect,
         actions=np.stack([u - BASE for _, _, u in steps]),
         mode=f"recovery-study-b{args.block}",
         data=dest,
