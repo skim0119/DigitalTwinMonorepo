@@ -19,7 +19,7 @@ import warp as wp
 from board_http import Handler as BoardHandler
 from environment import colliders, scene_data
 from rotations import inverse, rotate
-from scene_cli import serve_scene
+from scene_tui import serve_scene
 from simulation import build_simulation
 from spirob.config import load_config
 from visualization.interactive import InteractiveView

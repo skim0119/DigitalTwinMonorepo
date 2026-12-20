@@ -115,7 +115,7 @@ key-based Docker access, or substitute `local` for local Docker. The terminal
 panel uses Python 3.9+ with curses and needs no extra network port.
 
 ```sh
-python3 digital-twin/scene_cli.py kole
+python3 digital-twin/scene_tui.py kole
 ```
 
 For the first box, press **Space** then **Enter**. Keep the panel open
@@ -144,13 +144,13 @@ off stays in the preset list and leaves the simulation entirely.
 
 The [default presets](scene-presets.json) use the same format as the Viser
 scene download. To use your own objects, including embedded meshes, run
-`python3 digital-twin/scene_cli.py kole --presets /path/to/scene.json`.
+`python3 digital-twin/scene_tui.py kole --presets /path/to/scene.json`.
 Use distinct names for objects you want to control separately.
 
 ### Script individual changes
 
 Single commands are also available for scripts, for example
-`python3 digital-twin/scene_cli.py kole box --size 30 60 60 --at 35 0 -180`.
+`python3 digital-twin/scene_tui.py kole box --size 30 60 60 --at 35 0 -180`.
 Use `list` to inspect the scene and `remove box` to remove the named object.
 Dimensions and XYZ positions use mm. Use `--rotate RX RY RZ` in degrees.
 Primitives default to contact on. Add `--no-contact` for a visual reference.

@@ -1,374 +1,141 @@
-"""Persistent keyboard controls for named, fixed twin objects (standard library only)."""
-from concurrent.futures import ThreadPoolExecutor
-import curses
-import hashlib
+"""Edit the running Docker twin over SSH. Changes reset the idle simulated arm."""
+import argparse
+import base64
+from concurrent.futures import Future, TimeoutError
 import json
-import math
 from pathlib import Path
-import re
+import socket
+import socketserver
 import subprocess
 import sys
-import tempfile
-import time
-
-ROOT = Path(__file__).resolve().parent
-PRESETS = ROOT / "scene-presets.json"
-CACHE = ROOT.parent / "data" / "digital-twin" / "scene-tui"
-FIELDS = ("X mm", "Y mm", "Z mm", "RX deg", "RY deg", "RZ deg", "Scale")
-SIZES = {"Box": ("size_mm",), "Sphere": ("radius_mm",),
-         "Cylinder": ("radius_mm", "height_mm"), "Capsule": ("radius_mm", "height_mm"),
-         "OBJ": ("mm_per_unit",), "STL": ("mm_per_unit",)}
-DEFAULTS = dict(position_mm=[55, 0, -180], rotation_deg=[0, 0, 0], size_mm=[30, 60, 60],
-                radius_mm=15, height_mm=100, mm_per_unit=1, visible=True, contact=True,
-                friction=.4, proxy="Bounding box")
+import threading
 
 
-def palette(path):
-    data = json.loads(path.read_bytes())
-    objects = data.get("objects") if isinstance(data, dict) else None
-    if (not isinstance(objects, list) or data.get("version") != 1
-            or not 1 <= len(objects) <= 32):
-        raise ValueError("Use a version 1 scene with 1–32 presets")
-    result = {}
-    for item in objects:
-        name = item.get("name") if isinstance(item, dict) else None
-        if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9 _-]{1,48}", name)
-                or name in result or item.get("kind") not in tuple(SIZES)):
-            raise ValueError("Each preset needs a unique name and a supported shape")
-        result[name] = {**DEFAULTS, **item}
-        preset = result[name]
-        for key in ("position_mm", "rotation_deg", *SIZES[item["kind"]]):
-            vector = key in ("position_mm", "rotation_deg", "size_mm")
-            values = preset[key] if vector else [preset[key]]
-            if (not isinstance(values, list) or len(values) != (3 if vector else 1)
-                    or not all(type(v) in (float, int) and math.isfinite(v) for v in values)):
-                raise ValueError(f"Invalid {key} for {name}")
-        if item["kind"] in ("STL", "OBJ") and not isinstance(item.get("mesh_base64"), str):
-            raise ValueError(f"Missing mesh data for {name}")
-    return result
+# Linux abstract socket scoped to this container's network namespace.
+ADDRESS = "\0spirob-scene"
+LIMIT = 24 * 1024**2
 
 
-def cache_path(host, path):
-    safe = re.sub("[^a-zA-Z0-9_.-]", "_", host)
-    suffix = "" if path == PRESETS else "-" + hashlib.sha256(str(path).encode()).hexdigest()[:12]
-    return CACHE / (safe + suffix + ".json")
-
-
-def save(path, states):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
-        json.dump(states, output, allow_nan=False, indent=2)
-    Path(output.name).replace(path)
-
-
-def initial(item):
-    return dict(enabled=False, visible=item["visible"], contact=item["contact"],
-                values=[*item["position_mm"], *item["rotation_deg"], 1.])
-
-
-def transformed(item, state):
-    values = state["values"]
-    scale = values[6]
-    result = dict(item, visible=state["visible"], contact=state["contact"],
-                  position_mm=values[:3], rotation_deg=values[3:6])
-    for field in SIZES[item["kind"]]:
-        size = item[field]
-        result[field] = ([round(x * scale, 9) for x in size] if isinstance(size, list)
-                         else round(size * scale, 9))
-    return result
-
-
-def same_object(item, live):
-    if not item or not live:
-        return item is live
-    fields = ("kind", "visible", "contact", "position_mm", "rotation_deg", "friction",
-              *SIZES[item["kind"]])
-    if any(item[key] != live.get(key) for key in fields):
-        return False
-    if item.get("mesh_base64"):
-        digest = hashlib.sha256(item["mesh_base64"].encode()).hexdigest()
-        return live.get("mesh_id") == digest and live.get("proxy") == item["proxy"]
-    return True
-
-
-class Panel:
-    def __init__(self, host, path, cache):
-        self.host, self.cache = host, cache
-        self.items = palette(path)
-        self.names = list(self.items)
-        self.states = {name: initial(item) for name, item in self.items.items()}
-        self.fresh = set(self.names)
-        self.touched = set()
-        if cache.exists():
-            stored = json.loads(cache.read_bytes())
-            if not isinstance(stored, dict):
-                raise ValueError(f"Invalid scene cache in {cache}")
-            for name in self.names:
-                if name in stored:
-                    state = stored[name]
-                    if (not isinstance(state, dict)
-                            or any(type(state.get(k)) is not bool for k in ("enabled", "visible", "contact"))
-                            or not isinstance(state.get("values"), list) or len(state["values"]) != 7
-                            or not all(type(v) in (int, float) and math.isfinite(v) for v in state["values"])
-                            or state["values"][6] <= 0):
-                        raise ValueError(f"Invalid saved transform for {name} in {cache}")
-                    self.states[name] = state
-                    if state.pop("pending", False):
-                        self.touched.add(name)
-                    self.fresh.remove(name)
-        self.live = None
-        self.index = self.field = 0
-        self.step = 1
-        self.entry = None
-        self.message = "Connecting to the twin…"
-        self.applying = False
-
-    @property
-    def name(self):
-        return self.names[self.index]
-
-    def update_live(self, result):
-        self.live = {item["name"]: item for item in result["objects"]}
-        for name in self.fresh:
-            obj = self.live.get(name)
-            if obj and obj["kind"] == self.items[name]["kind"]:
-                self.states[name] = dict(initial(obj), enabled=True)
-        self.fresh.clear()
-
-    def persist(self):
-        save(self.cache, {name: dict(state, pending=name in self.touched)
-                          for name, state in self.states.items()})
-
-    def changes(self):
-        changes = {}
-        if self.live is not None:
-            for name, item in self.items.items():
-                state = self.states[name]
-                before = self.live.get(name)
-                if before is not None and name not in self.touched:
-                    continue
-                after = transformed(item, state) if state["enabled"] else None
-                if not same_object(after, before):
-                    changes[name] = dict(before=before, after=after)
-        return changes
-
-    def adjust(self, value):
-        maximum = 10000 if self.field < 3 else 36000
-        if not math.isfinite(value) or abs(value) > maximum or (self.field == 6 and value < .0001):
-            raise ValueError("Out of range. Scale must be positive.")
-        self.states[self.name]["values"][self.field] = round(value, 6)
-
-    def key(self, key):
-        state = self.states[self.name]
-        enter = key in (10, 13, curses.KEY_ENTER)
-        if self.entry is not None:
-            if key == 27:
-                self.entry = None
-                return
-            if not enter:
-                if key in (8, 127, curses.KEY_BACKSPACE):
-                    self.entry = self.entry[:-1]
-                elif 0 <= key < 128 and chr(key) in "-.0123456789" and len(self.entry) < 14:
-                    self.entry += chr(key)
-                return
-            entry, self.entry = self.entry, None
-            self.adjust(float(entry))
-        elif key == ord("q"):
-            return "quit"
-        elif key in (curses.KEY_UP, curses.KEY_DOWN):
-            self.index = (self.index + (1 if key == curses.KEY_DOWN else -1)) % len(self.names)
-            return
-        elif key in (curses.KEY_LEFT, curses.KEY_RIGHT, 9):
-            self.field = (self.field + (-1 if key == curses.KEY_LEFT else 1)) % len(FIELDS)
-            return
-        elif key in (ord("["), ord("]")):
-            self.step = max(0, min(2, self.step + (1 if key == ord("]") else -1)))
-            return
-        elif key == ord("e"):
-            self.entry = ""
-            return
-        elif enter:
-            if self.live is None:
-                self.message = "Waiting for connection. Press Enter again when online."
-            elif not self.changes():
-                self.message = "No changes to apply. Space turns the selected preset on."
-            elif not self.applying:
-                return "apply"
-            return
-        elif key in (ord(" "), ord("c"), ord("v")):
-            field = {ord(" "): "enabled", ord("c"): "contact", ord("v"): "visible"}[key]
-            state[field] = not state[field]
-        elif key == ord("r"):
-            state["values"] = initial(self.items[self.name])["values"]
-        elif key in (ord("+"), ord("="), ord("-")):
-            self.adjust(state["values"][self.field] + (-1 if key == ord("-") else 1) * self.increment())
-        else:
-            return
-        self.fresh.discard(self.name)
-        self.touched.add(self.name)
-        self.persist()
-        self.message = "Saved locally. Enter applies all marked changes." if state["enabled"] else (
-            "Saved locally. This object is off.")
-
-    def increment(self):
-        return ((.01, .05, .25) if self.field == 6 else (.1, 1., 10.))[self.step]
-
-    def draw(self, screen):
-        height, width = screen.getmaxyx()
-        screen.erase()
-
-        def line(y, x, text, style=0):
-            if y < height and x < width - 1:
-                screen.addnstr(y, x, text, width - x - 1, style)
-
-        if height < 18 or width < 65:
-            line(0, 0, "Resize to 65 x 18 or larger.  q quit")
-            screen.refresh()
-            return
-        accent = curses.color_pair(1) | curses.A_BOLD
-        changes = self.changes()
-        status = "APPLYING" if self.applying else "OFFLINE" if self.live is None else "CONNECTED"
-        line(0, 1, f"SPIROB   /   {self.host}", accent)
-        line(0, width - 13, status, accent)
-        line(2, 1, "  PRESET                  LOCAL     LIVE     VISIBLE   CONTACT", curses.A_DIM)
-        rows = min(len(self.names), height - 13)
-        offset = max(0, min(self.index - rows // 2, len(self.names) - rows))
-        for i in range(offset, offset + rows):
-            name = self.names[i]
-            state = self.states[name]
-            active = "?" if self.live is None else "on" if name in self.live else "off"
-            label = "*" if name in changes else " "
-            text = (f"{label} {name[:22]:24}{'on' if state['enabled'] else 'off':10}{active:9}"
-                    f"{'yes' if state['visible'] else 'no':10}{'yes' if state['contact'] else 'no'}")
-            line(3 + i - offset, 1, text.ljust(width-2), curses.A_REVERSE if i == self.index else 0)
-        y = rows + 4
-        item = transformed(self.items[self.name], self.states[self.name])
-        if item["kind"] == "Box":
-            size = " x ".join(f"{v:g}" for v in item["size_mm"]) + " mm"
-        elif item["kind"] in ("STL", "OBJ"):
-            size = f"{item['mm_per_unit']:g} mm/unit"
-        else:
-            size = f"R {item['radius_mm']:g} mm"
-            if item["kind"] != "Sphere":
-                size += f"  H {item['height_mm']:g} mm"
-        line(y, 1, f"{self.name}  /  {size}"[:width-20], accent)
-        line(y, width - 18, f"Step  {self.increment():g}")
-        values = self.states[self.name]["values"]
-        for i, (name, value) in enumerate(zip(FIELDS, values)):
-            x = 1 + 9 * i
-            line(y+1, x, name.center(8), curses.A_DIM)
-            line(y+2, x, f"{value:^8.6g}", curses.A_REVERSE if i == self.field else curses.A_BOLD)
-        line(y+4, 1, f"Set {FIELDS[self.field]}  {self.entry}_   Enter accept   Esc cancel"
-             if self.entry is not None else self.message, accent)
-        line(y+5, 1, "Up/down object   Space on/off   v visible   c contact   q quit")
-        line(y+6, 1, "Left/right field   +/- adjust   [ ] step   e value   r reset")
-        line(y+7, 1, f"Enter  Apply {len(changes)} marked (*) and reset idle arm", curses.A_BOLD)
-        screen.refresh()
-
-
-class Connection:
-    """One JSON request at a time, on a worker so SSH never blocks the keyboard."""
-    def __init__(self, command):
-        self.command = command
-        self.process = None
-
-    def close(self):
-        if self.process:
-            self.process.terminate()
+def serve_scene(stack, editor):
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(15)
+            future = Future()
             try:
-                self.process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-            self.process.stdin.close()
-            self.process.stdout.close()
-            self.process = None
-
-    def send(self, request):
-        if not self.process or self.process.poll() is not None:
-            self.close()
-            self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.DEVNULL)
-        data = json.dumps(request, allow_nan=False, separators=(",", ":")).encode()
-        self.process.stdin.write(data + b"\n")
-        self.process.stdin.flush()
-        line = self.process.stdout.readline()
-        if not line:
-            raise OSError("Connection closed. Check SSH and Docker.")
-        return json.loads(line)
-
-
-def dashboard(screen, panel, connection):
-    screen.timeout(100)
-    if curses.has_colors():
-        curses.use_default_colors()
-        curses.init_pair(1, curses.COLOR_CYAN, -1)
-    try:
-        curses.curs_set(0)
-    except curses.error:
-        pass
-    pool = ThreadPoolExecutor(max_workers=1)
-    pending = None
-    refresh = 0
-    submit = None
-    try:
-        while True:
-            if pending and pending.done():
-                try:
-                    result = pending.result()
-                    if "error" in result:
-                        panel.message = result["error"]
-                    else:
-                        if panel.applying:
-                            panel.message = "Applied. The twin kept its previous pause state."
-                        elif panel.live is None:
-                            panel.message = "Connected. Changes stay local until Enter."
-                        panel.update_live(result)
-                        if panel.applying:
-                            panel.touched.intersection_update(panel.changes())
-                            panel.persist()
-                except (OSError, ValueError) as exc:
-                    connection.close()
-                    panel.live = None
-                    panel.message = f"Retrying. {exc}"
-                pending = None
-                refresh = time.monotonic() + 3
-                panel.applying = False
-            if not pending and (submit or time.monotonic() >= refresh):
-                if submit and panel.live is not None:
-                    request = dict(action="patch", changes=submit)
-                    panel.applying = True
-                    panel.message = "Applying scene…"
+                data = self.rfile.read(LIMIT + 1)
+                if len(data) > LIMIT:
+                    raise ValueError("Scene input exceeds 24 MiB")
+                editor.pending.put(("cli", (json.loads(data), future)))
+                response = future.result(timeout=120)
+            except TimeoutError:
+                if future.cancel():
+                    response = {"error": "Scene request timed out before processing"}
                 else:
-                    request = dict(action="status")
-                pending = pool.submit(connection.send, request)
-                submit = None
-            panel.draw(screen)
-            key = screen.getch()
-            if key == -1:
-                continue
-            try:
-                command = panel.key(key)
-                if command == "quit":
-                    break
-                if command == "apply":
-                    submit = panel.changes()
-            except (ValueError, OSError) as error:
-                panel.message = str(error)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-        connection.close()
+                    response = {"error": "Still applying scene. Check with list."}
+            except Exception as error:
+                response = {"error": str(error)}
+            self.wfile.write(json.dumps(response).encode())
+
+    server = stack.enter_context(socketserver.UnixStreamServer(ADDRESS, Handler))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    stack.callback(worker.join)
+    stack.callback(server.shutdown)
 
 
-def run(host, command, path=None):
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise SystemExit("Use an interactive terminal to open the scene panel.")
-    path = path.resolve() if path else PRESETS
-    panel = Panel(host, path, cache_path(host, path))
-    if command[0] == "ssh":
-        command[1:1] = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=10",
-                        "-o", "ServerAliveCountMax=2"]
+def exchange(data):
+    """Run inside the container. Only JSON crosses the socket."""
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(150)
+        client.connect(ADDRESS)
+        client.sendall(data)
+        client.shutdown(socket.SHUT_WR)
+        with client.makefile("rb") as reply:
+            return json.load(reply)
+
+
+def parse_request(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", help="SSH host, or 'local' for local Docker")
+    parser.add_argument("--presets", type=Path, help="Use a saved scene JSON as the terminal palette")
+    commands = parser.add_subparsers(dest="action")
+    commands.add_parser("tui", help="Open the persistent scene controls (default)")
+    commands.add_parser("list", help="Show applied objects")
+    commands.add_parser("remove").add_argument("name")
+    commands.add_parser("load", help="Replace the scene from JSON").add_argument("file", type=Path)
+    for kind in ("box", "sphere", "cylinder", "capsule", "mesh"):
+        cmd = commands.add_parser(kind, help="Add or update by name")
+        cmd.add_argument("--name", default=kind)
+        cmd.add_argument("--at", nargs=3, type=float, default=[35, 0, -180], metavar=("X", "Y", "Z"))
+        cmd.add_argument("--rotate", nargs=3, type=float, default=[0, 0, 0], metavar=("RX", "RY", "RZ"))
+        cmd.add_argument("--contact", action=argparse.BooleanOptionalAction, default=kind != "mesh")
+        cmd.add_argument("--friction", type=float, default=.4)
+        if kind == "mesh":
+            cmd.add_argument("file", type=Path)
+            cmd.add_argument("--mm-per-unit", type=float, default=1.)
+            cmd.add_argument("--hull", action="store_true")
+        elif kind == "box":
+            cmd.add_argument("--size", nargs=3, type=float, default=[30, 60, 60], metavar=("X", "Y", "Z"))
+        else:
+            cmd.add_argument("--radius", type=float, default=15.)
+            if kind != "sphere":
+                cmd.add_argument("--height", type=float, default=100.)
+    args = parser.parse_args(argv)
+    if args.action in (None, "tui"):
+        return args.host, {"action": "tui", "presets": args.presets}
+    if args.action == "list":
+        return args.host, {"action": "list"}
+    if args.action == "remove":
+        return args.host, {"action": "remove", "name": args.name}
+    if args.action == "load":
+        return args.host, {"action": "load", "scene": json.loads(args.file.read_bytes())}
+    item = dict(kind=args.action.title(), name=args.name, position_mm=args.at,
+                rotation_deg=args.rotate, contact=args.contact, friction=args.friction)
+    for dim in ("size", "radius", "height"):
+        if hasattr(args, dim):
+            item[dim + "_mm"] = getattr(args, dim)
+    if args.action == "mesh":
+        ext = args.file.suffix[1:].upper()
+        if ext not in ("OBJ", "STL") or args.file.stat().st_size > 8 * 1024**2:
+            parser.error("Expected an STL or OBJ up to 8 MiB")
+        item.update(kind=ext, mm_per_unit=args.mm_per_unit,
+                    proxy="Convex hull" if args.hull else "Bounding box",
+                    mesh_base64=base64.b64encode(args.file.read_bytes()).decode())
+    return args.host, {"action": "put", "object": item}
+
+
+def relay_command(host, mode):
+    command = ["docker", "exec", "-i", "digital-twin-twin-1", "python", "-m", "scene_tui", mode]
+    if host != "local":
+        command = ["ssh", "-T", "-o", "ConnectTimeout=6", "--", host, *command]
+    return command
+
+
+def main(argv):
+    if argv == ["--stream"]:
+        # One SSH/Docker session per terminal. Release the twin socket after each request.
+        for line in sys.stdin.buffer:
+            print(json.dumps(exchange(line.rstrip(b"\n"))), flush=True)
+        return
+    if argv == ["--relay"]:
+        result = exchange(sys.stdin.buffer.read(LIMIT + 1))
+        if "error" in result:
+            raise SystemExit(result["error"])
+        print(json.dumps(result, indent=2))
+        return
+    host, request = parse_request(argv)
+    if request["action"] == "tui":
+        from scene_panel import run
+        return run(host, relay_command(host, "--stream"), request["presets"])
+    command = relay_command(host, "--relay")
+    data = json.dumps(request, allow_nan=False, separators=(",", ":")).encode()
+    if len(data) > LIMIT:
+        raise ValueError("Scene input exceeds 24 MiB")
+    raise SystemExit(subprocess.run(command, input=data).returncode)
+
+
+if __name__ == "__main__":
     try:
-        curses.wrapper(dashboard, panel, Connection(command))
-    except KeyboardInterrupt:
-        pass
+        main(sys.argv[1:])
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc

@@ -12,7 +12,7 @@ import trimesh
 import warp as wp
 
 from environment import Asset, KINDS, colliders, load_scene, scene_data
-from scene_cli import parse_request
+from scene_tui import parse_request
 from simulation import build_simulation
 from spirob.config import load_config
 from visualization.contact_overlay import touching
