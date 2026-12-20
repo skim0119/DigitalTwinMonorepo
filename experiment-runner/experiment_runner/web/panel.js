@@ -403,7 +403,6 @@
     const tendon = document.querySelector('#preview-tendon');
     const cursor = document.querySelector('#preview-cursor');
     const time = document.querySelector('#preview-time');
-    const values = document.querySelector('#preview-values');
     const positionTitle = document.querySelector('#preview-position-title');
     const position = document.querySelector('#preview-position');
     const force = document.querySelector('#preview-force');
@@ -562,21 +561,8 @@
 
     function updateCursor() {
       if (!data || !data.rows.length) return;
-      const selected = Number(cursor.value), rows = data.rows;
-      let low = 0, high = rows.length;
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if (rows[middle][0] < selected) low = middle + 1; else high = middle;
-      }
-      const next = rows[Math.min(low, rows.length - 1)], previous = rows[Math.max(0, low - 1)];
-      const row = Math.abs(previous[0] - selected) <= Math.abs(next[0] - selected) ? previous : next;
-      const chosenBody = data.bodies.find(item => item.name === body.value);
-      const chosenTendon = data.tendons.find(item => item.name === tendon.value);
-      const parts = [];
-      if (chosenBody) parts.push(`${chosenBody.name}: ${chosenBody.axes.map(index => format(row[index])).join(', ')} m`);
-      if (chosenTendon) parts.push(`${chosenTendon.name}: target ${format(row[chosenTendon.target])} kgf, load ${format(row[chosenTendon.load])} kgf, ${format(row[chosenTendon.steps])} steps`);
+      const selected = Number(cursor.value);
       time.textContent = `${format(selected)} s`;
-      values.textContent = `Nearest sample at ${format(row[0])} s${parts.length ? ' · ' + parts.join(' · ') : ''}`;
       for (const item of cursorLines) {
         const at = item.x(selected);
         item.line.setAttribute('x1', at); item.line.setAttribute('x2', at);
