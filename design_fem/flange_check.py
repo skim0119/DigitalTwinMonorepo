@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.ndimage import minimum_filter1d
 
-from direct_stack import ANGLE, OUT, THICK, guide, taper
+from direct_stack import ANGLE, OUT, guide, taper
 from flange_stack import DRUMS, EDGES, NAME
 
 
@@ -53,7 +53,11 @@ def fold_support(c, angle=ANGLE / 2, edges=EDGES):
     amp = c.arch + c.wave
     slope = (c.drop + np.pi * amp * sine) / span
     twist = 4 * c.wave * fold / (c.hub + span * lo)
-    offset = THICK / 2 * (np.sqrt(1 + slope**2 + twist**2) - np.hypot(1, c.drop / span))
+    offset = (
+        c.thickness
+        / 2
+        * (np.sqrt(1 + slope**2 + twist**2) - np.hypot(1, c.drop / span))
+    )
     rise = offset - c.drop * (1 - hi) + amp * fold
     assert rise.max() < min(
         c.station - c.half - edges[c.number - 1], edges[c.number] - c.station - c.half

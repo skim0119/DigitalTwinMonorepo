@@ -119,12 +119,13 @@ def run(context):
             b.getPhysicalProperties(
                 F.CalculationAccuracy.VeryHighCalculationAccuracy
             ).volume
-            - 62.10581
+            - SPEC["volume"]
         )
         < 0.005
     )
     finish(app, d)
-    tendons(app, d)
+    if SPEC["routed"]:
+        tendons(app, d)
 
 
 def tint(app, d, name, rgb):

@@ -34,7 +34,7 @@ def contact(p):
     return np.array([lo, hi])
 
 
-def check():
+def check(cells=DRUMS):
     assert np.isclose(PROXIMAL + DISTAL, ANGLE)
     # Independently rebuild the curl by hinge rotations of the straight arm.
     directions = np.exp(1j * ANGLE * np.arange(COUNT))
@@ -44,7 +44,7 @@ def check():
     midpoints = np.r_[START, (EDGES[1:-2] + EDGES[2:-1]) / 2, END]
     assert np.allclose(taper(midpoints, DRUMS), [c.radius for c in DRUMS])
     result = []
-    for j, (a, b, p) in enumerate(zip(DRUMS, DRUMS[1:], EDGES[1:-1]), 1):
+    for j, (a, b, p) in enumerate(zip(cells, cells[1:], EDGES[1:-1]), 1):
         ray = -VERTICES[j] / abs(VERTICES[j])
         for s, c, axis in [(-1, a, DIRECTION[j - 1]), (1, b, DIRECTION[j])]:
             face = angle(s)
@@ -70,12 +70,12 @@ def check():
     return np.array(result)
 
 
-def probe_step():
+def probe_step(name=NAME):
     """Check the exported boundary on each side of every predicted stop."""
     gm.initialize()
     try:
         gm.option.setNumber("General.Terminal", 0)
-        (solid,) = gm.model.occ.importShapes(str(OUT / (NAME + ".step")))
+        (solid,) = gm.model.occ.importShapes(str(OUT / (name + ".step")))
         gm.model.occ.synchronize()
         assert solid[0] == 3
         for p in EDGES[1:-1]:

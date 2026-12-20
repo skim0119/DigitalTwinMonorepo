@@ -38,6 +38,8 @@ class Cell:
     drop: float
     arch: float
     wave: float
+    thickness: float = THICK
+    neck_wall: float = 0.86
 
     def surface(self, sign, dry, t, theta):
         # Unrolled four-lobe meridian. Lower cell face mirrors the upper, phased 45°.
@@ -48,10 +50,10 @@ class Cell:
         fold = np.sin(np.pi * t) ** 2
         slope = (self.drop + np.pi * a * np.sin(2 * np.pi * t)) / span
         twist = -4 * self.wave * fold * np.sin(phase) / r
-        half = THICK / 2 * np.sqrt(1 + slope * slope + twist * twist)
+        half = self.thickness / 2 * np.sqrt(1 + slope * slope + twist * twist)
         mid = (
             self.half
-            - THICK / 2 * np.hypot(1, self.drop / span)
+            - self.thickness / 2 * np.hypot(1, self.drop / span)
             - self.drop * (1 - t)
             + a * fold
         )
@@ -69,15 +71,27 @@ def cells():
     return result
 
 
-def chamber(i, z, R, h):
+def chamber(i, z, R, h, *, thickness=THICK, seal=0.0):
     g, d = guide(z + h)
-    cavity = g - d - max(0.80, 0.055 * R)
-    hub = 0.096 * R + 1.01
+    cavity = g - d - max(0.80, 0.055 * R, seal)
+    hub = max(0.096 * R + 1.01, airway(z - h) + seal)
     span = cavity - hub
     drop = min(0.245 * span, h - 1.39)
     # Limit curvature as the span shrinks instead of scaling the sealing wall.
     scale = min(span / 8.18, (span / 8.18) ** 2)
-    return Cell(i, z, R, h, hub, cavity, drop, 1.33 * scale, 0.55 * scale)
+    return Cell(
+        i,
+        z,
+        R,
+        h,
+        hub,
+        cavity,
+        drop,
+        1.33 * scale,
+        0.55 * scale,
+        thickness,
+        max(0.86, seal),
+    )
 
 
 CELLS = cells()
@@ -165,7 +179,9 @@ def drum(c, tapered, group, rim_builder=None):
     return faces, ports
 
 
-def assemble(group, tapered=False, joints=None, rim_builder=None):
+def assemble(
+    group, tapered=False, joints=None, rim_builder=None, *, start_z=None, end_z=LENGTH
+):
     last_top = last_port = None
     faces = []
     for i, c in enumerate(group):
@@ -176,6 +192,8 @@ def assemble(group, tapered=False, joints=None, rim_builder=None):
         faces.extend(part)
         if not i:
             z = 0 if c.number == 1 else c.station - 0.55 * c.radius
+            if start_z is not None:
+                z = start_z
             base = ring(c.hub, z)
             port = ring(airway(z), z)
             faces.extend([cap(base, port), loft(base, bottom), loft(port, inlet)])
@@ -187,12 +205,12 @@ def assemble(group, tapered=False, joints=None, rim_builder=None):
             )
             if joints is not None:
                 z = joints[i - 1]
-            neck = ring(airway(z) + 0.86, z)
+            neck = ring(airway(z) + c.neck_wall, z)
             faces.extend(
                 [loft(last_top, neck), loft(neck, bottom), loft(last_port, inlet)]
             )
         last_top, last_port = top, outlet
-    z = LENGTH if outlet is None else c.station + 0.55 * c.radius
+    z = end_z if outlet is None else c.station + 0.55 * c.radius
     tip = ring(c.hub, z)
     faces.append(loft(top, tip))
     if outlet is None:
@@ -214,11 +232,20 @@ def assemble(group, tapered=False, joints=None, rim_builder=None):
     return vol
 
 
-def build(group, name, tapered=False, joints=None, rim_builder=None):
+def build(
+    group,
+    name,
+    tapered=False,
+    joints=None,
+    rim_builder=None,
+    *,
+    start_z=None,
+    end_z=LENGTH,
+):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     gm.model.add(name)
-    vol = assemble(group, tapered, joints, rim_builder)
+    vol = assemble(group, tapered, joints, rim_builder, start_z=start_z, end_z=end_z)
     if rim_builder:
         # A conical face intersects each tendon bore along a nonplanar curve.
         cutters = []

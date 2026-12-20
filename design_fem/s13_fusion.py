@@ -1,5 +1,6 @@
 """Prepare the non-axisymmetric S13 base and a standalone Autodesk Fusion script."""
 
+import sys
 import json
 from pathlib import Path
 import numpy as np
@@ -9,7 +10,11 @@ from direct_stack import ANGLE, LENGTH, OUT, assemble, cap, occ, ring, taper
 from fusion16.profile import GUIDE_Y, GUIDE_OFFSETS, GUIDE_RADII
 from spiral_stack import COUNT, DRUMS, EDGES, END, START, angle, profile, relief, root
 
-FOLDER = OUT.parent / "s13"
+PRINT = "--print" in sys.argv
+if PRINT:
+    from s13_print import PARTS as DRUMS
+TAG = "S13P" if PRINT else "S13"
+FOLDER = OUT.parent / TAG.lower()
 FOLDER.mkdir(exist_ok=True)
 
 
@@ -83,7 +88,7 @@ def prepare():
     gm.model.add("S13 membrane core")
     vol = assemble(DRUMS, True, EDGES[1:-1], core_end)
     print("Core mm3", occ.getMass(3, vol))
-    gm.write(str(FOLDER / "S13-core.step"))
+    gm.write(str(FOLDER / f"{TAG}-core.step"))
     gm.finalize()
     generate()
 
@@ -96,12 +101,14 @@ def generate():
         offsets=GUIDE_OFFSETS,
         radii=GUIDE_RADII,
         length=LENGTH,
+        volume=67.25973 if PRINT else 62.10581,
+        routed=int(not PRINT),
     )
     source = Path(__file__).with_name("s13_native.py").read_text()
-    (FOLDER / "S13.py").write_text(
-        source.replace("SPEC = None", "SPEC = " + json.dumps(spec)).replace(
-            "DEFAULT_DIR = None", "DEFAULT_DIR = " + repr(str(FOLDER))
-        )
+    (FOLDER / f"{TAG}.py").write_text(
+        source.replace("S13", TAG)
+        .replace("SPEC = None", "SPEC = " + json.dumps(spec))
+        .replace("DEFAULT_DIR = None", "DEFAULT_DIR = " + repr(str(FOLDER)))
     )
 
 

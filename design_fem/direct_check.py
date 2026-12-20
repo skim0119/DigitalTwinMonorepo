@@ -11,16 +11,16 @@ NAME = "SpiRob-D20T" if TAPER else "SpiRob-D20"
 CORD = 0.39
 
 
-def export(name=NAME):
+def export(name=NAME, *, mesh_max=0.58, mesh_min=0.06, curvature=42):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
     occ = gm.model.occ
     body = occ.importShapes(str(OUT / (name + ".step")))
     occ.synchronize()
     for key, val in dict(
-        MeshSizeMax=0.58,
-        MeshSizeFromCurvature=42,
-        MeshSizeMin=0.06,
+        MeshSizeMax=mesh_max,
+        MeshSizeFromCurvature=curvature,
+        MeshSizeMin=mesh_min,
         MeshSizeExtendFromBoundary=0,
         Algorithm=6,
         MaxNumThreads2D=4,
