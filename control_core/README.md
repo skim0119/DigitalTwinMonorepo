@@ -156,6 +156,11 @@ they are changed again or the session ends.
 
 ### Manual jog
 
+Xbox and live board jogs use `manual_max_tightening_steps` in `pins.json`.
+Zero disables the cumulative tightening cap. Older configs without this key
+retain their shared cap. Manual mode has no HX711 overload protection or
+calibrated travel limits. A refreshed jog can continue while held.
+
 ```text
 controller.manual_command(motor: int, rate: float, target: int | None = None) -> int
 ```

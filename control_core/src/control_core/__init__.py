@@ -81,4 +81,6 @@ def _open_manual_controller(*, max_rate=None, motor=None):
     bounds = [(-2**31, 2**31 - 1)] * 6
     config = json.loads(Path("pins.json").read_text())
     return _open_controller(config, bounds, max_rate=max_rate, motor=motor,
-                            max_tightening_steps=config["max_tightening_steps"], manual_motion=True)
+                            max_tightening_steps=config.get("manual_max_tightening_steps",
+                                                           config["max_tightening_steps"]),
+                            manual_motion=True)
