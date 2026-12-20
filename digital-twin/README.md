@@ -82,18 +82,50 @@ applied scene and its mesh data. Only upload assets you intend to share with
 the twin host and its users. Import reads geometry only. Limits are 8 MiB
 and 100,000 triangles per mesh, 32 objects and 24 MiB per encoded scene.
 
-### Place an object from the terminal
+### Keep the scene controls open in a terminal
 
-From the repository root, pass an SSH host with Docker access or `local` for
-local Docker. The CLI sends JSON and local mesh bytes over standard input to
-the running twin. It needs Python 3.9 or newer and no additional network port.
+Run this from the repository root on your computer. Use an SSH host with
+key-based Docker access, or substitute `local` for local Docker. The terminal
+panel uses Python 3.9+ with curses and needs no extra network port.
 
 ```sh
-python3 digital-twin/scene_cli.py kole box --size 30 60 60 --at 35 0 -180
-python3 digital-twin/scene_cli.py kole list
-python3 digital-twin/scene_cli.py kole remove box
+python3 digital-twin/scene_cli.py kole
 ```
 
+For the first box, press **Space** then **Enter**. Keep the panel open
+alongside Viser. **Local** shows the desired state and **Live** shows which
+names are present on the twin. An asterisk marks a pending change.
+
+| Keys | Action |
+| --- | --- |
+| ↑ / ↓ | Select a box, sphere, cylinder, capsule or post |
+| Space | Turn the object on or off, keeping its settings |
+| v / c | Toggle visibility or contact independently |
+| ← / → | Select X, Y, Z (mm), RX, RY, RZ (degrees) or uniform scale |
+| + / − | Increase or decrease the selected value |
+| [ / ] | Change the adjustment step |
+| e | Type a value, then Enter to accept or Esc to cancel |
+| r | Restore the selected object's preset transform |
+| Enter | Apply all marked changes with one simulated arm reset |
+| q | Quit and leave the running scene in place |
+
+The panel saves edits locally as you make them in the Git-ignored
+`data/digital-twin/scene-tui/` directory, separately for each host and preset
+file. Reopening restores those settings. Enter applies them to the idle twin.
+The panel reconnects automatically and never submits edits on connection.
+Finish GUI edits and control sessions before applying. An object switched
+off stays in the preset list and leaves the simulation entirely.
+
+The [default presets](scene-presets.json) use the same format as the Viser
+scene download. To use your own objects, including embedded meshes, run
+`python3 digital-twin/scene_cli.py kole --presets /path/to/scene.json`.
+Use distinct names for objects you want to control separately.
+
+### Script individual changes
+
+Single commands are also available for scripts, for example
+`python3 digital-twin/scene_cli.py kole box --size 30 60 60 --at 35 0 -180`.
+Use `list` to inspect the scene and `remove box` to remove the named object.
 Dimensions and XYZ positions use mm. Use `--rotate RX RY RZ` in degrees.
 Primitives default to contact on. Add `--no-contact` for a visual reference.
 `mesh part.obj` or `mesh part.stl` defaults to visual only. Add `--contact`

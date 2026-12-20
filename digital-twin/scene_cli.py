@@ -43,24 +43,23 @@ def serve_scene(stack, editor):
     stack.callback(server.shutdown)
 
 
-def relay():
+def exchange(data):
     """Run inside the container. Only JSON crosses the socket."""
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(150)
         client.connect(ADDRESS)
-        client.sendall(sys.stdin.buffer.read(LIMIT + 1))
+        client.sendall(data)
         client.shutdown(socket.SHUT_WR)
         with client.makefile("rb") as reply:
-            result = json.load(reply)
-    if "error" in result:
-        raise SystemExit(result["error"])
-    print(json.dumps(result, indent=2))
+            return json.load(reply)
 
 
 def parse_request(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", help="SSH host, or 'local' for local Docker")
-    commands = parser.add_subparsers(dest="action", required=True)
+    parser.add_argument("--presets", type=Path, help="Use a saved scene JSON as the terminal palette")
+    commands = parser.add_subparsers(dest="action")
+    commands.add_parser("tui", help="Open the persistent scene controls (default)")
     commands.add_parser("list", help="Show applied objects")
     commands.add_parser("remove").add_argument("name")
     commands.add_parser("load", help="Replace the scene from JSON").add_argument("file", type=Path)
@@ -82,6 +81,8 @@ def parse_request(argv):
             if kind != "sphere":
                 cmd.add_argument("--height", type=float, default=100.)
     args = parser.parse_args(argv)
+    if args.action in (None, "tui"):
+        return args.host, {"action": "tui", "presets": args.presets}
     if args.action == "list":
         return args.host, {"action": "list"}
     if args.action == "remove":
@@ -103,13 +104,30 @@ def parse_request(argv):
     return args.host, {"action": "put", "object": item}
 
 
-def main(argv):
-    if argv == ["--relay"]:
-        return relay()
-    host, request = parse_request(argv)
-    command = ["docker", "exec", "-i", "digital-twin-twin-1", "python", "-m", "scene_cli", "--relay"]
+def relay_command(host, mode):
+    command = ["docker", "exec", "-i", "digital-twin-twin-1", "python", "-m", "scene_cli", mode]
     if host != "local":
-        command = ["ssh", "-T", "--", host, *command]
+        command = ["ssh", "-T", "-o", "ConnectTimeout=6", "--", host, *command]
+    return command
+
+
+def main(argv):
+    if argv == ["--stream"]:
+        # One SSH/Docker session per terminal. Release the twin socket after each request.
+        for line in sys.stdin.buffer:
+            print(json.dumps(exchange(line.rstrip(b"\n"))), flush=True)
+        return
+    if argv == ["--relay"]:
+        result = exchange(sys.stdin.buffer.read(LIMIT + 1))
+        if "error" in result:
+            raise SystemExit(result["error"])
+        print(json.dumps(result, indent=2))
+        return
+    host, request = parse_request(argv)
+    if request["action"] == "tui":
+        from scene_tui import run
+        return run(host, relay_command(host, "--stream"), request["presets"])
+    command = relay_command(host, "--relay")
     data = json.dumps(request, allow_nan=False, separators=(",", ":")).encode()
     if len(data) > LIMIT:
         raise ValueError("Scene input exceeds 24 MiB")

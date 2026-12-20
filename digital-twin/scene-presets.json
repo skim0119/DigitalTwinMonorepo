@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "objects": [
+    {"name": "box", "kind": "Box", "size_mm": [30, 60, 60], "position_mm": [35, 0, -180]},
+    {"name": "sphere", "kind": "Sphere", "radius_mm": 15, "position_mm": [-45, 0, -200]},
+    {"name": "cylinder", "kind": "Cylinder", "radius_mm": 15, "height_mm": 100, "position_mm": [0, 50, -140]},
+    {"name": "capsule", "kind": "Capsule", "radius_mm": 15, "height_mm": 60, "position_mm": [0, -50, -140]},
+    {"name": "post", "kind": "Cylinder", "radius_mm": 15, "height_mm": 100, "position_mm": [36, 0, -230], "rotation_deg": [90, 0, 0], "friction": 0}
+  ]
+}

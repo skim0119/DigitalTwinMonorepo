@@ -1,5 +1,6 @@
 """Viser scene editor. Only the simulation thread installs a new environment."""
 from dataclasses import replace
+import hashlib
 import json
 import logging
 import queue
@@ -9,6 +10,33 @@ from scipy.spatial.transform import Rotation
 
 from environment import Asset, KINDS, PROXIES, check_scene, load_scene, scene_data
 from visualization.contact_overlay import ContactOverlay
+
+
+def describe(assets, *, fingerprints=False):
+    result = scene_data(assets)
+    for item in result["objects"]:
+        payload = item.pop("mesh_base64")
+        if fingerprints and payload:
+            item["mesh_id"] = hashlib.sha256(payload.encode()).hexdigest()
+    return result
+
+
+def patch_scene(active, changes):
+    """Apply a terminal batch atomically, preserving everything outside its selection."""
+    current = {a.name: a for a in active}
+    snapshot = {a["name"]: a for a in describe(active, fingerprints=True)["objects"]}
+    for name, change in changes.items():
+        # JSON converts tuples in the server snapshot to lists on the wire.
+        if json.loads(json.dumps(snapshot.get(name))) != change["before"]:
+            raise ValueError(f"{name} changed in another viewer. Review and apply again.")
+        if change["after"] is None:
+            current.pop(name, None)
+        else:
+            item = Asset(**change["after"])
+            if name != item.name:
+                raise ValueError("Mismatched object name")
+            current[name] = item
+    return check_scene(tuple(current.values()))
 
 
 class EnvironmentEditor:
@@ -228,10 +256,12 @@ class EnvironmentEditor:
     def command(self, request, busy):
         """Run CLI edits on the same simulation thread as GUI edits."""
         action = request["action"]
-        if action != "list":
+        if action not in ("list", "status"):
             if busy or self.editing:
                 raise RuntimeError("Finish the active control session or GUI edit first")
-            if action == "load":
+            if action == "patch":
+                assets = patch_scene(self.active, request["changes"])
+            elif action == "load":
                 assets = load_scene(json.dumps(request["scene"]).encode())
             elif action == "remove":
                 assets = tuple(a for a in self.active if a.name != request["name"])
@@ -253,10 +283,7 @@ class EnvironmentEditor:
                     self._finish()
                 finally:
                     self.view.paused.value = paused
-        result = scene_data(self.active)
-        for item in result["objects"]:
-            item.pop("mesh_base64")
-        return result
+        return describe(self.active, fingerprints=action in ("patch", "status"))
 
     def process(self, busy):
         self.start.disabled = busy
