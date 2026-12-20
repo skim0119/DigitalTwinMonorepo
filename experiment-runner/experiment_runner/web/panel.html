@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/experiment-panel.css">
 </head>
 <body>
-<main>
+<main id="experiment">
   <section>
     <div class="source-tabs" role="tablist" aria-label="Experiment source">
       <button id="upload-mode" type="button" role="tab" aria-controls="upload-source" aria-selected="true" tabindex="0">Upload CSV</button>
@@ -70,11 +70,11 @@
     <div id="history" aria-live="polite">Loading experiments…</div>
   </section>
 </main>
-<div id="preview" role="region" aria-labelledby="preview-title" aria-live="off" hidden>
-  <div class="preview-heading">
-    <h2 id="preview-title">Experiment preview</h2>
-    <button id="preview-close" type="button" class="secondary">Close</button>
-  </div>
+<main id="preview" aria-labelledby="preview-title" hidden>
+  <header class="preview-heading">
+    <div><small>SpiRob · Experiment preview</small><h1 id="preview-title">Experiment preview</h1></div>
+    <a id="preview-download" class="download" download>Download CSV</a>
+  </header>
   <p id="preview-status" role="status">Loading…</p>
   <div id="preview-content" hidden>
     <div class="preview-settings">
@@ -96,7 +96,7 @@
       <h3>Mocap marker count</h3><div id="preview-cloud" class="preview-plot"></div>
     </div>
   </div>
-</div>
+</main>
 <script src="/experiment-panel.js"></script>
 </body>
 </html>

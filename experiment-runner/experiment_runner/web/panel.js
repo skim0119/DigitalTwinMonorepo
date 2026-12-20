@@ -392,11 +392,10 @@
     return {file, render};
   }
 
-  const designer = createDesigner();
-
-  function createPreview() {
+  function createPreview(run) {
     const panel = document.querySelector('#preview');
     const title = document.querySelector('#preview-title');
+    const download = document.querySelector('#preview-download');
     const status = document.querySelector('#preview-status');
     const content = document.querySelector('#preview-content');
     const body = document.querySelector('#preview-body');
@@ -412,7 +411,7 @@
     const cloud = document.querySelector('#preview-cloud');
     const cloudSection = document.querySelector('#preview-cloud-section');
     const svgNS = 'http://www.w3.org/2000/svg';
-    let data, controller, revision = 0, cursorLines = [], runId = null, trigger = null;
+    let data, cursorLines = [];
 
     function number(value) {
       if (value === undefined || !value.trim()) return null;
@@ -616,38 +615,16 @@
       if (items.length) select.value = selected;
     }
 
-    function close() {
-      revision++;
-      if (controller) controller.abort();
-      if (trigger) trigger.setAttribute('aria-expanded', 'false');
-      panel.hidden = true;
-      data = null;
-      runId = null;
-      trigger = null;
-    }
-
-    async function open(run, row, button) {
-      if (runId === run.id && !panel.hidden) { close(); return; }
-      const request = ++revision;
-      if (controller) controller.abort();
-      controller = new AbortController();
-      if (trigger) trigger.setAttribute('aria-expanded', 'false');
-      trigger = button;
-      trigger.setAttribute('aria-expanded', 'true');
-      runId = run.id;
-      data = null;
-      content.hidden = true;
+    async function open() {
       title.textContent = run.filename || 'Experiment preview';
-      status.className = '';
+      document.title = `${title.textContent} · SpiRob preview`;
+      download.href = `${api}/runs/${encodeURIComponent(run.id)}/result.csv`;
       status.textContent = 'Loading preview…';
       panel.hidden = false;
-      row.after(panel);
-      panel.scrollIntoView({block: 'start'});
       try {
-        const response = await fetch(`${api}/runs/${encodeURIComponent(run.id)}/result.csv`, {signal: controller.signal});
+        const response = await fetch(download.href);
         if (!response.ok) throw Error('Could not load this result.');
         const result = await readCsv(response);
-        if (request !== revision) return;
         if (!result.rows.length) throw Error('This result contains no recorded samples.');
         data = result;
         const chosenBody = data.bodies.find(item => item.name === 'arm_tip') ||
@@ -663,22 +640,27 @@
         content.hidden = false;
         render();
       } catch (error) {
-        if (request !== revision || error.name === 'AbortError') return;
         status.className = 'error';
         status.textContent = error.message || 'Could not load this result.';
       }
     }
 
-    document.querySelector('#preview-close').addEventListener('click', close);
     body.addEventListener('change', render);
     bodyMode.addEventListener('change', render);
     tendon.addEventListener('change', render);
     cursor.addEventListener('input', updateCursor);
-    window.addEventListener('resize', () => { if (data && !panel.hidden) render(); });
-    return {open, close, element: panel, current: () => runId, bind: button => { trigger = button; }};
+    window.addEventListener('resize', () => { if (data) render(); });
+    open();
   }
 
-  const preview = createPreview();
+  const previewParams = new URLSearchParams(window.location.hash.slice(1));
+  if (previewParams.has('preview')) {
+    document.querySelector('#experiment').hidden = true;
+    createPreview({id: previewParams.get('preview'), filename: previewParams.get('name')});
+    return;
+  }
+
+  const designer = createDesigner();
 
   function scheduleValidation(delay = 200) {
     if (source !== 'design') return;
@@ -755,8 +737,7 @@
       const updated = JSON.stringify(data.runs);
       if (updated === lastHistory) return;
       lastHistory = updated;
-      if (preview.current() && !data.runs.some(run => run.id === preview.current() && run.result_available)) preview.close();
-      const entries = data.runs.flatMap(run => {
+      const entries = data.runs.map(run => {
         const row = document.createElement('div');
         row.className = 'run';
         const description = document.createElement('div');
@@ -786,14 +767,13 @@
         if (run.result_available) {
           const actions = document.createElement('div');
           actions.className = 'run-actions';
-          const open = document.createElement('button');
-          open.type = 'button';
+          const open = document.createElement('a');
           open.className = 'secondary';
           open.textContent = 'Preview';
-          open.setAttribute('aria-controls', 'preview');
-          open.setAttribute('aria-expanded', String(preview.current() === run.id));
-          if (preview.current() === run.id) preview.bind(open);
-          open.addEventListener('click', () => preview.open(run, row, open));
+          open.href = `/experiment-panel#${new URLSearchParams({preview: run.id, name: run.filename || recorded})}`;
+          open.target = '_blank';
+          open.rel = 'noopener';
+          open.setAttribute('aria-label', `Preview ${run.filename || recorded} (opens in a new tab)`);
           const download = document.createElement('a');
           download.className = 'download';
           download.href = `${api}/runs/${encodeURIComponent(run.id)}/result.csv`;
@@ -802,7 +782,7 @@
           actions.append(open, download);
           row.append(actions);
         }
-        return preview.current() === run.id ? [row, preview.element] : [row];
+        return row;
       });
       history.replaceChildren(...entries);
       if (!entries.length) history.textContent = 'No experiments yet.';
