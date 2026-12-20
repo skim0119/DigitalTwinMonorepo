@@ -256,6 +256,22 @@ The optional Fusion preparation writes S13P-open.py and S13P-open-core.step into
 
 The audit expects the original plate transform, relative extrusion and linear QIDI paths. It samples variable-width tracks on a 0.05 mm XY grid with one slab per layer. It checks nominal layer islands for any overlap with the prior layer or nearby support and checks the entire original tapered guide diameter for all six paths through and between drums. The clearance bound includes track width and layer height for the arm, support and brim. The CAD cutter adds 0.14 mm radially to accommodate bead edges. Chamber radii decrease by the same amount to preserve the sealing wall. At the last stop the nominal contact length outside a guide drops to 0.062 mm. Verify contact on a physical sample before relying on the stop. A virtual disk closes only the inlet. Face-connected air must reach every chamber without reaching the exterior, encountering support or losing the axial passage. The flood repeats at 95% track width. These geometric tests cannot resolve smaller pores, poor interlayer bonding, bridging sag, fused supports or fatigue. Do not use the width sensitivity test as a flow calibration.
 
+## S13P four-chamber prototype with hose barb
+
+Use the standard S13P-open first four chambers for this prototype. The integral fitting reproduces the outside of the earlier SpiRob pressure connector. It projects 9 mm from the base, with 7 mm from the tip to the hose stop, a 3.00 mm stem and a rounded 4.52 mm retaining lip. Its 1.50 mm bore flares into the 2.70 mm inlet. The hose inside diameter is unconfirmed. Check fit with the actual tubing. Leave all six tendon guides empty during printing.
+
+Start with the STEP from `python s13_print.py --first-four`. Run the commands below from design_fem.
+
+```sh
+python s13_hose.py
+python s13_hose.py --plate
+python s13_hose.py --slice
+python s13_hose.py --audit
+python s13_hose.py --fusion
+```
+
+The STEP and STL are under ../data/design_fem/direct/SpiRob-S13P-open-1-4-hose.*. The QIDI project and checks are under ../data/design_fem/s13p-open/first-four-hose/. Open the 3MF as a project to retain support painting. The air check places its virtual seal 0.72 mm inside the barb and tests for axial obstruction from the mouth. Check the printed bore after support removal and test hose retention and leakage before and after flexing. The optional last command prepares Prototype.py in the same directory for execution in Fusion. It imports the four-chamber STEP into a new document and joins the barb as an editable revolve.
+
 ## S13P slim with recessed cylinders
 
 This alternative keeps the S13P-open chamber interiors, diaphragm profiles, air circuit, overall length and 30° stops. A rounded revolved cut leaves a 1.18 mm cylindrical wall between the guide rings of each of the first 12 drums. The last drum has just 3.16 mm of outer band and stays intact. The six cords would run exposed across the recesses. Check for rubbing and pressure-induced expansion before relying on the clearance. The curled reference sketch in Fusion traces the original outer envelope. All geometry and slice checks are unloaded.

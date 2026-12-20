@@ -119,8 +119,9 @@ def guide_sections(folder, buf, cells, R, origin, dx, z):
     np.savez_compressed(folder / "bores.npz", **cuts)
 
 
-def audit(folder, cells):
+def audit(folder, cells, *, inlet=None):
     start, end = EDGES[cells[0].number - 1], EDGES[cells[-1].number]
+    start, port_radius = inlet if inlet is not None else (start, airway(start))
     dx = 0.05
 
     def ptr(a):
@@ -168,7 +169,7 @@ def audit(folder, cells):
     co = (np.stack([i, j], axis=-1) * dx + origin) @ XY.T
     cad = np.concatenate([co, (heights[k] - R[2, 3])[..., None]], axis=-1) @ R[:3, :3]
     plug = (abs(cad[..., 2] - start - 0.72) < 0.12) & (
-        np.hypot(cad[..., 0], cad[..., 1]) < airway(start) + 0.37
+        np.hypot(cad[..., 0], cad[..., 1]) < port_radius + 0.37
     )
     seed = int(np.ravel_multi_index(axis(cells[0].station), shape)[0])
     log = []
@@ -190,7 +191,9 @@ def audit(folder, cells):
             2,
         )
         chambers = buf[axis([c.station for c in cells])] & 4
-        q = np.arange(start + 1.0, cells[-1].station, 0.04)
+        q = np.arange(
+            start if inlet is not None else start + 1.0, cells[-1].station, 0.04
+        )
         blocked = q[(buf[axis(q)] & 3) > 0]
         print(
             "Width",
