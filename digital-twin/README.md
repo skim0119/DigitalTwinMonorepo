@@ -27,6 +27,10 @@ make create-digital-twin
 - [Viser arm viewer](http://127.0.0.1:8080/) shows the arm, measured marker
   locations, tendon forces, motor steps, sensor readings and simulation speed
   relative to real time.
+- [Marker poses](http://127.0.0.1:5050/markers) shows each simulated rigid
+  body's measured position in metres and quaternion (x, y, z, w) in the
+  capture frame. This read-only page updates every 100 ms independently of
+  recording and the viewer's marker visibility setting.
 - [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
   Continuous interaction, Visual winding and Homing. The Xbox controller tool
   is unavailable in the twin.
