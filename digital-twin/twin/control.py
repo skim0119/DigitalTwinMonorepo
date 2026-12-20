@@ -1,7 +1,6 @@
 """Use the real force controller with in-process synthetic sensor samples."""
-from collections import deque
-import os
 import fcntl
+import os
 import socket
 import struct
 import sys
@@ -9,12 +8,13 @@ import threading
 import time
 
 import numpy as np
-
-from control_core import _open_controller
 from experiment_runner.hardware import Calibration
 from experiment_runner.server import HARDWARE_LOCK
+from instrumentation import LoadCells
 from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
+
+from control_core import _open_controller
 
 
 class Shared:
@@ -36,8 +36,7 @@ class Feedback:
 
     def __init__(self, shared, settings, seed, port=5050):
         self.shared = shared
-        self.settings = settings
-        self.random = np.random.default_rng(seed)
+        self.cells = LoadCells(settings, seed)
         self.port = port
         self.stop_event = threading.Event()
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -50,9 +49,8 @@ class Feedback:
         self.thread.start()
 
     def run(self):
-        history = deque()
         connection = None
-        interval = 1 / self.settings["rate_hz"]
+        interval = self.cells.interval
         tick = time.monotonic()
         clock = time.CLOCK_MONOTONIC_RAW if sys.platform == "darwin" else time.CLOCK_MONOTONIC
         while not self.stop_event.is_set():
@@ -70,13 +68,7 @@ class Feedback:
                 continue
             with self.shared.lock:
                 true = self.shared.true_kgf.copy()
-            history.append((now, true))
-            cutoff = now - self.settings["latency_s"]
-            while len(history) > 1 and history[1][0] <= cutoff:
-                history.popleft()
-            delayed = history[0][1] if history[0][0] <= cutoff else np.zeros(6)
-            measured = (delayed + np.asarray(self.settings["bias_kgf"]) +
-                        self.random.normal(0, self.settings["noise_std_kgf"], 6))
+            measured = self.cells.sample(now, true)
             with self.shared.lock:
                 self.shared.measured_kgf = measured
                 self.shared.sensor_time = now

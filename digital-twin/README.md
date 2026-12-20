@@ -46,6 +46,27 @@ forward them through SSH to use the viewer from another computer. To stop the
 container, run `make stop-digital-twin`. Inspect messages with
 `make digital-twin-logs`.
 
+## Replay a session without the GUI
+
+Reset the idle arm to start a fresh trace. Run the experiment or operate
+the controls, then select **Download batch replay**. Resetting or applying
+a scene clears the trace. Download before 500,000 physics frames. The
+standalone viewer (`python digital-twin/standalone.py`) has the same button.
+Save replays under `data/` and run from the repository root.
+
+```sh
+python numeric-rigidlink/twin_batch.py data/spirob-replay*.json \
+    --device cpu --final-only --output data/numerical/rigidlink/tips
+```
+
+Choose a new output directory each time. Omit `--final-only` for per-frame
+poses, forces, contacts and available sensor readings. The replay drives
+the recorded motor positions or tendon inputs through the same model.
+It does not rerun the live controller. The batch clock can change the
+timing and noise of virtual measurements. See the
+[headless batch guide](../numeric-rigidlink/README.md#headless-twin-batches)
+for motor and tendon CSVs, saved scenes and Python optimization.
+
 ## View the live arm in VR
 
 Rebuild with `make create-digital-twin`. Open the viewer in a headset browser

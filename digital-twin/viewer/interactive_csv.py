@@ -3,8 +3,9 @@
 import csv
 import io
 import queue
+
 import numpy as np
-from spirob.data import ActuationRangeError, read_command_csv
+from spirob.data import ActuationRangeError, interpolate_commands, read_command_csv
 
 
 class ActuationCSV:
@@ -101,12 +102,7 @@ class ActuationCSV:
             )
 
     def values_at(self, time):
-        return np.array(
-            [
-                np.interp(time, self.data[:, 0], self.data[:, i])
-                for i in range(1, self.data.shape[1])
-            ]
-        )
+        return interpolate_commands(self.data, time)
 
 
 class LinkPoseDownload:

@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 
-from twin.config import load_settings
-
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "numeric-rigidlink"))
+from spirob.twin_config import load_settings, model_path
+
 TWIN = ROOT / "digital-twin"
 DATA = ROOT / "data"
 GENERATED = DATA / "digital-twin" / ".generated"
@@ -72,20 +73,7 @@ def resolve_profile(path, environ):
             raise ValueError(f"runtime.{key} must be a nonempty string")
 
     numeric = ROOT / "numeric-rigidlink"
-    model = Path(runtime["model_config"]).expanduser()
-    if str(model).startswith("/repo/numeric-rigidlink/"):
-        model = numeric / str(model)[len("/repo/numeric-rigidlink/"):]
-    elif not model.is_absolute():
-        if model.parts and model.parts[0] == "numeric-rigidlink":
-            model = ROOT / model
-        else:
-            model = numeric / model
-    model = model.resolve()
-    if not model.is_relative_to(numeric.resolve()):
-        raise ValueError("The model configuration must be inside numeric-rigidlink")
-    config_file = model / "default.json" if model.is_dir() else model
-    if not config_file.is_file():
-        raise ValueError(f"Model configuration does not exist: {model}")
+    model = model_path(runtime["model_config"])
     runtime["model_config"] = model.relative_to(numeric.resolve()).as_posix()
 
     directory = runtime["recordings_dir"]

@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from environment import Asset, KINDS, PROXIES, check_scene, load_scene, scene_data
-from visualization.contact_overlay import ContactOverlay
+from viewer.contact_overlay import ContactOverlay
 
 
 def describe(assets, *, fingerprints=False):

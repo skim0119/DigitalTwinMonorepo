@@ -15,8 +15,8 @@ from environment import Asset, KINDS, colliders, load_scene, scene_data
 from scene_tui import parse_request
 from simulation import build_simulation
 from spirob.config import load_config
-from visualization.contact_overlay import touching
-from visualization.environment_editor import EnvironmentEditor
+from viewer.contact_overlay import touching
+from viewer.environment_editor import EnvironmentEditor
 
 CONFIGS = Path(__file__).resolve().parents[2] / "numeric-rigidlink" / "configs"
 

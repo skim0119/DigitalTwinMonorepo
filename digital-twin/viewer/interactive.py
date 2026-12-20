@@ -9,15 +9,18 @@ from threading import Event
 
 import newton
 import numpy as np
-
+from instrumentation import tendon_response
 from spirob.geometry import MAX_TENDON_FORCE_N
-from visualization.interactive_csv import ActuationCSV, LinkPoseDownload
-from visualization.interactive_video import CSVVideoDownload
 from visualization.links import LINK_COLOR, tapered_link_mesh
+
+from viewer.interactive_csv import ActuationCSV, LinkPoseDownload
+from viewer.interactive_video import CSVVideoDownload
+from viewer.replay import ReplayDownload
 
 
 class InteractiveView:
     panel = None
+    replay = None
 
     def __init__(self, robot, server, *, model_viewer=None, actuator=None, csv_controls=True,
                  tendon_controls=True):
@@ -193,19 +196,7 @@ class InteractiveView:
     def record_response(self):
         """Record the work-conjugate small-angle cable shortening estimate."""
         robot = self.robot
-        if self.model_viewer is not None:
-            tension = robot.tension.numpy().copy()
-            pull_mm = robot.applied_tensions.copy()
-        else:
-            newton.eval_ik(robot.model, robot.state_0, robot.plot_q, robot.plot_qd)
-            angles = robot.plot_q.numpy()[robot.q_indices].reshape(-1, 2)
-            radii = 0.4 * (robot.radii[:-1] + robot.radii[1:])
-            x_bend, y_bend = np.sum(angles * radii[:, None], axis=0)
-            pull_mm = 1000.0 * (
-                np.sin(robot.tendon_angles) * x_bend
-                - np.cos(robot.tendon_angles) * y_bend
-            )
-            tension = robot.applied_tensions.copy()
+        tension, pull_mm = tendon_response(robot)
         self.plot_history.append((robot.sim_time, tension, pull_mm))
         while self.plot_history[0][0] < robot.sim_time - 5.0 - 1e-9:
             self.plot_history.popleft()
@@ -260,6 +251,8 @@ class InteractiveView:
                 line.thickness = 2 + 0.6 * tension
 
     def reset(self):
+        if self.replay:
+            self.replay.reset()
         if self.video_download:
             self.video_download.reset()
         self.robot.reset()
@@ -296,6 +289,8 @@ class InteractiveView:
                     self.robot.sim_time + self.robot.frame_dt
                 )
                 self.robot.advance_frame()
+            if self.replay:
+                self.replay.record(self.robot.sim_time, self.robot.applied_tensions)
             self.plot_step_count += 1
             if self.plot_step_count % 6 == 0:
                 self.record_response()
@@ -304,7 +299,7 @@ class InteractiveView:
         self.render()
 
 
-def run_viewer(robot, port, *, actuator=None, panel_port=8010, panel_host="0.0.0.0"):
+def run_viewer(robot, port, *, config, panel_port=8010, panel_host="0.0.0.0"):
     try:
         import viser
     except ImportError as exc:
@@ -318,15 +313,17 @@ def run_viewer(robot, port, *, actuator=None, panel_port=8010, panel_host="0.0.0
         server = viser.ViserServer(host="0.0.0.0", port=port)
     try:
         view = InteractiveView(
-            robot, server, model_viewer=model_viewer, actuator=actuator
+            robot, server, model_viewer=model_viewer, actuator=config.get("actuation", {})
         )
+        view.replay = ReplayDownload(server.gui, config)
         with ExitStack() as stack:
             if panel_port is not None:
-                from visualization.debug_panel import serve_panel
+                from viewer.debug_panel import serve_panel
 
                 stack.enter_context(serve_panel(view, panel_host, panel_port))
             while model_viewer is None or model_viewer.is_running():
                 start = time.monotonic()
+                view.replay.process({"version": 1, "objects": []})
                 view.frame()
                 time.sleep(max(0, robot.frame_dt - (time.monotonic() - start)))
     finally:

@@ -1,36 +1,37 @@
 """Launch one simulated rig, its experiment server, debug board and viewer."""
 import argparse
-from collections import deque
-from contextlib import ExitStack
-from http.server import ThreadingHTTPServer
 import json
 import logging
 import os
-from pathlib import Path
 import signal
 import threading
 import time
+from collections import deque
+from contextlib import ExitStack
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import newton
 import numpy as np
 import viser
 import warp as wp
-
 from board_http import Handler as BoardHandler
 from environment import colliders, scene_data
+from instrumentation import Plant
 from rotations import inverse, rotate
 from scene_tui import serve_scene
 from simulation import build_simulation
 from spirob.config import load_config
-from visualization.interactive import InteractiveView
-from visualization.environment_editor import EnvironmentEditor
+from spirob.twin_config import load_settings, motor_mapping
+from viewer.environment_editor import EnvironmentEditor
+from viewer.interactive import InteractiveView
+from viewer.replay import ReplayDownload
 
 from .board import Board
-from .config import load_settings
 from .control import Actuator, Feedback, Shared
-from .experiment import TwinExperiments, motor_mapping, upload_handler
+from .experiment import TwinExperiments, upload_handler
+from .mocap import Mocap
 from .monitor import monitor_handler
-from .plant import Mocap, Plant
 
 
 def serve(stack, address, handler, *, board=None):
@@ -136,7 +137,8 @@ def main():
         stack.callback(runner.close)
         mocap = Mocap(robot, runner, settings["mocap"], settings["seed"] + 1)
         experiment_config = "/repo/experiment-runner/experiment_runner/config.ini"
-        plant = Plant(robot, shared, settings["motor"], motor_mapping(experiment_config))
+        mapping = motor_mapping(experiment_config)
+        plant = Plant(robot, settings["motor"], mapping)
         board = Board(actuator, shared, mocap, args.runs)
         stack.callback(board.close)
 
@@ -152,6 +154,8 @@ def main():
         view = InteractiveView(robot, server, model_viewer=model_viewer,
                                csv_controls=False, tendon_controls=False)
         display = TwinDisplay(view, mocap, shared)
+        replay = ReplayDownload(server.gui, cfg, settings=settings,
+                                mapping=mapping if actuator.supported else None)
         original_reset = view.reset
 
         def reset():
@@ -160,6 +164,7 @@ def main():
                     return
                 actuator.origin.fill(0)
                 plant.reset()
+                replay.reset()
                 original_reset()
                 mocap.pending.clear()
                 with shared.lock:
@@ -208,6 +213,7 @@ def main():
         deadline = time.monotonic()
         while not stopping.is_set() and (model_viewer is None or model_viewer.is_running()):
             start = time.monotonic()
+            replay.process(metadata["scene"])
             try:
                 board.process()
             except RuntimeError as error:
@@ -226,10 +232,20 @@ def main():
             try:
                 if not shared.fault:
                     if not actuator.supported:
+                        before = robot.sim_time
                         view.frame()
+                        if robot.sim_time > before:
+                            replay.record(start, robot.applied_tensions)
                         mocap.update(start)
                     elif not view.paused.value or busy:
-                        plant.advance(start, actuator.status())
+                        status = actuator.status()
+                        steps = np.array([row[1] for row in status], dtype=float)
+                        loads = plant.advance(start, steps)
+                        replay.record(start, steps)
+                        with shared.lock:
+                            shared.true_kgf = loads
+                            shared.steps = steps
+                            shared.rate = np.array([row[2] for row in status], dtype=float)
                         mocap.update(time.monotonic())
                     else:
                         mocap.update(start)

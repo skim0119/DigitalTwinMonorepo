@@ -5,7 +5,7 @@ import numpy as np
 
 from simulation import TENDON_ORDER
 from spirob.data import NEWTONS_PER_KGF
-from visualization.debug_panel import TwinPanel
+from viewer.debug_panel import TwinPanel
 
 
 class TwinPanelTests(unittest.TestCase):

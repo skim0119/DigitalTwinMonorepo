@@ -1,10 +1,9 @@
 """Run the unchanged Pi HTTP contract with twin hardware and synthetic poses."""
-import configparser
 import json
-from pathlib import Path
 
 from experiment_runner.runner import Experiments, write_json
 from experiment_runner.server import handler
+from spirob.twin_config import motor_mapping
 
 
 class TwinExperiments(Experiments):
@@ -25,16 +24,6 @@ class TwinExperiments(Experiments):
             path = self.root / run["id"] / "twin.json"
             path.write_text(json.dumps(self.metadata, indent=2, allow_nan=False) + "\n")
         return runs
-
-
-def motor_mapping(config_path):
-    config = configparser.ConfigParser()
-    with Path(config_path).open() as stream:
-        config.read_file(stream)
-    mapping = tuple(map(int, config["actuation"]["motors"].split(",")))
-    if sorted(mapping) != list(range(6)):
-        raise ValueError("Experiment mapping must list motors 0 through 5 once")
-    return mapping
 
 
 def upload_handler(runner, config_path, *, keep_runs):

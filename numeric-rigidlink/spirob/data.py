@@ -49,6 +49,11 @@ def parse_actuation(content, count, maximum):
     return data
 
 
+def interpolate_commands(data, time_s):
+    """Interpolate each column at a frame boundary, holding the end values."""
+    return np.array([np.interp(time_s, data[:, 0], column) for column in data[:, 1:].T])
+
+
 def read_command_csv(content, count, actuator):
     routed = actuator.get("mode") == "routed"
     if b"cycle_elapsed_s" in content.partition(b"\n")[0]:

@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from visualization.interactive_video import CSVVideoDownload
+from viewer.interactive_video import CSVVideoDownload
 
 
 class CSVVideoTests(unittest.TestCase):

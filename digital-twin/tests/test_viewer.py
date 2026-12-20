@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 from spirob.geometry import read_link_geometry
-from visualization.interactive import InteractiveView
+from viewer.interactive import InteractiveView
 from visualization.links import LINK_COLOR, tapered_link_mesh
 
 
@@ -25,9 +25,9 @@ class ViewerTest(unittest.TestCase):
         with patch.object(InteractiveView, "reset_view"), \
                 patch.object(InteractiveView, "record_response"), \
                 patch.object(InteractiveView, "render"), \
-                patch("visualization.interactive.ActuationCSV") as csv, \
-                patch("visualization.interactive.LinkPoseDownload"), \
-                patch("visualization.interactive.CSVVideoDownload"):
+                patch("viewer.interactive.ActuationCSV") as csv, \
+                patch("viewer.interactive.LinkPoseDownload"), \
+                patch("viewer.interactive.CSVVideoDownload"):
             csv.return_value.data = None
             view = InteractiveView(robot, server, **options)
             return view, robot, server

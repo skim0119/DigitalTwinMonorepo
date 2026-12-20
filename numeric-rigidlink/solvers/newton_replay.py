@@ -4,18 +4,13 @@ import inspect
 import json
 import math
 
-import matplotlib
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import numpy as np
 
 from simulation import build_newton_robot
-from spirob.data import read_command_csv
+from spirob.data import interpolate_commands, read_command_csv
 
 
-def run_dynamic(args, *, record_state=None):
+def run_dynamic(args, *, record_state=None, plots=True):
     model = args.constitutive
     actuator = getattr(args, "actuation", {})
     routed = actuator.get("mode") == "routed"
@@ -43,11 +38,11 @@ def run_dynamic(args, *, record_state=None):
         )
 
     def values_at(t):
-        return np.array(
-            [np.interp(t, data[:, 0], data[:, i]) for i in range(1, data.shape[1])]
-        )
+        return interpolate_commands(data, t)
 
-    robot, options, material = build_newton_robot(args)
+    from environment import colliders, scene_data
+    assets = getattr(args, "assets", ())
+    robot, options, material = build_newton_robot(args, scene_objects=colliders(assets))
     from solvers.newton import SpiRob
 
     rows, shapes = [], []
@@ -67,7 +62,8 @@ def run_dynamic(args, *, record_state=None):
                 *poses.ravel(),
             ]
         )
-        shapes.append(np.vstack(([0.0, 0.0, 0.0], poses[:, :3], tip)))
+        if plots:
+            shapes.append(np.vstack(([0.0, 0.0, 0.0], poses[:, :3], tip)))
         if record_state is not None:
             record_state(
                 robot.sim_time, robot, tension if routed else values_at(robot.sim_time)
@@ -104,6 +100,7 @@ def run_dynamic(args, *, record_state=None):
         geometry_and_solver["twist_stiffness"] = robot.twist_stiffness.tolist()
     configuration = {
         "constitutive": args.constitutive,
+        "scene": scene_data(assets),
         "plasticity": getattr(args, "plasticity_settings", {"model": "none"}),
         "control": "routed" if routed else "force",
         "device": args.device,
@@ -147,6 +144,12 @@ def run_dynamic(args, *, record_state=None):
         args.num_tendon, robot.n, command_unit="mm" if routed else "N"
     ).write(prefix.with_suffix(".csv"), rows)
     result = np.asarray(rows)
+    if not plots:
+        return robot, result
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     fig, axes = plt.subplots(2, 1, figsize=(8, 7), sharex=True)
     axes[0].plot(result[:, 0], result[:, 1:4])
     axes[0].legend(["x", "y", "z"])

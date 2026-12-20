@@ -20,7 +20,8 @@ python -m unittest discover -s tests
 
 Use `--device cpu` or select a CUDA device with `--device cuda:0`.
 For the browser controls install `viser>=1.1,<2` and run
-`python run.py --interactive`. Viser uses port 8080. The debug panel uses
+`python ../digital-twin/standalone.py`. The old `python run.py --interactive`
+command forwards to that launcher. Viser uses port 8080. The debug panel uses
 port 8010 and can be disabled with `--no-debug-board`.
 
 Pass `--input commands.csv` with columns `time_s,tendon_1,...,tendon_6`.
@@ -30,6 +31,48 @@ Force commands are in N. Routed cable pulls are in mm. See the
 directory for each replay to preserve earlier results. Use `--no-states`
 to skip the joint and branch CSVs and compressed state history.
 Video rendering needs FFmpeg. Use `--usd` for a Newton scene recording.
+
+## Headless twin batches
+
+The numerical layer owns dynamics, command interpolation, motor delay,
+backlash, synthetic load cells and mocap, and contact queries. Keep GUI,
+network, hardware integration and real-time scheduling in
+[digital-twin](../digital-twin/README.md). When adding a control that changes
+the simulation, make its input replayable here and test the round trip.
+
+Use **Download batch replay** in either viewer or supply CSVs directly.
+Run from this directory with a new output path for each batch.
+
+```sh
+out=../data/numerical/rigidlink
+python twin_batch.py replay-*.json --device cpu --output "$out/replays"
+python twin_batch.py --tendons --config configs/digital-twin.json \
+    --scene scene.json trial-*.csv --final-only --output "$out/tips"
+python twin_batch.py --settings ../digital-twin/settings.json \
+    --scene scene.json motors-*.csv --output "$out/motors"
+```
+
+- Replay JSON includes the resolved model, scene and one input per physics
+  frame. Run with the same geometry files and solver versions. Motor replay
+  uses recorded command times for delay and backlash. Standalone replay
+  uses the applied commands after slider ramps or CSV interpolation.
+- `--tendons` accepts the same CSV as `run.py --input`. Motor CSVs use
+  `time_s,motor_0,motor_1,motor_2,motor_3,motor_4,motor_5` with absolute
+  step positions starting at time zero. The motor order comes from the
+  [experiment runner](../experiment-runner/README.md). Supply the effective
+  settings profile or override the CSV model with `--config`.
+- Each case runs sequentially in one process without waiting for wall time.
+  Each JSONL file gives simulation time, tip and link poses, tendon tension,
+  shortening, contact points and normals. Motor cases also report steps,
+  loads and marker poses. Synthetic sensors sample on simulation time, so
+  noisy readings can differ from a live session. No PID or board service
+  runs during replay.
+- For optimization, `--final-only` skips intermediate observations and
+  returns the final tip in meters. In Python, import `rollout` from
+  [twin_batch.py](twin_batch.py) and call
+  `next(rollout(case, final_only=True))["tip_m"]` on a decoded replay.
+  For regular single-run CSV output, `run.py` also accepts `--scene`
+  and `--no-plots --no-states`.
 
 ## Physics
 

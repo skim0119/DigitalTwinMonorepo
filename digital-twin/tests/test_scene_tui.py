@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from environment import Asset, scene_data
 from scene_tui import parse_request
 from scene_panel import PRESETS, Panel, cache_path, transformed
-from visualization.environment_editor import EnvironmentEditor
+from viewer.environment_editor import EnvironmentEditor
 
 
 def wire(value):
