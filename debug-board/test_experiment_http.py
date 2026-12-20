@@ -51,7 +51,8 @@ class ExperimentHttpTest(unittest.TestCase):
             try:
                 status, page = request("/experiment-panel")
                 self.assertEqual(status, 200)
-                self.assertIn(b"Run an experiment", page)
+                self.assertIn(b"Upload CSV", page)
+                self.assertIn(b"Design profile", page)
                 invalid = b"time_s,tendon_1\n0,0\n0.1,-1\n"
                 status, error = request("/api/experiment/validate", invalid)
                 self.assertEqual(status, 400)
