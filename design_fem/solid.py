@@ -30,8 +30,8 @@ def ptr(a):
 
 
 class Solid:
-    def __init__(self, name, mode, amp, size, nq):
-        self.m, self.loop = geometry(name, size)
+    def __init__(self, name, mode, amp, size, nq, paired=False):
+        self.m, self.loop = geometry(name, size, paired)
         m = self.m
         self.mode, self.nq = mode, nq
         self.ids = np.ascontiguousarray(m.ids[:, ::2] // 2, "i")
@@ -43,7 +43,7 @@ class Solid:
         _, depth, drop = CASES[name]
         t = np.clip((r - 2.82) / 8.18, 0, 1)
         mid = (
-            10.35
+            (3.7 if paired else 10.35)
             + (r - 11.175) * drop / 8.575
             - 0.36 * np.hypot(1, drop / 8.575)
             - depth * np.sin(np.pi * t) ** 2

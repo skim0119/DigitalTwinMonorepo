@@ -20,14 +20,14 @@ CASES = {'R5':(0,0,1), 'one':(1,1.5,1), 'two':(2,.8,1),
          'a14':(1,-1.4,1.5), 'a15':(1,-1.5,1.5), 'a16':(1,-1.6,1.5),
          'a17':(1,-1.7,2), 'a18':(1,-1.8,2.5)}
 
-def geometry(name, size):
+def geometry(name, size, paired=False):
     count, depth, drop = CASES[name]
     # Offset both faces along the normal. Keep short lands for the junctions.
     r = np.linspace(2.82,11.0,161)
     k = 2*np.pi*count/np.ptp(r)
     angle = k*(r-r[0])
     slope = drop/8.575 - depth*k*np.sin(angle)/2
-    z = 10.35 + (r-11.175)*drop/8.575 - depth*(1-np.cos(angle))/2
+    z = (3.7 if paired else 10.35) + (r-11.175)*drop/8.575 - depth*(1-np.cos(angle))/2
     z -= .36*np.hypot(1,drop/8.575)
     curvature = abs(depth*k*k*np.cos(angle)/2)/(1+slope*slope)**1.5
     assert max(curvature)*.36 < .95
@@ -41,6 +41,11 @@ def geometry(name, size):
            (3.23,18.196),(16.373,15.965),(16.373,15.25),(2.6,15),
            (2.6,upper[0,1]),upper,(11.625,upper[-1,1]),(12.625,11.25),
            (16.373,6.8),(16.373,6.13),(3.38,1),(3.75,0)]
+    if paired:
+        wet=[(11.175,0),*wet[5:]]
+        dry=[*dry[:2],(1.35,9.098),(3.23,9.098),(16.373,7.9),
+             (16.373,7.15),(2.6,7.0),(2.6,upper[0,1]),upper,
+             (11.625,upper[-1,1]),(12.625,4.6),(16.373,1.1),(16.373,0)]
     # Keep the outside wall below the inclined cavity floor.
     gm.initialize()
     try:
@@ -48,7 +53,7 @@ def geometry(name, size):
         geo=gm.model.geo
         def point(q):
             a,b=q
-            return geo.addPoint(a,b,0,min(size,.21,size*.31) if 6.9<b<10.8 and a<12 else size)
+            return geo.addPoint(a,b,0,min(size,.21,size*.31) if ((paired and b<5) or 6.9<b<10.8) and a<12 else size)
         start=prev=point(wet[0])
         lines=[]
         for q in wet[1:]+dry:
@@ -79,7 +84,7 @@ def geometry(name, size):
         mids={tuple(sorted((a,b))):c for a,c,b in m.outline}
         loop=np.array([[a,mids[tuple(sorted((a,b)))]] for a,b in edges]).ravel()
         assert Polygon(m.X[loop]).is_valid
-        m.tip=np.argmin(np.linalg.norm(m.X-[3.23,18.196],axis=1))
+        m.tip=np.argmin(np.linalg.norm(m.X-[3.23,9.098 if paired else 18.196],axis=1))
         return m,loop
     finally:
         gm.finalize()

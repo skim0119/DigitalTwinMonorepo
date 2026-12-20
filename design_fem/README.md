@@ -93,3 +93,18 @@ python compare_lobes.py
 The extra displacement of each diaphragm face is a sum of nine terms in mm. Each term is sin²(πt) cos(jπt) cos(kθ), with j = 0, 1, 2 and k = 0, 4, 8. The model retains the K outline and pressure boundary. The optimizer estimates travel sensitivity by solving one adjoint system per pressure and differencing the residual at fixed displacement. It minimizes the largest estimated departure from the endpoint line subject to travel and sampled face separation constraints. A second pass updates sensitivities around opt0.07. Nonlinear pressure cycles evaluate the selected designs.
 
 Double wave A is opt0.1 and B is ref0.035. Their nine coefficients are saved in the coeff arrays under ../data/design_fem/solid/lobes/. The separation constraint uses a discrete grid. The denser verification samples can fall slightly below the 0.649 mm target. The reported distances are estimates, not guaranteed wall thicknesses. The order-two solve omits higher angular harmonics that could couple to the eight-lobe pattern. Small differences in predicted travel need further verification.
+
+## Opposed K diaphragms
+
+After building the order-two kernel above, run the following from this directory.
+
+```sh
+ORDER=2 python pair_cycle.py
+python pair_view.py
+```
+
+The pair occupies 18.196 mm at rest with a 16.373 mm outer radius. Two mirrored sealed hubs face a common pressurized cavity. A floating rigid interface at the center of the rim is the reference frame. The axial end spacing changes by twice the solved mean shoulder displacement. Both halves see equal gauge pressure with no external load. This symmetry allows one half to be solved and the second to be reflected and rotated. The plots show the lower hub fixed by a rigid translation. Pressure is prescribed directly. A supply port, manufacturing tolerances and compliance of the shared joint are outside this model.
+
+The 0–45 degree sweep covers the distinct phases of a four-lobed reflection-symmetric shape in half-degree steps. The minimum height on each sampled pressure face gives a conservative separation bound for the sampled points by summing their distances from the midplane. A positive bound precludes overlap there, without needing a contact force model. The hub limits all angles equally. As a tie-breaker, maximize the smallest axial spacing at corresponding material stations of the wavy band, reference radii 5–9 mm. This secondary measure is distinct from nearest surface distance. Rotation does not affect travel under these boundary conditions.
+
+The opposed folder under ../data/design_fem/ contains the FEM boundary states, pressure cycle CSV, phase sweep CSV, comparison plot and MP4. The movie interpolates quasi-static equilibria. Check clearances again for external loads or asymmetric deformation before fabrication.
