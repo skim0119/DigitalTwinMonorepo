@@ -58,6 +58,10 @@ Upload a table and save its result with:
 
     curl --fail-with-body --data-binary @spirob_force_actuation.csv 'http://<pi-lan-ip>:8000/run?unit=N' -o result.csv
 
+To show the input filename in the board's history for a `curl` upload, include
+`-H 'X-Experiment-Filename: spirob_force_actuation.csv'`. Board uploads record
+the selected filename automatically; older runs without one show their time.
+
 To also record point clouds synchronized to the pose stream, add the
 `all-points-clouds=1` query flag:
 

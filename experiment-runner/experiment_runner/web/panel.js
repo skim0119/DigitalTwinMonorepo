@@ -91,16 +91,17 @@
         row.className = 'run';
         const description = document.createElement('div');
         const title = document.createElement('strong');
-        title.textContent = run.filename || 'CSV upload';
         const details = document.createElement('p');
         const timestamp = run.started || run.created;
         const date = new Date(timestamp);
         const when = Number.isNaN(date.valueOf()) ? timestamp : date.toLocaleString();
+        const recorded = `${run.started ? 'Recorded' : 'Submitted'} ${when}`;
+        title.textContent = run.filename || recorded;
         const duration = run.recorded_duration_s == null
           ? (run.duration == null ? '' : `${run.duration} s planned`)
           : `${run.recorded_duration_s.toFixed(2)} s recorded`;
         details.textContent = [
-          `${run.started ? 'Recorded' : 'Submitted'} ${when}`, run.status, duration,
+          run.filename ? recorded : '', run.status, duration,
           run.result_size_bytes == null ? '' : fileSize(run.result_size_bytes),
           run.all_points_clouds ? 'marker positions' : '',
         ].filter(Boolean).join(' · ');
