@@ -10,28 +10,51 @@
 <main>
   <section>
     <h1>Run an experiment</h1>
-    <details>
-      <summary>CSV format and curl</summary>
-      <p>Use a UTF-8 CSV up to 8 MiB. Start with <code>time_s</code>, followed by
-        any tendon columns from <code>tendon_1</code> to <code>tendon_6</code> in order:</p>
-      <pre><code>time_s,tendon_1,tendon_2
+    <div class="source-tabs" role="group" aria-label="Experiment source">
+      <button id="upload-mode" type="button" aria-pressed="true">Upload CSV</button>
+      <button id="design-mode" type="button" aria-pressed="false">Design profile</button>
+    </div>
+    <div id="upload-source">
+      <details>
+        <summary>CSV format and curl</summary>
+        <p>Use a UTF-8 CSV up to 8 MiB. Start with <code>time_s</code>, followed by
+          any tendon columns from <code>tendon_1</code> to <code>tendon_6</code> in order:</p>
+        <pre><code>time_s,tendon_1,tendon_2
 0,0,0
 1,0.2,
 2,0,0</code></pre>
-      <p>Include at least two rows. Time starts at zero, increases on each row,
-        and ends within 600 seconds. Forces are nonnegative kgf below the configured
-        limit and are held until the next row. An omitted column or empty cell
-        leaves that tendon idle; zero commands zero tension.</p>
-      <p>To submit directly and download the result, replace <code>HOST</code>
-        with the Pi address or <code>127.0.0.1</code> for the local twin:</p>
-      <pre><code>curl --fail-with-body --data-binary @experiment.csv \
+        <p>Include at least two rows. Time starts at zero, increases on each row,
+          and ends within 600 seconds. Forces are nonnegative kgf below the configured
+          limit and are held until the next row. An omitted column or empty cell
+          leaves that tendon idle; zero commands zero tension.</p>
+        <p>To submit directly and download the result, replace <code>HOST</code>
+          with the Pi address or <code>127.0.0.1</code> for the local twin:</p>
+        <pre><code>curl --fail-with-body --data-binary @experiment.csv \
   'http://HOST:8000/run?unit=kgf' -o result.csv</code></pre>
-      <p>To show the input filename in history, add
-        <code>-H 'X-Experiment-Filename: experiment.csv'</code>.</p>
-      <p>Add <code>&amp;all-points-clouds=1</code> to the URL to include marker positions.</p>
-    </details>
-    <label class="file-label" for="csv">Actuation CSV</label>
-    <input id="csv" type="file" accept=".csv,text/csv">
+        <p>To show the input filename in history, add
+          <code>-H 'X-Experiment-Filename: experiment.csv'</code>.</p>
+        <p>Add <code>&amp;all-points-clouds=1</code> to the URL to include marker positions.</p>
+      </details>
+      <label class="file-label" for="csv">Actuation CSV</label>
+      <input id="csv" type="file" accept=".csv,text/csv">
+    </div>
+    <div id="design-source" hidden>
+      <div class="profile-settings">
+        <label>Duration (s)<input id="profile-duration" type="number" min="0.1" max="600" step="any" value="10"></label>
+        <label>Plot maximum (kgf)<input id="profile-maximum" type="number" min="0.001" step="any" value="1"></label>
+      </div>
+      <p class="hint">Click a plot to add a point and enable that tendon. Drag points to adjust them.
+        An unchecked tendon stays idle; zero commands zero force.</p>
+      <div id="profile-plots" class="profile-plots"></div>
+      <div class="point-editor" aria-label="Selected profile point">
+        <strong id="point-label">Tendon 1 · start</strong>
+        <label>Time (s)<input id="point-time" type="number" min="0" step="any"></label>
+        <label>Force (kgf)<input id="point-force" type="number" min="0" step="any"></label>
+        <button id="add-point" type="button" class="secondary">Add point</button>
+        <button id="remove-point" type="button" class="secondary">Remove point</button>
+      </div>
+      <p class="hint">Curves are sampled at most 0.1 s apart and held between samples, like an uploaded CSV.</p>
+    </div>
     <p id="check" role="status">Choose a CSV file to check it.</p>
     <label class="toggle"><input id="clouds" type="checkbox">
       Include mocap marker positions (point cloud)</label>
