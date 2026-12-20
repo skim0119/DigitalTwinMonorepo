@@ -224,7 +224,9 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     state = "ready"
                 except BlockingIOError:
-                    state = "running" if busy.locked() else "paused"
+                    state = "paused"
+                if busy.locked():
+                    state = "running"
             body = json.dumps({"state": state}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

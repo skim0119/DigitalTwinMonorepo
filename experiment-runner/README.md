@@ -33,7 +33,7 @@ Run the library tests with:
 ```
 
 On the Pi, `make setup-pi` installs and starts `experiment-runner-server`.
-The systemd service listens on TCP port 8000 and holds the hardware lock during each run. While a debug tool owns the motors, uploads receive HTTP 409. GET /status reports ready, running, or paused.
+The systemd service listens on TCP port 8000 and holds the hardware lock during each run. An overlapping experiment submission or a submission while a debug tool owns the motors receives HTTP 409; it is not queued. GET /status reports ready, running, or paused.
 From a workstation on the lab LAN, replace `<pi-lan-ip>` with the Pi's LAN address.
 
 For the browser workflow, open the [control board](../debug-board/README.md)

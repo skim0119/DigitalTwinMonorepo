@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,10 +38,12 @@ class ExperimentHttpTest(unittest.TestCase):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{board.server_port}"
 
-            def request(path, data=None):
-                headers = {"X-Spirob-Experiment": "1", "X-Experiment-Filename": "demo.csv"}
+            def request(path, data=None, *, direct=False):
+                headers = {"X-Spirob-Experiment": "1", "X-Experiment-Filename": "demo.csv",
+                           "Accept": "application/json"}
+                address = f"http://127.0.0.1:{upstream.server_port}" if direct else base
                 try:
-                    with urlopen(Request(base + path, data=data, headers=headers), timeout=20) as response:
+                    with urlopen(Request(address + path, data=data, headers=headers), timeout=20) as response:
                         return response.status, response.read()
                 except HTTPError as error:
                     return error.code, error.read()
@@ -57,7 +60,45 @@ class ExperimentHttpTest(unittest.TestCase):
                 status, info = request("/api/experiment/validate", valid)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(info)["rows"], 3)
-                status, result = request("/api/experiment/run?all-points-clouds=1", valid)
+                acquiring, allow_acquire = threading.Event(), threading.Event()
+                running, allow_finish = threading.Event(), threading.Event()
+                flock = experiment_server.fcntl.flock
+                open_hardware = runner.hardware.open
+
+                def delay_first_lock(fd, flags):
+                    if not acquiring.is_set():
+                        acquiring.set()
+                        if not allow_acquire.wait(10):
+                            raise TimeoutError("Timed out waiting to acquire the hardware lock")
+                    return flock(fd, flags)
+
+                def hold_run(*args):
+                    open_hardware(*args)
+                    running.set()
+                    if not allow_finish.wait(10):
+                        raise TimeoutError("Timed out waiting to finish the simulated run")
+
+                with patch.object(experiment_server.fcntl, "flock", side_effect=delay_first_lock), \
+                        patch.object(runner.hardware, "open", side_effect=hold_run), \
+                        ThreadPoolExecutor(max_workers=1) as executor:
+                    first = executor.submit(request, "/api/experiment/run?all-points-clouds=1", valid)
+                    try:
+                        self.assertTrue(acquiring.wait(5))
+                        _, state = request("/api/experiment/status")
+                        self.assertEqual(json.loads(state)["state"], "running")
+                        status, error = request("/api/experiment/run", valid)
+                        self.assertEqual((status, json.loads(error)["error"]), (409, "Experiment already running"))
+                        allow_acquire.set()
+                        self.assertTrue(running.wait(5))
+                        for path, direct in (("/api/experiment/run", False), ("/run?unit=kgf", True)):
+                            status, error = request(path, valid, direct=direct)
+                            self.assertEqual((status, json.loads(error)["error"]), (409, "Experiment already running"))
+                        _, history = request("/api/experiment/runs")
+                        self.assertEqual(len(json.loads(history)["runs"]), 1)
+                    finally:
+                        allow_acquire.set()
+                        allow_finish.set()
+                    status, result = first.result(timeout=15)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(result), {"complete": True})
                 _, history = request("/api/experiment/runs")
@@ -72,6 +113,8 @@ class ExperimentHttpTest(unittest.TestCase):
                 rows = list(csv.DictReader(io.StringIO(download.decode())))
                 self.assertAlmostEqual(run["recorded_duration_s"],
                                        float(rows[-1]["elapsed_s"]) - float(rows[0]["elapsed_s"]))
+                status, _ = request("/api/experiment/run", valid)
+                self.assertEqual(status, 200)
             finally:
                 for server in servers:
                     server.shutdown()
