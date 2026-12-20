@@ -71,9 +71,9 @@ def cells():
     return result
 
 
-def chamber(i, z, R, h, *, thickness=THICK, seal=0.0):
+def chamber(i, z, R, h, *, thickness=THICK, seal=0.0, guide_extra=0.0):
     g, d = guide(z + h)
-    cavity = g - d - max(0.80, 0.055 * R, seal)
+    cavity = g - d - guide_extra - max(0.80, 0.055 * R, seal)
     hub = max(0.096 * R + 1.01, airway(z - h) + seal)
     span = cavity - hub
     drop = min(0.245 * span, h - 1.39)
@@ -241,6 +241,7 @@ def build(
     *,
     start_z=None,
     end_z=LENGTH,
+    guide_extra=0.0,
 ):
     gm.initialize()
     gm.option.setNumber("General.Terminal", 0)
@@ -253,7 +254,9 @@ def build(
             wires = []
             for z in (-1, LENGTH + 1):
                 g, d = guide(z)
-                edge = occ.addCircle(g * np.cos(angle), g * np.sin(angle), z, d)
+                edge = occ.addCircle(
+                    g * np.cos(angle), g * np.sin(angle), z, d + guide_extra
+                )
                 wires.append(occ.addWire([edge]))
             cutters.extend(occ.addThruSections(wires, makeSolid=True, makeRuled=True))
         solids, _ = occ.cut([(3, vol)], cutters)

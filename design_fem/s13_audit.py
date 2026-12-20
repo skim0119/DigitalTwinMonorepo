@@ -9,7 +9,6 @@ import numpy as np
 from s13_print import sample, FOLDER, EDGES
 from direct_stack import LENGTH, guide, airway
 from s13_plate import DIAGONAL
-from direct_check import CORD
 
 XY = np.array(
     [[np.cos(DIAGONAL), -np.sin(DIAGONAL)], [np.sin(DIAGONAL), np.cos(DIAGONAL)]]
@@ -60,32 +59,64 @@ def parse(file):
     return np.array(rows), np.array(heights)
 
 
-def check_guides(paths, heights, R):
+def check_guides(paths, z, R):
+    """Bound the edge clearance of every deposited track to each nominal bore.
+
+    Each track sweeps a disk in bed XY through the full height of its layer.
+    A separating plane tangent to the taper bounds the entire extrusion,
+    including the path between drums. Positive values certify separation
+    within this bead model. Negative results require inspection.
+    """
+    layer = paths[:, 4].astype(int)
+    h = np.diff(z, prepend=0)
+    heights = (z - h / 2)[layer]
+
     def points(j):
-        xyz = np.c_[paths[:, j : j + 2], heights[paths[:, 4].astype(int)]]
-        return (xyz - R[:3, 3]) @ R[:3, :3]
+        bed = np.c_[paths[:, j : j + 2], heights]
+        return (bed - R[:3, 3]) @ R[:3, :3]
 
     p, q = points(0), points(2)
-    print(
-        "Model extrusion limits", p[paths[:, 6] == 0].min(0), p[paths[:, 6] == 0].max(0)
-    )
+    gp, rp = guide(p[:, 2])
+    gq, rq = guide(q[:, 2])
+    dg, dr = (np.array(guide(LENGTH)) - guide(0)) / LENGTH
     result = []
     for a in np.arange(6) * np.pi / 3:
         xy = np.array([np.cos(a), np.sin(a)])
-        start = np.r_[guide(0)[0] * xy, 0]
-        axis = np.r_[(guide(LENGTH)[0] - guide(0)[0]) * xy, LENGTH]
-        axis /= np.linalg.norm(axis)
-        u = q - p
-        v = p - start
-        u -= (u @ axis)[:, None] * axis
-        v -= (v @ axis)[:, None] * axis
-        t = np.clip(-(v * u).sum(1) / np.maximum((u * u).sum(1), 1e-14), 0, 1)
-        gap = np.linalg.norm(v + t[:, None] * u, axis=1) - np.hypot(
-            paths[:, 5] / 2, 0.10
+        # Subtract the moving bore center, then take the closest radial
+        # direction along the segment as the plane's outward normal.
+        v = p[:, :2] - gp[:, None] * xy
+        w = q[:, :2] - gq[:, None] * xy
+        u = w - v
+        t = np.clip(-(v * u).sum(1) / np.maximum((u * u).sum(1), 1e-18), 0, 1)
+        d = v + t[:, None] * u
+        n = d / np.maximum(np.linalg.norm(d, axis=1)[:, None], 1e-15)
+        sep = np.minimum((v * n).sum(1) - rp, (w * n).sum(1) - rq)
+        plane = np.c_[n, -dg * (n @ xy) - dr] @ R[:3, :3].T
+        reach = (
+            np.linalg.norm(plane[:, :2], axis=1) * paths[:, 5]
+            + abs(plane[:, 2]) * h[layer]
+        ) / 2
+        gap = sep - reach
+        result.append([gap[paths[:, 6] == k].min(initial=np.inf) for k in (0, 1)])
+    print("Full guide clearance to model and supports", np.round(result, 4), flush=True)
+    return np.asarray(result)
+
+
+def guide_sections(folder, buf, cells, R, origin, dx, z):
+    """Look down the printed guide bores on the first and last drums."""
+    cuts = {}
+    for label, cell in [("base", cells[0]), ("tip", cells[-1])]:
+        t = np.linspace(-1.08, 1.08, 800) * cell.radius
+        x, y = np.meshgrid(t, t)
+        xyz = np.stack([x, y, np.full_like(x, cell.station)], axis=-1)
+        bed = xyz @ R[:3, :3].T
+        i, j = np.moveaxis(
+            np.rint((bed[:, :, :2] @ XY - origin) / dx).astype(int), 2, 0
         )
-        result.append([min(gap[paths[:, 6] == k]) - CORD for k in (0, 1)])
-    print("Cord clearance to model and supports", np.round(result, 3))
-    return result
+        k = np.searchsorted(z, bed[:, :, 2] + R[2, 3])
+        inside = (k < len(z)) & (bed[:, :, 2] + R[2, 3] >= 0)
+        cuts[label] = np.where(inside, buf[k.clip(max=len(z) - 1), j, i] & 7, 0)
+    np.savez_compressed(folder / "bores.npz", **cuts)
 
 
 def audit(folder, cells):
@@ -101,7 +132,7 @@ def audit(folder, cells):
     heights = (z + np.r_[0, z[:-1]]) / 2
     R = np.load(folder / "pose.npy")
     print(len(paths), "moves", len(z), "layers", step, "mm", flush=True)
-    margins = check_guides(paths, heights, R)
+    margins = check_guides(paths, z, R)
     origin = ORIGIN + start * R[:2, 2] @ XY
     for j in (0, 2):
         paths[:, j : j + 2] = (paths[:, j : j + 2] - R[:2, 3]) @ XY - origin
@@ -175,6 +206,7 @@ def audit(folder, cells):
             flush=True,
         )
         if factor == 1:
+            guide_sections(folder, buf, cells, R, origin, dx, z)
             islands = stats[0]
             layer, v, u = np.unravel_index(int(stats[2]), shape)
             print(
@@ -205,12 +237,12 @@ def audit(folder, cells):
         folder / "guides.csv",
         margins,
         delimiter=",",
-        header="model_margin_mm,support_margin_mm",
+        header="bore_to_body_mm,bore_to_support_or_brim_mm",
     )
 
     if (
         islands
-        or np.min(margins) <= 0
+        or not np.all(margins > 0)
         or any(row[1:] != [0, 0, len(cells), 0] for row in log)
     ):
         raise ValueError("Review print defects before using this plate")

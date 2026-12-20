@@ -1,5 +1,6 @@
 """Unfold 13 consecutive spiral chords, trimming the two ends at their midpoints."""
 
+import sys
 import numpy as np
 from cone_stack import opening as cone_opening, profile as cone_profile, rounded_cone
 from direct_check import export, route, verify_body
@@ -111,6 +112,7 @@ def rim(c, sign, z, outer, faces):
 
 if __name__ == "__main__":
     build(DRUMS, NAME, True, EDGES[1:-1], rim)
-    route(NAME)
+    if "--routed" in sys.argv:
+        route(NAME)
     export(NAME)
     verify_body(NAME, DRUMS)

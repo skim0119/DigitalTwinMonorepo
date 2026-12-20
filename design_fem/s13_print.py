@@ -8,17 +8,26 @@ from direct_check import export, verify_body
 from spiral_stack import EDGES, DRUMS, rim
 from spiral_check import check, probe_step
 
-NAME = "SpiRob-S13P"
+NAME = "SpiRob-S13P-open"
+GUIDE_EXTRA = 0.14
 COUPON = NAME + "-coupon"
 TIP = NAME + "-tip"
 WIDTH = 0.38
 WALL = 3 * WIDTH
 SEAL = 1.18
 PARTS = [
-    chamber(c.number, c.station, c.radius, c.half, thickness=WALL, seal=SEAL)
+    chamber(
+        c.number,
+        c.station,
+        c.radius,
+        c.half,
+        thickness=WALL,
+        seal=SEAL,
+        guide_extra=GUIDE_EXTRA,
+    )
     for c in DRUMS
 ]
-FOLDER = OUT.parent / "s13p"
+FOLDER = OUT.parent / "s13p-open"
 FOLDER.mkdir(exist_ok=True)
 
 
@@ -30,7 +39,7 @@ def sample():
     return PARTS, NAME
 
 
-def dimensions(cells):
+def dimensions(cells, extra=0.0):
     rows = []
     for c in cells:
         t = np.linspace(0, 1, 151)[:, None]
@@ -40,7 +49,7 @@ def dimensions(cells):
         wet = c.surface(-1, False, t, a)
         dry = c.surface(-1, True, t, a)
         d = cKDTree(wet.reshape(-1, 3)).query(dry.reshape(-1, 3))[0]
-        ligament = np.subtract(*guide(c.station + c.half)) - c.cavity
+        ligament = np.subtract(*guide(c.station + c.half)) - c.cavity - extra
         gap = 2 * (c.station - wet[:, :, 2].max())
         rows.append([c.number, d.min(), np.median(d), d.max(), ligament, gap])
     return np.array(rows)
@@ -58,11 +67,12 @@ if __name__ == "__main__":
             rim,
             start_z=EDGES[i - 1],
             end_z=EDGES[i + 1],
+            guide_extra=GUIDE_EXTRA,
         )
         export(name, mesh_max=0.68, mesh_min=0.11, curvature=32)
         verify_body(name, cells)
         sys.exit()
-    values = dimensions(PARTS)
+    values = dimensions(PARTS, GUIDE_EXTRA)
     print(
         "Stock and revised minimum thicknesses",
         dimensions(DRUMS)[:, 1].min(),
@@ -77,9 +87,12 @@ if __name__ == "__main__":
         comments="",
         header="chamber,min_mm,median_mm,max_mm,guide_ligament_mm,wet_gap_bound_mm",
     )
-    print("Stop contact / bore section / fold margins", check(PARTS)[:, 4:].min(0))
-    build(PARTS, NAME, True, EDGES[1:-1], rim)
+    print(
+        "Stop contact / bore section / fold margins",
+        check(PARTS, GUIDE_EXTRA)[:, 4:].min(0),
+    )
+    build(PARTS, NAME, True, EDGES[1:-1], rim, guide_extra=GUIDE_EXTRA)
     export(NAME, mesh_max=0.68, mesh_min=0.11, curvature=32)
     verify_body(NAME, PARTS)
-    probe_step(NAME)
+    probe_step(NAME, GUIDE_EXTRA)
     print("STEP probes passed")

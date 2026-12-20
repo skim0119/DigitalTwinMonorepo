@@ -3,7 +3,7 @@
 import gmsh as gm
 import numpy as np
 from direct_check import CORD
-from direct_stack import ANGLE, LENGTH, OUT, taper
+from direct_stack import ANGLE, LENGTH, OUT, guide, taper
 from flange_check import bounds, fold_support
 from spiral_stack import (
     COUNT,
@@ -27,14 +27,17 @@ from spiral_stack import (
 )
 
 
-def contact(p):
+def contact(p, extra=0.0):
     """Unbroken part outside both guide openings, measured on the common ray."""
-    lo = max(opening(p, s, 1) / np.cos(angle(s)) for s in (-1, 1))
+    g, r = guide(p)
+    lo = max(
+        opening(p, s, 1) * (1 + extra / (g + r)) / np.cos(angle(s)) for s in (-1, 1)
+    )
     hi = min(profile(p, s)[1][0, 0] / np.cos(angle(s)) for s in (-1, 1))
     return np.array([lo, hi])
 
 
-def check(cells=DRUMS):
+def check(cells=DRUMS, extra=0.0):
     assert np.isclose(PROXIMAL + DISTAL, ANGLE)
     # Independently rebuild the curl by hinge rotations of the straight arm.
     directions = np.exp(1j * ANGLE * np.arange(COUNT))
@@ -57,7 +60,7 @@ def check(cells=DRUMS):
         u = relief(a, p)
         assert np.all(u[:, 1] >= np.tan(DISTAL) * u[:, 0] - 1e-9)
         allowance = np.ptp(guide_overlap(p)) / 2 - CORD
-        extent = np.ptp(contact(p))
+        extent = np.ptp(contact(p, extra))
         fold = min(
             (p - a.station - a.half - fold_support(a, DISTAL, EDGES)) * np.cos(DISTAL),
             (b.station - b.half - p - fold_support(b, PROXIMAL, EDGES))
@@ -70,7 +73,7 @@ def check(cells=DRUMS):
     return np.array(result)
 
 
-def probe_step(name=NAME):
+def probe_step(name=NAME, extra=0.0):
     """Check the exported boundary on each side of every predicted stop."""
     gm.initialize()
     try:
@@ -81,7 +84,7 @@ def probe_step(name=NAME):
         for p in EDGES[1:-1]:
             for side in (-1, 1):
                 a = angle(side)
-                for d in np.linspace(*contact(p), 5)[1:-1]:
+                for d in np.linspace(*contact(p, extra), 5)[1:-1]:
                     for delta in (-0.01, 0.01):
                         xyz = [d * np.cos(a), 0, p + side * (d * np.sin(a) + delta)]
                         assert gm.model.isInside(*solid, xyz) == (delta > 0)

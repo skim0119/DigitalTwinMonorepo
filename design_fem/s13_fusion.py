@@ -11,9 +11,10 @@ from fusion16.profile import GUIDE_Y, GUIDE_OFFSETS, GUIDE_RADII
 from spiral_stack import COUNT, DRUMS, EDGES, END, START, angle, profile, relief, root
 
 PRINT = "--print" in sys.argv
+GUIDE_EXTRA = 0.0
 if PRINT:
-    from s13_print import PARTS as DRUMS
-TAG = "S13P" if PRINT else "S13"
+    from s13_print import PARTS as DRUMS, GUIDE_EXTRA
+TAG = "S13P-open" if PRINT else "S13"
 FOLDER = OUT.parent / TAG.lower()
 FOLDER.mkdir(exist_ok=True)
 
@@ -99,10 +100,10 @@ def generate():
         reference=reference(),
         stations=[0, GUIDE_Y],
         offsets=GUIDE_OFFSETS,
-        radii=GUIDE_RADII,
+        radii=[r + GUIDE_EXTRA for r in GUIDE_RADII],
         length=LENGTH,
-        volume=67.25973 if PRINT else 62.10581,
-        routed=int(not PRINT),
+        volume=67.42541 if PRINT else 62.10581,
+        routed=int(not PRINT and "--routed" in sys.argv),
     )
     source = Path(__file__).with_name("s13_native.py").read_text()
     (FOLDER / f"{TAG}.py").write_text(

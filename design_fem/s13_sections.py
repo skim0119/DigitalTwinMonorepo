@@ -54,6 +54,55 @@ def estimate(folder):
     return f"{m // 60} h {m % 60:02} min   /   {weight} g"
 
 
+def plot_guides(arm):
+    data = np.load(arm / "bores.npz")
+    fig = plt.figure(figsize=(10, 5.9), facecolor="white")
+    fig.text(
+        0.5,
+        0.90,
+        "Six open guides at both ends",
+        ha="center",
+        color=ink,
+        fontsize=21,
+        weight="bold",
+    )
+    fig.text(
+        0.5,
+        0.837,
+        "QIDI toolpath sections   /   white holes for threading the tendons after printing",
+        ha="center",
+        color=muted,
+        fontsize=11,
+    )
+    for x, label, caption in [
+        (0.04, "base", "Base   ·   Chamber 1"),
+        (0.52, "tip", "Tip   ·   Chamber 13"),
+    ]:
+        ax = fig.add_axes([x, 0.16, 0.44, 0.65])
+        ax.imshow(
+            data[label],
+            origin="lower",
+            cmap=colors,
+            vmin=0,
+            vmax=7,
+            interpolation="nearest",
+        )
+        ax.axis("off")
+        fig.text(
+            x + 0.22, 0.13, caption, ha="center", color=ink, weight="bold", fontsize=13
+        )
+    fig.text(
+        0.5,
+        0.044,
+        "Navy shows TPU, green shows air and orange shows support. Sections are at different scales.",
+        ha="center",
+        color=muted,
+        fontsize=11,
+    )
+    fig.savefig(arm.parent / "open-guides.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     fig = plt.figure(figsize=(14, 8), facecolor="white")
     fig.text(
@@ -88,6 +137,7 @@ if __name__ == "__main__":
         handlelength=1,
     )
     arm = FOLDER / "q1/arm"
+    plot_guides(arm)
     fig.text(
         0.045,
         0.791,
