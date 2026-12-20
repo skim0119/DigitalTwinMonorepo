@@ -26,6 +26,8 @@
         with the Pi address or <code>127.0.0.1</code> for the local twin:</p>
       <pre><code>curl --fail-with-body --data-binary @experiment.csv \
   'http://HOST:8000/run?unit=kgf' -o result.csv</code></pre>
+      <p>To show the input filename in history, add
+        <code>-H 'X-Experiment-Filename: experiment.csv'</code>.</p>
       <p>Add <code>&amp;all-points-clouds=1</code> to the URL to include marker positions.</p>
     </details>
     <label class="file-label" for="csv">Actuation CSV</label>
