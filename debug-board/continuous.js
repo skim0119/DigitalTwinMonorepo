@@ -130,6 +130,7 @@ function renderContinuous(state, active) {
   forcePanel.hidden = !running;
   wheel.hidden = running;
   document.querySelector('#selected').hidden = running;
+  document.querySelector('#guide').hidden = running;
   if (!running) {
     touches.clear();
     forceSession = null;
@@ -148,7 +149,6 @@ function renderContinuous(state, active) {
     locks.replaceChildren(...motorOrder.map(motor => makePidLock(motor, state.session)));
     session = null;
     document.querySelector('#mode').textContent = 'Continuous interaction';
-    document.querySelector('#guide').textContent = 'Touch inside the outlined hexagon to set force. Touch a spoke for one motor or between spokes to blend two. Farther from center means more force. Release to let the targets decay to the minimum.';
   }
   for (const [input, value] of [[minimumInput, data.minimum ?? 0], [maximumInput, data.maximum ?? 1.5], [decayInput, data.decay ?? 0.1]]) {
     if (!changed && !pending && document.activeElement !== input) input.value = value;
