@@ -175,7 +175,13 @@ def main():
                 if (actuator.owner is not None or not view.paused.value
                         or (runner.worker and runner.worker.is_alive())):
                     raise RuntimeError("Pause the idle twin before applying a scene")
-                updated = build_simulation(cfg, scene_objects=colliders(assets))
+                objects = colliders(assets)
+                updated = build_simulation(cfg, scene_objects=objects)
+                if objects:
+                    # Compile collision kernels before an experiment can start its clock.
+                    # The normal reset below discards this warm-up frame.
+                    updated.advance_frame()
+                    wp.synchronize_device(updated.model.device)
                 if model_viewer is not None:
                     model_viewer.set_model(updated.model)
                 robot = plant.robot = mocap.robot = view.robot = updated

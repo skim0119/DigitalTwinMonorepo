@@ -19,6 +19,7 @@ class EnvironmentEditor:
         self.pending = queue.SimpleQueue()
         self.active = self.draft = ()
         self.editing = False
+        self.awaiting_resume = False
         self.selected = None
         self.handles = {}
         gui = view.server.gui
@@ -180,6 +181,7 @@ class EnvironmentEditor:
             return
         if action == "start":
             self.view.paused.value = True
+            self.awaiting_resume = False
             self.editing = self.edit.visible = True
             self.start.visible = False
             self._set(self.active)
@@ -188,10 +190,12 @@ class EnvironmentEditor:
             return
         a = self.selected
         if action == "apply":
+            self.status.content = "Preparing scene and contact solver…"
             self.apply_scene(self.draft)
             self.active = self.draft
             self._finish()
             self.status.content += " · Unpause to run"
+            self.awaiting_resume = True
         elif action == "discard":
             self._finish()
         elif action == "load":
@@ -223,6 +227,9 @@ class EnvironmentEditor:
 
     def process(self, busy):
         self.start.disabled = busy
+        if self.awaiting_resume and not self.view.paused.value:
+            self.awaiting_resume = False
+            self._status()
         if self.editing and (busy or not self.view.paused.value):
             self._finish()
             self.status.content += " · Unapplied edits discarded on resume"

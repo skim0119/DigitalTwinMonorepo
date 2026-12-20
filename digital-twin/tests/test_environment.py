@@ -99,6 +99,9 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(item.visible)
         self.assertIsNone(self.ed.handles[item.name][2])
         self.install.assert_called_once_with((item,))
+        self.view.paused.value = False
+        self.ed.process(False)
+        self.assertNotIn("Unpause", self.ed.status.content)
         self.action("start")
         self.action("delete")
         self.action("discard")
