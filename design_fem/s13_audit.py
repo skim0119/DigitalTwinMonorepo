@@ -119,8 +119,8 @@ def guide_sections(folder, buf, cells, R, origin, dx, z):
     np.savez_compressed(folder / "bores.npz", **cuts)
 
 
-def audit(folder, cells, *, inlet=None):
-    start, end = EDGES[cells[0].number - 1], EDGES[cells[-1].number]
+def audit(folder, cells, *, inlet=None, edges=EDGES):
+    start, end = edges[cells[0].number - 1], edges[cells[-1].number]
     start, port_radius = inlet if inlet is not None else (start, airway(start))
     dx = 0.05
 

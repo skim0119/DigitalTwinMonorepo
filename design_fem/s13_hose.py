@@ -19,7 +19,7 @@ LENGTH = 9.0
 BORE = 0.75
 
 
-def profile():
+def profile(hub=CELLS[0].hub):
     """(z, radius) in mm. Three-point arcs retain the R0.5 barb blends."""
     # From the archived cycle/out/Pressure-hose-connector.step. The tip and
     # retention radii are the tangent points of a 0.4 slope and two R0.5 arcs.
@@ -40,7 +40,7 @@ def profile():
         *arc(-2.5, 2, -np.pi / 2, 0),
         *arc(-1.5, 3, np.pi, np.pi / 2),
         (-0.80, 3.5),
-        (0, CELLS[0].hub),
+        (0, hub),
         (0, airway(0)),
         (-0.60, BORE),
         (-LENGTH, BORE),
@@ -48,8 +48,8 @@ def profile():
     return dict(points=points, arcs=[1, 4, 8, 11])
 
 
-def make_barb():
-    shape = profile()
+def make_barb(hub=CELLS[0].hub):
+    shape = profile(hub)
     points = [occ.addPoint(r, 0, z) for z, r in shape["points"][:-1]]
     points.append(points[0])
     i = 0

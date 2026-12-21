@@ -18,7 +18,7 @@ QIDI = "/Applications/QIDIStudio.app/Contents/MacOS/QIDIStudio"
 DIAGONAL = np.pi / 4
 
 
-def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None):
+def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None, slope=SLOPE):
     folder.mkdir(exist_ok=True, parents=True)
     m = tm.load(OUT / (name + ".stl"))
     assert m.is_volume and m.euler_number == 2 - 12 * (
@@ -27,7 +27,7 @@ def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None):
     rot = tm.transformations.rotation_matrix
     R = (
         rot(DIAGONAL, [0, 0, 1])
-        @ rot(np.pi / 2 - np.arctan(SLOPE), [0, 1, 0])
+        @ rot(np.pi / 2 - np.arctan(slope), [0, 1, 0])
         @ rot(np.deg2rad(roll), [0, 0, 1])
     )
     # Paint external underside faces only. Limit the strip to the space

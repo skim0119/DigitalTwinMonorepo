@@ -221,6 +221,29 @@ SpiRob-S13.f3d contains one body. The imported base preserves the four-lobed mem
 
 Use the Python geometry source to change the spiral or membranes and regenerate the design. The native script checks the stock S13 volume against the independent STEP and checks feature health before export. Update that regression value only after verifying a new design. The blue and gold finishes are visual aids. They do not specify physical material properties.
 
+## H20 hollowed original SpiRob
+
+H20 is a separate study of the original 20-link SpiRob profile in [fusion16/profile.py](fusion16/profile.py). It retains the 268.30 mm length, stepped rims, asymmetric cones, narrow necks and six straight tendon routes. It uses the S13P allowance of 0.14 mm radially on the guide cutters. The prototype ends at the fourth pivot and includes the same 9 mm push-on hose barb. Both models are single solids with empty guides.
+
+The generator revolves the original blank, cuts six guide paths and removes two annular pockets from every link. A third cut between each pair leaves two four-lobed membranes with a 45° relative rotation. The axial bore connects all cavities and stops in the final chamber. Small flat lands join the pocket walls to the spline faces. The target membrane thickness is 1.14 mm. Free span falls from 8.00 to 1.32 mm, and the original neck entering link 20 has only 0.75 mm of radial wall around the airway. Check the tip separately for sealing and useful travel.
+
+```sh
+python hollow20.py --first-four
+python hollow20.py
+python hollow_check.py
+python hollow_view.py
+python hollow20.py --first-four --plate
+python hollow20.py --first-four --slice
+python hollow20.py --first-four --audit
+python hollow20.py --plate
+python hollow20.py --slice
+python hollow20.py --audit
+```
+
+The STEP and STL outputs use ../data/design_fem/direct/SpiRob-H20*. Sections, clearance checks and per-link measurements are in ../data/design_fem/hollow20/. Open the 3MF in first-four-hose/ or arm/ as a QIDI project for the painted support regions. The same toolpath checks and physical limitations described below for S13P apply.
+
+The original 30° joint stops do not guarantee clearance across the whole spiral. In the equal-angle planar sweep, nonadjacent rigid drum envelopes start overlapping near 24.05°. At 30° a longitudinal section taken from the hollowed STL shows material overlap for eight nonadjacent pairs. The check excludes neck mechanics and pressure deformation. These results do not predict the actuation curve or the physical contact angle.
+
 ## S13P with a full first link
 
 Use **S13P-full** for the current standard arm and four-chamber prototype. From the inlet face to the first pivot, link 1 takes the full spiral chord of 34.780787 mm. The first twelve link lengths follow `L[i] = L[1] × (tip_radius / base_radius)^((i−1)/12)` with one-based indexing. The existing terminal cut and seal are unchanged. For the actual end coordinates use `lengths.csv`. The full arm spans 283.189824 mm. The four-link sample spans 123.383350 mm plus the 9 mm hose barb.
