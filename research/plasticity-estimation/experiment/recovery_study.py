@@ -174,7 +174,7 @@ def main():
     sys.path.insert(0, str(ROOT / "research/plasticity-estimation/support"))
     from homing import run_on_hardware
 
-    dest = Path.home() / "plasticity-estimation" / "recovery"
+    dest = Path.home() / "spirob_py_code/data/staging" / "plasticity-estimation" / "recovery"
     dest.mkdir(parents=True, exist_ok=True)
     guard = ThreeMarkerGuard() if args.l3_removed else CycleGuard()
 

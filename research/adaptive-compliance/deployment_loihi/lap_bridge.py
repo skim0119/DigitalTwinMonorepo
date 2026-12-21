@@ -109,7 +109,7 @@ def board(folder):
 
 
 RECEIVER = """
-source ~/ros2_spirob_ws/install/setup.bash
+source ~/spirob_py_code/ros2/install/setup.bash
 p=$(ros2 pkg prefix motion_capture_tracking)
 "$p/lib/motion_capture_tracking/spirob_natnet_receiver" --ros-args --params-file "$p/share/motion_capture_tracking/config/natnet.yaml" -r __node:=spirob_natnet -r /poses:=/spirob_natnet/poses -r /tf:=/spirob_natnet/tf -r /tf_static:=/spirob_natnet/tf_static -r /pointCloud:=/spirob_natnet/pointCloud >/dev/null &
 rx=$!
@@ -269,27 +269,15 @@ def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=
         if recording and re.fullmatch(
             r"adaptive-loihi-[a-z-]+-[0-9TZ.]+\.jsonl", recording
         ):
-            import hashlib
-
-            path = folder / recording
-            subprocess.run(
-                ["scp", "-q", "spirob:marker-pilot/" + recording, str(path)], check=True
-            )
-            digest = subprocess.check_output(
-                [
-                    "ssh",
-                    "-T",
-                    "spirob",
-                    "cd ~/marker-pilot && sha256sum "
-                    + recording
-                    + " && flock -n ~/.spirob-experiment-hardware.lock true",
-                ],
-                text=True,
-            ).split()[0]
-            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-                raise RuntimeError("Pi recording hash mismatch")
+            import runpy
+            import shutil
             import sys
 
+            archive = runpy.run_path(str(ROOT.parents[2] / "scripts/archive_staging.py"))["archive"]
+            staged = "marker-pilot/" + recording
+            original = archive(staged) / staged
+            path = folder / recording
+            shutil.copy2(original, path)
             subprocess.run(
                 [
                     sys.executable,

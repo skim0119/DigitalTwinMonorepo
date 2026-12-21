@@ -169,8 +169,8 @@ def main():
     sys.path.insert(0, str(ROOT / "research/plasticity-estimation/support"))
     from homing import run_on_hardware
 
-    dest = Path.home() / "guarded-cycles"
-    dest.mkdir(exist_ok=True)
+    dest = Path.home() / "spirob_py_code/data/staging" / "guarded-cycles"
+    dest.mkdir(parents=True, exist_ok=True)
     run_on_hardware(
         lambda rig: record(rig, steps, False, cycles=CycleGuard()),
         actions=np.stack([p - BASE for _, _, p in steps]),

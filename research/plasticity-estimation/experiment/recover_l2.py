@@ -18,7 +18,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT / "research/plasticity-estimation/support"))
     from homing import run_on_hardware
 
-    dest = Path.home() / "plasticity-estimation" / "mechanism-l2"
+    dest = Path.home() / "spirob_py_code/data/staging" / "plasticity-estimation" / "mechanism-l2"
     dest.mkdir(parents=True, exist_ok=True)
     run_on_hardware(
         recover,

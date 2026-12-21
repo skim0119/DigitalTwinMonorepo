@@ -106,7 +106,7 @@ def export_run(path, run, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input-dir", type=Path, default=Path("output/experiment"))
+    parser.add_argument("--input-dir", type=Path, default=Path("data/staging/experiment"))
     parser.add_argument("--output-dir", type=Path, default=Path("output_postprocessed"))
     args = parser.parse_args()
     if not args.input_dir.is_dir():

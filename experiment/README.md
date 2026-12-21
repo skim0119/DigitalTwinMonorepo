@@ -78,7 +78,7 @@ Pass `--name` to watch specific bodies.
 
 Exp 1 groups recordings by tendon, peak force, dwell, increment, and cycle
 count. For example, `-N 0 -F 2.5 --dwell-s 0.5 --steps 25 -C 10` writes to
-`output/experiment/exp1_hysteresis-T0-F2_5-dw0_5-25steps-C10/<timestamp>/`.
+`data/staging/experiment/exp1_hysteresis-T0-F2_5-dw0_5-25steps-C10/<timestamp>/`.
 With `--step-kgf 0.2`, the increment token is `step0_2`. Single-tendon PID
 mode adds `-single`. An optional `--name baseline` adds `-baseline` to the
 parameter group. Names accept 1–80 ASCII letters, digits, hyphens, or underscores.
@@ -123,7 +123,7 @@ The other four tendons hold 0.1 kgf. The peak applies to each active tendon
 and defaults to 2.5 kgf. Both tendons hold peak force together at the end of
 phase 2. The cycle count, step size, and dwell use the same defaults as Exp 1.
 
-The collector saves `output/experiment/exp2_<current_time>.csv` with every
+The collector saves `data/staging/experiment/exp2_<current_time>.csv` with every
 matching mocap body and both active tendon force channels. The CSV has one row per
 pose and active tendon. Open it with **Import bending CSV** and use Motion
 Board's Tendon selector to switch between T0 (`tendon_1`) and T1 (`tendon_2`).
@@ -188,7 +188,7 @@ source the ROS workspace on SpiRob. Copy **one trial line at a time** from
 two at 1.0 kgf and two at 2.5 kgf. Run the reset line between trials.
 
 The 1.0 kgf trials write to
-`output/experiment/exp3_creep-T0-F1_0-base30-hold180-rec300/<timestamp>/`.
+`data/staging/experiment/exp3_creep-T0-F1_0-base30-hold180-rec300/<timestamp>/`.
 The 2.5 kgf trials use `F2_5`. Each timestamp directory holds the raw files,
 diagnostics, and the CSV named after the parameter group.
 

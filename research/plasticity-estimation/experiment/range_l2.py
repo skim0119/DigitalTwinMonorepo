@@ -81,5 +81,5 @@ def execute(dest,mode):
     def collect(rig):
         rig.log(dict(kind="marker_layout",names=list(guard.markers),rings=[7,19]))
         record(rig,steps,False,cycles=guard)
-    dest.mkdir(exist_ok=True)
+    dest.mkdir(parents=True, exist_ok=True)
     run_on_hardware(collect,actions=np.stack([u-BASE for _,_,u in steps]),mode=mode,data=dest,config=Path.cwd()/'pins.json',seed=0,force_cap=guard.cutoff)

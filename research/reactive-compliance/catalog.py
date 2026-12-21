@@ -11,6 +11,7 @@ ARCHIVES = ROOT/'data/archives'
 
 
 def recordings():
+    yield from ARCHIVES.glob("*/marker-pilot/*.jsonl")
     yield from ARCHIVES.glob('*/files/home/*/marker-pilot/*.jsonl')
     for directory in sorted(ARCHIVES.glob('loihi-*')):
         if directory.is_dir():

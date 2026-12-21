@@ -489,7 +489,7 @@ if __name__ == "__main__":
         + ("-oval" if args.oval else "")
         + ("-rigid" if args.rigid_tip else "")
         + (f"-{args.period55}s" if args.period55 else ""),
-        data=Path.home() / "marker-pilot",
+        data=Path.home() / "spirob_py_code/data/staging" / "marker-pilot",
         config=root / "pins.json",
         seed=0,
         force_cap=2.05,

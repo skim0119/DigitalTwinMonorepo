@@ -162,7 +162,7 @@ def add_collection_arguments(parser):
     parser.add_argument("--no-poses", action="store_true",
                         help="record forces without subscribing to mocap")
     parser.add_argument("--name", help="Append a suffix to the experiment name")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "experiment",
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "data/staging/experiment",
                         help="Parent folder for the run directory and CSV")
     parser.add_argument("--max-tension-kg", type=float, help="Lower the global tension limit (kgf)")
     parser.add_argument("--max-tightening-steps", type=int, help="Override the configured tightening pulse limit")

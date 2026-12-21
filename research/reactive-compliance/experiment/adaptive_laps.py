@@ -468,7 +468,7 @@ if __name__ == "__main__":
         lambda rig: run(rig, gain, net, args.live),
         actions=np.full((1, 6), 0.95 - PRELOAD),
         mode="adaptive-loihi-" + ("teacher-" if args.teacher else "") + args.live,
-        data=Path.home() / "marker-pilot",
+        data=Path.home() / "spirob_py_code/data/staging" / "marker-pilot",
         config=root / "pins.json",
         seed=0,
         force_cap=2.05,

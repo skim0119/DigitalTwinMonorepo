@@ -126,8 +126,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT/'research/plasticity-estimation/support'))
     from homing import run_on_hardware
-    data = Path.home()/'retune-recordings'
-    data.mkdir(exist_ok=True)
+    data = Path.home() / "spirob_py_code/data/staging" / 'retune-recordings'
+    data.mkdir(parents=True, exist_ok=True)
     endpoints = np.stack([x for _, _, x in program(args.run)])
     run_on_hardware(lambda rig: trial(rig, args.run), actions=endpoints-.1,
                     mode='retune-'+args.run, data=data, config=ROOT/'pins.json', seed=0)

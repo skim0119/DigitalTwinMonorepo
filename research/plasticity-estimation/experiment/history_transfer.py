@@ -320,8 +320,8 @@ def main():
     sys.path.insert(0, str(ROOT / "research/plasticity-estimation/support"))
     from homing import run_on_hardware
 
-    dest = Path.home() / "history-transfer-20261216"
-    dest.mkdir(exist_ok=True)
+    dest = Path.home() / "spirob_py_code/data/staging" / "history-transfer-20261216"
+    dest.mkdir(parents=True, exist_ok=True)
     run_on_hardware(
         lambda rig: record(rig, steps, recovery),
         actions=np.stack([a for _, _, a in steps]) - 0.1,
