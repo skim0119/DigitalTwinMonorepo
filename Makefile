@@ -29,10 +29,15 @@ install: $(VENV)/bin/python
 $(VENV)/bin/python:
 	$(PYTHON) -m venv --system-site-packages "$(VENV)"
 
+.PHONY: setup-ros2
+setup-ros2:
+	cd ros2 && bash -ec 'source /opt/ros/jazzy/setup.bash && CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --base-paths src --executor sequential --cmake-args -DBUILD_TESTING=OFF'
+
 setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }
 	@modprobe -n hx711 || { echo "The running kernel needs the HX711 IIO driver." >&2; exit 1; }
 	@command -v dtc >/dev/null || { echo "Missing dtc. Run sudo apt install device-tree-compiler before make setup-pi." >&2; exit 1; }
+	$(MAKE) setup-ros2
 	$(MAKE) install VENV=.venv
 	$(MAKE) -C stream-gpio stream-gpio spirob-hx711.dtbo
 	sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/

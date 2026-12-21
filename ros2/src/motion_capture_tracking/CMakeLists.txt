@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.22)
+project(motion_capture_tracking)
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(motion_capture_tracking_interfaces REQUIRED)
+find_package(Eigen3 REQUIRED)
+
+include(FetchContent)
+foreach(feature BUILD_PYTHON_BINDINGS BUILD_EXAMPLE ENABLE_QUALISYS
+                ENABLE_OPTITRACK_CLOSED_SOURCE ENABLE_VICON ENABLE_FZMOTION)
+  set(LIBMOTIONCAPTURE_${feature} OFF CACHE BOOL "" FORCE)
+endforeach()
+# Linux receives multicast on the wildcard address. Keep interface_ip for
+# group membership only, otherwise frames addressed to the group are lost.
+FetchContent_Declare(mocap
+  GIT_REPOSITORY https://github.com/IMRCLab/libmotioncapture.git
+  GIT_TAG 860c2232f0555245b4076946c62526393be3b74c
+  GIT_SUBMODULES deps/vrpn
+  PATCH_COMMAND sed -i "s/listen_address_boost, port_data/udp::v4(), port_data/" src/optitrack.cpp
+)
+FetchContent_MakeAvailable(mocap)
+
+add_executable(motion_capture_tracking_node node.cpp)
+target_compile_features(motion_capture_tracking_node PRIVATE cxx_std_17)
+target_include_directories(motion_capture_tracking_node PRIVATE ${mocap_SOURCE_DIR}/include)
+target_link_libraries(motion_capture_tracking_node PRIVATE libmotioncapture Eigen3::Eigen
+  rclcpp::rclcpp tf2_ros::tf2_ros ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS} ${motion_capture_tracking_interfaces_TARGETS})
+
+install(TARGETS motion_capture_tracking_node DESTINATION lib/${PROJECT_NAME})
+# The experiment runner starts the same node with its own name and parameters.
+install(CODE "file(CREATE_LINK motion_capture_tracking_node
+  \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/spirob_natnet_receiver\" SYMBOLIC)")
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+ament_package()

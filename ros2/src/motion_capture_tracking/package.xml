@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>motion_capture_tracking</name>
+  <version>1.0.6</version>
+  <description>SpiRob VRPN and NatNet publishers</description>
+  <maintainer email="skim0119@users.noreply.github.com">SpiRob</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>boost</build_depend>
+  <build_depend>eigen</build_depend>
+  <build_depend>git</build_depend>
+  <depend>rclcpp</depend>
+  <depend>tf2_ros</depend>
+  <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>motion_capture_tracking_interfaces</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -269,3 +269,8 @@ __marimo__/
 /stream-gpio/hx711-test
 
 /stream-gpio/spirob-hx711.dtbo
+
+# Pi ROS 2 overlay
+!/ros2/src/*/CMakeLists.txt
+/ros2/install/
+/ros2/log/
