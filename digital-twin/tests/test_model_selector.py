@@ -18,7 +18,7 @@ class ModelSelectorTest(unittest.TestCase):
         panel.process("", self.build)
         self.build.assert_not_called()
         self.click(None)
-        panel.process("Pause simulation", self.build)
+        panel.process("Finish editing", self.build)
         self.assertTrue(panel.apply.disabled)
         panel.process("", self.build)
         self.build.assert_not_called()
@@ -27,6 +27,19 @@ class ModelSelectorTest(unittest.TestCase):
         self.build.assert_called_once_with(PRESETS[self.target])
         self.assertEqual(panel.active, self.target)
         self.assertTrue(panel.apply.disabled)
+
+    def test_wait_for_cancellation_without_second_click(self):
+        self.build.side_effect = [False, True]
+        self.click(None)
+        self.panel.process("", self.build)
+        self.assertEqual(self.panel.active, self.start)
+        self.assertTrue(self.panel.choice.disabled)
+        self.assertTrue(self.panel.apply.disabled)
+        self.panel.process("", self.build)
+        self.assertEqual(self.panel.active, self.target)
+        self.assertFalse(self.panel.choice.disabled)
+        self.panel.process("", self.build)
+        self.assertEqual(self.build.call_count, 2)
 
     def test_failed_build(self):
         self.build.side_effect = ValueError("Invalid material")

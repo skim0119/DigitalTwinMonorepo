@@ -26,6 +26,7 @@ class ModelSelector:
         self.pending = SimpleQueue()
         self.error = ""
         self.previous = self.active
+        self.switching = None
         with gui.add_folder("Arm model", order=-1):
             self.choice = gui.add_dropdown("Model", tuple(self.options), initial_value=self.active)
             self.apply = gui.add_button("Switch & reset", disabled=True)
@@ -39,22 +40,28 @@ class ModelSelector:
         if self.previous != self.choice.value:
             self.previous = self.choice.value
             self.error = ""
-        if not self.pending.empty():
+        while not self.pending.empty():
             name = self.pending.get_nowait()
-            if not blocked and name == self.choice.value and name != self.active:
-                self.apply.disabled = True
-                self.status.content = f"Loading **{name}**…"
-                try:
-                    rebuild(self.options[name])
-                except Exception as exc:
-                    logging.exception("Model switch failed")
-                    self.error = f"Switch failed: {exc}"
-                else:
-                    self.active = name
-                    self.error = ""
+            if not blocked and not self.switching and name == self.choice.value and name != self.active:
+                self.switching = name
+                self.choice.disabled = self.apply.disabled = True
+                self.status.content = "Stopping experiments and controls…"
+        if self.switching:
+            try:
+                # Keep ticking the simulation while workers finish and close recordings.
+                if rebuild(self.options[self.switching]) is False:
+                    return
+            except Exception as exc:
+                logging.exception("Model switch failed")
+                self.error = f"Switch failed: {exc}"
+            else:
+                self.active = self.switching
+                self.error = ""
+            self.switching = None
+            self.choice.disabled = False
         changed = self.choice.value != self.active
         self.apply.disabled = bool(blocked) or not changed
-        hint = blocked or self.error or "Switching clears the replay and keeps the scene."
+        hint = blocked or self.error or "Stops all trials and controls, clears replay and keeps the scene."
         message = f"Active: **{self.active}**" + (f"  \n{hint}" if changed else "")
         if self.status.content != message:
             self.status.content = message

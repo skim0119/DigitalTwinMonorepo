@@ -210,6 +210,24 @@ def main():
         editor = EnvironmentEditor(view, apply_scene)
         serve_scene(stack, editor)
 
+        def switch_model(path):
+            if board.active and not board.stopping:
+                board.handle("stop", {})
+            with runner.lock:
+                if runner.worker and runner.worker.is_alive():
+                    runner.cancel.set()
+                    return False
+                if board.active or actuator.owner is not None:
+                    return False
+                selector.status.content = f"Loading **{selector.switching}**…"
+                paused = view.paused.value
+                view.paused.value = True
+                try:
+                    apply_scene(editor.active, path)
+                finally:
+                    view.paused.value = paused
+                return True
+
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         board_server.experiment_port = args.experiment_port
         serve(stack, ("0.0.0.0", args.experiment_port),
@@ -239,16 +257,12 @@ def main():
                 view.paused.value = False
             view.reset_button.disabled = busy
             view.paused.disabled = busy
-            editor.process(busy or bool(runner.worker and runner.worker.is_alive()))
+            editor.process(busy or bool(runner.worker and runner.worker.is_alive())
+                           or bool(selector and selector.switching))
             if selector:
-                blocked = ""
-                if busy or (runner.worker and runner.worker.is_alive()):
-                    blocked = "Wait for the controller or experiment to finish."
-                elif editor.editing:
-                    blocked = "Finish editing the scene first."
-                elif not view.paused.value:
-                    blocked = "Pause simulation to switch models."
-                selector.process(blocked, lambda path: apply_scene(editor.active, path))
+                blocked = "Finish editing the scene first." if editor.editing else ""
+                selector.process(blocked, switch_model)
+                busy = actuator.owner is not None
             try:
                 if not shared.fault:
                     if not actuator.supported:

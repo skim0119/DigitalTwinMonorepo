@@ -16,11 +16,12 @@ individual noisy measurements as an independent physical trial.
 
 ## Switch arm models
 
-In the force viewer, check **Pause simulation**, choose an **Arm model**,
-then click **Switch & reset**. Download any replay you want to keep first.
-Switching clears the replay and resets the arm while keeping the applied
-scene. Uncheck **Pause simulation** to resume. Finish any experiment,
-controller session or scene edit before switching.
+In the force viewer, choose an **Arm model** and click **Switch & reset**.
+This stops active simulated controls and cancels the current trial and
+queued repeats. The twin waits for recordings to close, resets the arm
+and keeps the applied scene. A running simulation resumes automatically.
+A paused simulation stays paused. Download any replay you want to keep
+before switching. Finish any scene edit first.
 
 The selection lasts until the twin restarts. The fast linear model uses
 four substeps. The other presets use 64 and may run slower than real time.
