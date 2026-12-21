@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -10,10 +11,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 for path in (ROOT / "digital-twin", ROOT / "debug-board", ROOT / "debug",
-             ROOT / "numeric-rigidlink", ROOT / "experiment-runner"):
+             ROOT / "numeric-rigidlink", ROOT / "experiment-runner", ROOT / "control_core/src"):
     sys.path.insert(0, str(path))
 
 from twin.board import Board
+from twin.control import Actuator, Shared
 from twin.homing import pose_message
 from homing import relative_pose
 
@@ -75,6 +77,28 @@ class BoardTest(unittest.TestCase):
         self.shared = SimpleNamespace(lock=threading.RLock(), measured_kgf=np.zeros(6))
         self.board = Board(self.actuator, self.shared, FakeMocap(), "/tmp")
         self.addCleanup(self.board.close)
+
+    @patch("twin.control._open_controller")
+    def test_only_continuous_disables_both_step_limits(self, open_controller):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        lock = patch("twin.control.HARDWARE_LOCK", Path(directory.name) / "lock")
+        lock.start()
+        self.addCleanup(lock.stop)
+        pins = dict(max_force_kgf=2, max_step_rate=100, max_tightening_steps=10)
+        shared = Shared()
+        actuator = Actuator(shared, pins, SimpleNamespace(port=5050))
+        self.board.actuator = actuator
+        controller = open_controller.return_value
+        controller.status.return_value = [(0, 12, 0), (0, -13, 0)] + [(0, 0, 0)] * 4
+        self.board.handle("start", {"tool": "continuous"})
+        self.assertIsNone(open_controller.call_args.args[1])
+        self.assertEqual(open_controller.call_args.kwargs["max_tightening_steps"], 0)
+        self.board.handle("stop", {})
+
+        self.board.handle("start", {"tool": "pid"})
+        self.assertEqual(open_controller.call_args.args[1], [(-22, 0), (0, 23)] + [(-10, 10)] * 4)
+        self.assertEqual(open_controller.call_args.kwargs["max_tightening_steps"], 10)
 
     def test_jog_preserves_relative_steps_and_stops(self):
         state = self.board.handle("start", {"tool": "jog"})
