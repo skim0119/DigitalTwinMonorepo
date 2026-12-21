@@ -1,4 +1,6 @@
 // Adapted from UIUC-Robotics/motion_capture_tracking (see ../LICENSE).
+#include "frame.hpp"
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -40,9 +42,20 @@ int main(int argc, char **argv) {
   fields.setPointCloud2Fields(3, "x", 1, Field::FLOAT32, "y", 1, Field::FLOAT32,
                               "z", 1, Field::FLOAT32);
 
+  // Only the paired benchmark inherits a socket from the launcher.
+  const char* mirror = std::getenv("SPIROB_BENCHMARK_FD");
+  const int fd = mirror ? std::stoi(mirror) : -1;
+  stream_mocap::Frame direct;
+  uint64_t sequence = 0;
   while (rclcpp::ok()) {
     source->waitForNextFrame();
     cloud.header.stamp = node->now();
+    const auto &bodies = source->rigidBodies();
+    auto send_direct = [&] {
+      direct.pack(sequence, rclcpp::Time(cloud.header.stamp).nanoseconds(), bodies);
+      direct.send_to(fd);
+    };
+    if (fd >= 0 && !bodies.empty() && ++sequence % 2) send_direct();
     const auto &points = source->pointCloud();
     fields.resize(points.rows());
     if (!cloud.data.empty())
@@ -52,7 +65,7 @@ int main(int argc, char **argv) {
     NamedPoseArray frame;
     frame.header = cloud.header;
     std::vector<geometry_msgs::msg::TransformStamped> transforms;
-    for (const auto &[name, body] : source->rigidBodies()) {
+    for (const auto &[name, body] : bodies) {
       auto &pose = frame.poses.emplace_back();
       pose.name = body.name();
       pose.pose.position.x = body.position().x();
@@ -75,6 +88,8 @@ int main(int argc, char **argv) {
     }
     if (!frame.poses.empty()) {
       poses->publish(frame);
+      // Alternate ordering to expose any first-sender advantage.
+      if (fd >= 0 && sequence % 2 == 0) send_direct();
       broadcaster.sendTransform(transforms);
     }
   }

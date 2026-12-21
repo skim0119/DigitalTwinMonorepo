@@ -20,6 +20,7 @@ help:
 	@echo 'make           Build the GPIO streamer and HX711 diagnostic tools'
 	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
+	@echo 'make benchmark-mocap Compare ROS 2 and direct VRPN pose timing on the Pi'
 	@echo 'make setup-ros2 Build the Jazzy motion capture overlay without restarting services'
 	@echo 'make setup-pi   Build and install the Pi software, then enable and start its services'
 	@echo 'make remove-pi  Stop, disable, and uninstall the Pi services'
@@ -36,6 +37,11 @@ setup-ros2:
 	# Avoid chaining an older workspace sourced by the login shell.
 	cd ros2 && env -i HOME="$$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 MAKEFLAGS=-j2 \
 		bash -ec 'source /opt/ros/jazzy/setup.bash && colcon build --base-paths src --executor sequential --cmake-args -DBUILD_TESTING=OFF'
+
+.PHONY: benchmark-mocap
+benchmark-mocap:
+	@test -x ros2/install/motion_capture_tracking/bin/stream-mocap || { echo "Run make setup-ros2 first." >&2; exit 1; }
+	@bash -ec 'source ros2/install/setup.bash && exec /usr/bin/python3 benchmark/mocap.py "$$@"' -- $(BENCHMARK_ARGS)
 
 setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }

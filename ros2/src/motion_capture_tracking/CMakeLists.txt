@@ -27,9 +27,16 @@ FetchContent_Declare(mocap
 )
 FetchContent_MakeAvailable(mocap)
 
+set(STREAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../stream-mocap")
+add_executable(stream-mocap ${STREAM_DIR}/main.cpp)
+target_compile_features(stream-mocap PRIVATE cxx_std_17)
+target_include_directories(stream-mocap PRIVATE ${mocap_SOURCE_DIR}/include)
+target_link_libraries(stream-mocap PRIVATE libmotioncapture Eigen3::Eigen)
+install(TARGETS stream-mocap DESTINATION bin)
+
 add_executable(motion_capture_tracking_node node.cpp)
 target_compile_features(motion_capture_tracking_node PRIVATE cxx_std_17)
-target_include_directories(motion_capture_tracking_node PRIVATE ${mocap_SOURCE_DIR}/include)
+target_include_directories(motion_capture_tracking_node PRIVATE ${mocap_SOURCE_DIR}/include ${STREAM_DIR})
 target_link_libraries(motion_capture_tracking_node PRIVATE libmotioncapture Eigen3::Eigen
   rclcpp::rclcpp tf2_ros::tf2_ros ${geometry_msgs_TARGETS}
   ${sensor_msgs_TARGETS} ${motion_capture_tracking_interfaces_TARGETS})
