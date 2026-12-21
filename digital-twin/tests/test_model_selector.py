@@ -1,10 +1,31 @@
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+from simulation import build_simulation
+from spirob.config import load_config
 
 from viewer.model_selector import ModelSelector, PRESETS
 
 
 class ModelSelectorTest(unittest.TestCase):
+    def test_gpu_solver_selection(self):
+        with patch("solvers.newton.SpiRob") as robot, patch("simulation.wp") as warp:
+            device = warp.get_device.return_value
+            device.arch = 86
+            for path in PRESETS.values():
+                for objects in ((), (object(),)):
+                    for cuda, kib, tiled in [(True, 99, True), (True, 64, False), (False, 99, False)]:
+                        with self.subTest(path=path, contact=bool(objects), cuda=cuda, kib=kib):
+                            device.is_cuda = cuda
+                            device.max_shared_memory_per_block = kib * 1024
+                            cfg = load_config(path)
+                            cfg["solver"]["device"] = "cuda:0" if cuda else "cpu"
+                            build_simulation(cfg, scene_objects=objects)
+                            options = robot.call_args.kwargs
+                            self.assertEqual(options["use_tile_gemm"], tiled)
+                            expected = 64 if path.name != "digital-twin.json" else (10 if objects else 4)
+                            self.assertEqual(options["substeps"], expected)
+
     def setUp(self):
         gui = MagicMock()
         self.start, self.target = list(PRESETS)[:2]

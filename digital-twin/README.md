@@ -24,7 +24,11 @@ A paused simulation stays paused. Download any replay you want to keep
 before switching. Finish any scene edit first.
 
 The selection lasts until the twin restarts. The fast linear model uses
-four substeps. The other presets use 64 and may run slower than real time.
+four substeps in free space and ten with colliders. The other presets use
+64 and may run slower than real time. All six use the tiled Newton solver
+with or without colliders on compatible CUDA GPUs (compute capability 8.0
+or newer with at least 99 KiB shared memory per block). CPU and smaller
+GPUs use the ordinary solver.
 Arm v2 combines Maxwell relaxation and angular plasticity. Its configuration
 marks the parameters as initial values that require refitting.
 Routed cable simulation still requires a startup configuration.

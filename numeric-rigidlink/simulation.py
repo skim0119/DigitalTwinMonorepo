@@ -53,6 +53,7 @@ def build_newton_robot(
     if contact:
         # Joint drives are implicit, but Newton evaluates contact forces explicitly.
         options["substeps"] = max(options["substeps"], contact["minimum_substeps"])
+    if worlds == 1 and s["integration"] == "implicit":
         # The 20-link twin's forward-only tiled solve fits in 99 KiB per block
         # on Ampere. Keep the ordinary solve for other layouts and smaller GPUs.
         device = wp.get_device(args.device)
