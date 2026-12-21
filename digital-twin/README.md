@@ -30,8 +30,11 @@ make create-digital-twin
   seven plots covering XYZ position (mm) and XYZW quaternion in the capture
   frame. Each marker keeps its color across the five-second plots.
 - [Control board](http://127.0.0.1:8010/) supports experiments, PID Multi,
-  Continuous interaction, Visual winding and Homing. The Xbox controller tool
-  is unavailable in the twin.
+  Continuous interaction, Visual winding and Homing. PID Multi, Continuous
+  interaction and Visual winding have no motor travel or cumulative tightening
+  step limit by default. Each winding command still stops at its target.
+  Homing and experiment playback retain their step limits. The Xbox controller
+  tool is unavailable in the twin.
 - Run the same [GPIO monitor](../stream-gpio-monitor/README.md) you use for
   the Pi on your own computer. In its header, enter the workstation’s reachable
   hostname or IP and port `5050`, then select **Connect**. For a local twin,

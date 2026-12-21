@@ -122,7 +122,7 @@ class Actuator:
                 prefix = f"Row {table.rows[index]}: " if table.rows else ""
                 raise ValueError(prefix + f"The selected simulator supports at most {maximum:.3f} {table.unit} per tendon.")
 
-    def acquire(self, owner, *, manual=False, continuous=False, max_force=None, max_rate=None):
+    def acquire(self, owner, *, manual=False, uncapped_steps=False, max_force=None, max_rate=None):
         with self.lock:
             if self.shared.fault:
                 raise RuntimeError(f"Simulation fault: {self.shared.fault}. Reset the arm in the viewer.")
@@ -142,10 +142,10 @@ class Actuator:
             with self.shared.lock:
                 self.shared.owner = owner
             try:
-                limit = 0 if continuous else self.calibration.step_limit
+                limit = 0 if uncapped_steps else self.calibration.step_limit
                 bounds = None
                 if limit:
-                    # After continuous use, allow travel back from outside the range.
+                    # After uncapped travel, allow travel back from outside the range.
                     bounds = [(min(0, -limit - int(p)), max(0, limit - int(p)))
                               for p in self.origin]
                 self.controller = _open_controller(

@@ -79,7 +79,7 @@ class BoardTest(unittest.TestCase):
         self.addCleanup(self.board.close)
 
     @patch("twin.control._open_controller")
-    def test_only_continuous_disables_both_step_limits(self, open_controller):
+    def test_interactive_tools_disable_both_step_limits_and_playback_restores_them(self, open_controller):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         lock = patch("twin.control.HARDWARE_LOCK", Path(directory.name) / "lock")
@@ -90,13 +90,19 @@ class BoardTest(unittest.TestCase):
         actuator = Actuator(shared, pins, SimpleNamespace(port=5050))
         self.board.actuator = actuator
         controller = open_controller.return_value
-        controller.status.return_value = [(0, 12, 0), (0, -13, 0)] + [(0, 0, 0)] * 4
-        self.board.handle("start", {"tool": "continuous"})
-        self.assertIsNone(open_controller.call_args.args[1])
-        self.assertEqual(open_controller.call_args.kwargs["max_tightening_steps"], 0)
-        self.board.handle("stop", {})
+        controller.status.return_value = [(0, 0, 0)] * 6
+        for tool in ("continuous", "pid", "jog"):
+            with self.subTest(tool=tool):
+                self.board.handle("start", {"tool": tool})
+                self.assertIsNone(open_controller.call_args.args[1])
+                self.assertEqual(open_controller.call_args.kwargs["max_tightening_steps"], 0)
+                self.assertEqual(open_controller.call_args.kwargs["manual_motion"], tool == "jog")
+                if tool == "jog":
+                    controller.status.return_value = [(0, 12, 0), (0, -13, 0)] + [(0, 0, 0)] * 4
+                self.board.handle("stop", {})
 
-        self.board.handle("start", {"tool": "pid"})
+        actuator.acquire("experiment")
+        self.addCleanup(actuator.finish)
         self.assertEqual(open_controller.call_args.args[1], [(-22, 0), (0, 23)] + [(-10, 10)] * 4)
         self.assertEqual(open_controller.call_args.kwargs["max_tightening_steps"], 10)
 

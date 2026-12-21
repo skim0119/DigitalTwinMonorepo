@@ -137,7 +137,7 @@ class Board:
             max_force = (min(self.actuator.calibration.max_force_kgf, SOFT_LIMIT_KGF + BACKOFF_MARGIN_KGF)
                          if tool == "homing" else None)
             self.actuator.acquire("debug-board", manual=tool == "jog",
-                                  continuous=tool == "continuous",
+                                  uncapped_steps=tool in ("continuous", "pid", "jog"),
                                   max_force=max_force, max_rate=self.jog_rate if tool == "jog" else None)
             self.session = secrets.token_hex(12)
             self.tool = tool
