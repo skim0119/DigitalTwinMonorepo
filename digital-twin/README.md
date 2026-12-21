@@ -14,6 +14,20 @@ estimates. They need calibration against recordings before the twin can be
 expected to match the physical arm. A simulation cannot produce the same
 individual noisy measurements as an independent physical trial.
 
+## Switch arm models
+
+In the force viewer, check **Pause simulation**, choose an **Arm model**,
+then click **Switch & reset**. Download any replay you want to keep first.
+Switching clears the replay and resets the arm while keeping the applied
+scene. Uncheck **Pause simulation** to resume. Finish any experiment,
+controller session or scene edit before switching.
+
+The selection lasts until the twin restarts. The fast linear model uses
+four substeps. The other presets use 64 and may run slower than real time.
+Arm v2 combines Maxwell relaxation and angular plasticity. Its configuration
+marks the parameters as initial values that require refitting.
+Routed cable simulation still requires a startup configuration.
+
 ## Start
 
 Install and start Docker with Compose v2. The host also needs Git and

@@ -25,6 +25,7 @@ from spirob.config import load_config
 from spirob.twin_config import load_settings, motor_mapping
 from viewer.environment_editor import EnvironmentEditor
 from viewer.interactive import InteractiveView
+from viewer.model_selector import ModelSelector
 from viewer.replay import ReplayDownload
 
 from .board import Board
@@ -153,6 +154,7 @@ def main():
             stack.callback(server.stop)
         view = InteractiveView(robot, server, model_viewer=model_viewer,
                                csv_controls=False, tendon_controls=False)
+        selector = ModelSelector(server.gui, args.config) if model_viewer is None else None
         display = TwinDisplay(view, mocap, shared)
         replay = ReplayDownload(server.gui, cfg, settings=settings,
                                 mapping=mapping if actuator.supported else None)
@@ -175,15 +177,21 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
-        def apply_scene(assets):
-            nonlocal robot
+        def apply_scene(assets, model_path=None):
+            nonlocal robot, cfg
             with runner.lock, actuator.lock:
                 if (actuator.owner is not None or not view.paused.value
                         or (runner.worker and runner.worker.is_alive())):
                     raise RuntimeError("Pause the idle twin before applying a scene")
                 objects = colliders(assets)
-                updated = build_simulation(cfg, scene_objects=objects)
-                if objects:
+                candidate = load_config(model_path) if model_path else cfg
+                candidate["solver"]["device"] = args.device
+                updated = build_simulation(candidate, scene_objects=objects)
+                if (updated.n != robot.n or not np.array_equal(updated.tendon_angles, robot.tendon_angles)
+                        or not np.allclose(updated.radii, robot.radii)
+                        or not np.allclose(updated.link_half_lengths, robot.link_half_lengths)):
+                    raise ValueError("Arm geometry differs. Restart with the selected config.")
+                if objects or model_path:
                     # Compile collision kernels before an experiment can start its clock.
                     # The normal reset below discards this warm-up frame.
                     updated.advance_frame()
@@ -191,6 +199,9 @@ def main():
                 if model_viewer is not None:
                     model_viewer.set_model(updated.model)
                 robot = plant.robot = mocap.robot = view.robot = updated
+                if model_path:
+                    cfg = replay.model = candidate
+                    metadata.update(model=cfg, model_config=str(model_path))
                 metadata["scene"] = scene_data(assets)
                 timings.clear()
                 reset()
@@ -229,6 +240,15 @@ def main():
             view.reset_button.disabled = busy
             view.paused.disabled = busy
             editor.process(busy or bool(runner.worker and runner.worker.is_alive()))
+            if selector:
+                blocked = ""
+                if busy or (runner.worker and runner.worker.is_alive()):
+                    blocked = "Wait for the controller or experiment to finish."
+                elif editor.editing:
+                    blocked = "Finish editing the scene first."
+                elif not view.paused.value:
+                    blocked = "Pause simulation to switch models."
+                selector.process(blocked, lambda path: apply_scene(editor.active, path))
             try:
                 if not shared.fault:
                     if not actuator.supported:
