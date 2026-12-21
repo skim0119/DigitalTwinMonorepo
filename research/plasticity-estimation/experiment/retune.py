@@ -53,7 +53,7 @@ def check_load(load, limit, previous, dt):
         raise RuntimeError(f'Abrupt load change in kgf: {previous.tolist()} to {load.tolist()}')
 
 
-def trial(rig, run, *, sequence=None):
+def trial(rig, run, *, sequence=None, acquisition=None):
     rig.record_arm_bodies = True
     started = time.monotonic()
     while rig.pose is None or not rig.controller.ready():
@@ -89,8 +89,13 @@ def trial(rig, run, *, sequence=None):
             now = time.monotonic()
             if rig.stamp != stamp:
                 stamp, fresh = rig.stamp, now
-            if now - fresh > .25 or now - last >= .2:
+            stale = .25 if acquisition is None else acquisition.recording_timeout
+            if now - fresh > stale or now - last >= .2:
                 raise RuntimeError('Stale pose or control gap')
+            if acquisition is not None and (
+                acquisition.suspended or (now-acquisition.fresh > .045 and (end>initial).any())
+            ):
+                phase_start += now - last
             last = now
             if not rig.controller.ready():
                 if now - ready > .35:
@@ -109,6 +114,13 @@ def trial(rig, run, *, sequence=None):
             load = np.array([r[0] for r in rig.controller.pid_status()])
             check_load(load, rig.limit, previous, now-last_check)
             previous, last_check = load, now
+            if acquisition is not None and acquisition.suspended:
+                # Never issue a motor target on missing geometry. Continue recording loads.
+                rig.targets = np.full(6, None)
+                rig.refresh_command()
+                rig.log(dict(kind='sample', t=now-start, stamp=stamp, sequence_phase=phase,
+                             command=cmd.tolist(), load=load.tolist()))
+                continue
             u = min(1., (now-phase_start)/duration)
             cmd = (1-u)*initial + u*end
             rig.targets = cmd

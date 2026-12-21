@@ -76,6 +76,8 @@ def validate(steps):
 
 
 class Guard:
+    recording_timeout = 0.235
+    qualification_gap = 0.215
     markers = BODIES
 
     def __init__(self):
@@ -103,9 +105,9 @@ class Guard:
                 (entry["stamp"] - self.previous[1]) * 1.0e-9,
                 now - self.fresh,
             )
-            if gap > 0.235 and self.qualified:
+            if gap > self.recording_timeout and self.qualified:
                 raise RuntimeError(f"Marker gap {gap:.4f}")
-            if gap > 0.215 or entry["stamp"] <= self.previous[1]:
+            if gap > self.qualification_gap or entry["stamp"] <= self.previous[1]:
                 self.stable = None
         if self.stable is None:
             self.stable = now
@@ -175,6 +177,9 @@ def record(rig, steps, recovery, *, cycles=None):
             e["nominal"] = e["command"]
             e["command"] = actual.tolist()
             e["scale"] = guard.factor
+            if hasattr(guard, "suspended"):
+                e["targets_cleared"] = guard.suspended
+                e["gap_count"] = guard.gap_count
             if cycles is not None:
                 e["frame_age"] = now - guard.fresh
                 e["return_only"] = guard.return_only
@@ -222,13 +227,15 @@ def record(rig, steps, recovery, *, cycles=None):
             raise RuntimeError("Preflight timeout")
         if (
             guard.fresh is None
-            or now - guard.fresh > 0.215
+            or now - guard.fresh > guard.qualification_gap
             or not rig.controller.ready()
         ):
             guard.stable = None
             continue
         f = np.array([s[0] for s in rig.controller.pid_status()])
         check_load(f, rig.limit, None, 0.0)
+        if getattr(guard, "suspended", False):
+            continue
         window = cycles.window if cycles is not None else 12
         if guard.stable is not None and now - guard.stable >= window and guard.n > 120:
             if recovery:
@@ -245,7 +252,7 @@ def record(rig, steps, recovery, *, cycles=None):
         spin(dt)
         if cycles is not None:
             guard.timing(time.monotonic())
-        if time.monotonic() - guard.fresh > 0.235:
+        if time.monotonic() - guard.fresh > guard.recording_timeout:
             raise RuntimeError("Stale markers")
 
     rig.spin = guarded_spin
@@ -269,7 +276,9 @@ def record(rig, steps, recovery, *, cycles=None):
         desired = BASE + (rig.targets - BASE) * guard.factor
         if cycles is not None:
             desired = guard.constrain(time.monotonic(), actual, desired)
-        actual[:] += np.clip(desired - actual, -limit, limit)
+        # Limit increases on the slow protocol even on the first update after a pause.
+        up = min(limit, getattr(guard, "rise_limit", 0.5)*dt)
+        actual[:] += np.clip(desired - actual, -limit, up)
         rig.targets = actual.copy()
         refresh()
 
@@ -290,7 +299,7 @@ def record(rig, steps, recovery, *, cycles=None):
                     print(phase, values.mean(0).round(4), flush=True)
 
     try:
-        trial(rig, "history", sequence=program())
+        trial(rig, "history", sequence=program(), acquisition=guard if hasattr(guard, "suspended") else None)
     except (RuntimeError, KeyboardInterrupt):
         if cycles is not None and recent:
             log(
