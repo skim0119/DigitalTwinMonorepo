@@ -36,18 +36,14 @@ from .monitor import monitor_handler
 
 
 def serve(stack, address, handler, *, board=None):
-    server = ThreadingHTTPServer(address, handler)
-    server.daemon_threads = True
+    server = stack.enter_context(ThreadingHTTPServer(address, handler))
     if board is not None:
         server.board = board
         server.extra_status = dict
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
-    def close():
-        server.shutdown()
-        server.server_close()
-        worker.join()
-    stack.callback(close)
+    stack.callback(worker.join)
+    stack.callback(server.shutdown)
     return server
 
 
@@ -177,35 +173,39 @@ def main():
                     view.paused.value = False
         view.reset = reset
 
-        def apply_scene(assets, model_path=None):
+        def rebuild_locked(assets, model_path=None):
             nonlocal robot, cfg
+            objects = colliders(assets)
+            candidate = load_config(model_path) if model_path else cfg
+            candidate["solver"]["device"] = args.device
+            updated = build_simulation(candidate, scene_objects=objects)
+            if (updated.n != robot.n or not np.array_equal(updated.tendon_angles, robot.tendon_angles)
+                    or not np.allclose(updated.radii, robot.radii)
+                    or not np.allclose(updated.link_half_lengths, robot.link_half_lengths)):
+                raise ValueError("Arm geometry differs. Restart with the selected config.")
+            if objects or model_path:
+                # Compile collision kernels before an experiment can start its clock.
+                # The normal reset below discards this warm-up frame.
+                updated.advance_frame()
+                wp.synchronize_device(updated.model.device)
+            if model_viewer is not None:
+                model_viewer.set_model(updated.model)
+            robot = plant.robot = mocap.robot = view.robot = updated
+            if model_path:
+                cfg = replay.model = candidate
+                metadata.update(model=cfg, model_config=str(model_path))
+            metadata["scene"] = scene_data(assets)
+            timings.clear()
+            paused = view.paused.value
+            reset()
+            view.paused.value = paused
+
+        def apply_scene(assets):
             with runner.lock, actuator.lock:
                 if (actuator.owner is not None or not view.paused.value
                         or (runner.worker and runner.worker.is_alive())):
                     raise RuntimeError("Pause the idle twin before applying a scene")
-                objects = colliders(assets)
-                candidate = load_config(model_path) if model_path else cfg
-                candidate["solver"]["device"] = args.device
-                updated = build_simulation(candidate, scene_objects=objects)
-                if (updated.n != robot.n or not np.array_equal(updated.tendon_angles, robot.tendon_angles)
-                        or not np.allclose(updated.radii, robot.radii)
-                        or not np.allclose(updated.link_half_lengths, robot.link_half_lengths)):
-                    raise ValueError("Arm geometry differs. Restart with the selected config.")
-                if objects or model_path:
-                    # Compile collision kernels before an experiment can start its clock.
-                    # The normal reset below discards this warm-up frame.
-                    updated.advance_frame()
-                    wp.synchronize_device(updated.model.device)
-                if model_viewer is not None:
-                    model_viewer.set_model(updated.model)
-                robot = plant.robot = mocap.robot = view.robot = updated
-                if model_path:
-                    cfg = replay.model = candidate
-                    metadata.update(model=cfg, model_config=str(model_path))
-                metadata["scene"] = scene_data(assets)
-                timings.clear()
-                reset()
-                view.paused.value = True
+                rebuild_locked(assets)
 
         editor = EnvironmentEditor(view, apply_scene)
         serve_scene(stack, editor)
@@ -213,19 +213,14 @@ def main():
         def switch_model(path):
             if board.active and not board.stopping:
                 board.handle("stop", {})
-            with runner.lock:
+            with runner.lock, actuator.lock:
                 if runner.worker and runner.worker.is_alive():
                     runner.cancel.set()
                     return False
                 if board.active or actuator.owner is not None:
                     return False
                 selector.status.content = f"Loading **{selector.switching}**…"
-                paused = view.paused.value
-                view.paused.value = True
-                try:
-                    apply_scene(editor.active, path)
-                finally:
-                    view.paused.value = paused
+                rebuild_locked(editor.active, path)
                 return True
 
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
@@ -233,7 +228,7 @@ def main():
         serve(stack, ("0.0.0.0", args.experiment_port),
               upload_handler(runner, experiment_config, keep_runs=keep_runs))
         serve(stack, ("0.0.0.0", args.monitor_port),
-              monitor_handler(shared, mocap, settings))
+              monitor_handler(shared, mocap, settings, stopping))
         logging.info("Twin ready. Viewer %s, experiment %s, debug %s, monitor %s",
                      args.port, args.experiment_port, args.debug_port, args.monitor_port)
 

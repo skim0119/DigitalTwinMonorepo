@@ -26,8 +26,10 @@ def snapshot(shared, mocap, robot, settings):
     return data
 
 
-def monitor_handler(shared, mocap, settings):
+def monitor_handler(shared, mocap, settings, stopping):
     class Monitor(BaseHTTPRequestHandler):
+        timeout = 10  # Release the handler if a monitor stops reading.
+
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == "/api/stream":
@@ -36,11 +38,11 @@ def monitor_handler(shared, mocap, settings):
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
                 try:
-                    while True:
+                    while not stopping.is_set():
                         data = json.dumps(snapshot(shared, mocap, mocap.robot, settings), allow_nan=False)
                         self.wfile.write(f"data: {data}\n\n".encode())
                         self.wfile.flush()
-                        time.sleep(0.1)
+                        stopping.wait(0.1)
                 except (BrokenPipeError, ConnectionResetError, TimeoutError):
                     pass
                 return

@@ -25,6 +25,20 @@ def download(replay, assets):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_chunked_export_and_overflow(self):
+        replay = ReplayDownload(MagicMock(), {})
+        replay.MAX_FRAMES = 4097
+        for i in range(replay.MAX_FRAMES):
+            replay.record(i, [1.5] * 6)
+        rows = download(replay, [])["frames"]
+        self.assertEqual(rows, [[i] + [1.5] * 6 for i in range(4097)])
+        replay.record(4097, [0] * 6)
+        self.assertFalse(replay.data)
+        self.assertTrue(replay.button.disabled)
+        replay.reset()
+        replay.record(0, [0] * 6)
+        self.assertEqual(download(replay, [])["frames"], [[0] * 7])
+
     def test_delayed_motors_with_scene(self):
         settings = load_settings(Path(__file__).resolve().parents[1] / "settings.json")
         settings["motor"]["backlash_steps"] = 5
