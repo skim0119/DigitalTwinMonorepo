@@ -23,6 +23,12 @@ and keeps the applied scene. A running simulation resumes automatically.
 A paused simulation stays paused. Download any replay you want to keep
 before switching. Finish any scene edit first.
 
+The right column shows the saved Newton fit date (UTC) for each loaded
+configuration. **No fit** means no Newton fit is recorded. **Undated fit**
+means the fit predates date tracking or lacks a valid date. **Refit needed**
+marks parameters inherited from an older model. The viewer reads these
+labels at startup. A fit date does not certify physical accuracy.
+
 The selection lasts until the twin restarts. The fast linear model uses
 four substeps in free space and ten with colliders. The other presets use
 64 and may run slower than real time. All six use the tiled Newton solver

@@ -1,8 +1,10 @@
 """Session-only force model selection. Rebuild on the simulation thread."""
 import logging
+from datetime import date
 from pathlib import Path
 from queue import SimpleQueue
 
+from spirob.config import load_config
 from spirob.paths import CONFIGS
 
 
@@ -12,17 +14,37 @@ PRESETS = {
     "Maxwell": CONFIGS / "maxwell.json",
     "Fractional": CONFIGS / "fractional.json",
     "Maxwell + plasticity": CONFIGS / "newton-plastic.json",
-    "Arm v2 · needs refit": CONFIGS / "fitted/arm-v2-120826.json",
+    "Arm v2": CONFIGS / "fitted/arm-v2-120826.json",
 }
+
+
+def fit_label(fit):
+    if fit.get("status") == "initialization_only_requires_refit":
+        return "Refit needed"
+    if fit.get("status") != "newton_fit":
+        return "No fit"
+    try:
+        return date.fromisoformat(fit.get("fitted_on")).isoformat()
+    except (TypeError, ValueError):
+        return "Undated fit"
 
 
 class ModelSelector:
     def __init__(self, gui, config):
         path = Path(config).resolve()
-        self.options = dict(PRESETS)
-        self.active = next((name for name, preset in PRESETS.items() if preset == path),
-                           f"Startup · {path.name}")
-        self.options[self.active] = path
+        presets = dict(PRESETS)
+        if path not in presets.values():
+            presets[f"Startup · {path.name}"] = path
+        self.options = {}
+        for name, preset in presets.items():
+            try:
+                status = fit_label(load_config(preset)["fit"])
+            except (OSError, ValueError):
+                status = "Unavailable"
+            label = f"{name} — {status}"
+            self.options[label] = preset
+            if preset == path:
+                self.active = label
         self.pending = SimpleQueue()
         self.error = ""
         self.previous = self.active

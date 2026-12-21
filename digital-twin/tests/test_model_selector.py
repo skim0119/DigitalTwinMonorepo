@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from simulation import build_simulation
 from spirob.config import load_config
 
-from viewer.model_selector import ModelSelector, PRESETS
+from viewer.model_selector import ModelSelector, PRESETS, fit_label
 
 
 class ModelSelectorTest(unittest.TestCase):
@@ -28,11 +28,19 @@ class ModelSelectorTest(unittest.TestCase):
 
     def setUp(self):
         gui = MagicMock()
-        self.start, self.target = list(PRESETS)[:2]
-        self.panel = ModelSelector(gui, PRESETS[self.start])
+        self.panel = ModelSelector(gui, next(iter(PRESETS.values())))
+        self.start, self.target = list(self.panel.options)[:2]
         self.click = gui.add_button.return_value.on_click.call_args.args[0]
         self.panel.choice.value = self.target
         self.build = MagicMock()
+
+    def test_fit_labels(self):
+        self.assertEqual(fit_label({}), "No fit")
+        self.assertEqual(fit_label({"status": "newton_fit"}), "Undated fit")
+        fit = {"status": "newton_fit", "fitted_on": "2026-12-08"}
+        self.assertEqual(fit_label(fit), "2026-12-08")
+        fit["status"] = "initialization_only_requires_refit"
+        self.assertEqual(fit_label(fit), "Refit needed")
 
     def test_explicit_idle_switch(self):
         panel = self.panel
@@ -45,7 +53,7 @@ class ModelSelectorTest(unittest.TestCase):
         self.build.assert_not_called()
         self.click(None)
         panel.process("", self.build)
-        self.build.assert_called_once_with(PRESETS[self.target])
+        self.build.assert_called_once_with(list(PRESETS.values())[1])
         self.assertEqual(panel.active, self.target)
         self.assertTrue(panel.apply.disabled)
 

@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import datetime, timezone
 
 import numpy as np
 
@@ -138,7 +139,10 @@ def optimize(cfg, trials, devices, output, settings):
                 best = float(scores[idx])
                 chosen = candidates[idx]
                 chosen["fit"].update(
-                    status="newton_fit", training_loss=best, generation=gen + 1
+                    status="newton_fit",
+                    fitted_on=datetime.now(timezone.utc).date().isoformat(),
+                    training_loss=best,
+                    generation=gen + 1,
                 )
                 tmp = output / "best-config.tmp"
                 save_config(tmp, chosen)

@@ -18,3 +18,34 @@
 +        <TwinRender inView={inView} />
 @@ -853,0 +855 @@
 +      <ImmerseButton gl={renderer} />
+--- src/components/Dropdown.tsx
++++ src/components/Dropdown.tsx
+@@ -12,4 +12,5 @@
+   const { setValue } = React.useContext(GuiComponentContext)!;
+   if (!visible) return null;
++  const models = label === "Model" && options.every((name) => name.includes(" — "));
+   return (
+     <ViserInputComponent {...{ uuid, hint, label }}>
+@@ -19,4 +20,15 @@
+         value={value}
+         data={options}
++        renderOption={models ? ({ option }) => {
++          const split = option.label.lastIndexOf(" — ");
++          return (
++            <span style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
++              <span>{option.label.slice(0, split)}</span>
++              <span style={{ marginLeft: "auto", whiteSpace: "nowrap", opacity: 0.8 }}>
++                {option.label.slice(split + 3)}
++              </span>
++            </span>
++          );
++        } : undefined}
+         onChange={(value) => value !== null && setValue(uuid, value)}
+         disabled={disabled}
+@@ -35,5 +47,5 @@
+         // zIndex of dropdown should be >modal zIndex.
+         // On edge cases: it seems like existing dropdowns are always closed when a new modal is opened.
+-        comboboxProps={{ zIndex: 1000 }}
++        comboboxProps={{ zIndex: 1000, ...(models && { width: 300, position: "bottom-end" as const }) }}
+       />
+     </ViserInputComponent>
