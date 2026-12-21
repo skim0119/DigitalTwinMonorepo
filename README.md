@@ -8,6 +8,22 @@ While the tools and scripts are intended for general use, their style and arrang
 I expect some of the tools and directions provided here can be reused in future research, especially with AI tools to make them easier to migrate and adopt.
 In fact, the motivation for this set of tools is to centralize experimental protocols to assist AI, provide experimental APIs to hand over parts of experiments within safety limits, and set up a digital twin with the same API for more advanced operations.
 
+## Where the tools run
+
+![Local computer for submission and review, Pi for control, physical arm with OptiTrack, and workstation for simulation and fitting](docs/system-map/preview.png)
+
+Open [the interactive system map](docs/system-map/index.html) in a browser
+from your checkout. Select a station to find its tools, or trace commands,
+load feedback, motion capture and recordings. The animation illustrates
+signal direction and does not connect to the rig.
+
+The [experiment runner](experiment-runner/README.md) and
+[debug board](debug-board/README.md) run on the Pi or the
+[digital twin host](digital-twin/README.md). The Pi drives the arm and
+receives OptiTrack data. The twin generates its own sensor readings.
+The [rigid-link fitter](numeric-rigidlink/README.md) can evaluate independent
+simulation worlds in parallel.
+
 ## Run the digital twin locally
 
 Have Docker running with Compose v2. From the repository root run
