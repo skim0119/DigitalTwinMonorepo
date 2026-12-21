@@ -10,7 +10,7 @@ def run(context):
     app = C.Application.get()
     im = app.importManager
     doc = im.importToNewDocument(im.createSTEPImportOptions(SPEC["base"]))
-    doc.name = "SpiRob S13P | Chambers 1-4 with hose barb"
+    doc.name = SPEC.get("title", "SpiRob S13P | Chambers 1-4 with hose barb")
     design = F.Design.cast(doc.products.itemByProductType("DesignProductType"))
     design.designType = F.DesignTypes.ParametricDesignType
     root = design.rootComponent
@@ -52,7 +52,9 @@ def run(context):
     added = (body.getPhysicalProperties(accuracy).volume - before) * 1000
     print("Added mm3", added)
     assert abs(added - SPEC["added"]) < 0.5
-    body.name = "Four connected chambers | six empty guides | push-on barb"
+    body.name = SPEC.get(
+        "body", "Four connected chambers | six empty guides | push-on barb"
+    )
     lib = app.materialLibraries.itemByName("Fusion Appearance Library")
     paint = design.appearances.addByCopy(
         lib.appearances.itemByName("Plastic - Matte (Blue)"), "Ocean blue"
@@ -66,7 +68,7 @@ def run(context):
     cam.cameraType = C.CameraTypes.OrthographicCameraType
     cam.isSmoothTransition = False
     cam.eye = C.Point3D.create(14, 48, -14)
-    cam.target = C.Point3D.create(0, 0, 4.97)
+    cam.target = C.Point3D.create(0, 0, SPEC.get("target", 4.97))
     cam.upVector = C.Vector3D.create(0.96, -0.28, 0.1)
     cam.isFitView = True
     view.camera = cam

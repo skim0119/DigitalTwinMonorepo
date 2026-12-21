@@ -244,6 +244,22 @@ The STEP and STL outputs use ../data/design_fem/direct/SpiRob-H20*. Sections, cl
 
 The original 30° joint stops do not guarantee clearance across the whole spiral. In the equal-angle planar sweep, nonadjacent rigid drum envelopes start overlapping near 24.05°. At 30° a longitudinal section taken from the hollowed STL shows material overlap for eight nonadjacent pairs. The check excludes neck mechanics and pressure deformation. These results do not predict the actuation curve or the physical contact angle.
 
+### H20 with the original base mount
+
+Export the complete Fusion designs `Spirob_thinner_backbone` and `Base_holder` to STEP in ../data/design_fem/hollow20/mount/ under those names. Use the same versions as the reference exports. The generator identifies the original 55.5 mm diameter, 9 mm thick Body49 and the holder plate by their volumes. It preserves the three locking tabs and blind holes, aligns the six bores with the tapered H20 guides and joins the existing inlet through the mount. The 9 mm hose barb sits on the exposed face at axial position −10.5 mm. Both H20 STEP files from the preceding section are required.
+
+```sh
+python h20_mount.py --first-four
+python h20_mount.py
+python h20_mount.py --first-four --plate
+python h20_mount.py --first-four --slice
+python h20_mount.py --first-four --audit
+```
+
+Use the mounted STEP and STL files under ../data/design_fem/direct/SpiRob-H20*mount.*. The generated Fusion scripts in ../data/design_fem/hollow20/mount/ open separate designs and add the barb as a joined revolve. The four-link QIDI project is under mount/first-four/. Its support painting includes the underside of the mounting tabs.
+
+The unmodified holder covers the air inlet. Base_holder-hose-clearance.step adds a 9 mm center opening through its 1.2 mm back wall. The prototype check seats the mount against that wall and tests for solid interference with the revised holder. Check insertion, locking, tube fit and air sealing on the physical parts.
+
 ## S13P with a full first link
 
 Use **S13P-full** for the current standard arm and four-chamber prototype. From the inlet face to the first pivot, link 1 takes the full spiral chord of 34.780787 mm. The first twelve link lengths follow `L[i] = L[1] × (tip_radius / base_radius)^((i−1)/12)` with one-based indexing. The existing terminal cut and seal are unchanged. For the actual end coordinates use `lengths.csv`. The full arm spans 283.189824 mm. The four-link sample spans 123.383350 mm plus the 9 mm hose barb.

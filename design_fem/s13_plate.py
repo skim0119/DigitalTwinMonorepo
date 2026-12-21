@@ -18,7 +18,17 @@ QIDI = "/Applications/QIDIStudio.app/Contents/MacOS/QIDIStudio"
 DIAGONAL = np.pi / 4
 
 
-def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None, slope=SLOPE):
+def pack(
+    folder,
+    cells,
+    name,
+    roll=30,
+    changes=None,
+    *,
+    guide_sets=None,
+    slope=SLOPE,
+    extra_support=None,
+):
     folder.mkdir(exist_ok=True, parents=True)
     m = tm.load(OUT / (name + ".stl"))
     assert m.is_volume and m.euler_number == 2 - 12 * (
@@ -38,6 +48,8 @@ def pack(folder, cells, name, roll=30, changes=None, *, guide_sets=None, slope=S
     below = (mid[:, :2] @ R[2, :2]) < 0
     downward = m.face_normals @ R[2, :3] < -0.78
     paint = below & downward & (abs(lateral) < 0.5 * g - r - 1.0)
+    if extra_support is not None:
+        paint |= extra_support(mid, m.face_normals, R)
     m.apply_transform(R)
     shift = np.r_[np.array([122.5, 120]) - m.bounds.mean(0)[:2], -m.bounds[0, 2]]
     R[:3, 3] = shift

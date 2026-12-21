@@ -13,7 +13,7 @@ from s13_plate import DIAGONAL
 XY = np.array(
     [[np.cos(DIAGONAL), -np.sin(DIAGONAL)], [np.sin(DIAGONAL), np.cos(DIAGONAL)]]
 )
-ORIGIN = np.array([-9.0, -28.0])
+AXIAL_ORIGIN = -9.0
 
 
 def parse(file):
@@ -119,7 +119,7 @@ def guide_sections(folder, buf, cells, R, origin, dx, z):
     np.savez_compressed(folder / "bores.npz", **cuts)
 
 
-def audit(folder, cells, *, inlet=None, edges=EDGES):
+def audit(folder, cells, *, inlet=None, edges=EDGES, half_width=28.0):
     start, end = edges[cells[0].number - 1], edges[cells[-1].number]
     start, port_radius = inlet if inlet is not None else (start, airway(start))
     dx = 0.05
@@ -134,7 +134,7 @@ def audit(folder, cells, *, inlet=None, edges=EDGES):
     R = np.load(folder / "pose.npy")
     print(len(paths), "moves", len(z), "layers", step, "mm", flush=True)
     margins = check_guides(paths, z, R)
-    origin = ORIGIN + start * R[:2, 2] @ XY
+    origin = np.array([AXIAL_ORIGIN, -half_width]) + start * R[:2, 2] @ XY
     for j in (0, 2):
         paths[:, j : j + 2] = (paths[:, j : j + 2] - R[:2, 3]) @ XY - origin
     print("Path bounds", paths.min(0), paths.max(0))
@@ -152,7 +152,7 @@ def audit(folder, cells, *, inlet=None, edges=EDGES):
         check=True,
     )
     trace = ct.CDLL(str(lib)).audit
-    U, V = np.ceil([(end - start + 19) / dx, 56 / dx]).astype(int)
+    U, V = np.ceil([(end - start + 19) / dx, 2 * half_width / dx]).astype(int)
     shape = (len(z), V, U)
     assert np.prod(shape) < 2**31
 
@@ -224,7 +224,7 @@ def audit(folder, cells, *, inlet=None, edges=EDGES):
             )
             np.savez_compressed(
                 folder / "section.npz",
-                view=buf[:, round(-ORIGIN[1] / dx), :] & 7,
+                view=buf[:, round(half_width / dx), :] & 7,
                 z=heights,
                 u=np.arange(U) * dx + origin[0],
             )
