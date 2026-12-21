@@ -21,23 +21,20 @@ ports and virtual sensor settings are in [settings.json](digital-twin/settings.j
 
 ## Install on the Raspberry Pi
 
-Install the system packages on Raspberry Pi OS.
+Start with Ubuntu 24.04 arm64 on a Raspberry Pi 4 and **ROS 2 Jazzy**
+installed under `/opt/ros/jazzy`. Use the system Python that matches ROS
+(3.12 on this image). Install the remaining build dependencies.
 
 ```sh
 sudo apt update
-sudo apt install build-essential libboost-dev device-tree-compiler
-```
-
-Use Python 3.11 or newer, matching your ROS 2 installation if you use mocap.
-To set up the Pi services, run this from the repository root.
-
-```sh
+sudo apt install build-essential cmake git libboost-system-dev libeigen3-dev device-tree-compiler python3-venv python3-colcon-common-extensions ros-jazzy-ros-base ros-jazzy-tf2-ros ros-jazzy-sensor-msgs ros-jazzy-rosidl-default-generators
+cd ~/spirob_py_code
 make setup-pi
 ```
 
-The mocap service is defined in [`systemd/spirob-mocap@.service`](systemd/spirob-mocap@.service).
-It runs the ROS 2 node `motion_capture_tracking_node` from the Pi's separate
-`~/ros2_spirob_ws` workspace. See the [Pi service guide](systemd/README.md).
+Run setup while the rig is idle. It builds the [ROS 2 mocap overlay](ros2/README.md)
+and restarts the [Pi services](systemd/README.md). The first build needs GitHub
+access for libmotioncapture and VRPN. No separate ROS workspace is required.
 
 ## Brief description of available tools
 

@@ -661,7 +661,7 @@ def run_on_hardware(run, *, actions, mode, data, config, seed, goal=None, world_
         raise click.ClickException(
             "Missing ROS message package motion_capture_tracking_interfaces. "
             "Source the SpiRob ROS workspace with "
-            "source ~/ros2_spirob_ws/install/setup.bash, then retry."
+            "source ~/spirob_py_code/ros2/install/setup.bash, then retry."
         ) from None
     from rclpy.qos import QoSProfile, ReliabilityPolicy
 

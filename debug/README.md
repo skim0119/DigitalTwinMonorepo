@@ -2,7 +2,7 @@
 
 ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
 
-**Uses** [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
+**Uses** [ROS 2 mocap](../ros2/README.md) · [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
 **Launched by** [`debug-board`](../debug-board/README.md)
 
 From the repository root, install the debug scripts' dependencies in the shared `.venv`:
@@ -134,7 +134,7 @@ names it contained, or says it is waiting for messages.
 On the Pi, with Motive streaming and the ROS 2 mocap bridge running:
 
 ```sh
-source ~/ros2_spirob_ws/install/setup.bash
+source ~/spirob_py_code/ros2/install/setup.bash
 .venv/bin/python debug/check_mocap.py --duration 300
 ```
 

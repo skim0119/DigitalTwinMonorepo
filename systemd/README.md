@@ -1,13 +1,14 @@
 # SpiRob Pi services
 
 Systemd runs the GPIO streamer, ROS 2 mocap bridge, experiment HTTP server, and [debug board](../debug-board/README.md).
-Use the Pi account that owns `~/spirob_py_code`. The mocap and experiment units
-use `~/ros2_spirob_ws/install/setup.bash`, and the mocap source must be
+Use the Pi account that owns `~/spirob_py_code`. The mocap, experiment and debug board units
+source the [ROS 2 overlay](../ros2/README.md) built by setup, and the mocap source must be
 configured to publish the arm's rigid bodies on `/poses`.
 
 While the rig is idle, back up `~/.bashrc`, remove the blocks that launch the
 GPIO streamer and mocap publisher, and stop the copies those blocks started.
-Keep the ROS setup and `poses` alias if you use them interactively.
+For interactive use, replace any old workspace setup line with
+`source ~/spirob_py_code/ros2/install/setup.bash` after the build.
 If upgrading an older HTTP deployment, review any systemd overrides for
 `spirob-experiment@$USER.service` before setup. Existing overrides still apply.
 

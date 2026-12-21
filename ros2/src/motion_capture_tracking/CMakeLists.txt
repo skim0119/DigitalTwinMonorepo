@@ -10,6 +10,9 @@ find_package(motion_capture_tracking_interfaces REQUIRED)
 find_package(Eigen3 REQUIRED)
 
 include(FetchContent)
+# VRPN rejects sources nested inside the package binary directory.
+set(FETCHCONTENT_BASE_DIR "${CMAKE_BINARY_DIR}/../mocap-deps")
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 foreach(feature BUILD_PYTHON_BINDINGS BUILD_EXAMPLE ENABLE_QUALISYS
                 ENABLE_OPTITRACK_CLOSED_SOURCE ENABLE_VICON ENABLE_FZMOTION)
   set(LIBMOTIONCAPTURE_${feature} OFF CACHE BOOL "" FORCE)
