@@ -93,3 +93,23 @@ class TestMechanisms(unittest.TestCase):
                 StudyGuard().update({"bodies": [{"name": name}]}, 0.1)
         with self.assertRaisesRegex(RuntimeError, "envelope"):
             StudyGuard().constrain(0, BASE, BASE + 0.05)
+
+
+class TestRecovery(unittest.TestCase):
+    def test_preload_only(self):
+        from experiment.recover_l2 import recover
+
+        r = Rig()
+        r.force[0] = 0.345
+        with patch("time.monotonic", side_effect=lambda: r.now):
+            recover(r)
+        u = np.stack([x for _, x in r.commands])
+        self.assertTrue(np.all(np.diff(u[:, 0]) <= 1e-8))
+        np.testing.assert_allclose(u[-1], BASE)
+        self.assertEqual(r.events[-1]["kind"], "complete")
+
+    def test_no_pulls(self):
+        from experiment.history_transfer import record
+
+        with self.assertRaisesRegex(RuntimeError, "Only preload"):
+            record(Rig(), schedule(), True, cycles=StudyGuard())

@@ -155,7 +155,14 @@ class Guard:
 
 def record(rig, steps, recovery, *, cycles=None):
     guard = Guard() if cycles is None else cycles
-    if cycles is not None and (recovery or rig.limit != cycles.cutoff):
+    if cycles is not None and recovery:
+        # Only allow the existing preload-only recovery schedule with a marker-specific guard.
+        if not isinstance(steps, list) or len(steps) != 2 or any(
+            name != label or duration != d or not np.array_equal(u, BASE)
+            for (name, duration, u), (label, d, _) in zip(steps, schedule(recover=True))
+        ):
+            raise RuntimeError("Only preload recovery is permitted")
+    if cycles is not None and rig.limit != cycles.cutoff:
         raise RuntimeError("Incompatible cycle or hardware limit")
     write, spin, refresh = rig.log, rig.spin, rig.refresh_command
     actual = BASE.copy()
