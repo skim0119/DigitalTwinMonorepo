@@ -173,6 +173,9 @@ std::string format_snapshot(uint32_t levels, const Hx711& hx711, const LocalTele
             frame << rates->motor[motor];
         }
         frame << "],\"hx711_global_fail_hz\":" << rates->global;
+        if (hx711.aux_enabled())
+            frame << ",\"aux_rates\":{\"readout_hz\":" << rates->aux_readout_hz
+                  << ",\"fail_hz\":" << rates->aux_fail_hz << '}';
     }
     const auto& readings = hx711.averaged_readings();
     frame << ",\"hx711\":[";

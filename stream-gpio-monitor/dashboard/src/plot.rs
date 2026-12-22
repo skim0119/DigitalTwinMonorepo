@@ -36,6 +36,7 @@ fn load_ema(points: &[Point], motor: usize, alpha: u8) -> Vec<Option<f64>> {
 }
 
 pub fn load_plot(points: &[Point], motor: usize, alpha: u8) -> Element {
+    let name = super::sensor_name(motor);
     let ema = load_ema(points, motor, alpha);
     let raw: Vec<_> = points.iter().map(|point| point.kg[motor]).collect();
     let bounds = raw
@@ -60,7 +61,7 @@ pub fn load_plot(points: &[Point], motor: usize, alpha: u8) -> Element {
                 points,
                 46.0,
                 false,
-                format!("Motor {motor} load and EMA history in kg"),
+                format!("{name} load and EMA history in kg"),
                 |i, measured| {
                     (if measured { raw[i] } else { ema[i] })
                         .map(|value| (value - low) / (high - low))
@@ -71,7 +72,7 @@ pub fn load_plot(points: &[Point], motor: usize, alpha: u8) -> Element {
         )
     } else {
         (
-            rsx! { svg { class: "plot", role: "img", "aria-label": "Motor {motor} load and EMA history in kg" } },
+            rsx! { svg { class: "plot", role: "img", "aria-label": "{name} load and EMA history in kg" } },
             "—".into(),
             "—".into(),
         )
@@ -160,8 +161,8 @@ mod tests {
             t,
             levels: Some(0),
             ema: [Some(0); 28],
-            kg: [load; 6],
-            kg_ema: [ema; 6],
+            kg: [load; 7],
+            kg_ema: [ema; 7],
         })
         .collect();
         assert_eq!(

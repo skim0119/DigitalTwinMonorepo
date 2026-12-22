@@ -15,6 +15,12 @@ use tungstenite::{Message, client};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
+#[derive(Deserialize, Serialize)]
+struct AuxRates {
+    readout_hz: f64,
+    fail_hz: f64,
+}
+
 #[derive(Deserialize)]
 struct Sample {
     unix_ms: u64,
@@ -24,6 +30,7 @@ struct Sample {
     hx711_failed_polls: Option<u64>,
     hx711_readout_hz: Option<[f64; 6]>,
     hx711_fail_hz: Option<[f64; 6]>,
+    aux_rates: Option<AuxRates>,
     aux_loadcell: Option<Hx711Reading>,
     hx711_global_fail_hz: Option<f64>,
     #[serde(default)]
@@ -59,8 +66,8 @@ struct Point {
     t: u64,
     levels: Option<u32>,
     ema: [Option<u8>; 28],
-    kg: [Option<f64>; 6],
-    kg_ema: [Option<f64>; 6],
+    kg: [Option<f64>; 7],
+    kg_ema: [Option<f64>; 7],
 }
 
 struct State {
@@ -122,10 +129,14 @@ impl State {
         {
             self.history.pop_front();
         }
-        let kg = sample
-            .hx711
-            .each_ref()
-            .map(|reading| reading.as_ref().map(|reading| reading.kg));
+        let kg = std::array::from_fn(|index| {
+            sample
+                .hx711
+                .get(index)
+                .unwrap_or(&sample.aux_loadcell)
+                .as_ref()
+                .map(|reading| reading.kg)
+        });
         let previous = self.history.back().filter(|point| t - point.t <= 250);
         let kg_ema = std::array::from_fn(|motor| {
             kg[motor].map(|value| {
@@ -422,6 +433,7 @@ fn receive_twin(
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_rates: None,
             aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: twin.measured_load_kgf.map(|kg| {
@@ -661,11 +673,18 @@ mod tests {
                 hx711_failed_polls: None,
                 hx711_readout_hz: None,
                 hx711_fail_hz: None,
-                aux_loadcell: None,
+                aux_rates: None,
+                aux_loadcell: kg.map(|kg| Hx711Reading {
+                    raw: None,
+                    kg: kg + 2.0,
+                }),
                 hx711_global_fail_hz: None,
                 hx711,
             });
         }
+        assert_eq!(state.history[1].kg_ema[6], Some(2.0));
+        assert_eq!(state.history[2].kg_ema[6], None);
+        assert_eq!(state.history[3].kg_ema[6], Some(4.0));
         assert_eq!(state.history[1].kg[0], Some(4.0));
         assert_eq!(state.history[1].kg_ema[0], Some(0.0));
         assert_eq!(state.history[1].kg_ema[1], None);
@@ -710,6 +729,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_rates: None,
             aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
@@ -722,6 +742,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_rates: None,
             aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
@@ -734,6 +755,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_rates: None,
             aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
@@ -751,6 +773,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_rates: None,
             aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
