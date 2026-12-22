@@ -89,3 +89,23 @@ class TestLarge(unittest.TestCase):
         self.assertEqual(np.count_nonzero(np.diff((u[:, 1] > 2.4).astype(int)) == 1), 5)
         np.testing.assert_allclose(u[-1], 0.1)
         self.assertEqual(rig.events[-1]["kind"], "complete")
+
+    def test_crossing_straight_and_absolute_limit(self):
+        guard = LargeGuard()
+        a = np.array(
+            [
+                [0.0, 0, 0, 0, 0, 0, 1],
+                [-0.012, 0, -0.125, 0, 0, 0, 1],
+                [-0.070, 0, -0.233, 0, 0, 0, 1],
+            ]
+        )
+        guard.geometry(a)
+        guard.qualified = True
+        a[1, :3] = [0.040, 0, -0.119]
+        a[2, :3] = [0.137, 0, -0.161]
+        guard.geometry(a)
+        self.assertFalse(guard.return_only)
+        a[1, :3] = [0.050, 0, -0.116]
+        a[2, :3] = [0.160, 0, -0.090]
+        with self.assertRaisesRegex(RuntimeError, "straight reference"):
+            guard.geometry(a)

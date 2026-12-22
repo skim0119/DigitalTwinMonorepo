@@ -36,6 +36,8 @@ def schedule(repeats=1):
 class LargeGuard(ThreeMarkerGuard):
     cutoff = 2.75
     previous_rotation = None
+    travel_warning_mm = 615
+    travel_stop_mm = 660
 
     def update(self, entry, now):
         if any(b["name"] == "arm_L1" for b in entry["bodies"]):
@@ -45,24 +47,26 @@ class LargeGuard(ThreeMarkerGuard):
             self.warning_time = now
 
     def geometry(self, a):
-        # Retain the small-motion checks throughout passive qualification.
+        # Qualify a stable curved start by chord length, radius and drift.
+        # Use the same absolute workspace checks before and during loading.
         if not self.qualified:
-            super().geometry(a)
-            # A fixed initial bend can enter the small-study slowdown zone.
-            # Keep its absolute hard stops and qualify relative stability here.
             base = Rotation.from_quat(a[0, 3:]).inv()
             tip = base.apply(1000 * (a[2, :3] - a[0, :3]))
             spans = np.linalg.norm(np.diff(a[:, :3], axis=0), axis=1) * 1000
-            start, angles, initial_spans = self.origin
             current = Rotation.from_quat(a[:2, 3:]).inv() * Rotation.from_quat(a[2, 3:])
+            if self.origin is None:
+                self.origin = tip, current, spans
+            start, angles, initial_spans = self.origin
             if (
-                np.linalg.norm(tip - start) > 5
-                or spans[0] > 134.5
+                np.linalg.norm(tip) < 235
+                or np.linalg.norm(tip[:2]) > 75
+                or tip[2] > -np.sqrt(235**2 - 75**2)
+                or (spans < [115, 110]).any()
+                or np.linalg.norm(tip - start) > 5
                 or np.max(abs(initial_spans - spans)) > 2
                 or np.degrees((angles.inv() * current).magnitude()).max() > 12
             ):
-                raise RuntimeError("Unstable initial shape")
-            self.factor = 1.0
+                raise RuntimeError("Unstable or out-of-range initial shape")
         r = Rotation.from_quat(a[:, 3:])
         rel = r[0].inv() * r[1:]
         if self.previous_rotation is not None:
@@ -70,8 +74,6 @@ class LargeGuard(ThreeMarkerGuard):
             if np.degrees(delta.magnitude()).max() > 25:
                 raise RuntimeError("Abrupt marker rotation")
         self.previous_rotation = rel
-        if not self.qualified:
-            return
 
         mid, tip = r[0].inv().apply(1000 * (a[1:, :3] - a[0, :3]))
         distal = tip - mid
@@ -87,7 +89,15 @@ class LargeGuard(ThreeMarkerGuard):
             "proximal long": (136 - proximal, 1.5),
             "distal short": (span - 75, 10),
             "distal long": (150 - span, 5),
-            "travel": (220 - np.linalg.norm(tip - self.origin[0]), 15),
+            "travel": (
+                self.travel_stop_mm - np.linalg.norm(tip - self.origin[0]),
+                self.travel_stop_mm - self.travel_warning_mm,
+            ),
+            # Project the initial two chord lengths down the fixed base axis.
+            "straight reference": (
+                220 - np.linalg.norm(tip + [0, 0, sum(self.origin[2])]),
+                15,
+            ),
             "radius": (165 - np.linalg.norm(tip[:2]), 15),
             "height": (-85 - tip[2], 15),
             "bend": (100 - bend, 10),
@@ -96,6 +106,8 @@ class LargeGuard(ThreeMarkerGuard):
             if remaining <= 0:
                 raise RuntimeError(f"Large motion limit {name}, tip mm {tip}")
             if remaining <= warning and not self.return_only:
+                if not self.qualified:
+                    raise RuntimeError(f"Initial pose near {name} limit")
                 print(f"Returning to preload near {name} limit", flush=True)
                 self.return_only = True
 
