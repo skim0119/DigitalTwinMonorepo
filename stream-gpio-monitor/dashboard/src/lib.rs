@@ -310,6 +310,12 @@ fn TimeAxis() -> Element {
     rsx! { div { class: "axis", span { "−10 s" } span { "−5 s" } span { "Latest" } } }
 }
 
+impl Snapshot {
+    fn has_aux_reading(&self) -> bool {
+        self.live && self.aux_loadcell.is_some()
+    }
+}
+
 #[component]
 fn Loads(visible: bool) -> Element {
     let dashboard = use_context::<Signal<Dashboard>>();
@@ -317,7 +323,7 @@ fn Loads(visible: bool) -> Element {
         .read()
         .snapshot
         .as_ref()
-        .is_some_and(|s| s.target_kind != "twin");
+        .is_some_and(Snapshot::has_aux_reading);
     let failed_polls = dashboard
         .read()
         .snapshot
@@ -424,7 +430,7 @@ fn Gpio(group: usize, visible: bool) -> Element {
             .read()
             .snapshot
             .as_ref()
-            .is_some_and(|s| s.target_kind != "twin");
+            .is_some_and(Snapshot::has_aux_reading);
     let aux = use_hook(|| {
         #[derive(Deserialize)]
         struct Pins {
