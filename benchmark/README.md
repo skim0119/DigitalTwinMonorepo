@@ -1,27 +1,29 @@
 # Timing benchmarks
 
-[ROS 2](../ros2/README.md) and [stream-mocap](../stream-mocap/README.md)
-deliver the same VRPN poses to separate Python processes. The ROS subscriber
-uses the sensor QoS used by the [experiment runner](../experiment-runner/README.md).
-The benchmark never commands motors or restarts services.
+The [stream-mocap](../stream-mocap/README.md) benchmark compares NatNet
+and VRPN. Run `make setup-mocap` and `make benchmark-mocap` from the Pi checkout.
+See [direct comparison](#compare-natnet-and-vrpn-directly) below.
+Neither benchmark commands motors or restarts services.
 
-## Compare pose delivery on the Pi
+## Optional legacy ROS 2 comparison
 
+The [legacy bridge](../ros2/README.md) delivers identical VRPN frames over
+ROS 2 and the direct socket to separate Python readers.
 With Motive streaming a visible `arm_tip`, run from the Pi checkout.
 
 ```bash
 make setup-ros2
-make benchmark-mocap
+make benchmark-ros2
 ```
 
 The default run measures five minutes after a three-second warmup.
 To select another body, duration in seconds, or spike threshold in milliseconds, use
 
 ```bash
-make benchmark-mocap BENCHMARK_ARGS="--body arm_base --duration 600 --threshold-ms 50"
+make benchmark-ros2 BENCHMARK_ARGS="--body arm_base --duration 600 --threshold-ms 50"
 ```
 
-The host comes from the installed VRPN configuration. Use `--host` to override
+The host comes from the root `pins.json`. Use `--host` to override
 it for one run. Run one benchmark at a time. It starts a temporary publisher on
 localhost ROS domain 93 under `/spirob_benchmark`. An existing mocap service
 can keep running. Keep background load consistent across trials.
@@ -57,9 +59,9 @@ The statistics in [timing.py](timing.py) have no ROS dependencies.
 
 ## Compare NatNet and VRPN directly
 
-After `make setup-ros2`, run `python3 benchmark/protocols.py` on the Pi.
-Two independent direct receivers use the same Motive host from the installed
-NatNet configuration and the same Python decoder. Both must receive
+After `make setup-mocap`, run `python3 benchmark/protocols.py` on the Pi.
+Two independent direct receivers use the same Motive host from the root
+`pins.json` and the same Python decoder. Both must receive
 `arm_tip` before the three-second warmup. The default window is 300 seconds.
 Use `--body` or `--duration` to change the target or window.
 

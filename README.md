@@ -21,20 +21,19 @@ ports and virtual sensor settings are in [settings.json](digital-twin/settings.j
 
 ## Install on the Raspberry Pi
 
-Start with Ubuntu 24.04 arm64 on a Raspberry Pi 4 and **ROS 2 Jazzy**
-installed under `/opt/ros/jazzy`. Use the system Python that matches ROS
-(3.12 on this image). Install the remaining build dependencies.
+Use Ubuntu 24.04 arm64 on a Raspberry Pi 4 with Python 3.12.
+Check the Motive host and Pi interface IP in [pins.json](pins.json).
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake git libboost-system-dev libeigen3-dev device-tree-compiler python3-venv python3-colcon-common-extensions ros-jazzy-ros-base ros-jazzy-tf2-ros ros-jazzy-sensor-msgs ros-jazzy-rosidl-default-generators
+sudo apt install build-essential cmake git libboost-system-dev libeigen3-dev device-tree-compiler python3-venv
 cd ~/spirob_py_code
 make setup-pi
 ```
 
-Run setup while the rig is idle. It builds the [ROS 2 mocap overlay](ros2/README.md)
+Run setup while the rig is idle. It builds the [stream-mocap receiver](stream-mocap/README.md)
 and restarts the [Pi services](systemd/README.md). The first build needs GitHub
-access for libmotioncapture and VRPN. No separate ROS workspace is required.
+access for libmotioncapture and VRPN. ROS 2 is optional. For an existing rig see the [service upgrade](systemd/README.md#upgrade-an-existing-pi).
 
 ## Brief description of available tools
 
@@ -47,9 +46,9 @@ The main repository contains shared configurations and support scripts that may 
 | --- | --- | --- | --- | --- |
 | [`debug/`](debug/) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Standalone hardware debugging scripts. Lightweight dependencies in `requirements.txt` | Raspberry Pi for hardware checks | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`control_core/`](control_core/README.md) | ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Installable motor control library. | | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`ros2/`](ros2/README.md) | ![Service](https://img.shields.io/badge/Service-1D4ED8?style=flat-square) ![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2_Jazzy-22314E?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) | Publishes OptiTrack rigid-body poses and TF transforms via VRPN. The experiment runner requests NatNet marker clouds on demand. | Raspberry Pi 4 | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`stream-mocap/`](stream-mocap/README.md) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) | Streams VRPN rigid-body poses directly to Python over a private Unix socket on demand. | Raspberry Pi 4 | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
-| [`benchmark/`](benchmark/README.md) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Compares ROS 2 and direct pose delivery on identical frames, reporting latency, gaps and spikes. | Raspberry Pi 4 | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
+| [`ros2/`](ros2/README.md) | ![Service](https://img.shields.io/badge/Service-1D4ED8?style=flat-square) ![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2_Jazzy-22314E?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) | Optional legacy bridge for external ROS clients and timing comparisons. | Raspberry Pi 4 | ![Legacy](https://img.shields.io/badge/Legacy-64748B?style=flat-square) |
+| [`stream-mocap/`](stream-mocap/README.md) | ![Service](https://img.shields.io/badge/Service-1D4ED8?style=flat-square) ![C++](https://img.shields.io/badge/C%2B%2B-475569?style=flat-square) | Shares VRPN poses and on-demand NatNet marker clouds over local sockets. | Raspberry Pi 4 | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
+| [`benchmark/`](benchmark/README.md) | ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Measures update gaps for VRPN and NatNet and compares legacy ROS delivery. | Raspberry Pi 4 | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`experiment-runner/`](experiment-runner/README.md) | ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![HTTP server](https://img.shields.io/badge/HTTP_server-1D4ED8?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) | Python playback and recording library with an HTTP experiment server. | Raspberry Pi | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [`motion-board/`](motion-board/README.md) | ![Dashboard](https://img.shields.io/badge/Dashboard-7C3AED?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-475569?style=flat-square) ![JavaScript](https://img.shields.io/badge/JavaScript-475569?style=flat-square) | Local viewer for inspecting and cleaning saved experiment recordings. | Local computer (Node.js), used in a browser | ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) |
 | [XRKineScope](https://github.com/UIUC-Robotics/XRKineScope) | ![Viewer](https://img.shields.io/badge/Viewer-7C3AED?style=flat-square) | Overlays OptiTrack motion capture data on a live camera view. | Phone | ![Standalone](https://img.shields.io/badge/Standalone-0369A1?style=flat-square) |
@@ -67,9 +66,9 @@ See the [debug tools README](debug/README.md) for Xbox jogging and PID tuning.
 
 ## Our Raspberry Pi setup
 
-We developed and ran the Spirob experiments on a Raspberry Pi 4 Model B. The Pi controls six tendon motors through STEP/DIR drivers and reads tendon loads through HX711 modules. The mocap bridge supplies live poses over ROS 2.
+We developed and ran the Spirob experiments on a Raspberry Pi 4 Model B. The Pi controls six tendon motors through STEP/DIR drivers and reads tendon loads through HX711 modules. The stream-mocap service supplies VRPN poses and optional NatNet marker clouds.
 
-![Spirob lab setup showing load-cell feedback, motor control, and ROS 2 motion capture](docs/pi-setup.svg)
+![Spirob lab setup showing load-cell feedback, motor control, and motion capture](docs/pi-setup.svg)
 
 The GPIO streamer reads the HX711s and publishes telemetry for the monitor over WebSocket. Live experiments use the native PID and motor workers in `control_core`.
 

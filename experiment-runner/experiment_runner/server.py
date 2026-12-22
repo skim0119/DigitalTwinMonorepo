@@ -129,7 +129,7 @@ def natnet_capture(runner):
         worker.join()
 
 
-def handler(runner, mapping, *, live_clouds=False, keep_runs=0, prune_eligible=None):
+def handler(runner, mapping, *, live_mocap=False, keep_runs=0, prune_eligible=None):
     busy = threading.Lock()
     order = tuple(mapping.index(i) for i in range(6))
 
@@ -207,6 +207,8 @@ def handler(runner, mapping, *, live_clouds=False, keep_runs=0, prune_eligible=N
                     self.send_error(404)
                 return
             if self.path == "/observation":
+                if live_mocap:
+                    runner.request_mocap()
                 with runner.lock:
                     data = dict(server_time_s=time.monotonic(),
                                 poses=runner.live_poses.copy(), controls=runner.live_controls,
@@ -269,9 +271,23 @@ def handler(runner, mapping, *, live_clouds=False, keep_runs=0, prune_eligible=N
                         except BlockingIOError:
                             fail(self, 409, "Experiment runner paused: motors in use")
                             return
+                        if live_mocap:
+                            runner.request_mocap()
                         clouds = "all-points-clouds" in params
-                        receiver = natnet_capture(runner) if clouds and live_clouds else nullcontext()
+                        receiver = natnet_capture(runner) if clouds and live_mocap else nullcontext()
                         with receiver:
+                            if live_mocap:
+                                # Cold starts must pass the same arm pose check before motion.
+                                deadline = time.monotonic() + 8
+                                runner.request_mocap()
+                                while True:
+                                    try:
+                                        runner.check_required_bodies((), time.monotonic(), "arm_")
+                                        break
+                                    except RuntimeError:
+                                        if time.monotonic() >= deadline:
+                                            raise
+                                        time.sleep(.05)
                             previous_worker = runner.worker
                             try:
                                 run, = runner.submit(table, raw, "LAN upload", 1, body_prefix="arm_",
@@ -345,10 +361,10 @@ def main():
     hardware = Hardware(Calibration.force_only(pins))
     runner = Experiments(args.runs, hardware)
     try:
-        upload = handler(runner, mapping, live_clouds=True)
+        upload = handler(runner, mapping, live_mocap=True)
         with ThreadingHTTPServer((args.host, args.port), upload) as server:
-            logging.info("Experiment runner listening on %s:%s. Waiting for VRPN poses.", *server.server_address)
-            runner.start_mocap()
+            logging.info("Experiment runner listening on %s:%s. VRPN poses available on demand.", *server.server_address)
+            runner.start_mocap(on_demand=True)
             server.serve_forever()
     finally:
         runner.close()

@@ -97,6 +97,19 @@ class ExportTest(unittest.TestCase):
                              {"old-user-data", "new-latest"})
             runner.close()
 
+    def test_mocap_demand_expires_except_during_a_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner = Experiments(folder)
+            with patch("experiment_runner.runner.time.monotonic", return_value=20) as clock:
+                self.assertFalse(runner._mocap_active())
+                runner.request_mocap()
+                self.assertTrue(runner._mocap_active())
+                clock.return_value = 31
+                self.assertFalse(runner._mocap_active())
+                runner.worker = Mock()
+                runner.worker.is_alive.return_value = True
+                self.assertTrue(runner._mocap_active())
+
     def test_natnet_requires_a_cloud_and_stops_the_receiver(self):
         runner = Mock()
         runner.cloud_ready.wait.side_effect = [True, False]

@@ -2,11 +2,11 @@
 
 ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![HTTP API](https://img.shields.io/badge/HTTP_API-475569?style=flat-square) ![systemd](https://img.shields.io/badge/systemd-475569?style=flat-square)
 
-**Uses on the Pi** [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
+**Uses on the Pi** [stream-mocap](../stream-mocap/README.md) · [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
 **Used by** [`experiment`](../experiment/README.md) · [`debug`](../debug/README.md) · [`control board`](../debug-board/README.md) · [`digital twin`](../digital-twin/README.md)
 
 The direct experiment scripts use this Python library to play actuation
-tables, record load-cell and ROS 2 pose data, and generate diagnostics after
+tables, record load-cell and VRPN pose data, and generate diagnostics after
 motion stops. Run the collectors from the Pi checkout or through an SSH shell.
 See [Pi services](../systemd/README.md) for setup and
 [the experiment commands](../experiment/README.md) for trial parameters.
@@ -16,8 +16,7 @@ Start the runner from the repository root so it reads the rig's
 
 Run `make install` from the repository root to install the runner in editable
 mode alongside `control_core`, the experiment package, and the debug
-dependencies. The Pi's ROS 2 workspace still needs to be sourced before
-collection.
+dependencies. The Pi needs the stream-mocap service for physical collection.
 
 Each run stores `actuation.csv`, `run.json`, `poses.csv`, and `controls.csv`.
 The runner buffers samples during motion and saves them after the controller
@@ -48,7 +47,7 @@ downloads. The API remains available separately for scripts:
   runs. `GET /runs/<id>/result.csv` downloads a completed result when available.
 
 `GET /observation` provides the latest base and tip pose, their Pi monotonic
-receive times and ROS timestamps, the current trial's latest controls, and the
+receive times and Pi bridge timestamps, the current trial's latest controls, and the
 zero-based upload-to-motor mapping. The control fields use motor order. The
 `server_time_s` field uses the same Pi monotonic clock as the receive times,
 so clients can compute sample age without synchronizing clocks. Controls are
@@ -67,15 +66,12 @@ To also record point clouds synchronized to the pose stream, add the
 
     curl --fail-with-body --data-binary @spirob_force_actuation.csv 'http://<pi-lan-ip>:8000/run?unit=N&all-points-clouds=1' -o result.csv
 
-On a Pi with the patched bridge, install the receiver as
-`lib/motion_capture_tracking/spirob_natnet_receiver` and put its ROS parameters
-in `share/motion_capture_tracking/config/natnet.yaml` in the bridge's install
-prefix. Use the `spirob_natnet` node name and set `type: optitrack`,
-`hostname` to the Motive PC, and `interface_ip` to the Pi's mocap LAN address.
-The flag starts this receiver for the trial, waits for a nonempty cloud before
-starting motion, and stops the receiver afterward. The live VRPN bridge
-supplies poses throughout. Without `natnet.yaml`, the runner records the
-existing ROS `/pointCloud` topic.
+The flag requests NatNet through stream-mocap and waits for a nonempty
+cloud before motion. VRPN supplies rigid-body poses. Existing CSV fields
+`ros_stamp_ns` and `cloud_ros_stamp_ns` retain their names for compatibility.
+They contain Pi wall-clock timestamps after polling the corresponding receiver.
+The first observation request after idle can return before new poses arrive.
+Check `received_s` and poll again if necessary.
 
 The downloaded `result.csv` has one row per recorded pose message. Each rigid
 body has seven columns named for the body, such as `arm_tip_x_m` through

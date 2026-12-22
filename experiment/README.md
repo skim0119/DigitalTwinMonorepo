@@ -33,11 +33,10 @@ Slack delivery fails. Notification failures preserve the experiment exit code.
 ## Exp 1 bending collection
 
 Run both collectors directly on Spirob. Use a Python environment with `control_core` and
-Matplotlib installed, and source the ROS 2 workspace if your shell has not
-already done so. Run `make install` from the repository root to set up the
+Matplotlib installed. Run `make install` from the repository root to set up the
 shared environment. Both scripts use the installed runner and write pose and
 force samples from RAM after motion stops. Keep the GPIO streamer and mocap publisher running with
-rigid body names beginning with `arm_` on `/poses`. Both collectors take the
+rigid body names beginning with `arm_` via [stream-mocap](../stream-mocap/README.md). Both collectors take the
 hardware lock directly. See the [Pi sensor service setup](../systemd/README.md)
 for starting the streamer and bridge before a run.
 From the repository root on Spirob:
@@ -73,7 +72,7 @@ require at least one fresh matching pose throughout the run. Configure the mocap
 publisher to use `arm_tip` for the tip, `arm_base` for the base, and
 `arm_link<N>` for the Nth link. The recordings retain the published names.
 
-Run `python3 debug/watch_posture.py` to watch the same prefix on `/poses`.
+Run `.venv/bin/python debug/watch_posture.py` to watch the same prefix via [stream-mocap](../stream-mocap/README.md).
 Pass `--name` to watch specific bodies.
 
 Exp 1 groups recordings by tendon, peak force, dwell, increment, and cycle
@@ -85,9 +84,9 @@ parameter group. Names accept 1–80 ASCII letters, digits, hyphens, or undersco
 
 The timestamp directory contains the raw run files and the exported CSV
 named after the parameter group.
-Each row contains one raw pose with its ROS timestamp,
+Each row contains one raw pose with its Pi bridge timestamp,
 frame, cycle-relative elapsed time, and the latest available command and
-measured load for the selected tendon. Multiple bodies may share a ROS timestamp.
+measured load for the selected tendon. Multiple bodies may share a Pi bridge timestamp.
 The terminal shows the current cycle, target force, and measured load about
 once per second. Ctrl-C stops the trial and exports the samples already recorded.
 The timestamp directory also contains `diagnostics.png` for the full time
@@ -182,8 +181,7 @@ preload, force range, and 10 s ramp duration as in Exp 3.
 
 ### Exp 3 command sheet
 
-Prepare the arm, start one GPIO/HX711 streamer and one mocap bridge, and
-source the ROS workspace on SpiRob. Copy **one trial line at a time** from
+Prepare the arm, start one GPIO/HX711 streamer and one stream-mocap service on SpiRob. Copy **one trial line at a time** from
 [the Exp 3 command sheet](exp3_batch.sh). It lists four 530 s trials on T0:
 two at 1.0 kgf and two at 2.5 kgf. Run the reset line between trials.
 

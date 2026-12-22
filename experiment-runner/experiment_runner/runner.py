@@ -83,6 +83,7 @@ class Experiments:
         self.mocap_error = None
         self.worker = None
         self.mocap_thread = None
+        self.requested_until = 0
         for path in self.root.glob("*/run.json"):
             run = json.loads(path.read_text())
             if run["status"] in ACTIVE:
@@ -91,14 +92,22 @@ class Experiments:
                 write_json(path, run)
             self.runs[run["id"]] = run
 
-    def start_mocap(self):
+    def request_mocap(self):
+        self.requested_until = time.monotonic() + 10
+
+    def _mocap_active(self):
+        worker = self.worker
+        return time.monotonic() < self.requested_until or (worker is not None and worker.is_alive())
+
+    def start_mocap(self, *, on_demand=False):
         if self.simulated or not self.record_poses:
             return
         from .mocap import receive_poses
 
         def listen():
             try:
-                receive_poses(self.on_pose, self.mocap_stop, self.mocap_ready)
+                receive_poses(self.on_pose, self.mocap_stop, self.mocap_ready,
+                              active=self._mocap_active if on_demand else None)
             except Exception as error:
                 self.mocap_error = str(error)
                 self.mocap_ready.set()

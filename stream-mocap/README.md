@@ -1,33 +1,51 @@
 # Stream MoCAP
 
-This on-demand C++ receiver shares the [ROS 2 bridge](../ros2/README.md)'s
-pinned motion capture library. The [timing benchmark](../benchmark/README.md) uses its
-frame encoder and Python decoder alongside ROS 2. The existing
-[experiment runner](../experiment-runner/README.md) continues to use ROS 2.
+The [Pi service](../systemd/README.md) shares VRPN rigid-body poses with
+the [experiment runner](../experiment-runner/README.md), [debug board](../debug-board/README.md)
+and research controllers. NatNet provides individual XYZ markers only when requested.
+The [ROS 2 overlay](../ros2/README.md) is optional.
 
-Build both executables with `make setup-ros2` from the repository root.
-The standalone executable runs without a ROS node. It provides named VRPN rigid bodies by default. Pass the local Pi IP as
-`natnet_interface` to `publisher` for NatNet rigid bodies. NatNet marker
-clouds remain in the ROS overlay.
+## Setup
 
-To read a single frame from the Pi checkout with Motive streaming, run
+Follow the [Pi installation guide](../README.md#install-on-the-raspberry-pi).
+Set `mocap.host` to the Motive computer and `mocap.interface_ip` to the
+Pi address on the multicast network in [pins.json](../pins.json).
+Enable VRPN and NatNet multicast in Motive. Restart the mocap service
+after changing addresses. To build only the standalone C++ receiver,
+run `make setup-mocap`. The first build fetches pinned dependencies.
 
-```bash
-PYTHONPATH=stream-mocap python3 - <<'PY'
-import yaml
-from stream_mocap import PACKAGE, decode, publisher
+## Check live poses
 
-config = PACKAGE / "share/motion_capture_tracking/config/cfg.yaml"
-host = yaml.safe_load(config.read_text())["/motion_capture_tracking"]["ros__parameters"]["hostname"]
-with publisher(host) as (reader, process):
-    reader.settimeout(10)
-    sequence, stamp_ns, bodies = decode(reader.recv(262144))
-    print(sequence, stamp_ns, bodies)
-PY
+From the Pi checkout, run
+
+```sh
+.venv/bin/python debug/check_mocap.py --bodies arm_base arm_L2 arm_tip --duration 10
 ```
 
-Each reader owns a receiver process that stops on context exit. The private
-Unix datagram socket carries a sequence number, Pi wall-clock timestamp in
-nanoseconds and named poses (XYZ in metres followed by quaternion XYZW).
-A full socket drops incoming frames to keep acquisition moving. Check sequence
-gaps and timestamp age before using poses in feedback control.
+The broker opens a receiver when the first local reader connects and
+closes it when the last reader leaves. Board status and HTTP observation
+requests keep pose delivery active for ten seconds after the latest request.
+Trial recording keeps it active throughout motion. The broker retries stalled
+receivers. Each channel uses a Linux Unix-domain socket restricted to the Pi user.
+
+```python
+from stream_mocap import Reader
+
+def show(frame):
+    for body in frame.poses:
+        print(body.name, body.pose.position)
+
+with Reader(poses=show) as reader:
+    while True:
+        reader.poll(0.1)
+```
+
+Set `cloud=` to a callback for packed XYZ float32 markers in metres.
+Pose coordinates are metres and quaternion order is XYZW. Header stamps
+use the Pi wall clock after receiver polling. Readers default to the latest
+frame. The recorder uses `latest=False` to consume queued frames in order.
+Readers discard packets older than 100 ms. A stalled consumer reconnects
+rather than blocking other clients. Keep controller freshness limits enabled.
+
+See [timing benchmarks](../benchmark/README.md) for the independent
+protocol comparison. The service keeps VRPN as its pose source.

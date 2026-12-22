@@ -61,7 +61,7 @@
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
           <path data-graph-role="automatic-crossover-underlay" d="M 498 165 L 498 96" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="bridge" data-edge-to="pi" data-edge-label="ROS 2 /poses" data-edge-key="5" data-edge-id="bridge-to-pi" data-composition-points="498,165;498,96" data-composition-crossover="halo" data-composition-independent="true" d="M 498 165 L 498 96" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="bridge" data-edge-to="pi" data-edge-label="Local socket" data-edge-key="5" data-edge-id="bridge-to-pi" data-composition-points="498,165;498,96" data-composition-crossover="halo" data-composition-independent="true" d="M 498 165 L 498 96" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
@@ -152,9 +152,9 @@
         </g>
 
 
-        <g data-detail="context" data-edge-from="bridge" data-edge-to="pi" data-edge-label="ROS 2 /poses" data-edge-key="5" data-edge-id="bridge-to-pi">
+        <g data-detail="context" data-edge-from="bridge" data-edge-to="pi" data-edge-label="Local socket" data-edge-key="5" data-edge-id="bridge-to-pi">
           <rect x="464.2" y="145" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="498" y="155" class="t-edge-default" font-size="8" text-anchor="middle">ROS 2 /poses</text>
+          <text x="498" y="155" class="t-edge-default" font-size="8" text-anchor="middle">Local socket</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->

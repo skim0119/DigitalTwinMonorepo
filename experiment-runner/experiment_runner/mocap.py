@@ -21,7 +21,7 @@ def cloud_points(msg):
             yield [value if math.isfinite(value) else None for value in values]
 
 
-def receive_poses(emit, stop, ready):
+def receive_poses(emit, stop, ready, *, active=None):
     from stream_mocap import Reader
 
     def receive(msg):
@@ -38,4 +38,8 @@ def receive_poses(emit, stop, ready):
 
     with Reader(poses=receive, latest=False) as reader:
         while not stop.is_set():
-            reader.poll(.1)
+            if active is not None and not active():
+                reader.close()
+                stop.wait(.1)
+            else:
+                reader.poll(.1)

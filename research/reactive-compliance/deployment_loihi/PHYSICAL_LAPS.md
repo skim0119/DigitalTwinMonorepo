@@ -24,7 +24,7 @@ REV=$(git rev-parse origin/main)
 .venv/bin/python lap_bridge.py check --teacher --revision "$REV"
 ```
 
-This no-motion test requires three synthetic events and all 2,600 matching teaching replies. It opens neither ROS nor the controller. Resolve failures before motion. Once the operator confirms readiness, verify the stop control, clearance, tracking and preload. Keep hands out throughout motion. Run these individually, reviewing the printed checks between recordings.
+This no-motion test requires three synthetic events and all 2,600 matching teaching replies. It opens neither stream-mocap nor the controller. Resolve failures before motion. Once the operator confirms readiness, verify the stop control, clearance, tracking and preload. Keep hands out throughout motion. Run these individually, reviewing the printed checks between recordings.
 
 * **Clear** — `.venv/bin/python lap_bridge.py clear --teacher --revision "$REV"` with no obstacle. One lap with shadow detection, no relief. Check for background triggers. After stop and preload, secure a soft, yielding breakaway obstacle for a shallow encounter on the observed distal sweep away from acquisition and the timing gate. The previous median tip radius was about 39 mm. Avoid occluding markers. Leave the obstacle unchanged for both runs.
 * **Fixed** — `.venv/bin/python lap_bridge.py fixed --teacher --revision "$REV"`. Three consecutive laps with immediate Pi reflex and shadow Loihi responses.

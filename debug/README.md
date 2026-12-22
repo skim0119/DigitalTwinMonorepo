@@ -2,7 +2,7 @@
 
 ![Utility](https://img.shields.io/badge/Utility-9A3412?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
 
-**Uses** [ROS 2 mocap](../ros2/README.md) · [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
+**Uses** [stream-mocap](../stream-mocap/README.md) · [`control_core`](../control_core/README.md) · [`stream-gpio`](../stream-gpio/README.md)<br>
 **Launched by** [`debug-board`](../debug-board/README.md)
 
 From the repository root, install the debug scripts' dependencies in the shared `.venv`:
@@ -108,8 +108,7 @@ to the selected motor on the Pi.
 
 ## Xbox recording
 
-With the HX711 streamer and ROS 2 `/poses` publisher running on the Pi (and the
-ROS workspace sourced), record while using the same Xbox controls:
+With the HX711 streamer and stream-mocap running on the Pi, record while using the same Xbox controls:
 
 ```sh
 python3 debug/xbox_controller_recording.py --output output/xbox_recording.csv
@@ -119,26 +118,25 @@ The output must be a new file in an existing directory. Press Ctrl+C to stop.
 The CSV is flushed about every 0.1 seconds and has one row per sample, with
 separate pose columns for `arm_base` and `arm_tip`. Each body's fields are
 empty until its first pose arrives. Other bodies are not saved. Rows contain
-UTC and elapsed timestamps, each source ROS pose timestamp and age,
+UTC and elapsed timestamps, each source pose timestamp and age,
 six HX711 loads in kgf and their ages, and six motor step positions. Loads
 older than one second are blank; pose age indicates when a pose is stale.
 Motor indices are zero-based. The readings are latest available snapshots,
 not hardware-synchronized measurements. Manual Xbox control does not enforce
 load-cell force limits. On Linux, the terminal reports the recorder process's
 current resident memory (RSS) and CSV file size every five seconds.
-The same report shows when the latest `/poses` message arrived and the body
+The same report shows when the latest pose message arrived and the body
 names it contained, or says it is waiting for messages.
 
 ## Motion capture delivery
 
-On the Pi, with Motive streaming and the ROS 2 mocap bridge running:
+On the Pi, with Motive streaming and the stream-mocap service running:
 
 ```sh
-source ~/spirob_py_code/ros2/install/setup.bash
 .venv/bin/python debug/check_mocap.py --duration 300
 ```
 
-Run this during an experiment or with the rig idle. It uses the same ROS 2
+Run this during an experiment or with the rig idle. It uses the same VRPN
 subscriber and pose validation as the experiment recorder. It reports the
 arrival rate, time to first pose, longest gap, dropout count, and final pose age
 for `arm_base` and `arm_tip`. Gaps over one second are printed with timestamps.
@@ -146,6 +144,5 @@ The probe exits with status 1 for a missing body or a dropout after its first
 pose, including a dropout that continues through the end of the capture.
 Use `--bodies` or `--threshold` to override those defaults.
 
-This measures the full path to ROS `/poses`, including the bridge. It uses
-whichever Motive transport the bridge is configured for. Check that the bridge
-is configured for NatNet multicast if that is the path you want to measure.
+The probe measures VRPN pose delivery through the local service. For a direct
+protocol comparison see [timing benchmarks](../benchmark/README.md).

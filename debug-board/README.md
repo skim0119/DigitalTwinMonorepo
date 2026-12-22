@@ -82,6 +82,6 @@ with a 1–3 kgf slider. Decay defaults to 0.10 kgf/s and is adjustable from
 0.01 to 1.00 kgf/s. Green shows target force and blue shows measured force.
 Readings beyond the chart maximum reach the outer ring.
 
-**Watch posture** lists live `arm_*` body names from ROS 2 `/poses` below
+**Watch posture** lists live `arm_*` body names from [stream-mocap](../stream-mocap/README.md) below
 the tool buttons. The list refreshes at most once per second. Bodies disappear
 after two seconds without an update.

@@ -36,7 +36,7 @@ $(VENV)/bin/python:
 
 .PHONY: setup-ros2
 setup-ros2:
-	@test -f /opt/ros/jazzy/setup.bash || { echo "Install ROS 2 Jazzy first. See README.md." >&2; exit 1; }
+	@test -f /opt/ros/jazzy/setup.bash || { echo "Install ROS 2 Jazzy first. See ros2/README.md." >&2; exit 1; }
 	# Avoid chaining an older workspace sourced by the login shell.
 	cd ros2 && env -i HOME="$$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 MAKEFLAGS=-j2 \
 		bash -ec 'source /opt/ros/jazzy/setup.bash && colcon build --base-paths src --executor sequential --cmake-args -DBUILD_TESTING=OFF'

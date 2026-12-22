@@ -1,14 +1,29 @@
 # SpiRob Pi services
 
-Systemd runs the GPIO streamer, ROS 2 mocap bridge, experiment HTTP server, and [debug board](../debug-board/README.md).
-Use the Pi account that owns `~/spirob_py_code`. The mocap, experiment and debug board units
-source the [ROS 2 overlay](../ros2/README.md) built by setup, and the mocap source must be
-configured to publish the arm's rigid bodies on `/poses`.
+Systemd runs the [GPIO streamer](../stream-gpio/README.md),
+[stream-mocap](../stream-mocap/README.md), [experiment server](../experiment-runner/README.md)
+and [debug board](../debug-board/README.md). Use the Pi account that owns
+`~/spirob_py_code`. No service sources a ROS workspace.
 
-While the rig is idle, back up `~/.bashrc`, remove the blocks that launch the
-GPIO streamer and mocap publisher, and stop the copies those blocks started.
-For interactive use, replace any old workspace setup line with
-`source ~/spirob_py_code/ros2/install/setup.bash` after the build.
+## Upgrade an existing Pi
+
+While idle, run these commands from the checkout after pulling the new code.
+The last command requires sudo and refreshes the three mocap-related units
+without restarting GPIO or installing firmware.
+
+```sh
+make setup-mocap
+.venv/bin/python -m pip install -e ./stream-mocap
+make activate-mocap
+```
+
+Remove any old shell commands that start extra publishers. You can also
+comment out the ROS and workspace setup lines in `~/.bashrc` and source them
+only in shells used for legacy work. Check delivery with
+`.venv/bin/python debug/check_mocap.py --duration 10` while Motive is streaming.
+
+## Full installation
+
 If upgrading an older HTTP deployment, review any systemd overrides for
 `spirob-experiment@$USER.service` before setup. Existing overrides still apply.
 
@@ -39,6 +54,6 @@ output locations.
 ## Remove the Pi services
 
 When the rig is idle, run `make remove-pi` as the same account used for setup.
-It stops and disables the three services and removes their unit templates.
-The built streamer, Python environment, ROS workspace, and experiment
+It stops and disables the four services and removes their unit templates.
+The built streamer, Python environment, motion capture build, and experiment
 recordings stay on disk.
