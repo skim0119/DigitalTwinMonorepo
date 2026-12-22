@@ -3,7 +3,25 @@
 The [stream-mocap](../stream-mocap/README.md) benchmark compares NatNet
 and VRPN. Run `make setup-mocap` and `make benchmark-mocap` from the Pi checkout.
 See [direct comparison](#compare-natnet-and-vrpn-directly) below.
-Neither benchmark commands motors or restarts services.
+These benchmarks leave the motors and services alone.
+
+## Compare NatNet on Ethernet and Wi-Fi
+
+With both Pi interfaces connected and Motive streaming rigid bodies and
+labeled markers, run `python3 benchmark/natnet_paths.py` on the Pi.
+The script reads NatNet 4.2 directly and checks which interface received
+each packet. It follows Motive's current mode. Check the reported destination
+addresses for a broadcast override. The [Pi service](../stream-mocap/README.md)
+still expects multicast for its marker stream.
+
+The default run buffers 120 seconds in memory after a three-second warmup.
+Use `--duration` for shorter runs or `--body` to change `arm_tip`.
+The report counts frames with a tracked pose and at least one finite marker
+position in the same packet. Spikes are gaps of at least 100 ms.
+Positive Wi-Fi minus Ethernet values mean the same frame reached the Pi
+kernel later on Wi-Fi. Absolute capture latency requires a separate clock
+reference. Archive the printed session from the development checkout with
+`python3 scripts/archive_staging.py SESSION`.
 
 ## Optional legacy ROS 2 comparison
 
