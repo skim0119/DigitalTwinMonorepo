@@ -122,4 +122,23 @@ class TestLarge(unittest.TestCase):
         self.assertTrue(((u > 0.100001).sum(1) <= 1).all())
         np.testing.assert_allclose(u[-1], 0.1)
         self.assertEqual(rig.events[-1]["kind"], "complete")
+        self.assertEqual(sum(e["kind"] == "preload_reference" for e in rig.events), 1)
         self.assertEqual(len([ph for ph in rig.phases if ph.endswith("_recover")]), 6)
+
+    def test_retained_bend(self):
+        from experiment.large_l2 import ALL
+
+        guard = LargeGuard()
+        guard.motors = ALL
+        a = np.array(
+            [
+                [0.0, 0, 0, 0, 0, 0, 1],
+                [-0.007, 0.012, -0.125, 0, 0, 0, 1],
+                [0.043, 0.074, -0.2, 0, 0, 0, 1],
+            ]
+        )
+        guard.geometry(a)
+        self.assertFalse(guard.return_only)
+        a[2, :3] = a[1, :3]
+        with self.assertRaises(RuntimeError):
+            guard.geometry(a)

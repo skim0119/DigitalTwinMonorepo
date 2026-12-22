@@ -155,7 +155,7 @@ class Guard:
         )
 
 
-def record(rig, steps, recovery, *, cycles=None):
+def record(rig, steps, recovery, *, cycles=None, on_preload=None):
     guard = Guard() if cycles is None else cycles
     if cycles is not None and recovery:
         # Only allow the existing preload-only recovery schedule with a marker-specific guard.
@@ -295,6 +295,8 @@ def record(rig, steps, recovery, *, cycles=None):
                 values = np.array([f for t, f in recent if t >= recent[-1][0] - 1.95])
                 if len(values) < 30 or np.max(abs(values - BASE)) > 0.035:
                     raise RuntimeError(f"Preload check failed after {phase}")
+                if on_preload is not None and phase == "baseline":
+                    on_preload(phase, time.monotonic())
                 if phase in ("baseline", "final") or phase.endswith("_recover"):
                     print(phase, values.mean(0).round(4), flush=True)
 

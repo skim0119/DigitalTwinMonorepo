@@ -1,6 +1,7 @@
 """Single-tendon characterization with base, ring 7 and penultimate tip. Defaults to offline plan."""
 
 import argparse
+from collections import deque
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,10 +47,33 @@ class LargeGuard(ThreeMarkerGuard):
     travel_warning_mm = 615
     travel_stop_mm = 660
 
+    def __init__(self):
+        super().__init__()
+        self.rest = deque()
+        self.preloaded_tip = None
+
+    def set_reference(self, now):
+        if (
+            len(self.rest) < 30
+            or now - self.rest[-1][0] > 0.045
+            or self.rest[-1][0] - self.rest[0][0] < 1.8
+        ):
+            raise RuntimeError("Incomplete resting pose window")
+        poses = np.stack([p for _, p in self.rest])
+        center = np.median(poses, axis=0)
+        if np.max(np.linalg.norm(poses - center, axis=2)) > 5:
+            raise RuntimeError("Pose still moving at preload")
+        self.preloaded_tip = center[1]
+        return center
+
     def update(self, entry, now):
         if any(b["name"] == "arm_L1" for b in entry["bodies"]):
             raise RuntimeError("Unexpected L1 cluster")
         super().update(entry, now)
+        if self.qualified and self.fresh == now:
+            self.rest.append((now, self.points))
+            while self.rest and self.rest[0][0] < now - 1.95:
+                self.rest.popleft()
         if self.return_only and self.warning_time is None:
             self.warning_time = now
 
@@ -65,10 +89,15 @@ class LargeGuard(ThreeMarkerGuard):
                 self.origin = tip, current, spans
             start, angles, initial_spans = self.origin
             if (
-                np.linalg.norm(tip) < 235
-                or np.linalg.norm(tip[:2]) > 75
-                or tip[2] > -np.sqrt(235**2 - 75**2)
-                or (spans < [115, 110]).any()
+                (
+                    self.motors != ALL
+                    and (
+                        np.linalg.norm(tip) < 235
+                        or np.linalg.norm(tip[:2]) > 75
+                        or tip[2] > -np.sqrt(235**2 - 75**2)
+                        or (spans < [115, 110]).any()
+                    )
+                )
                 or np.linalg.norm(tip - start) > 5
                 or np.max(abs(initial_spans - spans)) > 2
                 or np.degrees((angles.inv() * current).magnitude()).max() > 12
@@ -83,6 +112,8 @@ class LargeGuard(ThreeMarkerGuard):
         self.previous_rotation = rel
 
         mid, tip = r[0].inv().apply(1000 * (a[1:, :3] - a[0, :3]))
+        self.points = np.stack([mid, tip])
+        reference = self.origin[0] if self.preloaded_tip is None else self.preloaded_tip
         distal = tip - mid
         bend = np.degrees(
             np.arctan2(np.linalg.norm(np.cross(mid, distal)), mid @ distal)
@@ -97,7 +128,7 @@ class LargeGuard(ThreeMarkerGuard):
             "distal short": (span - 75, 10),
             "distal long": (150 - span, 5),
             "travel": (
-                self.travel_stop_mm - np.linalg.norm(tip - self.origin[0]),
+                self.travel_stop_mm - np.linalg.norm(tip - reference),
                 self.travel_stop_mm - self.travel_warning_mm,
             ),
             # Project the initial two chord lengths down the fixed base axis.
@@ -153,6 +184,19 @@ def collect(rig, repeats=1, motors=(MOTOR,)):
     )
     write = rig.log
 
+    def record_reference(phase, now):
+        if motors == ALL and not guard.return_only:
+            points = guard.set_reference(now)
+            write(
+                dict(
+                    kind="preload_reference",
+                    after=phase,
+                    received_monotonic_s=now,
+                    base_frame_mm=points.tolist(),
+                )
+            )
+            print("Preload tip mm", points[1].round(1), flush=True)
+
     def checked_log(entry):
         write(entry)
         if entry["kind"] == "sample":
@@ -165,7 +209,13 @@ def collect(rig, repeats=1, motors=(MOTOR,)):
 
     rig.log = checked_log
     try:
-        record(rig, schedule(repeats, motors), False, cycles=guard)
+        record(
+            rig,
+            schedule(repeats, motors),
+            False,
+            cycles=guard,
+            on_preload=record_reference,
+        )
     finally:
         rig.log = write
 
