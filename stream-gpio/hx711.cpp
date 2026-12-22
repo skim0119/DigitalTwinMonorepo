@@ -37,25 +37,29 @@ Hx711::Config Hx711::load_config(const std::filesystem::path& path) {
         Config config{};
         SensorMask seen;
         std::bitset<28> pins;
+        auto configure = [&](unsigned id, const boost::property_tree::ptree& motor) {
+            auto& sensor = config[id];
+            sensor = {motor.get<unsigned>("dout"), motor.get<unsigned>("sck"),
+                      motor.get<double>("hx711.offset_counts"), motor.get<double>("hx711.counts_per_kg")};
+            for (auto pin : {sensor.dout, sensor.sck}) {
+                if (pin >= pins.size() || pins.test(pin))
+                    throw std::runtime_error("invalid or duplicate HX711 pin for sensor " + std::to_string(id));
+                pins.set(pin);
+            }
+            if (!std::isfinite(sensor.offset_counts) || !std::isfinite(sensor.counts_per_kg) ||
+                sensor.counts_per_kg == 0)
+                throw std::runtime_error("invalid calibration for sensor " + std::to_string(id));
+        };
         for (const auto& entry : root.get_child("motors")) {
             const auto& motor = entry.second;
             const auto id = motor.get<unsigned>("motor");
             if (!entry.first.empty() || id >= motor_count || seen.test(id))
                 throw std::runtime_error("invalid or duplicate motor ID");
             seen.set(id);
-            auto& sensor = config[id];
-            sensor = {motor.get<unsigned>("dout"), motor.get<unsigned>("sck"),
-                      motor.get<double>("hx711.offset_counts"), motor.get<double>("hx711.counts_per_kg")};
-            for (auto pin : {sensor.dout, sensor.sck}) {
-                if (pin >= pins.size() || pins.test(pin))
-                    throw std::runtime_error("invalid or duplicate HX711 pin for motor " + std::to_string(id));
-                pins.set(pin);
-            }
-            if (!std::isfinite(sensor.offset_counts) || !std::isfinite(sensor.counts_per_kg) ||
-                sensor.counts_per_kg == 0)
-                throw std::runtime_error("invalid calibration for motor " + std::to_string(id));
+            configure(id, motor);
         }
-        if (!seen.all()) throw std::runtime_error("missing motor entries");
+        if (seen.count() != motor_count) throw std::runtime_error("missing motor entries");
+        configure(aux, root.get_child("aux_loadcell"));
         return config;
     } catch (const std::exception& error) {
         throw std::runtime_error(path.string() + ": " + error.what());
@@ -79,11 +83,16 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
     }
 
 
-    for (std::size_t motor = 0; motor < motor_count; ++motor) {
+    for (std::size_t motor = 0; motor < sensor_count; ++motor) {
         if (excluded_[motor]) continue;
         auto& state = motors_[motor];
         const auto node = std::filesystem::path("/sys/bus/platform/devices") /
                           ("spirob-hx711-" + std::to_string(motor));
+        if (motor == aux && !std::filesystem::exists(node)) {
+            std::cerr << "Auxiliary load cell unavailable. Update the HX711 overlay.\n";
+            excluded_.set(aux);
+            continue;
+        }
         for (const auto& entry : std::filesystem::directory_iterator(node)) {
             if (entry.path().filename().string().rfind("iio:device", 0) != 0) continue;
             std::ifstream scales(entry.path() / "in_voltage0_scale_available");
@@ -97,6 +106,11 @@ Hx711::Hx711(GpioRegisters& gpio, asio::io_context& io, std::optional<udp::endpo
                                          std::to_string(motor));
             state.kernel_raw.open(entry.path() / "in_voltage0_raw");
             break;
+        }
+        if (motor == aux && !state.kernel_raw.is_open()) {
+            std::cerr << "Auxiliary HX711 device unavailable. Check wiring and driver.\n";
+            excluded_.set(aux);
+            continue;
         }
         if (!state.kernel_raw.is_open())
             throw std::runtime_error("Missing kernel HX711 device for motor " + std::to_string(motor));
@@ -175,13 +189,18 @@ bool Hx711::conversion(std::size_t motor, int32_t& raw) {
 
 void Hx711::poll() {
     unsigned failed_mask = 0;
-    for (std::size_t motor = 0; motor < motor_count; ++motor) {
+    for (std::size_t motor = 0; motor < sensor_count; ++motor) {
         if (excluded_[motor]) continue;
         if (data_is_high(motor))
             continue;
         auto& state = motors_[motor];
         int32_t raw;
         if (!conversion(motor, raw)) {
+            if (motor == aux) {
+                latest_conversions_[aux] = {};
+                state.gain_selected = false;
+                continue;
+            }
             ++failed_readouts_[motor];
             if (track_failures_) {
                 failed_mask |= 1u << motor;
@@ -207,6 +226,7 @@ void Hx711::poll() {
         }
         latest_conversions_[motor] = {double(raw), (raw - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                       std::chrono::steady_clock::now()};
+        if (motor == aux) continue; // Read-only, outside motor filtering and PID feedback.
         auto& reading = latest_conversions_[motor];
         if (state.previous_time != std::chrono::steady_clock::time_point{}) {
             const double dt = std::chrono::duration<double, std::milli>(

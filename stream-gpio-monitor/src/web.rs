@@ -163,6 +163,7 @@ fn handle(
                 "hx711_fail_hz": state.sample.as_ref().and_then(|sample| sample.hx711_fail_hz),
                 "hx711_global_fail_hz": state.sample.as_ref().and_then(|sample| sample.hx711_global_fail_hz),
                 "motor_rates": state.sample.as_ref().and_then(|sample| sample.motor_rates),
+                "aux_loadcell": state.sample.as_ref().and_then(|s| s.aux_loadcell.as_ref()),
                 "hx711": state.sample.as_ref().map(|sample| &sample.hx711),
                 "history": history,
                 "reset": reset,

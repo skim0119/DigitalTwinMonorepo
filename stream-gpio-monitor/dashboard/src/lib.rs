@@ -58,6 +58,7 @@ struct Snapshot {
     live: bool,
     rtt_ms: Option<f64>,
     channels: Vec<Channel>,
+    aux_loadcell: Option<Load>,
     hx711: Option<[Option<Load>; 6]>,
     history: Vec<Point>,
     reset: bool,
@@ -157,6 +158,11 @@ fn App() -> Element {
 
     let state = dashboard.read();
     let snapshot = state.snapshot.as_ref();
+    let auxiliary = snapshot
+        .filter(|s| s.live)
+        .and_then(|s| s.aux_loadcell.as_ref())
+        .and_then(|load| load.raw.map(|raw| format!("{raw:.0} counts · {:.3} kgf", load.kg)))
+        .unwrap_or_else(|| "No reading".into());
     let status = snapshot.map_or_else(
         || {
             if state.disconnected {
@@ -226,6 +232,7 @@ fn App() -> Element {
                 span { i { class: "smooth", aria_hidden: "true" } "EMA" }
             }
             section { id: "hx711", role: "tabpanel", aria_labelledby: "hx711-tab", hidden: active != 0,
+                p { "Auxiliary load cell (uncalibrated, read-only) · {auxiliary}" }
                 Loads { visible: active == 0 }
                 Gpio { group: 0, visible: active == 0 }
             }

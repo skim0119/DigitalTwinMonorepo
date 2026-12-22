@@ -24,6 +24,7 @@ struct Sample {
     hx711_failed_polls: Option<u64>,
     hx711_readout_hz: Option<[f64; 6]>,
     hx711_fail_hz: Option<[f64; 6]>,
+    aux_loadcell: Option<Hx711Reading>,
     hx711_global_fail_hz: Option<f64>,
     #[serde(default)]
     hx711: [Option<Hx711Reading>; 6],
@@ -421,6 +422,7 @@ fn receive_twin(
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: twin.measured_load_kgf.map(|kg| {
                 kg.filter(|_| fresh)
@@ -659,6 +661,7 @@ mod tests {
                 hx711_failed_polls: None,
                 hx711_readout_hz: None,
                 hx711_fail_hz: None,
+                aux_loadcell: None,
                 hx711_global_fail_hz: None,
                 hx711,
             });
@@ -678,7 +681,7 @@ mod tests {
         assert!(old.hx711_failed_polls.is_none());
         assert!(old.hx711.iter().all(Option::is_none));
         let sample: Sample = serde_json::from_str(
-            r#"{"unix_ms":2,"levels":0,"hx711_failed_readouts":[2,1,0,0,0,0],"hx711_failed_polls":2,"hx711_readout_hz":[79.5,0,0,0,0,0],"hx711_fail_hz":[0.001,0,0,0,0,0],"hx711_global_fail_hz":0.001,"motor_rates":[-42,0,5,0,0,0],"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
+            r#"{"unix_ms":2,"aux_loadcell":{"raw":33000,"kg":1},"levels":0,"hx711_failed_readouts":[2,1,0,0,0,0],"hx711_failed_polls":2,"hx711_readout_hz":[79.5,0,0,0,0,0],"hx711_fail_hz":[0.001,0,0,0,0,0],"hx711_global_fail_hz":0.001,"motor_rates":[-42,0,5,0,0,0],"hx711":[null,{"raw":-285116.4,"kg":0.125},null,null,null,null]}"#,
         )
         .unwrap();
         assert_eq!(sample.motor_rates.unwrap()[0], -42.0);
@@ -688,6 +691,7 @@ mod tests {
         assert_eq!(sample.hx711_failed_polls, Some(2));
         assert_eq!(sample.hx711_readout_hz.unwrap()[0], 79.5);
         assert_eq!(sample.hx711_fail_hz.unwrap()[0], 0.001);
+        assert_eq!(sample.aux_loadcell.unwrap().kg, 1.0);
         assert_eq!(sample.hx711_global_fail_hz, Some(0.001));
         let reading = sample.hx711[1].as_ref().unwrap();
         assert_eq!(reading.raw, Some(-285116.4));
@@ -706,6 +710,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
@@ -717,6 +722,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
@@ -728,6 +734,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
         }));
@@ -744,6 +751,7 @@ mod tests {
             hx711_failed_polls: None,
             hx711_readout_hz: None,
             hx711_fail_hz: None,
+            aux_loadcell: None,
             hx711_global_fail_hz: None,
             hx711: Default::default(),
         });

@@ -120,7 +120,8 @@ struct LocalTelemetry {
                             request == "hx711-fast" ? hx711.latest_conversions() : hx711.averaged_readings();
                         std::ostringstream response;
                         response.precision(std::numeric_limits<double>::max_digits10);
-                        for (const auto& reading : readings) {
+                        for (size_t i = 0; i < Hx711::motor_count; ++i) {
+                            const auto& reading = readings[i];
                             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                 reading.received.time_since_epoch())
                                                 .count();
@@ -175,7 +176,7 @@ std::string format_snapshot(uint32_t levels, const Hx711& hx711, const LocalTele
     }
     const auto& readings = hx711.averaged_readings();
     frame << ",\"hx711\":[";
-    for (std::size_t motor = 0; motor < readings.size(); ++motor) {
+    for (std::size_t motor = 0; motor < Hx711::motor_count; ++motor) {
         if (motor != 0)
             frame << ',';
         const auto& reading = readings[motor];
@@ -189,7 +190,12 @@ std::string format_snapshot(uint32_t levels, const Hx711& hx711, const LocalTele
                   << ",\"flagged\":" << reading.flagged << '}';
         }
     }
-    frame << ']';
+    frame << "],\"aux_loadcell\":";
+    const auto& aux = hx711.latest_conversions()[Hx711::aux];
+    if (aux.received == std::chrono::steady_clock::time_point{} || steady_now - aux.received > 2s)
+        frame << "null";
+    else
+        frame << "{\"raw\":" << aux.raw << ",\"kg\":" << aux.kg << '}';
     frame << '}';
     return frame.str();
 }

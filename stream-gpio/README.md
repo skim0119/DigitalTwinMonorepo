@@ -223,21 +223,27 @@ int main() {
 
 ### HX711 setup on the Pi 4
 
-The `spirob-hx711` Device Tree overlay gives the six clock pins to Linux's HX711
+The `spirob-hx711` Device Tree overlay gives the seven clock pins to Linux's HX711
 IIO driver. The kernel masks local interrupts during each high pulse. The
 streamer still polls the same DOUT pins, selects channel A at gain 64,
 timestamps accepted conversions, and applies the existing calibration.
-The overlay uses the six pin pairs in this repository, references the Pi's 3.3 V
+The overlay uses the seven pin pairs in this repository, references the Pi's 3.3 V
 regulator for IIO scale metadata, and disables SPI0 because sensor 2 uses GPIO7
 and GPIO11. Use this configuration on rigs where those pins are dedicated to
 the load cells.
 
 [`spirob-hx711.dts`](spirob-hx711.dts) is the editable Device Tree Source.
-It declares six `avia,hx711` devices and their GPIO wiring so Linux can bind
+It declares seven `avia,hx711` devices and their GPIO wiring so Linux can bind
 the driver at boot. The streamer reads [`pins.json`](../pins.json) for its
 GPIO mapping and load calibration. Calibration changes only require editing
 `pins.json` and restarting the streamer. Wiring changes require updating both
 files, rebuilding and installing the overlay, and rebooting when the rig is idle.
+
+The read-only auxiliary cell uses BCM 15 for DOUT and BCM 8 for SCK.
+Keep UART RX and SPI0 off these pins. WebSocket snapshots expose the latest
+conversion in `aux_loadcell` as `raw` counts and uncalibrated `kg`, or `null`
+when unavailable or older than two seconds. Motor arrays, UDP replies and PID
+feedback retain six channels.
 
 The Device Tree Compiler (`dtc`) builds the overlay with this command:
 
