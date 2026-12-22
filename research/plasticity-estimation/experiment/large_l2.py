@@ -12,7 +12,7 @@ from experiment.history_transfer import BASE, record, target
 from experiment.range_l2 import ThreeMarkerGuard
 from experiment.retune import ROOT
 
-PEAK = 3.0
+PEAK = 2.5
 MOTOR = 1  # controller index, before the simulation channel permutation
 
 
@@ -29,7 +29,7 @@ def schedule():
 
 
 class LargeGuard(ThreeMarkerGuard):
-    cutoff = 3.15
+    cutoff = 2.75
     previous_rotation = None
 
     def update(self, entry, now):
@@ -43,8 +43,21 @@ class LargeGuard(ThreeMarkerGuard):
         # Retain the small-motion checks throughout passive qualification.
         if not self.qualified:
             super().geometry(a)
-            if self.factor < 1:
-                raise RuntimeError("Starting shape outside qualification margin")
+            # A fixed initial bend can enter the small-study slowdown zone.
+            # Keep its absolute hard stops and qualify relative stability here.
+            base = Rotation.from_quat(a[0, 3:]).inv()
+            tip = base.apply(1000 * (a[2, :3] - a[0, :3]))
+            spans = np.linalg.norm(np.diff(a[:, :3], axis=0), axis=1) * 1000
+            start, angles, initial_spans = self.origin
+            current = Rotation.from_quat(a[:2, 3:]).inv() * Rotation.from_quat(a[2, 3:])
+            if (
+                np.linalg.norm(tip - start) > 5
+                or spans[0] > 134.5
+                or np.max(abs(initial_spans - spans)) > 2
+                or np.degrees((angles.inv() * current).magnitude()).max() > 12
+            ):
+                raise RuntimeError("Unstable initial shape")
+            self.factor = 1.0
         r = Rotation.from_quat(a[:, 3:])
         rel = r[0].inv() * r[1:]
         if self.previous_rotation is not None:
@@ -111,7 +124,7 @@ def collect(rig):
             loads = np.array(entry["load"])
             if np.max(abs(np.delete(loads, MOTOR))) >= 0.25:
                 raise RuntimeError("Unexpected passive tendon load")
-            if loads[MOTOR] >= 3.05 and not guard.return_only:
+            if loads[MOTOR] >= 2.60 and not guard.return_only:
                 guard.warning_time = entry["received_monotonic_s"]
                 guard.return_only = True
 

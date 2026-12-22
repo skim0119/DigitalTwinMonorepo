@@ -14,7 +14,7 @@ class TestLarge(unittest.TestCase):
         with patch("time.monotonic", side_effect=lambda: rig.now):
             collect(rig)
         u = np.stack([v for _, v in rig.commands])
-        np.testing.assert_allclose(u.max(0), [0.1, 3, 0.1, 0.1, 0.1, 0.1])
+        np.testing.assert_allclose(u.max(0), [0.1, 2.5, 0.1, 0.1, 0.1, 0.1])
         np.testing.assert_allclose(u[-1], 0.1)
         self.assertEqual(rig.events[-1]["kind"], "complete")
 
@@ -50,9 +50,9 @@ class TestLarge(unittest.TestCase):
         class Overshoot(Rig):
             def refresh_command(self):
                 super().refresh_command()
-                if self.force[1] >= 3 and not getattr(self, "triggered", False):
+                if self.force[1] >= 2.5 and not getattr(self, "triggered", False):
                     self.force = self.force.copy()
-                    self.force[1] = 3.06
+                    self.force[1] = 2.61
                     self.triggered = True
 
         rig = Overshoot()
@@ -64,3 +64,18 @@ class TestLarge(unittest.TestCase):
         self.assertTrue(rig.triggered)
         self.assertTrue((np.diff(u[u.argmax() :]) <= 0).all())
         self.assertAlmostEqual(u[-1], 0.1)
+
+    def test_curved_start(self):
+        guard = LargeGuard()
+        a = np.array(
+            [
+                [0.0, 0, 0, 0, 0, 0, 1],
+                [-0.014, 0, -0.125, 0, 0, 0, 1],
+                [-0.046, -0.037, -0.24, 0, 0, 0, 1],
+            ]
+        )
+        guard.geometry(a)
+        self.assertEqual(guard.factor, 1)
+        a[2, 0] -= 0.006
+        with self.assertRaises(RuntimeError):
+            guard.geometry(a)
