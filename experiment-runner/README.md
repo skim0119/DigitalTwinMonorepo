@@ -25,6 +25,13 @@ buffered samples. The metadata records the outcome and any error. Pose
 positions are in meters and rotations use XYZW quaternion order. Use
 `elapsed_s` to align the independently sampled pose and control streams.
 
+Physical trials include the latest auxiliary load-cell snapshot in each
+control row and pose-aligned export. `aux_raw` is signed ADC counts and
+`aux_kg` is the streamer's uncalibrated conversion. `aux_received_s` is
+the snapshot receipt time relative to trial start, which can be negative
+during startup. The same snapshot can appear on multiple rows. Fields stay
+blank in simulation, for null readings or after 250 ms without a snapshot.
+
 Run the library tests with:
 
 ```sh

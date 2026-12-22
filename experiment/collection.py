@@ -19,13 +19,15 @@ BODY_PREFIX = "arm_"
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = ("cycle", "elapsed_s", "ros_stamp_ns", "frame", "body",
           "x_m", "y_m", "z_m", "qx", "qy", "qz", "qw",
-          "tendon", "target_kgf", "load_kgf", "run_status", "simulated")
+          "tendon", "target_kgf", "load_kgf", "run_status", "simulated",
+          "aux_raw", "aux_kg", "aux_received_s")
 
 
 def export(path, run, poses, controls, tendons, cycle_duration, cycles):
     loads = iter(row for row in controls if row[1] in tendons)
     upcoming = next(loads, None)
     latest = {}
+    auxiliary = ("", "", "")
     recorded = set()
     with path.open("x", newline="") as stream:
         writer = csv.writer(stream)
@@ -36,11 +38,12 @@ def export(path, run, poses, controls, tendons, cycle_duration, cycles):
             cycle = min(int(elapsed / cycle_duration), cycles - 1)
             while upcoming is not None and upcoming[0] <= elapsed:
                 latest[upcoming[1]] = (upcoming[2], upcoming[4])
+                auxiliary = upcoming[7:10] if len(upcoming) >= 10 else ("", "", "")
                 upcoming = next(loads, None)
             for tendon in tendons:
                 target, load = latest.get(tendon, (0, ""))
                 writer.writerow((cycle + 1, elapsed - cycle * cycle_duration, stamp, frame,
-                                 body, *pose, tendon, target, load, run["status"], run["simulated"]))
+                                 body, *pose, tendon, target, load, run["status"], run["simulated"], *auxiliary))
             recorded.add(cycle)
     return len(recorded) == cycles
 
@@ -112,17 +115,14 @@ def collect_local(raw, path, tendons, cycle_duration, cycles, args, *, label, re
             next_report = 0.0
             while experiment.worker.is_alive():
                 with experiment.lock:
-                    sample = next(
-                        (rows for _, _, kind, rows in reversed(experiment.preview)
-                         if kind == "controls"),
-                        None,
-                    )
-                if sample is not None and sample[0][0] >= next_report:
-                    elapsed = sample[0][0]
+                    sample = experiment.live_controls
+                if sample is not None and sample["elapsed_s"] >= next_report:
+                    elapsed = sample["elapsed_s"]
                     cycle = min(int(elapsed / cycle_duration) + 1, cycles)
                     readings = []
                     for index in active_indices:
-                        _, _, target, _, load, *_ = sample[index]
+                        target = sample["targets"][index]
+                        load = sample["outputs"][index][0]
                         readings.append(f"T{index} target {target:.2f} kgf, load {load:.2f} kgf")
                     print(f"Cycle {cycle}/{cycles} | {elapsed:6.1f} s | " + " | ".join(readings), flush=True)
                     next_report = elapsed + 1.0

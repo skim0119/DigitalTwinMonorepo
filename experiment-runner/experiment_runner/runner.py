@@ -14,6 +14,7 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 from uuid import uuid4
 
+from .auxiliary import AUX_FIELDS, Auxiliary
 from .table import TENDONS
 
 POSE_FIELDS = ("elapsed_s", "ros_stamp_ns", "frame", "body", "x_m", "y_m", "z_m", "qx", "qy", "qz", "qw")
@@ -257,13 +258,16 @@ class Experiments:
         with pose_output as pose_file, \
                 (folder / "controls.csv").open("w", newline="") as control_file:
             pose_rows = [(*POSE_FIELDS, POSE_SAMPLE_FIELD) if clouds is not None else POSE_FIELDS]
-            control_rows = [CONTROL_FIELDS]
+            control_rows = []
+            auxiliary = Auxiliary()
             queue = Queue(maxsize=8192) if self.record_poses else None
             stop_video = None
             start = None
             longest_gap = None
             slowest_update = None
             try:
+                if not self.simulated:
+                    auxiliary.worker.start()
                 self.hardware.open(table, self.cancel)
                 if self.cancel.is_set():
                     return
@@ -357,6 +361,7 @@ class Experiments:
                 try:
                     self.hardware.finish()
                 finally:
+                    auxiliary.close()
                     if slowest_update is not None:
                         with self.lock:
                             run["watchdog_timing"] = {"longest_update_gap": longest_gap,
@@ -381,7 +386,9 @@ class Experiments:
                             with self.lock:
                                 run["recorded_duration_s"] = max(0.0, pose_rows[-1][0] - pose_rows[1][0])
                         csv.writer(pose_file).writerows(pose_rows)
-                    csv.writer(control_file).writerows(control_rows)
+                    writer = csv.writer(control_file)
+                    writer.writerow((*CONTROL_FIELDS, *AUX_FIELDS))
+                    writer.writerows(auxiliary.aligned(start, control_rows))
                     if clouds is not None:
                         from .mocap import cloud_points
 

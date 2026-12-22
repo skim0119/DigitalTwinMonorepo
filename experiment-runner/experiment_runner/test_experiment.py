@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from .auxiliary import Auxiliary
 from .hardware import Calibration, Hardware
 from .runner import Experiments, POSE_FIELDS
 from .server import export, handler, natnet_capture, prune_runs
@@ -22,6 +23,18 @@ EXAMPLE = HEADER + ZERO + b"0.15,2,0,0,0,0,0\n0.30,0,0,0,0,0,0\n"
 
 
 class ExportTest(unittest.TestCase):
+    def test_auxiliary_uses_only_recent_snapshots_and_clears_on_null(self):
+        aux = Auxiliary()
+        reading = {"raw": -42, "kg": -0.125}
+        aux.samples = [(10.125, reading), (10.25, None), (10.5, reading)]
+        rows = [(t,) for t in (0, 0.125, 0.2, 0.25, 0.5, 0.8)]
+        empty = (None, None, None)
+        self.assertEqual([row[1:] for row in aux.aligned(10, rows)], [
+            empty, (-42, -0.125, 0.125), (-42, -0.125, 0.125),
+            empty, (-42, -0.125, 0.5), empty,
+        ])
+
+
     def test_history_skips_removed_runs_before_limiting(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = Experiments(directory)
@@ -192,11 +205,14 @@ class ExportTest(unittest.TestCase):
                 writer.writerow(POSE_FIELDS)
                 writer.writerows((time_s, *([0] * (len(POSE_FIELDS) - 1))) for time_s in (0, 1, 2))
             (folder / "controls.csv").write_text(
-                "elapsed_s,tendon,setpoint,load_kgf,position_steps\n"
-                "1,tendon_3,2,1.5,-42\n1,tendon_1,,0.5,0\n3,tendon_3,3,2.5,-50\n"
+                "elapsed_s,tendon,setpoint,load_kgf,position_steps,aux_raw,aux_kg,aux_received_s\n"
+                "1,tendon_3,2,1.5,-42,30,0.01,0.95\n1,tendon_1,,0.5,0,30,0.01,0.95\n3,tendon_3,3,2.5,-50\n"
             )
             with export(folder, (2, 0, 1, 3, 4, 5)).open(newline="") as stream:
                 before, aligned, later = csv.DictReader(stream)
+            self.assertEqual(before["aux_raw"], "")
+            self.assertEqual(aligned["aux_raw"], "30")
+            self.assertEqual(aligned["aux_received_s"], "0.95")
             self.assertEqual(before["tendon_1_position_steps"], "")
             self.assertEqual(aligned["tendon_1_position_steps"], "-42")
             self.assertEqual(aligned["tendon_1_load_kgf"], "1.5")

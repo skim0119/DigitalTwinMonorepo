@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .auxiliary import AUX_FIELDS
 from .hardware import Calibration, Hardware
 from .runner import CLOUD_DATA_FIELD, CLOUD_OFFSET_FIELD, POSE_SAMPLE_FIELD, Experiments, POSE_FIELDS, write_json
 from .table import CSV_SIZE_ERROR, MAX_CSV, TENDONS, parse_table
@@ -48,15 +49,17 @@ def export(folder, mapping, *, filename="result.csv"):
                              *(f"point_{index}_{axis}_m" for index in range(1, max_points + 1) for axis in "xyz")]
         writer.writerow([*frame_fields, *(f"{body}_{field}" for body in bodies for field in pose_fields),
                          *(f"{t}_{f}" for t in TENDONS for f in fields),
-                         *(f"{t}_position_steps" for t in TENDONS), *cloud_columns, *sync_columns])
+                         *(f"{t}_position_steps" for t in TENDONS), *cloud_columns, *sync_columns, *AUX_FIELDS])
         samples = csv.DictReader(controls)
         sample = next(samples, None)
         cloud = next(cloud_rows, None)
         latest = {}
+        last_control = {}
         for _, frame_rows in groupby(rows, key=lambda row: row["elapsed_s"]):
             postures = {pose["body"]: pose for pose in frame_rows}
             row = next(iter(postures.values()))
             while sample and float(sample["elapsed_s"]) <= float(row["elapsed_s"]):
+                last_control = sample
                 latest[sample["tendon"]] = sample
                 sample = next(samples, None)
             channels = [latest.get(TENDONS[motor], {}) for motor in mapping]
@@ -72,7 +75,8 @@ def export(folder, mapping, *, filename="result.csv"):
                              *(postures.get(body, {}).get(k, "") for body in bodies for k in pose_fields),
                              *(channel.get(k, "") for channel in channels for k in ("setpoint", "load_kgf", "elapsed_s")),
                              *(channel.get("position_steps", "") for channel in channels),
-                             *cloud_values, *((row[POSE_SAMPLE_FIELD], offset) if sync_columns else ())])
+                             *cloud_values, *((row[POSE_SAMPLE_FIELD], offset) if sync_columns else ()),
+                             *(last_control.get(k, "") for k in AUX_FIELDS)])
     return result
 
 
