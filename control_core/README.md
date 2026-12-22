@@ -255,3 +255,23 @@ Run the simulated GPIO checks after installation:
 ```sh
 python -m unittest discover -s control_core/tests
 ```
+
+## Live webcam
+
+With FFmpeg installed and the Pi account in the video group, run these commands
+on the Pi from the checkout root to install the [user service](../systemd/spirob-webcam.service).
+
+```sh
+systemctl --user enable --now "$PWD/systemd/spirob-webcam.service"
+```
+
+On the viewing computer, keep this SSH tunnel open while monitoring.
+
+```sh
+ssh -N -L 127.0.0.1:8766:127.0.0.1:8766 spirob
+```
+
+Open [Spirob camera](http://127.0.0.1:8766/) and choose **Start camera**.
+One viewer at a time can use /dev/video0. Stop the feed before recording with
+another tool. The viewer requests 720p MJPEG at 15 fps and saves nothing.
+The service runs with the Pi user session and listens only on loopback.

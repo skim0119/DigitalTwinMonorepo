@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spirob camera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101617;color:#eef5f4;font:16px system-ui}
+main{height:100dvh;display:flex;flex-direction:column;padding:16px;gap:14px}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer,section{width:min(100%,900px);margin:auto}
+strong{font-size:20px}span{color:#a9babc}#status.live{color:#68edbb}
+section{flex:1;min-height:0;position:relative;background:#060909;border-radius:14px;overflow:hidden;display:grid;place-items:center;container-type:size}
+img{position:absolute;width:100%;height:100%;object-fit:contain;background:#060909}
+.portrait img{width:100cqh;height:100cqw;transform:rotate(-90deg)}
+button{background:#68edbb;color:#09251c;font:600 16px system-ui;padding:12px 18px;border:0;border-radius:9px;cursor:pointer}
+#rotate{background:#293639;color:white}#toggle.active{background:#ffb5a5}
+</style>
+<main>
+<header><strong>Spirob camera</strong><span id="status" role="status">Camera off</span></header>
+<section class="portrait"><span>C920 · 720p · No recording</span></section>
+<footer><button id="rotate">Switch to landscape</button><button id="toggle">Start camera</button></footer>
+</main>
+<script>
+const panel=document.querySelector('section'), label=document.querySelector('#status'),
+      toggle=document.querySelector('#toggle'), rotate=document.querySelector('#rotate')
+let feed, timer
+function stop(message='Camera off'){
+  clearInterval(timer)
+  if(feed){feed.onerror=null; feed.removeAttribute('src'); feed.remove(); feed=null}
+  label.textContent=message
+  label.className=toggle.className=''
+  toggle.textContent='Start camera'
+}
+toggle.onclick=()=>{
+  if(feed)return stop()
+  label.textContent='Connecting…'
+  toggle.textContent='Stop camera'
+  toggle.className='active'
+  feed=new Image()
+  feed.alt='Live camera'
+  feed.onerror=()=>stop('Camera unavailable or in use')
+  panel.append(feed)
+  feed.src='/STREAM_TOKEN?'+Date.now()
+  const start=Date.now()
+  timer=setInterval(()=>{
+    if(feed.naturalWidth){label.textContent='● Live';label.className='live'}
+    else if(Date.now()-start>6500)stop('Camera unavailable or in use')
+  },250)
+}
+rotate.onclick=()=>{
+  rotate.textContent=panel.classList.toggle('portrait')?'Switch to landscape':'Switch to portrait'
+}
+window.onpagehide=()=>stop()
+</script>
