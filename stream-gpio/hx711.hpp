@@ -46,8 +46,10 @@ public:
     void print_sensor_stats(double elapsed_seconds);
     struct FailureRates {
         std::array<double, motor_count> motor{};
+        double aux_readout_hz = 0, aux_fail_hz = 0;
         double global = 0;
     };
+    bool aux_enabled() const { return !excluded_[aux]; }
     uint64_t failed_poll_count() const { return failed_poll_count_; }
     const auto& failed_readouts() const { return failed_readouts_; }
     const auto& readout_hz() const { return readout_hz_; }
@@ -86,6 +88,7 @@ private:
         std::chrono::steady_clock::time_point time;
         unsigned motor_mask;
     };
+    std::deque<std::chrono::steady_clock::time_point> aux_failures_;
     std::deque<FailedPoll> failed_polls_;
     std::array<uint64_t, motor_count> failed_readouts_{};
     uint64_t failed_poll_count_ = 0;

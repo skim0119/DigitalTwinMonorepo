@@ -23,8 +23,8 @@ struct Point {
     t: u64,
     levels: Option<u32>,
     ema: [Option<u8>; 28],
-    kg: [Option<f64>; 6],
-    kg_ema: [Option<f64>; 6],
+    kg: [Option<f64>; 7],
+    kg_ema: [Option<f64>; 7],
 }
 
 #[derive(Deserialize)]
@@ -38,6 +38,12 @@ struct Channel {
     level: Option<bool>,
     ema: Option<f64>,
     alpha: u8,
+}
+
+#[derive(Deserialize)]
+struct AuxRates {
+    readout_hz: f64,
+    fail_hz: f64,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +64,7 @@ struct Snapshot {
     live: bool,
     rtt_ms: Option<f64>,
     channels: Vec<Channel>,
+    aux_rates: Option<AuxRates>,
     aux_loadcell: Option<Load>,
     hx711: Option<[Option<Load>; 6]>,
     history: Vec<Point>,
@@ -158,11 +165,6 @@ fn App() -> Element {
 
     let state = dashboard.read();
     let snapshot = state.snapshot.as_ref();
-    let auxiliary = snapshot
-        .filter(|s| s.live)
-        .and_then(|s| s.aux_loadcell.as_ref())
-        .and_then(|load| load.raw.map(|raw| format!("{raw:.0} counts · {:.3} kgf", load.kg)))
-        .unwrap_or_else(|| "No reading".into());
     let status = snapshot.map_or_else(
         || {
             if state.disconnected {
@@ -232,7 +234,6 @@ fn App() -> Element {
                 span { i { class: "smooth", aria_hidden: "true" } "EMA" }
             }
             section { id: "hx711", role: "tabpanel", aria_labelledby: "hx711-tab", hidden: active != 0,
-                p { "Auxiliary load cell (uncalibrated, read-only) · {auxiliary}" }
                 Loads { visible: active == 0 }
                 Gpio { group: 0, visible: active == 0 }
             }
@@ -312,6 +313,11 @@ fn TimeAxis() -> Element {
 #[component]
 fn Loads(visible: bool) -> Element {
     let dashboard = use_context::<Signal<Dashboard>>();
+    let show_aux = dashboard
+        .read()
+        .snapshot
+        .as_ref()
+        .is_some_and(|s| s.target_kind != "twin");
     let failed_polls = dashboard
         .read()
         .snapshot
@@ -329,7 +335,7 @@ fn Loads(visible: bool) -> Element {
             table {
                 caption { style: "caption-side: bottom", "Failed polls: {failed_polls} · Global read failures (Hz): {global}" }
                 thead { tr {
-                    th { "Motor" }
+                    th { "Sensor" }
                     th { "Raw counts" }
                     th { "Load (kg)" }
                     th { title: "10-second RMS difference from the reference EMA (alpha 0.20)", "Noise (g)" }
@@ -339,7 +345,7 @@ fn Loads(visible: bool) -> Element {
                     th { "EMA alpha" }
                 } }
                 tbody {
-                    for motor in 0..6 {
+                    for motor in 0..(if show_aux { 7 } else { 6 }) {
                         LoadRow { key: "{motor}", motor, visible }
                     }
                 }
@@ -348,26 +354,37 @@ fn Loads(visible: bool) -> Element {
     }
 }
 
+fn sensor_name(index: usize) -> String {
+    if index == 6 {
+        "Auxiliary".into()
+    } else {
+        format!("Motor {index}")
+    }
+}
+
 #[component]
 fn LoadRow(motor: usize, visible: bool) -> Element {
     let mut alpha = use_signal(|| DEFAULT_ALPHA);
     let dashboard = use_context::<Signal<Dashboard>>();
     let state = dashboard.read();
-    let load = state
-        .snapshot
-        .as_ref()
-        .and_then(|snapshot| snapshot.hx711.as_ref())
-        .and_then(|loads| loads[motor].as_ref());
-    let readout_hz = state
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.hx711_readout_hz)
-        .map_or_else(|| "—".into(), |rates| format!("{:.1}", rates[motor]));
-    let fail_hz = state
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.hx711_fail_hz)
-        .map_or_else(|| "—".into(), |rates| format!("{:.3}", rates[motor]));
+    let name = sensor_name(motor);
+    let snapshot = state.snapshot.as_ref();
+    let (load, readout, failed) = if motor == 6 {
+        let rates = snapshot.and_then(|s| s.aux_rates.as_ref());
+        (
+            snapshot.and_then(|s| s.aux_loadcell.as_ref()),
+            rates.map(|r| r.readout_hz),
+            rates.map(|r| r.fail_hz),
+        )
+    } else {
+        (
+            snapshot.and_then(|s| s.hx711.as_ref()?[motor].as_ref()),
+            snapshot.and_then(|s| Some(s.hx711_readout_hz?[motor])),
+            snapshot.and_then(|s| Some(s.hx711_fail_hz?[motor])),
+        )
+    };
+    let readout_hz = readout.map_or_else(|| "—".into(), |hz| format!("{hz:.1}"));
+    let fail_hz = failed.map_or_else(|| "—".into(), |hz| format!("{hz:.3}"));
     let raw = load
         .and_then(|load| load.raw)
         .map_or_else(|| "—".into(), |raw| format!("{raw:.1}"));
@@ -378,7 +395,7 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
     let selected_alpha = alpha();
     rsx! {
         tr {
-            th { scope: "row", "Motor {motor}" }
+            th { scope: "row", "{name}" if motor == 6 { br {} small { "Uncalibrated" } } }
             td { "{raw}" }
             td { "{kg}" }
             td { "{noise}" }
@@ -391,7 +408,7 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
             td { "{fail_hz}" }
             td {
                 AlphaSlider {
-                    label: format!("Motor {motor} load EMA alpha"), value: selected_alpha,
+                    label: format!("{name} load EMA alpha"), value: selected_alpha,
                     onchange: move |value| alpha.set(value),
                 }
             }
@@ -401,11 +418,33 @@ fn LoadRow(motor: usize, visible: bool) -> Element {
 
 #[component]
 fn Gpio(group: usize, visible: bool) -> Element {
+    let dashboard = use_context::<Signal<Dashboard>>();
+    let show_aux = group == 0
+        && dashboard
+            .read()
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.target_kind != "twin");
+    let aux = use_hook(|| {
+        #[derive(Deserialize)]
+        struct Pins {
+            aux_loadcell: Pair,
+        }
+        #[derive(Deserialize)]
+        struct Pair {
+            dout: usize,
+            sck: usize,
+        }
+        let pins = serde_json::from_str::<Pins>(include_str!("../../../pins.json"))
+            .unwrap()
+            .aux_loadcell;
+        [pins.dout, pins.sck]
+    });
     rsx! {
         div { class: "table-wrap", tabindex: "0", aria_label: "GPIO channels",
             table {
                 thead { tr {
-                    th { "Motor" }
+                    th { if group == 0 { "Sensor" } else { "Motor" } }
                     if group == 1 { th { "Command (steps/s)" } }
                     th { "Signal" }
                     th { "BCM" }
@@ -413,7 +452,7 @@ fn Gpio(group: usize, visible: bool) -> Element {
                     th { "Latest" }
                     th { "EMA alpha" }
                 } }
-                for (motor, pins) in GPIO_PINS[group].into_iter().enumerate() {
+                for (motor, pins) in GPIO_PINS[group].into_iter().chain(show_aux.then_some(aux)).enumerate() {
                     tbody { key: "{motor}",
                         for (line, pin) in pins.into_iter().enumerate() {
                             GpioRow { key: "{pin}", motor, pin, signal: GPIO_SIGNALS[group][line], visible }
@@ -431,6 +470,7 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
     let mut error = use_context::<Signal<String>>();
     let mut pending = use_signal(|| None::<u8>);
     let state = dashboard.read();
+    let name = sensor_name(motor);
     let channel = state
         .snapshot
         .as_ref()
@@ -450,7 +490,7 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
 
     rsx! {
         tr {
-            th { scope: "row", "Motor {motor}" }
+            th { scope: "row", "{name}" }
             if signal == "PUL" {
                 td { rowspan: "2",
                     {state.snapshot.as_ref().and_then(|s| s.motor_rates).map_or_else(|| "—".into(), |rates| format!("{:.1}", rates[motor]))}
@@ -460,7 +500,7 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
             td { "{pin}" }
             td {
                 if visible {
-                    {plot::gpio_plot(&state.history, pin, format!("Motor {motor} {signal} GPIO and EMA history"))}
+                    {plot::gpio_plot(&state.history, pin, format!("{name} {signal} GPIO and EMA history"))}
                 }
             }
             td {
@@ -469,7 +509,7 @@ fn GpioRow(motor: usize, pin: usize, signal: &'static str, visible: bool) -> Ele
             }
             td {
                 AlphaSlider {
-                    label: format!("Motor {motor} {signal} EMA alpha"), value: alpha,
+                    label: format!("{name} {signal} EMA alpha"), value: alpha,
                     disabled: channel.is_none() || state.snapshot.as_ref().is_some_and(|snapshot| snapshot.target_kind == "twin"),
                     onchange: move |value| {
                         let saving = pending.peek().is_some();

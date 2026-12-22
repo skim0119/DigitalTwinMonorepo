@@ -197,6 +197,7 @@ void Hx711::poll() {
         int32_t raw;
         if (!conversion(motor, raw)) {
             if (motor == aux) {
+                if (track_failures_) aux_failures_.push_back(std::chrono::steady_clock::now());
                 latest_conversions_[aux] = {};
                 state.gain_selected = false;
                 continue;
@@ -226,6 +227,7 @@ void Hx711::poll() {
         }
         latest_conversions_[motor] = {double(raw), (raw - config_[motor].offset_counts) / config_[motor].counts_per_kg,
                                       std::chrono::steady_clock::now()};
+        ++state.accepted;
         if (motor == aux) continue; // Read-only, outside motor filtering and PID feedback.
         auto& reading = latest_conversions_[motor];
         if (state.previous_time != std::chrono::steady_clock::time_point{}) {
@@ -252,7 +254,6 @@ void Hx711::poll() {
             state.previous_delta = delta;
         }
         state.previous_force = reading.kg;
-        ++state.accepted;
         reading.flagged = state.estimate.observe(reading.kg);
         reading.estimated_kg = state.estimate.validated;
         push(motor, reading);
@@ -299,6 +300,11 @@ void Hx711::update_sensor_rates(double elapsed_seconds, std::chrono::steady_cloc
         motors_[motor].accepted = 0;
         failure_rates_->motor[motor] = motors_[motor].recent_failures / reported_seconds_;
     }
+    while (!aux_failures_.empty() && aux_failures_.front() <= now - window)
+        aux_failures_.pop_front();
+    failure_rates_->aux_readout_hz = motors_[aux].accepted / elapsed_seconds;
+    motors_[aux].accepted = 0;
+    failure_rates_->aux_fail_hz = aux_failures_.size() / reported_seconds_;
     failure_rates_->global = failed_polls_.size() / reported_seconds_;
 }
 
