@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from mocap import collect, decode
 from timing import compare
+from protocols import summarize
 
 MS = 1_000_000
 
@@ -36,6 +37,14 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(result["paired"]["matched"], 1)
         self.assertEqual(result["paired"]["stream_sequence_skips"], 1)
         self.assertIsNone(result["ros2"]["delivery_ms"])
+
+    def test_protocol_threshold(self):
+        rows = [sample(t, 1, i) for i, t in enumerate([0, 100, 201, 400])]
+        result = summarize(rows, 10*MS, 300*MS)
+        self.assertEqual(result["frames"], 2)
+        for key in ("bridge_gap_ms", "receive_gap_ms"):
+            self.assertEqual(result[key]["over_100_ms"], 1)
+            self.assertEqual(result[key]["intervals"], 2)
 
     def test_direct_reader(self):
         ctx = mp.get_context("spawn")

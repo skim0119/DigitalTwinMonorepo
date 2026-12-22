@@ -1,4 +1,4 @@
-"""On-demand VRPN poses via a private Unix datagram socket."""
+"""On-demand VRPN or NatNet poses via a private Unix datagram socket."""
 import os
 import socket
 import struct
@@ -27,7 +27,9 @@ def decode(packet):
 
 
 @contextmanager
-def publisher(host, *, paired=False):
+def publisher(host, *, paired=False, natnet_interface=None):
+    if paired and natnet_interface is not None:
+        raise ValueError("The ROS mirror supports VRPN only")
     reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     with reader, writer:
         fd = writer.fileno()
@@ -41,6 +43,8 @@ def publisher(host, *, paired=False):
                 command.extend(["-r", f"/{topic}:=/spirob_benchmark/{topic}"])
         else:
             command = [PACKAGE / "bin/stream-mocap", host, str(fd)]
+            if natnet_interface is not None:
+                command.append(natnet_interface)
         with subprocess.Popen(command, pass_fds=(fd,), env=env) as process:
             writer.close()
             try:

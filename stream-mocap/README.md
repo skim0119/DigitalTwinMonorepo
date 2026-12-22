@@ -1,13 +1,14 @@
 # Stream MoCAP
 
 This on-demand C++ receiver shares the [ROS 2 bridge](../ros2/README.md)'s
-pinned VRPN client. The [timing benchmark](../benchmark/README.md) uses its
+pinned motion capture library. The [timing benchmark](../benchmark/README.md) uses its
 frame encoder and Python decoder alongside ROS 2. The existing
 [experiment runner](../experiment-runner/README.md) continues to use ROS 2.
 
 Build both executables with `make setup-ros2` from the repository root.
-The standalone executable runs without a ROS node. It provides named VRPN
-rigid bodies. NatNet marker clouds remain in the ROS overlay.
+The standalone executable runs without a ROS node. It provides named VRPN rigid bodies by default. Pass the local Pi IP as
+`natnet_interface` to `publisher` for NatNet rigid bodies. NatNet marker
+clouds remain in the ROS overlay.
 
 To read a single frame from the Pi checkout with Motive streaming, run
 

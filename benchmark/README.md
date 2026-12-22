@@ -54,3 +54,18 @@ session name with `python3 scripts/archive_staging.py <session>`.
 
 Run offline checks with `python3 -m unittest discover -s benchmark`.
 The statistics in [timing.py](timing.py) have no ROS dependencies.
+
+## Compare NatNet and VRPN directly
+
+After `make setup-ros2`, run `python3 benchmark/protocols.py` on the Pi.
+Two independent direct receivers use the same Motive host from the installed
+NatNet configuration and the same Python decoder. Both must receive
+`arm_tip` before the three-second warmup. The default window is 300 seconds.
+Use `--body` or `--duration` to change the target or window.
+
+The report counts gaps **strictly over 100 ms** between valid poses at
+the C++ bridge and at Python receipt. It includes a gap if its later
+sample arrives inside the window. Check trailing silence separately.
+These streams have independent sampling and tracking validity rules.
+The result measures update availability, not absolute camera latency.
+Archive the printed session as above.
