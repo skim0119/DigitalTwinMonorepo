@@ -2,6 +2,7 @@
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import threading
@@ -92,7 +93,12 @@ def camera_frames():
         connection.request("GET", "/", headers=headers)
         page = connection.getresponse()
         key = page.getheader("X-Stream-Key")
-        page.read()
+        html = page.read()
+        # The original Pi viewer only embeds its stream path in the page.
+        if not key:
+            match = re.search(rb"feed\.src='/([A-Za-z0-9_-]+)\?", html)
+            if match:
+                key = match[1].decode("ascii")
         if not key:
             raise OSError("Update the Pi webcam service")
         connection.request("GET", "/" + key, headers=headers)
