@@ -79,3 +79,13 @@ class TestLarge(unittest.TestCase):
         a[2, 0] -= 0.006
         with self.assertRaises(RuntimeError):
             guard.geometry(a)
+
+    def test_five_repeats(self):
+        rig = Rig()
+        rig.limit = LargeGuard.cutoff
+        with patch("time.monotonic", side_effect=lambda: rig.now):
+            collect(rig, 5)
+        u = np.stack([v for _, v in rig.commands])
+        self.assertEqual(np.count_nonzero(np.diff((u[:, 1] > 2.4).astype(int)) == 1), 5)
+        np.testing.assert_allclose(u[-1], 0.1)
+        self.assertEqual(rig.events[-1]["kind"], "complete")

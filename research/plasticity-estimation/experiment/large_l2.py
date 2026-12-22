@@ -1,4 +1,4 @@
-"""Single M1 pull with base, ring 7 and penultimate tip. Defaults to offline plan."""
+"""M1 characterization with base, ring 7 and penultimate tip. Defaults to offline plan."""
 
 import argparse
 import sys
@@ -16,16 +16,21 @@ PEAK = 2.5
 MOTOR = 1  # controller index, before the simulation channel permutation
 
 
-def schedule():
+def schedule(repeats=1):
     peak = target(MOTOR, PEAK)
-    return [
-        ("baseline", 12, BASE),
+    if repeats not in (1, 5):
+        raise ValueError("Expected one or five pulls")
+    cycle = [
         ("m1_rise", 8, peak),
         ("m1_hold", 4, peak),
         ("m1_fall", 8, BASE),
         ("m1_recover", 15, BASE),
-        ("final", 6, BASE),
     ]
+    steps = [("baseline", 12, BASE)]
+    for i in range(repeats):
+        prefix = f"r{i + 1}_" if repeats > 1 else ""
+        steps.extend((prefix + tag, seconds, u) for tag, seconds, u in cycle)
+    return steps + [("final", 6, BASE)]
 
 
 class LargeGuard(ThreeMarkerGuard):
@@ -105,7 +110,7 @@ class LargeGuard(ThreeMarkerGuard):
         return super().constrain(now, actual, np.clip(desired, 0.1, PEAK))
 
 
-def collect(rig):
+def collect(rig, repeats=1):
     guard = LargeGuard()
     rig.log(
         dict(
@@ -130,7 +135,7 @@ def collect(rig):
 
     rig.log = checked_log
     try:
-        record(rig, schedule(), False, cycles=guard)
+        record(rig, schedule(repeats), False, cycles=guard)
     finally:
         rig.log = write
 
@@ -148,8 +153,9 @@ def main():
         action="store_true",
         help="Full swept volume and self-clearance checked on the rig",
     )
+    parser.add_argument("--repeats", type=int, choices=[1, 5], default=1)
     args = parser.parse_args()
-    steps = schedule()
+    steps = schedule(args.repeats)
     print(f"Qualification {LargeGuard.window:g} s, trip {LargeGuard.cutoff:g} kgf")
     for phase, seconds, forces in steps:
         print(phase, seconds, *forces)
@@ -174,7 +180,7 @@ def main():
     dest.mkdir(parents=True, exist_ok=False)
     print(dest, flush=True)
     run_on_hardware(
-        collect,
+        lambda rig: collect(rig, args.repeats),
         actions=np.stack([u - BASE for _, _, u in steps]),
         mode="large-l2-m1",
         data=dest,
