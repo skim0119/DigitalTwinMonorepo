@@ -254,7 +254,7 @@ void Hx711::poll() {
             state.previous_delta = delta;
         }
         state.previous_force = reading.kg;
-        reading.flagged = state.estimate.observe(reading.kg);
+        reading.flagged = state.estimate.observe(reading.kg, reading.received);
         reading.estimated_kg = state.estimate.validated;
         push(motor, reading);
         state.validated_sum += reading.estimated_kg;

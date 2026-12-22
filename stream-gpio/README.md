@@ -298,7 +298,7 @@ Every valid conversion updates the history, including flagged values.
 | --- | --- |
 | 0, normal or warming up | Current conversion |
 | 1, first nonzero excursion at or above the threshold | Previous validated load |
-| 2, consecutive excursion | Current conversion |
+| 2, successive excursion with the same sign within 30 ms | Current conversion |
 
 The local socket delivers each conversion immediately. WebSocket `kg` and
 `estimated_kg` average five validated loads. `raw_kg` preserves the original
