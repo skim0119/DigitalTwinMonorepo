@@ -24,16 +24,18 @@ public:
         unsigned flagged = 0;
     };
     static constexpr std::size_t motor_count = 6;
+    static constexpr std::size_t aux = motor_count;
+    static constexpr std::size_t sensor_count = motor_count + 1;
 
     struct SensorConfig {
         unsigned dout, sck;
         double offset_counts, counts_per_kg;
     };
-    using Config = std::array<SensorConfig, motor_count>;
+    using Config = std::array<SensorConfig, sensor_count>;
     static Config load_config(const std::filesystem::path& path);
     static std::filesystem::path default_config(const char* executable);
 
-    using SensorMask = std::bitset<motor_count>;
+    using SensorMask = std::bitset<sensor_count>;
 
     Hx711(GpioRegisters& gpio, boost::asio::io_context& io,
           std::optional<boost::asio::ip::udp::endpoint> endpoint, bool track_failures,
@@ -96,6 +98,6 @@ private:
     GpioRegisters& gpio_;
     boost::asio::steady_timer timer_;
 
-    std::array<MotorState, motor_count> motors_{};
-    std::array<Reading, motor_count> averaged_readings_{}, latest_conversions_{};
+    std::array<MotorState, sensor_count> motors_{};
+    std::array<Reading, sensor_count> averaged_readings_{}, latest_conversions_{};
 };

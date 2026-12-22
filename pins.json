@@ -17,6 +17,7 @@
   "pid_output_filter_ms": 150,
   "pid_filter_alpha": 0.4,
   "pid_max_acceleration_steps_s2": 500,
+  "aux_loadcell": {"dout": 15, "sck": 8, "hx711": {"offset_counts": 0, "counts_per_kg": 33000}},
   "motors": [
     {"motor": 0, "pul": 4, "dir": 27, "dout": 2, "sck": 3, "hx711": {"offset_counts": 170539, "counts_per_kg": 34170}, "pid": {"kp": 350.0, "ki": 10.0, "kd": 2.0, "kff": 1.0}},
     {"motor": 1, "pul": 10, "dir": 9, "dout": 5, "sck": 6, "hx711": {"offset_counts": -285116.4, "counts_per_kg": 34170}, "pid": {"kp": 350.0, "ki": 10.0, "kd": 2.0, "kff": 1.0}},

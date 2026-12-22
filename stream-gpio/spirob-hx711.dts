@@ -11,6 +11,7 @@
  *   2             11                  7
  *   3             13                 21
  *   4             20                 17
+ * aux              8                 15
  *   5             19                 12
  *
  * Motor 2 uses SPI0 pins, so this overlay disables SPI0.
@@ -68,6 +69,13 @@
                 compatible = "avia,hx711";
                 sck-gpios = <&gpio 19 0>;
                 dout-gpios = <&gpio 12 0>;
+                avdd-supply = <&vdd_3v3_reg>;
+                clock-frequency = <1000000>;
+            };
+            spirob-hx711-6 {
+                compatible = "avia,hx711";
+                sck-gpios = <&gpio 8 0>;
+                dout-gpios = <&gpio 15 0>;
                 avdd-supply = <&vdd_3v3_reg>;
                 clock-frequency = <1000000>;
             };
