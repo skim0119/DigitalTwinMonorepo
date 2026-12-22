@@ -27,6 +27,20 @@ FetchContent_Declare(mocap
 )
 FetchContent_MakeAvailable(mocap)
 
+# NatNet 4.2 added fields before the rigid-body marker list. We only
+# need the common prefix. Use the record length supplied since 4.1.
+set(optitrack "${mocap_SOURCE_DIR}/src/optitrack.cpp")
+file(READ "${optitrack}" source)
+if(NOT source MATCHES "const char\\* body_end")
+  string(REPLACE "\n            char szName[MAX_NAMELENGTH];"
+    "\n            const char* body_end = ptr + description_size;\n            char szName[MAX_NAMELENGTH];"
+    source "${source}")
+  string(REPLACE "// Per-marker data (NatNet 3.0 and later)"
+    "if (description_size > 0) { ptr = body_end; continue; }"
+    source "${source}")
+  file(WRITE "${optitrack}" "${source}")
+endif()
+
 set(STREAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../stream-mocap")
 add_executable(stream-mocap ${STREAM_DIR}/main.cpp)
 target_compile_features(stream-mocap PRIVATE cxx_std_17)
