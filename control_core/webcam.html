@@ -13,18 +13,71 @@ img{position:absolute;width:100%;height:100%;object-fit:contain;background:#0609
 .portrait img{width:100cqh;height:100cqw;transform:rotate(-90deg)}
 button{background:#68edbb;color:#09251c;font:600 16px system-ui;padding:12px 18px;border:0;border-radius:9px;cursor:pointer}
 #rotate{background:#293639;color:white}#toggle.active{background:#ffb5a5}
+#calibration{width:min(100%,900px);margin:auto}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+select{padding:10px;background:#293639;color:white;border:0;border-radius:8px;font:inherit}
+#calibrate{background:#ffda89;margin-left:auto}
+#calibrate.recording{background:#ff9684}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+#report{margin:8px 0 0;color:#d1ddde;font-size:14px}
+a{color:#68edbb}
 </style>
 <main>
 <header><strong>Spirob camera</strong><span id="status" role="status">Camera off</span></header>
-<section class="portrait"><span>C920 · 720p · No recording</span></section>
+<section class="portrait"><span>C920 · 720p</span></section>
+<div id="calibration" hidden>
+<div class="controls"><label>25 mm <select id="pattern" aria-label="Checkerboard layout">
+<option value="6x9">6 × 9 inner corners</option>
+<option value="5x8">6 × 9 squares</option></select></label>
+<button id="calibrate">Start calibration</button></div>
+<p id="report" role="status"></p><a id="download" hidden download="calibration.json">Download calibration</a>
+</div>
 <footer><button id="rotate">Switch to landscape</button><button id="toggle">Start camera</button></footer>
 </main>
 <script>
 const panel=document.querySelector('section'), label=document.querySelector('#status'),
       toggle=document.querySelector('#toggle'), rotate=document.querySelector('#rotate')
-let feed, timer
+let feed, timer, pending=false, poll, request=0
+const owner=crypto.randomUUID()
+const calibrate=document.querySelector('#calibrate'), pattern=document.querySelector('#pattern'),
+      report=document.querySelector('#report'), download=document.querySelector('#download')
+const hint='Keep the whole board visible. Pause at different angles near the center and edges.'
+async function action(path){
+  clearTimeout(poll)
+  const id=++request
+  try{
+    const reply=await fetch('/'+path,{method:'POST',headers:{'X-Viewer-Key':'STREAM_TOKEN','X-Session':owner}})
+    if(!reply.ok)throw Error()
+    const {phase,message,result}=await reply.json()
+    if(id!==request)return
+    const recording=phase==='recording', processing=phase==='processing'
+    calibrate.textContent=recording?'Stop & calibrate':processing?'Calibrating…':'Start calibration'
+    calibrate.classList.toggle('recording',recording)
+    calibrate.disabled=processing
+    pattern.disabled=recording||processing
+    report.textContent=(message||hint)+(recording?' · '+hint:'')
+    download.hidden=!result
+    if(result)download.href='data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(result,null,2))
+    if(recording||processing)poll=setTimeout(()=>action('status'),600)
+  }catch{
+    report.textContent='Lost connection. Reload to check calibration.'
+  }
+}
+if(LOCAL_VIEWER){
+  document.querySelector('#calibration').hidden=false
+  action('status')
+  calibrate.onclick=()=>{
+    calibrate.disabled=true
+    if(calibrate.classList.contains('recording'))return action('stop')
+    if(feed?.naturalWidth)return action(pattern.value)
+    pending=true
+    calibrate.disabled=true
+    if(!feed)toggle.click()
+  }
+}
 function stop(message='Camera off'){
   clearInterval(timer)
+  if(pending){pending=false;calibrate.disabled=false}
   if(feed){feed.onerror=null; feed.removeAttribute('src'); feed.remove(); feed=null}
   label.textContent=message
   label.className=toggle.className=''
@@ -39,10 +92,12 @@ toggle.onclick=()=>{
   feed.alt='Live camera'
   feed.onerror=()=>stop('Camera unavailable or in use')
   panel.append(feed)
-  feed.src='/STREAM_TOKEN?'+Date.now()
+  feed.src='/STREAM_TOKEN?'+owner
   const start=Date.now()
   timer=setInterval(()=>{
-    if(feed.naturalWidth){label.textContent='● Live';label.className='live'}
+    if(feed.naturalWidth){label.textContent='● Live';label.className='live'
+      if(pending){pending=false;action(pattern.value)}
+    }
     else if(Date.now()-start>6500)stop('Camera unavailable or in use')
   },250)
 }

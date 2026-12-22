@@ -14,6 +14,8 @@ PAGE = Path(__file__).with_name("webcam.html").read_bytes().replace(b"STREAM_TOK
 
 
 class Monitor(BaseHTTPRequestHandler):
+    local = False
+
     def log_request(self, *args):
         pass  # Keep stream capabilities out of access logs.
 
@@ -22,11 +24,12 @@ class Monitor(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == "/":
             self.send_response(200)
+            self.send_header("X-Stream-Key", TOKEN)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
-            self.wfile.write(PAGE)
+            self.wfile.write(PAGE.replace(b"LOCAL_VIEWER", str(self.local).lower().encode()))
             return
         if urlsplit(self.path).path != "/" + TOKEN:
             return self.send_error(404)
