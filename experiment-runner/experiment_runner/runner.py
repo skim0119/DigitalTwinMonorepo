@@ -91,15 +91,14 @@ class Experiments:
                 write_json(path, run)
             self.runs[run["id"]] = run
 
-    def start_mocap(self, *, subscribe_clouds=False, cloud_topic="/pointCloud"):
+    def start_mocap(self):
         if self.simulated or not self.record_poses:
             return
         from .mocap import receive_poses
 
         def listen():
             try:
-                receive_poses(self.on_pose, self.mocap_stop, self.mocap_ready,
-                              emit_cloud=self.on_point_cloud if subscribe_clouds else None, cloud_topic=cloud_topic)
+                receive_poses(self.on_pose, self.mocap_stop, self.mocap_ready)
             except Exception as error:
                 self.mocap_error = str(error)
                 self.mocap_ready.set()
@@ -129,7 +128,7 @@ class Experiments:
                 row = (now, str(stamp), frame, name, *values)
                 if self.point_clouds is not None:
                     frame_time, sample_id = self.pose_frame
-                    # The ROS callback passes the same receive time for each body in a message.
+                    # The pose callback passes the same receive time for each body in a message.
                     if now != frame_time:
                         sample_id += 1
                         self.pose_frame = (now, sample_id)
@@ -240,7 +239,7 @@ class Experiments:
 
     def record(self, table, run, required_bodies, body_prefix):
         if self.record_poses and not self.simulated and (self.mocap_error or time.monotonic() - self.last_pose > 1):
-            raise RuntimeError(self.mocap_error or "No recent OptiTrack poses. Check the ROS bridge.")
+            raise RuntimeError(self.mocap_error or "No recent OptiTrack poses. Check stream-mocap.")
         if self.record_poses and not self.simulated:
             self.check_required_bodies(required_bodies, time.monotonic(), body_prefix)
         folder = self.root / run["id"]

@@ -8,7 +8,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -78,7 +77,6 @@ def export(folder, mapping, *, filename="result.csv"):
 
 
 HARDWARE_LOCK = Path.home() / ".spirob-experiment-hardware.lock"
-NATNET_CLOUD_TOPIC = "/spirob_natnet/pointCloud"
 FINISHED_RUNS = ("complete", "failed", "cancelled", "interrupted")
 
 
@@ -109,26 +107,29 @@ def prune_runs(runner, keep_runs, newest_id=None, *, eligible=None):
 
 
 @contextmanager
-def natnet_capture(command, ready):
-    ready.clear()
+def natnet_capture(runner):
+    from stream_mocap import Reader
+
+    runner.cloud_ready.clear()
+    stop = threading.Event()
+
+    def listen():
+        with Reader(cloud=runner.on_point_cloud) as reader:
+            while not stop.is_set():
+                reader.poll(.1)
+
+    worker = threading.Thread(target=listen, name="marker-clouds", daemon=True)
+    worker.start()
     try:
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL)
-    except OSError as error:
-        raise RuntimeError(f"Could not start NatNet: {error}") from error
-    try:
-        if not ready.wait(8) or process.poll() is not None:
+        if not runner.cloud_ready.wait(8) or not worker.is_alive():
             raise RuntimeError("NatNet did not provide a nonempty point cloud.")
         yield
     finally:
-        process.terminate()
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        stop.set()
+        worker.join()
 
 
-def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible=None):
+def handler(runner, mapping, *, live_clouds=False, keep_runs=0, prune_eligible=None):
     busy = threading.Lock()
     order = tuple(mapping.index(i) for i in range(6))
 
@@ -269,7 +270,7 @@ def handler(runner, mapping, natnet_command=None, *, keep_runs=0, prune_eligible
                             fail(self, 409, "Experiment runner paused: motors in use")
                             return
                         clouds = "all-points-clouds" in params
-                        receiver = natnet_capture(natnet_command, runner.cloud_ready) if clouds and natnet_command else nullcontext()
+                        receiver = natnet_capture(runner) if clouds and live_clouds else nullcontext()
                         with receiver:
                             previous_worker = runner.worker
                             try:
@@ -340,24 +341,14 @@ def main():
     mapping = tuple(map(int, config["actuation"]["motors"].split(",")))
     if sorted(mapping) != list(range(6)):
         parser.error("motors must list each motor 0 through 5 exactly once")
-    from ament_index_python.packages import get_packages_with_prefixes
     pins = json.loads(Path("pins.json").read_text())
     hardware = Hardware(Calibration.force_only(pins))
     runner = Experiments(args.runs, hardware)
-    package = "motion_capture_tracking"
-    prefix = get_packages_with_prefixes().get(package)
-    natnet_command = None
-    if prefix and (natnet_config := Path(prefix) / "share" / package / "config/natnet.yaml").is_file():
-        binary = Path(prefix) / "lib" / package / "spirob_natnet_receiver"
-        natnet_command = [str(binary), "--ros-args", "--params-file", str(natnet_config),
-                          "-r", "__node:=spirob_natnet", "-r", "/poses:=/spirob_natnet/poses",
-                          "-r", "/tf:=/spirob_natnet/tf", "-r", "/tf_static:=/spirob_natnet/tf_static",
-                          "-r", f"/pointCloud:={NATNET_CLOUD_TOPIC}"]
     try:
-        upload = handler(runner, mapping, natnet_command)
+        upload = handler(runner, mapping, live_clouds=True)
         with ThreadingHTTPServer((args.host, args.port), upload) as server:
-            logging.info("Experiment runner listening on %s:%s. Waiting for ROS poses.", *server.server_address)
-            runner.start_mocap(subscribe_clouds=True, cloud_topic=NATNET_CLOUD_TOPIC if natnet_command else "/pointCloud")
+            logging.info("Experiment runner listening on %s:%s. Waiting for VRPN poses.", *server.server_address)
+            runner.start_mocap()
             server.serve_forever()
     finally:
         runner.close()

@@ -27,11 +27,7 @@ class Recording:
         self.output = args.output
 
     def start(self, motors):
-        import rclpy
-        from motion_capture_tracking_interfaces.msg import NamedPoseArray
-        from rclpy.executors import SingleThreadedExecutor
-        from rclpy.qos import qos_profile_sensor_data
-        from rclpy.signals import SignalHandlerOptions
+        from stream_mocap import Reader
 
         self.motors = motors
         self.poses = {}
@@ -48,12 +44,7 @@ class Recording:
                               *(f"load_{i}_kgf" for i in range(6)),
                               *(f"load_{i}_age_s" for i in range(6)),
                               *(f"motor_{i}_steps" for i in range(6))])
-        self.context = rclpy.Context()
-        rclpy.init(context=self.context, signal_handler_options=SignalHandlerOptions.NO)
-        self.node = rclpy.create_node("xbox_controller_recording", context=self.context)
-        self.node.create_subscription(NamedPoseArray, "/poses", self.receive, qos_profile_sensor_data)
-        self.executor = SingleThreadedExecutor(context=self.context)
-        self.executor.add_node(self.node)
+        self.reader = Reader(poses=self.receive)
         self.started = time.monotonic()
         self.next_sample = self.started
         self.next_memory_report = self.started
@@ -72,7 +63,7 @@ class Recording:
 
     def pause(self, seconds):
         time.sleep(seconds)
-        self.executor.spin_once(timeout_sec=0)
+        self.reader.poll(0)
         now = time.monotonic()
         if now < self.next_sample:
             return
@@ -96,11 +87,11 @@ class Recording:
         file_size = os.fstat(self.file.fileno()).st_size / 1024
         print(f"Recorder memory (RSS): {memory} | CSV size: {file_size:.1f} KiB", flush=True)
         if self.pose_message_time is None:
-            print("Poses: waiting for messages on /poses", flush=True)
+            print("Poses: waiting for pose messages", flush=True)
         else:
             age = now - self.pose_message_time
             names = ", ".join(self.pose_body_names) or "none"
-            print(f"Poses: last /poses message {age:.1f}s ago; bodies: {names}", flush=True)
+            print(f"Poses: last pose message {age:.1f}s ago; bodies: {names}", flush=True)
 
     def read_loads(self):
         """Read available HX711 replies and request the next snapshot."""
@@ -140,12 +131,8 @@ class Recording:
         self.file.flush()
 
     def finish(self):
-        if hasattr(self, "executor"):
-            self.executor.shutdown()
-        if hasattr(self, "node"):
-            self.node.destroy_node()
-        if hasattr(self, "context"):
-            self.context.try_shutdown()
+        if hasattr(self, "reader"):
+            self.reader.close()
         if hasattr(self, "socket"):
             self.socket.close()
         if hasattr(self, "file"):

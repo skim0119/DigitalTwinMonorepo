@@ -7,7 +7,7 @@ After=spirob-gpio@%i.service spirob-mocap@%i.service
 User=%i
 WorkingDirectory=/home/%i/spirob_py_code
 Environment=SDL_VIDEODRIVER=dummy
-ExecStart=/bin/bash -c 'source ros2/install/setup.bash && exec .venv/bin/python debug-board/server.py'
+ExecStart=/home/%i/spirob_py_code/.venv/bin/python debug-board/server.py
 KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=30

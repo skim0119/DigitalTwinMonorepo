@@ -9,9 +9,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-import rclpy
-from motion_capture_tracking_interfaces.msg import NamedPoseArray
-from rclpy.qos import qos_profile_sensor_data
+from stream_mocap import Reader
 from control_core import _open_trial_controller as open_controller
 
 import homing as h
@@ -39,7 +37,7 @@ force_limit, rate = (float(settings["max_force_kgf"]), float(settings["max_step_
 steps = settings["max_tightening_steps"]
 
 
-def trial(index, node):
+def trial(index):
     poses = []
     controls = []
     phase = "activate"
@@ -65,9 +63,9 @@ def trial(index, node):
         pose = now, h.relative_pose(msg, "z")
         poses.append([now-start, phase, stamp, *values])
     def poll(timeout):
-        rclpy.spin_once(node, timeout_sec=timeout)
+        reader.poll(timeout)
         return pose
-    sub = node.create_subscription(NamedPoseArray, "/poses", receive, qos_profile_sensor_data)
+    reader = Reader(poses=receive)
     folder = out / f"run-{index:02d}"
     folder.mkdir()
     targets = np.full(6,h.PRELOAD)
@@ -118,7 +116,7 @@ def trial(index, node):
         info.update(status=str(exc),seconds=time.monotonic()-begin if phase=="home" else None)
     finally:
         ctrl.stop()
-        node.destroy_subscription(sub)
+        reader.close()
         for name, header, data in [
             ("poses",["t","stage","source_ns",*[f"{b}_{k}" for b in bodies for k in ("x","y","z","qx","qy","qz","qw")]],poses),
             ("controls",["t","stage",*[f"{k}{i}" for k in ("cmd","load") for i in range(6)]],controls)]:
@@ -130,13 +128,7 @@ def trial(index, node):
 
 with (Path.home()/".spirob-experiment-hardware.lock").open("a") as lock:
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    rclpy.init()
-    node=rclpy.create_node("homing_benchmark")
-    try:
-        for i in range(args.first, args.last+1):
-            result=trial(i,node)
-            if result["status"] not in ("homed","timeout","lost mocap feedback","lost force feedback","feedback gap"):
-                raise SystemExit(1)
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+    for i in range(args.first, args.last+1):
+        result=trial(i)
+        if result["status"] not in ("homed","timeout","lost mocap feedback","lost force feedback","feedback gap"):
+            raise SystemExit(1)

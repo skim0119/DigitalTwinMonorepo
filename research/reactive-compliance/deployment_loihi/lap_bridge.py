@@ -108,17 +108,6 @@ def board(folder):
         yield step
 
 
-RECEIVER = """
-source ~/spirob_py_code/ros2/install/setup.bash
-p=$(ros2 pkg prefix motion_capture_tracking)
-"$p/lib/motion_capture_tracking/spirob_natnet_receiver" --ros-args --params-file "$p/share/motion_capture_tracking/config/natnet.yaml" -r __node:=spirob_natnet -r /poses:=/spirob_natnet/poses -r /tf:=/spirob_natnet/tf -r /tf_static:=/spirob_natnet/tf_static -r /pointCloud:=/spirob_natnet/pointCloud >/dev/null &
-rx=$!
-trap 'kill -INT "$rx" 2>/dev/null || true' EXIT
-sleep 5
-kill -0 "$rx"
-"""
-
-
 def stream(poll, post, step, teacher, clock=time.monotonic):
     """Buffer historical frames only. Never insert a tick inside a teaching trace."""
     waiting = deque()
@@ -192,7 +181,7 @@ def relay(kind, revision, folder, teacher=False, block=None, state="zero", copy=
         raise ValueError("Pass the full verified Pi commit")
     cmd = f'set -e\ncd ~/spirob_py_code\ntest "$(git rev-parse HEAD)" = {revision}\ngit diff --quiet HEAD -- research/reactive-compliance/experiment research/reactive-compliance/support control_core pins.json\n'
     if kind != "check":
-        cmd += "flock -n ~/.spirob-experiment-hardware.lock true\n" + RECEIVER
+        cmd += "flock -n ~/.spirob-experiment-hardware.lock true\n"
     cmd += ".venv/bin/python -u research/reactive-compliance/experiment/" + (
         "adaptive_laps.py --check"
         if kind == "check"

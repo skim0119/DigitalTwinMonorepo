@@ -1,12 +1,12 @@
 [Unit]
-Description=Spirob ROS 2 motion capture
+Description=SpiRob shared VRPN poses and NatNet markers
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 User=%i
-WorkingDirectory=/home/%i/spirob_py_code/ros2
-ExecStart=/bin/bash -c 'source install/setup.bash && exec ros2 run motion_capture_tracking motion_capture_tracking_node --ros-args -r __node:=motion_capture_tracking --params-file "$(ros2 pkg prefix --share motion_capture_tracking)/config/cfg.yaml"'
+WorkingDirectory=/home/%i/spirob_py_code
+ExecStart=/usr/bin/python3 -u stream-mocap/service.py
 Restart=always
 RestartSec=3s
 

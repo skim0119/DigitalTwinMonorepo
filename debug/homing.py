@@ -193,11 +193,8 @@ def main():
     args = parser.parse_args()
     tilt_tol_deg = args.tilt_tol_deg if args.tip_axis else None
 
-    import rclpy
+    from stream_mocap import Reader
     from control_core import _open_trial_controller as open_controller
-    from motion_capture_tracking_interfaces.msg import NamedPoseArray
-    from rclpy.qos import qos_profile_sensor_data
-
     settings = json.loads(Path("pins.json").read_text())
     force_limit, rate_limit = (float(settings["max_force_kgf"]), float(settings["max_step_rate"]))
     soft_limit = min(args.max_tension_kg, SOFT_LIMIT_KGF, force_limit)
@@ -220,7 +217,7 @@ def main():
             pose = (time.monotonic(), xyz)
 
     def poll_pose(timeout):
-        rclpy.spin_once(node, timeout_sec=timeout)
+        reader.poll(timeout)
         return pose
 
     lock_path = Path.home() / ".spirob-experiment-hardware.lock"
@@ -235,10 +232,8 @@ def main():
         output = ROOT / "output" / "debug"
         output.mkdir(parents=True, exist_ok=True)
         path = output / datetime.now(timezone.utc).strftime("homing_%Y%m%dT%H%M%S.%fZ.csv")
-        rclpy.init()
-        node = rclpy.create_node("spirob_homing")
+        reader = Reader(poses=receive)
         try:
-            node.create_subscription(NamedPoseArray, "/poses", receive, qos_profile_sensor_data)
             with path.open("w", newline="") as stream:
                 print(f"Performance CSV: {path}", flush=True)
                 writer = csv.writer(stream)
@@ -260,8 +255,7 @@ def main():
                 finally:
                     controller.stop()
         finally:
-            node.destroy_node()
-            rclpy.try_shutdown()
+            reader.close()
 
     elapsed = time.monotonic() - (deadline - MAX_RUN_S)
     print(f"{result} after {elapsed:.2f} s")

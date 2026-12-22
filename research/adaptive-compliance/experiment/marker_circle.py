@@ -75,7 +75,7 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_t
         rig.log(
             dict(
                 kind="position_source",
-                topic="/poses" if rigid_tip else "/spirob_natnet/pointCloud",
+                topic="vrpn" if rigid_tip else "natnet",
                 body="arm_tip" if rigid_tip else None,
                 orientation_measured=False,
                 allow_slip=allow_slip,
@@ -92,7 +92,7 @@ def track(rig, gain, *, allow_slip=False, kalman=False, run_trial=trial, rigid_t
         run_trial(rig, gain, laps=1)
     finally:
         rig.spin, rig.log = original_spin, original_log
-        marker.node.destroy_node()
+        marker.reader.close()
 
 
 if __name__ == "__main__":

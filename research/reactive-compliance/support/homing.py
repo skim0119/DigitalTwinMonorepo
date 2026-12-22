@@ -184,8 +184,8 @@ class Rig:
             ):
                 raise RuntimeError(
                     f"{phase}: command refresh gap {now - self.last_command:.3f} s "
-                    f"(before ROS poll: {poll_start - self.last_command:.3f} s, "
-                    f"ROS poll and callback: {now - poll_start:.3f} s)"
+                    f"(before mocap poll: {poll_start - self.last_command:.3f} s, "
+                    f"mocap poll and callback: {now - poll_start:.3f} s)"
                 )
             ready = self.controller.ready()
             if phase != "return" and self.last is not None and now - self.last_pose >= pose_timeout:
@@ -650,21 +650,8 @@ def main(*, mode, data, extra_data, model, reference, config, blocks, seed, max_
 
 
 def run_on_hardware(run, *, actions, mode, data, config, seed, goal=None, world_translation=False, world_orientation=False, force_cap=MAX_TENSION_KGF, preserve_sigint=False, protocol_ceiling=MAX_TENSION_KGF):
-    import rclpy
+    from stream_mocap import Reader
     from control_core import open_controller, safety_limits
-    try:
-        from motion_capture_tracking_interfaces.msg import NamedPoseArray
-    except ModuleNotFoundError as error:
-        if error.name not in {"motion_capture_tracking_interfaces",
-                              "motion_capture_tracking_interfaces.msg"}:
-            raise
-        raise click.ClickException(
-            "Missing ROS message package motion_capture_tracking_interfaces. "
-            "Source the SpiRob ROS workspace with "
-            "source ~/spirob_py_code/ros2/install/setup.bash, then retry."
-        ) from None
-    from rclpy.qos import QoSProfile, ReliabilityPolicy
-
     settings = json.loads(config.read_text())
     limit, rate = safety_limits(settings)
     limit = min(limit, protocol_ceiling, force_cap)
@@ -690,16 +677,6 @@ def run_on_hardware(run, *, actions, mode, data, config, seed, goal=None, world_
                 'lsof "$HOME/.spirob-experiment-hardware.lock". '
                 "Retry after that process exits."
             ) from None
-        if preserve_sigint:
-            from rclpy.signals import SignalHandlerOptions
-
-            # Keep ROS alive while KeyboardInterrupt unwinds the baseline return.
-            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-        else:
-            rclpy.init()
-        stack.callback(rclpy.try_shutdown)
-        node = rclpy.create_node("spirob_probe")
-        stack.callback(node.destroy_node)
         date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         path = data / f"{mode}-{date}.jsonl"
         stream = stack.enter_context(path.open("x", buffering=1))
@@ -745,15 +722,10 @@ def run_on_hardware(run, *, actions, mode, data, config, seed, goal=None, world_
         )
         stack.callback(controller.stop)
         rig = Rig(
-            controller, lambda dt: rclpy.spin_once(node, timeout_sec=dt), log, limit, report=report,
+            controller, lambda dt: reader.poll(dt), log, limit, report=report,
             world_translation=world_translation, world_orientation=world_orientation
         )
-        node.create_subscription(
-            NamedPoseArray,
-            "/poses",
-            rig.receive,
-            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
-        )
+        reader = stack.enter_context(Reader(poses=rig.receive))
         report("Recording", path)
         try:
             run(rig)

@@ -165,22 +165,13 @@ class Marker:
         self.history = deque(maxlen=32)
         self.last_jump = None
         self.jump_log = deque(maxlen=128)
-        import rclpy
-        from sensor_msgs.msg import PointCloud2
-        from motion_capture_tracking_interfaces.msg import NamedPoseArray
-        from rclpy.qos import QoSProfile, ReliabilityPolicy
+        from stream_mocap import Reader
 
-        self.node = rclpy.create_node("spirob_single_marker")
-        q = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.base = self.xyz = self.quat = self.stamp = None
         self.since = self.last = self.base_time = None
         self.samples = 0
         self.stats = Counter()
-        self.node.create_subscription(NamedPoseArray, "/poses", self.reference, q)
-        if not self.rigid_tip:
-            self.node.create_subscription(
-                PointCloud2, "/spirob_natnet/pointCloud", self.cloud, q
-            )
+        self.reader = Reader(poses=self.reference, cloud=None if self.rigid_tip else self.cloud)
 
     def reference(self, msg):
         # Latch for this session, including frames where the body drops out.
@@ -320,12 +311,10 @@ class Marker:
         self.stamp, self.xyz, self.quat, self.last = t, tip, self.rotation, now
 
     def poll(self):
-        import rclpy
-
         deadline = time.monotonic() + 0.025
         old = self.stamp
         while self.stamp == old and time.monotonic() < deadline:
-            rclpy.spin_once(self.node, timeout_sec=max(0, deadline - time.monotonic()))
+            self.reader.poll(max(0, deadline - time.monotonic()))
         if (
             self.stamp == old
             or self.last is None
@@ -341,15 +330,12 @@ class Marker:
 
 
 class RigidTip(Marker):
-    """Only accept the named arm_tip and arm_base from a single /poses frame."""
+    """Only accept the named arm_tip and arm_base from a single VRPN frame."""
 
     rigid_tip = True
 
 
 if __name__ == "__main__":
-    import rclpy
-
-    rclpy.init()
     import argparse
 
     parser = argparse.ArgumentParser()
@@ -376,5 +362,4 @@ if __name__ == "__main__":
         np.mean(positions, 0),
         np.ptp(positions, 0),
     )
-    marker.node.destroy_node()
-    rclpy.shutdown()
+    marker.reader.close()

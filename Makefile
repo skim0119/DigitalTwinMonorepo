@@ -20,6 +20,7 @@ help:
 	@echo 'make           Build the GPIO streamer and HX711 diagnostic tools'
 	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
+	@echo 'make activate-mocap Switch the three Pi motion capture services while idle'
 	@echo 'make setup-mocap Build the standalone VRPN and NatNet receiver'
 	@echo 'make benchmark-mocap Compare direct VRPN and NatNet pose timing'
 	@echo 'make benchmark-ros2 Compare legacy ROS 2 and direct VRPN delivery'
@@ -28,7 +29,7 @@ help:
 	@echo 'make remove-pi  Stop, disable, and uninstall the Pi services'
 
 install: $(VENV)/bin/python
-	"$(VENV)/bin/python" -m pip install -e ./control_core -e ./experiment-runner -e . -r debug/requirements.txt
+	"$(VENV)/bin/python" -m pip install -e ./control_core -e ./stream-mocap -e ./experiment-runner -e . -r debug/requirements.txt
 
 $(VENV)/bin/python:
 	$(PYTHON) -m venv --system-site-packages "$(VENV)"
@@ -52,6 +53,25 @@ benchmark-mocap:
 benchmark-ros2:
 	@test -x ros2/install/motion_capture_tracking/lib/motion_capture_tracking/motion_capture_tracking_node || { echo "Run make setup-ros2 first." >&2; exit 1; }
 	@bash -ec 'source ros2/install/setup.bash && exec /usr/bin/python3 benchmark/mocap.py "$$@"' -- $(BENCHMARK_ARGS)
+
+# Refresh only the affected services on an already provisioned Pi.
+MOCAP_SERVICES := spirob-mocap spirob-experiment spirob-debug-board
+MOCAP_UNITS := $(addsuffix @$(SPIROB_USER).service,$(MOCAP_SERVICES))
+.PHONY: activate-mocap
+activate-mocap:
+	@test -x stream-mocap/build/native/stream-mocap || { echo "Run make setup-mocap first." >&2; exit 1; }
+	@.venv/bin/python -c "from stream_mocap import Reader, settings; settings()"
+	@sudo -v
+	@flock -n -E 75 "$$HOME/.spirob-experiment-hardware.lock" $(MAKE) _install-mocap-units || { \
+		rc=$$?; if test $$rc = 75; then echo "Rig busy. Wait until the motors are idle." >&2; fi; exit $$rc; }
+	@systemctl is-active $(MOCAP_UNITS)
+
+.PHONY: _install-mocap-units
+_install-mocap-units:
+	sudo install -m 0644 $(addprefix systemd/,$(addsuffix @.service,$(MOCAP_SERVICES))) $(SYSTEMD_DIR)/
+	sudo systemctl daemon-reload
+	sudo systemctl enable $(MOCAP_UNITS)
+	sudo systemctl restart $(MOCAP_UNITS)
 
 setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }

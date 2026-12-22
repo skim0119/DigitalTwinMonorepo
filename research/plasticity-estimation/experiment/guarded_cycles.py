@@ -94,9 +94,7 @@ class CycleGuard(Guard):
 
 
 def passive():
-    import rclpy
-    from rclpy.qos import QoSProfile, ReliabilityPolicy
-    from motion_capture_tracking_interfaces.msg import NamedPoseArray
+    from stream_mocap import Reader
 
     guard = CycleGuard()
 
@@ -117,18 +115,11 @@ def passive():
             dict(bodies=rows, stamp=stamp.sec * 10**9 + stamp.nanosec), time.monotonic()
         )
 
-    rclpy.init()
-    node = rclpy.create_node("cycles_receive_only")
+    reader = Reader(poses=callback)
     try:
-        node.create_subscription(
-            NamedPoseArray,
-            "/poses",
-            callback,
-            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
-        )
         start = time.monotonic()
         while True:
-            rclpy.spin_once(node, timeout_sec=0.01)
+            reader.poll(0.01)
             now = time.monotonic()
             guard.timing(now)
             if (
@@ -144,8 +135,7 @@ def passive():
                 raise RuntimeError("Missing stable four-body stream")
     finally:
         print(f"{guard.n} fresh frames, maximum gap {guard.longest:.4f} s")
-        node.destroy_node()
-        rclpy.shutdown()
+        reader.close()
 
 
 def main():

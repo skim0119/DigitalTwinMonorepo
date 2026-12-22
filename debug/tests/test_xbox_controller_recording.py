@@ -23,7 +23,7 @@ class RecordingTest(unittest.TestCase):
                 recording.report_usage(10)
                 output.assert_any_call(
                     "Recorder memory (RSS): 2.0 MiB | CSV size: 1.0 KiB", flush=True)
-                output.assert_any_call("Poses: waiting for messages on /poses", flush=True)
+                output.assert_any_call("Poses: waiting for pose messages", flush=True)
             with patch.object(Path, "read_text", side_effect=OSError), patch("builtins.print") as output:
                 recording.report_usage(10)
                 output.assert_any_call(
@@ -62,38 +62,21 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual(row[2:11], [""] * 9)
         self.assertEqual(row[11], "10000000020")
 
-    def test_executor_uses_recording_context_and_is_shut_down(self):
-        context = MagicMock()
-        node = MagicMock()
-        executor = MagicMock()
-        ros = types.ModuleType("rclpy")
-        ros.Context = MagicMock(return_value=context)
-        ros.init = MagicMock()
-        ros.create_node = MagicMock(return_value=node)
-        modules = {
-            "rclpy": ros,
-            "rclpy.executors": types.SimpleNamespace(SingleThreadedExecutor=MagicMock(return_value=executor)),
-            "rclpy.qos": types.SimpleNamespace(qos_profile_sensor_data=object()),
-            "rclpy.signals": types.SimpleNamespace(SignalHandlerOptions=types.SimpleNamespace(NO=0)),
-            "motion_capture_tracking_interfaces": types.ModuleType("motion_capture_tracking_interfaces"),
-            "motion_capture_tracking_interfaces.msg": types.SimpleNamespace(NamedPoseArray=object()),
-        }
-        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules):
+    def test_recording_polls_and_closes_pose_reader(self):
+        module = MagicMock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, stream_mocap=module):
             recording = Recording()
             recording.output = Path(directory) / "recording.csv"
             motors = MagicMock()
             motors.status.return_value = [(0, 0, 0)] * 6
             with patch("xbox_controller_recording.socket.socket"):
                 pause = recording.start(motors)
-                modules["rclpy.executors"].SingleThreadedExecutor.assert_called_once_with(context=context)
-                executor.add_node.assert_called_once_with(node)
+                module.Reader.assert_called_once_with(poses=recording.receive)
                 with patch.object(recording, "read_loads"):
                     pause(0)
-                executor.spin_once.assert_called_once_with(timeout_sec=0)
+                module.Reader.return_value.poll.assert_called_once_with(0)
                 recording.finish()
-            executor.shutdown.assert_called_once()
-            node.destroy_node.assert_called_once()
-            context.try_shutdown.assert_called_once()
+            module.Reader.return_value.close.assert_called_once()
 
 
 if __name__ == "__main__":

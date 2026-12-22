@@ -248,11 +248,8 @@ def main(argv):
             parser.error("Invalid home reference")
     if args.mode == "reference" and args.reference.exists():
         parser.error("Reference already exists. Select another path with --reference.")
-    import rclpy
+    from stream_mocap import Reader
     from control_core import open_controller, safety_limits
-    from motion_capture_tracking_interfaces.msg import NamedPoseArray
-    from rclpy.qos import QoSProfile, ReliabilityPolicy
-
     settings = json.loads(args.config.read_text())
     limit, rate = safety_limits(settings)
     steps = settings.get("max_tightening_steps", 3000)
@@ -271,10 +268,6 @@ def main(argv):
                 'lsof "$HOME/.spirob-experiment-hardware.lock". '
                 "Retry after that process exits."
             ) from None
-        rclpy.init()
-        stack.callback(rclpy.try_shutdown)
-        node = rclpy.create_node("spirob_probe")
-        stack.callback(node.destroy_node)
         date = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         path = args.data / f"{args.mode}-{date}.jsonl"
         stream = stack.enter_context(path.open("x", buffering=1))
@@ -288,9 +281,8 @@ def main(argv):
                                      port=int(os.getenv("SPIROB_MONITOR_PORT", "5050")),
                                      max_force=limit, max_rate=rate, max_tightening_steps=steps)
         stack.callback(controller.stop)
-        rig = Rig(controller, lambda dt: rclpy.spin_once(node, timeout_sec=dt), log, limit)
-        node.create_subscription(NamedPoseArray, "/poses", rig.receive,
-                                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
+        rig = Rig(controller, lambda dt: reader.poll(dt), log, limit)
+        reader = stack.enter_context(Reader(poses=rig.receive))
         print("Recording", path, flush=True)
         try:
             operate(rig, args, model, goal)

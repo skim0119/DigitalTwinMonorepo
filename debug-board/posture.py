@@ -26,7 +26,7 @@ class Posture:
     def listen(self, stop):
         try:
             from experiment_runner.mocap import receive_poses
-            receive_poses(self.receive, stop, threading.Event(), node_name="spirob_debug_board_posture")
+            receive_poses(self.receive, stop, threading.Event())
         except Exception:
             logging.exception("Debug board pose subscription unavailable")
             with self.lock:

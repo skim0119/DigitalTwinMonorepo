@@ -1,4 +1,4 @@
-"""Print the latest ROS 2 motion capture poses at 10 Hz."""
+"""Print the latest motion capture poses at 10 Hz."""
 
 import argparse
 
@@ -11,10 +11,8 @@ def main():
     )
     args = parser.parse_args()
 
-    import rclpy
-    from motion_capture_tracking_interfaces.msg import NamedPoseArray
-    from rclpy.executors import ExternalShutdownException
-    from rclpy.qos import qos_profile_sensor_data
+    import time
+    from stream_mocap import Reader
 
     latest = dict.fromkeys(args.name or ())
 
@@ -36,17 +34,16 @@ def main():
             )
         print("\n".join(lines) or "Waiting for arm_* poses", flush=True)
 
-    rclpy.init()
-    node = rclpy.create_node("watch_posture")
     try:
-        node.create_subscription(NamedPoseArray, "/poses", receive, qos_profile_sensor_data)
-        node.create_timer(0.1, report)
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
+        with Reader(poses=receive) as reader:
+            while True:
+                deadline = time.monotonic() + .1
+                while time.monotonic() < deadline:
+                    reader.poll(max(0, deadline-time.monotonic()))
+                report()
+                latest = dict.fromkeys(args.name or ())
+    except KeyboardInterrupt:
         pass
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

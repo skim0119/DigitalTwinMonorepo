@@ -413,7 +413,7 @@ if __name__ == "__main__":
     detector.add_argument("--loihi", action="store_true", help="Use the live dual ADD relay over SSH stdio")
     parser.add_argument("--reset-y", action="store_true")
     parser.add_argument("--spiking-motion", action="store_true")
-    parser.add_argument("--rigid-tip", action="store_true", help="Use arm_tip and arm_base from /poses")
+    parser.add_argument("--rigid-tip", action="store_true", help="Use arm_tip and arm_base from VRPN")
     parser.add_argument("--oval", action="store_true")
     parser.add_argument("--repeat", type=int, choices=[1, 2], default=1)
     parser.add_argument("--rise-memory", action="store_true")

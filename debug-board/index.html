@@ -155,7 +155,7 @@ function showPosture(posture) {
   lastPostureRefresh = posture ? now : -Infinity;
   const poses = Object.keys(posture?.poses ?? {});
   document.querySelector('#pose-status').textContent = !posture ? 'Connection lost'
-    : posture.unavailable ? 'ROS 2 unavailable'
+    : posture.unavailable ? 'Motion capture unavailable'
     : poses.length ? '' : 'Waiting for arm_* poses';
   document.querySelector('#pose-status').hidden = poses.length > 0;
   const rows = poses.map(name => {

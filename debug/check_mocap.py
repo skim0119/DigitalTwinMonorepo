@@ -1,4 +1,4 @@
-"""Measure valid ROS 2 /poses delivery without controlling the rig."""
+"""Measure valid stream-mocap pose delivery without controlling the rig."""
 
 import argparse
 import math
@@ -60,9 +60,9 @@ def main():
 
     timer = threading.Timer(args.duration, stop.set)
     timer.start()
-    print(f"Listening on /poses for {', '.join(bodies)} for {args.duration:g} s", flush=True)
+    print(f"Listening for poses for {', '.join(bodies)} for {args.duration:g} s", flush=True)
     try:
-        receive_poses(observe, stop, threading.Event(), node_name="spirob_mocap_probe")
+        receive_poses(observe, stop, threading.Event())
     except KeyboardInterrupt:
         pass
     finally:

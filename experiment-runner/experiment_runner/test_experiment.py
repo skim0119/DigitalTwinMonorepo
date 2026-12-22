@@ -98,17 +98,15 @@ class ExportTest(unittest.TestCase):
             runner.close()
 
     def test_natnet_requires_a_cloud_and_stops_the_receiver(self):
-        ready = Mock()
-        ready.wait.side_effect = [True, False]
-        process = Mock()
-        process.poll.return_value = None
-        with patch("experiment_runner.server.subprocess.Popen", return_value=process):
-            with natnet_capture(["receiver"], ready):
-                process.terminate.assert_not_called()
+        runner = Mock()
+        runner.cloud_ready.wait.side_effect = [True, False]
+        with patch.dict("sys.modules", stream_mocap=Mock()), patch("threading.Thread") as thread:
+            with natnet_capture(runner):
+                thread.return_value.join.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "nonempty point cloud"):
-                with natnet_capture(["receiver"], ready):
+                with natnet_capture(runner):
                     self.fail("capture should not start without a cloud")
-        self.assertEqual(process.terminate.call_count, 2)
+        self.assertEqual(thread.return_value.join.call_count, 2)
 
     def test_upload_pairs_one_fresh_cloud_with_all_bodies_in_a_pose_message(self):
         with tempfile.TemporaryDirectory() as directory:
