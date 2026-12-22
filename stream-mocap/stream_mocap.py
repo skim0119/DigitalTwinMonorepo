@@ -1,4 +1,4 @@
-"""On-demand VRPN or NatNet poses via a private Unix datagram socket."""
+"""Local NatNet reader and legacy benchmark publishers."""
 import json
 import os
 import select

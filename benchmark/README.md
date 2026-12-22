@@ -12,7 +12,7 @@ labeled markers, run `python3 benchmark/natnet_paths.py` on the Pi.
 The script reads NatNet 4.2 directly and checks which interface received
 each packet. It follows Motive's current mode. Check the reported destination
 addresses for a broadcast override. The [Pi service](../stream-mocap/README.md)
-still expects multicast for its marker stream.
+uses unicast for poses and markers.
 
 The default run buffers 120 seconds in memory after a three-second warmup.
 Use `--duration` for shorter runs or `--body` to change `arm_tip`.
@@ -77,7 +77,7 @@ The statistics in [timing.py](timing.py) have no ROS dependencies.
 
 ## Compare NatNet and VRPN directly
 
-After `make setup-mocap`, run `python3 benchmark/protocols.py` on the Pi.
+This legacy comparison requires multicast and VRPN in Motive. After `make setup-mocap`, run `python3 benchmark/protocols.py` on the Pi.
 Two independent direct receivers use the same Motive host from the root
 `pins.json` and the same Python decoder. Both must receive
 `arm_tip` before the three-second warmup. The default window is 300 seconds.

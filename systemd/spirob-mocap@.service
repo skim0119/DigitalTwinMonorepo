@@ -1,5 +1,5 @@
 [Unit]
-Description=SpiRob shared VRPN poses and NatNet markers
+Description=SpiRob shared NatNet unicast poses and markers
 Wants=network-online.target
 After=network-online.target
 

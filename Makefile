@@ -59,7 +59,7 @@ MOCAP_SERVICES := spirob-mocap spirob-experiment spirob-debug-board
 MOCAP_UNITS := $(addsuffix @$(SPIROB_USER).service,$(MOCAP_SERVICES))
 .PHONY: activate-mocap
 activate-mocap:
-	@test -x stream-mocap/build/native/stream-mocap || { echo "Run make setup-mocap first." >&2; exit 1; }
+	@cd stream-mocap && /usr/bin/python3 -c "import service; service.settings()"
 	@.venv/bin/python -c "from stream_mocap import Reader, settings; settings()"
 	@sudo -v
 	@flock -n -E 75 "$$HOME/.spirob-experiment-hardware.lock" $(MAKE) _install-mocap-units || { \
@@ -77,7 +77,6 @@ setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }
 	@modprobe -n hx711 || { echo "The running kernel needs the HX711 IIO driver." >&2; exit 1; }
 	@command -v dtc >/dev/null || { echo "Missing dtc. Run sudo apt install device-tree-compiler before make setup-pi." >&2; exit 1; }
-	$(MAKE) setup-mocap
 	$(MAKE) install VENV=.venv
 	$(MAKE) -C stream-gpio stream-gpio spirob-hx711.dtbo
 	sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/

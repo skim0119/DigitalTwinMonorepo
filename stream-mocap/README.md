@@ -1,18 +1,23 @@
 # Stream MoCAP
 
-The [Pi service](../systemd/README.md) shares VRPN rigid-body poses with
+The [Pi service](../systemd/README.md) shares NatNet rigid-body poses and marker positions with
 the [experiment runner](../experiment-runner/README.md), [debug board](../debug-board/README.md)
-and research controllers. NatNet provides individual XYZ markers only when requested.
+and research controllers. Both outputs come from the same unicast frame.
 The [ROS 2 overlay](../ros2/README.md) is optional.
 
 ## Setup
 
 Follow the [Pi installation guide](../README.md#install-on-the-raspberry-pi).
-Set `mocap.host` to the Motive computer and `mocap.interface_ip` to the
-Pi address on the multicast network in [pins.json](../pins.json).
-Enable VRPN and NatNet multicast in Motive. Restart the mocap service
-after changing addresses. To build only the standalone C++ receiver,
-run `make setup-mocap`. The first build fetches pinned dependencies.
+Set `mocap.host` in [pins.json](../pins.json) to the Motive computer.
+In Motive, enable NatNet 4.2 streaming, select **Unicast**, turn off
+**Broadcast**, and enable rigid bodies and labeled markers. The service
+discovers Pi addresses automatically. It prefers Ethernet (`eth0`) and
+uses Wi-Fi (`wlan0`) if Ethernet is down or stops delivering frames.
+It switches back after receiving fresh Ethernet frames. Handover can
+interrupt delivery and trip controller freshness limits.
+
+Restart the service after changing the host. The native C++ receiver
+and `mocap.interface_ip` remain available for legacy benchmarks only.
 
 ## Check live poses
 
@@ -42,10 +47,10 @@ with Reader(poses=show) as reader:
 
 Set `cloud=` to a callback for packed XYZ float32 markers in metres.
 Pose coordinates are metres and quaternion order is XYZW. Header stamps
-use the Pi wall clock after receiver polling. Readers default to the latest
+use the Pi kernel receive time shared by both outputs. Readers default to the latest
 frame. The recorder uses `latest=False` to consume queued frames in order.
 Readers discard packets older than 100 ms. A stalled consumer reconnects
 rather than blocking other clients. Keep controller freshness limits enabled.
 
 See [timing benchmarks](../benchmark/README.md) for the independent
-protocol comparison. The service keeps VRPN as its pose source.
+protocol comparison.

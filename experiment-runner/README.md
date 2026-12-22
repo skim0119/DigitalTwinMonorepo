@@ -6,7 +6,7 @@
 **Used by** [`experiment`](../experiment/README.md) · [`debug`](../debug/README.md) · [`control board`](../debug-board/README.md) · [`digital twin`](../digital-twin/README.md)
 
 The direct experiment scripts use this Python library to play actuation
-tables, record load-cell and VRPN pose data, and generate diagnostics after
+tables, record load-cell and NatNet pose data, and generate diagnostics after
 motion stops. Run the collectors from the Pi checkout or through an SSH shell.
 See [Pi services](../systemd/README.md) for setup and
 [the experiment commands](../experiment/README.md) for trial parameters.
@@ -67,7 +67,7 @@ To also record point clouds synchronized to the pose stream, add the
     curl --fail-with-body --data-binary @spirob_force_actuation.csv 'http://<pi-lan-ip>:8000/run?unit=N&all-points-clouds=1' -o result.csv
 
 The flag requests NatNet through stream-mocap and waits for a nonempty
-cloud before motion. VRPN supplies rigid-body poses. Existing CSV fields
+cloud before motion. The same NatNet frames supply rigid-body poses. Existing CSV fields
 `ros_stamp_ns` and `cloud_ros_stamp_ns` retain their names for compatibility.
 They contain Pi wall-clock timestamps after polling the corresponding receiver.
 The first observation request after idle can return before new poses arrive.

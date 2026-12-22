@@ -1,23 +1,21 @@
-"""Share one native receiver per subscribed stream on the Pi."""
+"""Share one NatNet unicast stream on the Pi."""
 from contextlib import ExitStack
 import logging
 import selectors
 import signal
+import struct
 import socket
 import time
 
-from stream_mocap import address, publisher, same_user, settings
+from natnet import Link, addresses
+from stream_mocap import address, same_user, settings
 
 
 class Channel:
-    def __init__(self, selector, kind, config):
+    def __init__(self, selector, kind):
         self.selector = selector
         self.kind = kind
-        self.config = config
         self.clients = set()
-        self.receiver = ExitStack()
-        self.source = None
-        self.retry = 0
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.listener.bind(address(kind))
         self.listener.listen()
@@ -37,9 +35,7 @@ class Channel:
         self.clients.remove(client)
         client.close()
 
-    def forward(self, source):
-        data = source.recv(262144)
-        self.last = time.monotonic()
+    def forward(self, data):
         for client in tuple(self.clients):
             try:
                 client.send(data)
@@ -47,47 +43,113 @@ class Channel:
                 # A slow reader must reconnect and resume with fresh data.
                 self.drop(client)
 
-    def update(self):
-        now = time.monotonic()
-        if self.source is not None:
-            if self.clients and self.process.poll() is None and now - self.last < 10:
-                return
-            if self.clients:
-                logging.warning("%s receiver stopped or stalled, reconnecting", self.kind)
-                self.retry = now + 1
-            # NatNet may block waiting for a datagram. Do not delay pose delivery.
-            self.process.kill()
-            self.receiver.close()
-            self.source = None
-        if self.clients and now >= self.retry:
-            cloud = self.kind == "cloud"
-            interface = self.config["interface_ip"] if cloud else None
-            self.source, self.process = self.receiver.enter_context(
-                publisher(self.config["host"], natnet_interface=interface, cloud=cloud))
-            self.selector.register(self.source, selectors.EVENT_READ, self.forward)
-            self.receiver.callback(self.selector.unregister, self.source)
-            self.last = now
-
     def close(self):
-        self.receiver.close()
         for client in tuple(self.clients):
             self.drop(client)
+        self.selector.unregister(self.listener)
         self.listener.close()
 
 
+class Receiver:
+    def __init__(self, selector, host, poses, cloud):
+        self.selector, self.host = selector, host
+        self.poses, self.cloud = poses, cloud
+        self.links = {}
+        self.retry = {}
+        self.active = self.sequence = None
+        self.refresh = 0
+
+    def stop(self, dev, failed=False):
+        link = self.links.pop(dev)
+        self.selector.unregister(link.sock)
+        link.sock.close()
+        if self.active == dev:
+            self.active = None
+        if failed:
+            self.retry[dev] = time.monotonic() + 2
+            logging.warning("NatNet unavailable on %s, retrying", dev)
+
+    def receive(self, link):
+        try:
+            packet = link.receive()
+        except BlockingIOError:
+            return
+        except (ValueError, OSError, struct.error) as exc:
+            logging.warning("NatNet on %s: %s", link.dev, exc)
+            self.stop(link.dev, failed=True)
+            return
+        if packet is None:
+            return
+        seq, poses, cloud = packet
+        if link.dev == "wlan0" and self.active == "eth0":
+            return
+        if self.active and self.sequence is not None:
+            delta = (seq - self.sequence) & 0xffffffff
+            if delta == 0 or delta >= 2**31:
+                return
+        # Only advancing frames keep the path alive. A server frame-counter
+        # reset will time out and reconnect with a fresh model description.
+        link.last = time.monotonic()
+        if self.active != link.dev:
+            logging.warning("NatNet unicast receiving on %s (%s)", link.dev, link.ip)
+            self.active = link.dev
+        self.sequence = seq
+        self.poses.forward(poses)
+        self.cloud.forward(cloud)
+
+    def update(self):
+        if not (self.poses.clients or self.cloud.clients):
+            self.close()
+            return
+        now = time.monotonic()
+        if now >= self.refresh:
+            self.ips = addresses()
+            self.refresh = now + 1
+        for dev, link in list(self.links.items()):
+            if self.ips.get(dev) != link.ip or (dev == "wlan0" and self.active == "eth0"):
+                self.stop(dev)
+            elif now - (link.last or link.started) > (.3 if link.last else 1):
+                self.stop(dev, failed=True)
+            elif now >= link.beat:
+                try:
+                    link.send(10)
+                    link.beat = now + .5
+                except OSError:
+                    self.stop(dev, failed=True)
+        for dev in ("eth0", "wlan0"):
+            if dev == "wlan0" and (self.active == "eth0" or
+                                   (self.active is None and "eth0" in self.links)):
+                continue
+            if dev not in self.ips or dev in self.links or now < self.retry.get(dev, 0):
+                continue
+            try:
+                link = Link(dev, self.ips[dev], self.host)
+            except OSError as exc:
+                logging.warning("Cannot open %s: %s", dev, exc)
+                self.retry[dev] = now + 2
+                continue
+            self.links[dev] = link
+            self.selector.register(link.sock, selectors.EVENT_READ,
+                                   lambda sock, source=link: self.receive(source))
+
+    def close(self):
+        for dev in list(self.links):
+            self.stop(dev)
+        self.refresh = 0
+
+
 def main():
-    config = settings()
     with selectors.DefaultSelector() as selector, ExitStack() as stack:
-        channels = []
-        for kind in ("poses", "cloud"):
-            channel = Channel(selector, kind, config)
-            stack.callback(channel.close)
-            channels.append(channel)
+        poses = Channel(selector, "poses")
+        stack.callback(poses.close)
+        cloud = Channel(selector, "cloud")
+        stack.callback(cloud.close)
+        receiver = Receiver(selector, settings()["host"], poses, cloud)
+        stack.callback(receiver.close)
         while True:
-            for key, _ in selector.select(.25):
+            for key, _ in selector.select(.05):
                 key.data(key.fileobj)
-            for channel in channels:
-                channel.update()
+            receiver.update()
 
 
 if __name__ == "__main__":

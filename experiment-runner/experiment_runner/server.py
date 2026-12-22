@@ -363,7 +363,7 @@ def main():
     try:
         upload = handler(runner, mapping, live_mocap=True)
         with ThreadingHTTPServer((args.host, args.port), upload) as server:
-            logging.info("Experiment runner listening on %s:%s. VRPN poses available on demand.", *server.server_address)
+            logging.info("Experiment runner listening on %s:%s. NatNet poses available on demand.", *server.server_address)
             runner.start_mocap(on_demand=True)
             server.serve_forever()
     finally:

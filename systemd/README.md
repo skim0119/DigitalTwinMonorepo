@@ -7,12 +7,12 @@ and [debug board](../debug-board/README.md). Use the Pi account that owns
 
 ## Upgrade an existing Pi
 
+Enable NatNet unicast for rigid bodies and labeled markers in Motive.
 While idle, run these commands from the checkout after pulling the new code.
 The last command requires sudo and refreshes the three mocap-related units
 without restarting GPIO or installing firmware.
 
 ```sh
-make setup-mocap
 .venv/bin/python -m pip install -e ./stream-mocap
 make activate-mocap
 ```
