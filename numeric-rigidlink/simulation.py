@@ -99,4 +99,11 @@ def build_newton_robot(
 
 
 def build_simulation(config, **kwargs):
+    if config["solver"]["name"] == "vfp":
+        from solvers.vfp import VFP
+
+        if kwargs.keys() - {"scene_objects"}:
+            raise ValueError("VFP supports only single-arm free-space simulation")
+        config["solver"]["device"] = "cpu"
+        return VFP(config)
     return build_newton_robot(newton_args(config, None), **kwargs)[0]

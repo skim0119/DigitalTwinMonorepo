@@ -125,6 +125,7 @@ def main():
                     clock="wall", calibrated=False, scene=scene_data(()))
     with wp.ScopedDevice(args.device), ExitStack() as stack:
         robot = build_simulation(cfg)
+        metadata["device"] = cfg["solver"]["device"]
         shared = Shared()
         feedback = Feedback(shared, settings["load_cell"], settings["seed"])
         stack.callback(feedback.close)
@@ -187,13 +188,13 @@ def main():
                 # Compile collision kernels before an experiment can start its clock.
                 # The normal reset below discards this warm-up frame.
                 updated.advance_frame()
-                wp.synchronize_device(updated.model.device)
+                wp.synchronize_device(candidate["solver"]["device"])
             if model_viewer is not None:
                 model_viewer.set_model(updated.model)
             robot = plant.robot = mocap.robot = view.robot = updated
             if model_path:
                 cfg = replay.model = candidate
-                metadata.update(model=cfg, model_config=str(model_path))
+                metadata.update(model=cfg, model_config=str(model_path), device=cfg["solver"]["device"])
             metadata["scene"] = scene_data(assets)
             timings.clear()
             paused = view.paused.value

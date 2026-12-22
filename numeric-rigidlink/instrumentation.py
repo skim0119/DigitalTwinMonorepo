@@ -15,10 +15,13 @@ def tendon_response(robot):
         tension = robot.tension.numpy().copy()
         pull_mm = robot.applied_tensions.copy()
     else:
-        import newton
+        if hasattr(robot, "bend_angles"):
+            angles = robot.bend_angles()
+        else:
+            import newton
 
-        newton.eval_ik(robot.model, robot.state_0, robot.plot_q, robot.plot_qd)
-        angles = robot.plot_q.numpy()[robot.q_indices].reshape(-1, 2)
+            newton.eval_ik(robot.model, robot.state_0, robot.plot_q, robot.plot_qd)
+            angles = robot.plot_q.numpy()[robot.q_indices].reshape(-1, 2)
         radii = 0.4 * (robot.radii[:-1] + robot.radii[1:])
         x_bend, y_bend = np.sum(angles * radii[:, None], axis=0)
         pull_mm = 1000.0 * (

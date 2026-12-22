@@ -23,14 +23,14 @@ and keeps the applied scene. A running simulation resumes automatically.
 A paused simulation stays paused. Download any replay you want to keep
 before switching. Finish any scene edit first.
 
-The right column shows the saved Newton fit date (UTC) for each loaded
+The right column shows the saved fit date for each loaded
 configuration. **No fit** means no Newton fit is recorded. **Undated fit**
 means the fit predates date tracking or lacks a valid date. **Refit needed**
 marks parameters inherited from an older model. The viewer reads these
 labels at startup. A fit date does not certify physical accuracy.
 
 The selection lasts until the twin restarts. The fast linear model uses
-four substeps in free space and ten with colliders. The other presets use
+four substeps in free space and ten with colliders. The other Newton presets use
 64 and may run slower than real time. All six use the tiled Newton solver
 with or without colliders on compatible CUDA GPUs (compute capability 8.0
 or newer with at least 99 KiB shared memory per block). CPU and smaller
@@ -38,6 +38,21 @@ GPUs use the ordinary solver.
 Arm v2 combines Maxwell relaxation and angular plasticity. Its configuration
 marks the parameters as initial values that require refitting.
 Routed cable simulation still requires a startup configuration.
+
+**VFP · free space only** runs the December 20 final-transfer fit from
+[plasticity estimation](../research/plasticity-estimation/README.md) on CPU.
+It interpolates loads at a maximum step of 1/240 s. Scene objects remain
+visible but exert no force. The twin resets straight, while recorded trial
+validation starts from the measured joint rotations.
+
+To enable this option, concatenate the flattened VFPm and VFPp arrays from
+`data/plasticity-estimation/final-transfer/coefficients.npz` in that order
+as little-endian float64 in `data/digital-twin/models/vfp.bin`. Keep this
+file private. Restart the viewer after provisioning. The preset verifies
+the checksum and compiles its C++17 solver once per process.
+With the private trial and study sources present, run
+`PYTHONPATH=numeric-rigidlink python digital-twin/tests/benchmark_vfp.py`
+from the repository root to compare with the original solver.
 
 ## Start
 

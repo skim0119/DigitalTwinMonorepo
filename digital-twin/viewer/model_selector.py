@@ -21,7 +21,7 @@ PRESETS = {
 def fit_label(fit):
     if fit.get("status") == "initialization_only_requires_refit":
         return "Refit needed"
-    if fit.get("status") != "newton_fit":
+    if fit.get("status") not in ("newton_fit", "vfp_fit"):
         return "No fit"
     try:
         return date.fromisoformat(fit.get("fitted_on")).isoformat()
@@ -32,7 +32,11 @@ def fit_label(fit):
 class ModelSelector:
     def __init__(self, gui, config):
         path = Path(config).resolve()
+        from solvers.vfp import COEFFICIENTS
+
         presets = dict(PRESETS)
+        if COEFFICIENTS.is_file():
+            presets["VFP · free space only"] = CONFIGS / "vfp.json"
         if path not in presets.values():
             presets[f"Startup · {path.name}"] = path
         self.options = {}
@@ -85,5 +89,7 @@ class ModelSelector:
         self.apply.disabled = bool(blocked) or not changed
         hint = blocked or self.error or "Stops all trials and controls, clears replay and keeps the scene."
         message = f"Active: **{self.active}**" + (f"  \n{hint}" if changed else "")
+        if self.options[self.active].name == "vfp.json":
+            message += "  \nScene objects are visual only. Contact is off."
         if self.status.content != message:
             self.status.content = message

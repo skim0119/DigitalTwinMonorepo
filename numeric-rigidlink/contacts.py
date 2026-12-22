@@ -6,6 +6,8 @@ from scipy.spatial.transform import Rotation
 
 def touching(robot, assets):
     empty = np.empty((0, 3), dtype=np.float32)
+    if not getattr(robot, "supports_contact", True):
+        return empty, empty
     ids = [robot.scene_handles[a.name] for a in assets if a.contact]
     if not ids:
         return empty, empty

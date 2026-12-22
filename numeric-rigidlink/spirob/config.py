@@ -42,6 +42,8 @@ def load_config(path=CONFIGS):
             )
     cfg["solver"].setdefault("name", "newton")
     cfg["solver"].setdefault("device", "cpu")
+    if cfg["solver"]["name"] == "vfp":
+        return cfg
     cfg["solver"].setdefault("integration", "implicit")
     validate_runtime(cfg)
     return cfg

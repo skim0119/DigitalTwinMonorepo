@@ -77,3 +77,35 @@ class ModelSelectorTest(unittest.TestCase):
             self.panel.process("", self.build)
         self.assertEqual(self.panel.active, self.start)
         self.assertIn("Invalid material", self.panel.status.content)
+
+    def test_optional_vfp(self):
+        with patch("solvers.vfp.COEFFICIENTS") as coefficients:
+            coefficients.is_file.return_value = False
+            panel = ModelSelector(MagicMock(), next(iter(PRESETS.values())))
+            self.assertFalse(any(name.startswith("VFP") for name in panel.options))
+            coefficients.is_file.return_value = True
+            panel = ModelSelector(MagicMock(), next(iter(PRESETS.values())))
+            panel.choice.value = "VFP · free space only — 2026-12-20"
+            panel.pending.put(panel.choice.value)
+            panel.process("", self.build)
+            self.assertEqual(panel.active, panel.choice.value)
+            self.assertIn("Contact is off", panel.status.content)
+
+    def test_vfp_reset(self):
+        import numpy as np
+        from solvers.vfp import COEFFICIENTS
+
+        if not COEFFICIENTS.is_file():
+            self.skipTest("Private VFP fit unavailable")
+        cfg = load_config(next(iter(PRESETS.values())).with_name("vfp.json"))
+        arm = build_simulation(cfg)
+        initial = arm.ends.copy()
+        arm.advance_frame(np.arange(6.))
+        moved = arm.ends.copy()
+        self.assertFalse(np.array_equal(initial, moved))
+        arm.reset()
+        np.testing.assert_array_equal(arm.ends, initial)
+        arm.advance_frame(np.arange(6.))
+        np.testing.assert_array_equal(arm.ends, moved)
+        with self.assertRaises(ValueError):
+            arm.advance_frame(np.full(6, np.nan))

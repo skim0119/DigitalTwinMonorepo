@@ -26,6 +26,7 @@ services:
       - type: bind
         source: "${TWIN_RUNS_SOURCE}"
         target: /repo/data/digital-twin/runs
+      - ../data/digital-twin/models:/repo/data/digital-twin/models:ro
       - cache:/root/.cache
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/', timeout=3); u.urlopen('http://127.0.0.1:5050/api/status', timeout=3)"]
