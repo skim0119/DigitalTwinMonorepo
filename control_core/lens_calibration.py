@@ -14,10 +14,17 @@ def frames(path):
         pending = b""
         while chunk := video.read(256 * 1024):
             pending += chunk
-            while (end := pending.find(b"\xff\xd9")) >= 0:
-                yield pending[:end + 2]
+            # C920 packets can include padding after the JPEG end marker.
+            while (start := pending.find(b"\xff\xd8\xff")) >= 0:
+                end = pending.find(b"\xff\xd9", start + 2)
+                if end < 0:
+                    pending = pending[start:]
+                    break
+                yield pending[start:end + 2]
                 pending = pending[end + 2:]
-        if pending:
+            else:
+                pending = pending[-2:]  # A start marker may straddle reads.
+        if pending.startswith(b"\xff\xd8\xff"):
             raise ValueError("Incomplete video. Please record again.")
 
 

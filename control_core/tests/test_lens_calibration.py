@@ -8,7 +8,7 @@ import cv2 as cv
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lens_calibration import calibrate, detect
+from lens_calibration import calibrate, detect, frames
 
 
 def board(i):
@@ -26,6 +26,16 @@ def board(i):
 
 
 class CalibrationTest(unittest.TestCase):
+    def test_padded_packets_and_truncated_frame(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "video.mjpg"
+            jpeg = cv.imencode(".jpg", board(0))[1].tobytes()
+            path.write_bytes(jpeg.ljust(256 * 1024 - 1, b"x") + jpeg + b"\xffpadding")
+            self.assertEqual(list(frames(path)), [jpeg, jpeg])
+            path.write_bytes(jpeg + jpeg[:-4])
+            with self.assertRaisesRegex(ValueError, "Incomplete video"):
+                list(frames(path))
+
     def test_selection_and_fit(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
