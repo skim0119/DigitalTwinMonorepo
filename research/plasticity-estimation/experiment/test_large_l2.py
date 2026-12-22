@@ -109,3 +109,17 @@ class TestLarge(unittest.TestCase):
         a[2, :3] = [0.160, 0, -0.090]
         with self.assertRaisesRegex(RuntimeError, "straight reference"):
             guard.geometry(a)
+
+    def test_all_motors(self):
+        from experiment.large_l2 import ALL
+
+        rig = Rig()
+        rig.limit = LargeGuard.cutoff
+        with patch("time.monotonic", side_effect=lambda: rig.now):
+            collect(rig, motors=ALL)
+        u = np.stack([v for _, v in rig.commands])
+        np.testing.assert_allclose(u.max(0), 2.5)
+        self.assertTrue(((u > 0.100001).sum(1) <= 1).all())
+        np.testing.assert_allclose(u[-1], 0.1)
+        self.assertEqual(rig.events[-1]["kind"], "complete")
+        self.assertEqual(len([ph for ph in rig.phases if ph.endswith("_recover")]), 6)

@@ -1,4 +1,4 @@
-"""M1 characterization with base, ring 7 and penultimate tip. Defaults to offline plan."""
+"""Single-tendon characterization with base, ring 7 and penultimate tip. Defaults to offline plan."""
 
 import argparse
 import sys
@@ -16,20 +16,27 @@ PEAK = 2.5
 MOTOR = 1  # controller index, before the simulation channel permutation
 
 
-def schedule(repeats=1):
-    peak = target(MOTOR, PEAK)
+# Opposing pairs in native controller order.
+ALL = (3, 1, 5, 0, 4, 2)
+
+
+def schedule(repeats=1, motors=(MOTOR,)):
+    if motors not in ((MOTOR,), ALL) or (motors == ALL and repeats != 1):
+        raise ValueError("Unsupported sequence")
     if repeats not in (1, 5):
         raise ValueError("Expected one or five pulls")
-    cycle = [
-        ("m1_rise", 8, peak),
-        ("m1_hold", 4, peak),
-        ("m1_fall", 8, BASE),
-        ("m1_recover", 15, BASE),
-    ]
     steps = [("baseline", 12, BASE)]
     for i in range(repeats):
-        prefix = f"r{i + 1}_" if repeats > 1 else ""
-        steps.extend((prefix + tag, seconds, u) for tag, seconds, u in cycle)
+        for m in motors:
+            prefix = (f"r{i + 1}_" if repeats > 1 else "") + f"m{m}_"
+            peak = target(m, PEAK)
+            for tag, seconds, u in (
+                ("rise", 8, peak),
+                ("hold", 4, peak),
+                ("fall", 8, BASE),
+                ("recover", 15, BASE),
+            ):
+                steps.append((prefix + tag, seconds, u))
     return steps + [("final", 6, BASE)]
 
 
@@ -111,25 +118,36 @@ class LargeGuard(ThreeMarkerGuard):
                 print(f"Returning to preload near {name} limit", flush=True)
                 self.return_only = True
 
+    motor = MOTOR
+    motors = (MOTOR,)
+
     def constrain(self, now, actual, desired):
+        active = np.flatnonzero(desired > 0.1 + 1e-12)
+        if len(active) == 1 and active[0] in self.motors:
+            if active[0] != self.motor and np.any(actual > 0.100001):
+                raise RuntimeError("Previous command still active")
+            self.motor = int(active[0])
         if (
             not np.isfinite(desired).all()
-            or desired[MOTOR] > PEAK + 1e-12
-            or np.any(abs(np.delete(desired, MOTOR) - 0.1) > 1e-12)
+            or desired[self.motor] > PEAK + 1e-12
+            or np.any(abs(np.delete(desired, self.motor) - 0.1) > 1e-12)
             or desired.min() < 0.1 - 1e-12
         ):
             raise RuntimeError("Unexpected large-pull target")
         return super().constrain(now, actual, np.clip(desired, 0.1, PEAK))
 
 
-def collect(rig, repeats=1):
+def collect(rig, repeats=1, motors=(MOTOR,)):
     guard = LargeGuard()
+    guard.motors = motors
+    guard.motor = motors[0]
     rig.log(
         dict(
             kind="marker_layout",
             names=list(guard.markers),
             rings=[7, 19],
-            study="large-l2-m1",
+            study="large-l2-all" if motors == ALL else "large-l2-m1",
+            motor_order=list(motors),
             cutoff_kgf=guard.cutoff,
         )
     )
@@ -139,15 +157,15 @@ def collect(rig, repeats=1):
         write(entry)
         if entry["kind"] == "sample":
             loads = np.array(entry["load"])
-            if np.max(abs(np.delete(loads, MOTOR))) >= 0.25:
+            if np.max(abs(np.delete(loads, guard.motor))) >= 0.25:
                 raise RuntimeError("Unexpected passive tendon load")
-            if loads[MOTOR] >= 2.60 and not guard.return_only:
+            if loads[guard.motor] >= 2.60 and not guard.return_only:
                 guard.warning_time = entry["received_monotonic_s"]
                 guard.return_only = True
 
     rig.log = checked_log
     try:
-        record(rig, schedule(repeats), False, cycles=guard)
+        record(rig, schedule(repeats, motors), False, cycles=guard)
     finally:
         rig.log = write
 
@@ -166,8 +184,15 @@ def main():
         help="Full swept volume and self-clearance checked on the rig",
     )
     parser.add_argument("--repeats", type=int, choices=[1, 5], default=1)
+    parser.add_argument(
+        "--all-motors",
+        action="store_true",
+        help="One pull per tendon with preload recovery between pulls",
+    )
     args = parser.parse_args()
-    steps = schedule(args.repeats)
+    motors = ALL if args.all_motors else (MOTOR,)
+    mode = "large-l2-all" if args.all_motors else "large-l2-m1"
+    steps = schedule(args.repeats, motors)
     print(f"Qualification {LargeGuard.window:g} s, trip {LargeGuard.cutoff:g} kgf")
     for phase, seconds, forces in steps:
         print(phase, seconds, *forces)
@@ -187,14 +212,14 @@ def main():
     ]
     from homing import run_on_hardware
 
-    session = datetime.now(timezone.utc).strftime("large-l2-m1-%Y%m%dT%H%M%S%fZ")
+    session = datetime.now(timezone.utc).strftime(mode + "-%Y%m%dT%H%M%S%fZ")
     dest = Path.home() / "spirob_py_code/data/staging" / session
     dest.mkdir(parents=True, exist_ok=False)
     print(dest, flush=True)
     run_on_hardware(
-        lambda rig: collect(rig, args.repeats),
+        lambda rig: collect(rig, args.repeats, motors),
         actions=np.stack([u - BASE for _, _, u in steps]),
-        mode="large-l2-m1",
+        mode=mode,
         data=dest,
         config=ROOT / "pins.json",
         seed=0,
