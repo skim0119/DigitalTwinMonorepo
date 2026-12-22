@@ -8,7 +8,7 @@ import subprocess
 import time
 from uuid import uuid4
 
-from mocap import ROOT, PACKAGE, collect, positive, publisher
+from mocap import ROOT, settings, collect, positive, publisher
 from timing import distribution
 
 
@@ -77,14 +77,12 @@ def measure(folder, args, host, interface):
 
 
 def main():
-    import yaml
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--duration", type=positive, default=300)
     parser.add_argument("--body", default="arm_tip")
     args = parser.parse_args()
-    config = PACKAGE / "share/motion_capture_tracking/config"
-    params = yaml.safe_load((config / "natnet.yaml").read_text())["/spirob_natnet"]["ros__parameters"]
-    host, interface = params["hostname"], params["interface_ip"]
+    params = settings()
+    host, interface = params["host"], params["interface_ip"]
     session = time.strftime("protocols-%Y%m%dT%H%M%SZ-", time.gmtime()) + uuid4().hex[:8]
     folder = ROOT / "data/staging" / session
     folder.mkdir(parents=True)

@@ -274,3 +274,4 @@ __marimo__/
 !/ros2/src/*/CMakeLists.txt
 /ros2/install/
 /ros2/log/
+!/stream-mocap/CMakeLists.txt

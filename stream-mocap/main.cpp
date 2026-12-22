@@ -8,13 +8,14 @@
 #include <libmotioncapture/vrpn.h>
 
 int main(int argc, char** argv) {
-  if (argc != 3 && argc != 4) {
-    std::cerr << "Usage: stream-mocap HOST CONNECTED_DATAGRAM_FD [NATNET_INTERFACE_IP]\n";
+  const bool cloud = argc == 5 && std::string(argv[4]) == "--cloud";
+  if (argc != 3 && argc != 4 && !cloud) {
+    std::cerr << "Usage: stream-mocap HOST CONNECTED_DATAGRAM_FD [NATNET_INTERFACE_IP [--cloud]]\n";
     return 2;
   }
   const int fd = std::stoi(argv[2]);
   std::unique_ptr<libmotioncapture::MotionCapture> source;
-  if (argc == 4)
+  if (argc >= 4)
     source = std::make_unique<libmotioncapture::MotionCaptureOptitrack>(argv[1], argv[3]);
   else
     source = std::make_unique<libmotioncapture::MotionCaptureVrpn>(argv[1]);
@@ -23,9 +24,14 @@ int main(int argc, char** argv) {
   while (true) {
     source->waitForNextFrame();
     const auto now = std::chrono::system_clock::now().time_since_epoch();
-    const auto& bodies = source->rigidBodies();
-    if (bodies.empty()) continue;
-    frame.pack(++seq, std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(), bodies);
+    const auto stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+    if (cloud) {
+      frame.pack_cloud(++seq, stamp, source->pointCloud());
+    } else {
+      const auto& bodies = source->rigidBodies();
+      if (bodies.empty()) continue;
+      frame.pack(++seq, stamp, bodies);
+    }
     if (!frame.send_to(fd) && errno != EAGAIN && errno != EWOULDBLOCK) {
       std::perror("stream-mocap send");
       return 1;

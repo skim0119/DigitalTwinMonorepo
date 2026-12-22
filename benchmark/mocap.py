@@ -17,7 +17,7 @@ from timing import compare
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "stream-mocap"))
-from stream_mocap import PACKAGE, decode, publisher
+from stream_mocap import decode, publisher, settings
 
 
 def valid(values):
@@ -125,9 +125,7 @@ def main():
     parser.add_argument("--body", default="arm_tip")
     parser.add_argument("--host", help="override installed VRPN host")
     args = parser.parse_args()
-    import yaml
-    config = PACKAGE / "share/motion_capture_tracking/config/cfg.yaml"
-    host = args.host or yaml.safe_load(config.read_text())["/motion_capture_tracking"]["ros__parameters"]["hostname"]
+    host = args.host or settings()["host"]
     os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
     os.environ["ROS_DOMAIN_ID"] = "93"
     session = time.strftime("mocap-%Y%m%dT%H%M%SZ-", time.gmtime()) + uuid4().hex[:8]

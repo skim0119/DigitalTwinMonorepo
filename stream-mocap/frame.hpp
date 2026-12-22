@@ -28,6 +28,15 @@ public:
         append(value);
     }
   }
+  // The dedicated marker socket carries the same header and packed XYZ floats.
+  template<class Points>
+  void pack_cloud(uint64_t sequence, int64_t stamp_ns, const Points& points) {
+    bytes.clear();
+    append(sequence);
+    append(stamp_ns);
+    if (points.size())
+      bytes.append(reinterpret_cast<const char*>(points.data()), points.size()*sizeof(float));
+  }
   bool send_to(int fd) const {
     return ::send(fd, bytes.data(), bytes.size(), MSG_DONTWAIT | MSG_NOSIGNAL)
         == static_cast<ssize_t>(bytes.size());

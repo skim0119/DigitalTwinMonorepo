@@ -20,7 +20,9 @@ help:
 	@echo 'make           Build the GPIO streamer and HX711 diagnostic tools'
 	@echo 'make sync-data  Download the shared dataset (optional REVISION or RUN)'
 	@echo 'make install   Set up the Python environment and install local packages in editable mode'
-	@echo 'make benchmark-mocap Compare ROS 2 and direct VRPN pose timing on the Pi'
+	@echo 'make setup-mocap Build the standalone VRPN and NatNet receiver'
+	@echo 'make benchmark-mocap Compare direct VRPN and NatNet pose timing'
+	@echo 'make benchmark-ros2 Compare legacy ROS 2 and direct VRPN delivery'
 	@echo 'make setup-ros2 Build the Jazzy motion capture overlay without restarting services'
 	@echo 'make setup-pi   Build and install the Pi software, then enable and start its services'
 	@echo 'make remove-pi  Stop, disable, and uninstall the Pi services'
@@ -38,16 +40,24 @@ setup-ros2:
 	cd ros2 && env -i HOME="$$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 MAKEFLAGS=-j2 \
 		bash -ec 'source /opt/ros/jazzy/setup.bash && colcon build --base-paths src --executor sequential --cmake-args -DBUILD_TESTING=OFF'
 
-.PHONY: benchmark-mocap
+.PHONY: setup-mocap benchmark-mocap benchmark-ros2
+setup-mocap:
+	cmake -S stream-mocap -B stream-mocap/build/native -DCMAKE_BUILD_TYPE=Release
+	cmake --build stream-mocap/build/native --target stream-mocap --parallel 2
+
 benchmark-mocap:
-	@test -x ros2/install/motion_capture_tracking/bin/stream-mocap || { echo "Run make setup-ros2 first." >&2; exit 1; }
+	@test -x stream-mocap/build/native/stream-mocap || { echo "Run make setup-mocap first." >&2; exit 1; }
+	$(PYTHON) benchmark/protocols.py $(BENCHMARK_ARGS)
+
+benchmark-ros2:
+	@test -x ros2/install/motion_capture_tracking/lib/motion_capture_tracking/motion_capture_tracking_node || { echo "Run make setup-ros2 first." >&2; exit 1; }
 	@bash -ec 'source ros2/install/setup.bash && exec /usr/bin/python3 benchmark/mocap.py "$$@"' -- $(BENCHMARK_ARGS)
 
 setup-pi:
 	@test -f /boot/firmware/config.txt || { echo "Expected Pi firmware config at /boot/firmware/config.txt" >&2; exit 1; }
 	@modprobe -n hx711 || { echo "The running kernel needs the HX711 IIO driver." >&2; exit 1; }
 	@command -v dtc >/dev/null || { echo "Missing dtc. Run sudo apt install device-tree-compiler before make setup-pi." >&2; exit 1; }
-	$(MAKE) setup-ros2
+	$(MAKE) setup-mocap
 	$(MAKE) install VENV=.venv
 	$(MAKE) -C stream-gpio stream-gpio spirob-hx711.dtbo
 	sudo install -m 0644 stream-gpio/80-spirob-hx711.rules /etc/udev/rules.d/

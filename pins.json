@@ -1,6 +1,7 @@
 {
   "board": "Raspberry Pi 4 Model B",
   "numbering": "BCM GPIO (not physical header pin numbers)",
+  "mocap": {"host": "192.168.1.114", "interface_ip": "192.168.1.248"},
   "signals": {
     "pul": "Pi output to the motor driver STEP/PUL input",
     "dir": "Pi output to the motor driver DIR input",

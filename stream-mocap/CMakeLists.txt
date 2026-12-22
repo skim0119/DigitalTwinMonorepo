@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(spirob_mocap LANGUAGES C CXX)
+find_package(Eigen3 REQUIRED)
+include(dependencies.cmake)
+add_executable(stream-mocap main.cpp)
+target_compile_features(stream-mocap PRIVATE cxx_std_17)
+target_include_directories(stream-mocap PRIVATE ${mocap_SOURCE_DIR}/include)
+target_link_libraries(stream-mocap PRIVATE libmotioncapture Eigen3::Eigen)
