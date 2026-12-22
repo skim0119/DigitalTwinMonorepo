@@ -1,0 +1,66 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from experiment.large_l2 import LargeGuard, collect, main
+from experiment.test_mechanism_study import Rig
+
+
+class TestLarge(unittest.TestCase):
+    def test_cycle(self):
+        rig = Rig()
+        rig.limit = LargeGuard.cutoff
+        with patch("time.monotonic", side_effect=lambda: rig.now):
+            collect(rig)
+        u = np.stack([v for _, v in rig.commands])
+        np.testing.assert_allclose(u.max(0), [0.1, 3, 0.1, 0.1, 0.1, 0.1])
+        np.testing.assert_allclose(u[-1], 0.1)
+        self.assertEqual(rig.events[-1]["kind"], "complete")
+
+    def test_edges(self):
+        guard = LargeGuard()
+        a = np.array([[0.0, 0, z, 0, 0, 0, 1] for z in [0, -0.126, -0.26]])
+        guard.geometry(a)
+        guard.qualified = True
+        a[2, 2] = -0.21
+        guard.geometry(a)
+        self.assertTrue(guard.return_only)
+        a[2, 2] = -0.26
+        guard.geometry(a)
+        self.assertTrue(guard.return_only)
+        a[2, 2] = -0.20
+        with self.assertRaisesRegex(RuntimeError, "distal short"):
+            guard.geometry(a)
+
+    def test_reject_flip(self):
+        guard = LargeGuard()
+        a = np.array([[0.0, 0, z, 0, 0, 0, 1] for z in [0, -0.126, -0.26]])
+        guard.geometry(a)
+        guard.qualified = True
+        a[2, 3:] = [1, 0, 0, 0]
+        with self.assertRaisesRegex(RuntimeError, "rotation"):
+            guard.geometry(a)
+
+    def test_missing_verification(self):
+        with patch("sys.argv", ["large_l2", "collect"]), self.assertRaises(SystemExit):
+            main()
+
+    def test_force_warning_unloads_without_resuming(self):
+        class Overshoot(Rig):
+            def refresh_command(self):
+                super().refresh_command()
+                if self.force[1] >= 3 and not getattr(self, "triggered", False):
+                    self.force = self.force.copy()
+                    self.force[1] = 3.06
+                    self.triggered = True
+
+        rig = Overshoot()
+        rig.limit = LargeGuard.cutoff
+        with patch("time.monotonic", side_effect=lambda: rig.now):
+            with self.assertRaisesRegex(RuntimeError, "returned to verified preload"):
+                collect(rig)
+        u = np.array([v[1] for _, v in rig.commands])
+        self.assertTrue(rig.triggered)
+        self.assertTrue((np.diff(u[u.argmax() :]) <= 0).all())
+        self.assertAlmostEqual(u[-1], 0.1)

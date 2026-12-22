@@ -1,0 +1,176 @@
+"""Single M1 pull with base, ring 7 and penultimate tip. Defaults to offline plan."""
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from experiment.history_transfer import BASE, record, target
+from experiment.range_l2 import ThreeMarkerGuard
+from experiment.retune import ROOT
+
+PEAK = 3.0
+MOTOR = 1  # controller index, before the simulation channel permutation
+
+
+def schedule():
+    peak = target(MOTOR, PEAK)
+    return [
+        ("baseline", 12, BASE),
+        ("m1_rise", 8, peak),
+        ("m1_hold", 4, peak),
+        ("m1_fall", 8, BASE),
+        ("m1_recover", 15, BASE),
+        ("final", 6, BASE),
+    ]
+
+
+class LargeGuard(ThreeMarkerGuard):
+    cutoff = 3.15
+    previous_rotation = None
+
+    def update(self, entry, now):
+        if any(b["name"] == "arm_L1" for b in entry["bodies"]):
+            raise RuntimeError("Unexpected L1 cluster")
+        super().update(entry, now)
+        if self.return_only and self.warning_time is None:
+            self.warning_time = now
+
+    def geometry(self, a):
+        # Retain the small-motion checks throughout passive qualification.
+        if not self.qualified:
+            super().geometry(a)
+            if self.factor < 1:
+                raise RuntimeError("Starting shape outside qualification margin")
+        r = Rotation.from_quat(a[:, 3:])
+        rel = r[0].inv() * r[1:]
+        if self.previous_rotation is not None:
+            delta = self.previous_rotation.inv() * rel
+            if np.degrees(delta.magnitude()).max() > 25:
+                raise RuntimeError("Abrupt marker rotation")
+        self.previous_rotation = rel
+        if not self.qualified:
+            return
+
+        mid, tip = r[0].inv().apply(1000 * (a[1:, :3] - a[0, :3]))
+        distal = tip - mid
+        bend = np.degrees(
+            np.arctan2(np.linalg.norm(np.cross(mid, distal)), mid @ distal)
+        )
+        # Signed distances to hard stops in mm, except chord bend in degrees.
+        # Entering a warning margin latches a slew-limited return to preload.
+        proximal = np.linalg.norm(mid)
+        span = np.linalg.norm(distal)
+        margins = {
+            "proximal short": (proximal - 110, 5),
+            "proximal long": (136 - proximal, 1.5),
+            "distal short": (span - 75, 10),
+            "distal long": (150 - span, 5),
+            "travel": (220 - np.linalg.norm(tip - self.origin[0]), 15),
+            "radius": (165 - np.linalg.norm(tip[:2]), 15),
+            "height": (-85 - tip[2], 15),
+            "bend": (100 - bend, 10),
+        }
+        for name, (remaining, warning) in margins.items():
+            if remaining <= 0:
+                raise RuntimeError(f"Large motion limit {name}, tip mm {tip}")
+            if remaining <= warning and not self.return_only:
+                print(f"Returning to preload near {name} limit", flush=True)
+                self.return_only = True
+
+    def constrain(self, now, actual, desired):
+        if (
+            not np.isfinite(desired).all()
+            or desired[MOTOR] > PEAK + 1e-12
+            or np.any(abs(np.delete(desired, MOTOR) - 0.1) > 1e-12)
+            or desired.min() < 0.1 - 1e-12
+        ):
+            raise RuntimeError("Unexpected large-pull target")
+        return super().constrain(now, actual, np.clip(desired, 0.1, PEAK))
+
+
+def collect(rig):
+    guard = LargeGuard()
+    rig.log(
+        dict(
+            kind="marker_layout",
+            names=list(guard.markers),
+            rings=[7, 19],
+            study="large-l2-m1",
+            cutoff_kgf=guard.cutoff,
+        )
+    )
+    write = rig.log
+
+    def checked_log(entry):
+        write(entry)
+        if entry["kind"] == "sample":
+            loads = np.array(entry["load"])
+            if np.max(abs(np.delete(loads, MOTOR))) >= 0.25:
+                raise RuntimeError("Unexpected passive tendon load")
+            if loads[MOTOR] >= 3.05 and not guard.return_only:
+                guard.warning_time = entry["received_monotonic_s"]
+                guard.return_only = True
+
+    rig.log = checked_log
+    try:
+        record(rig, schedule(), False, cycles=guard)
+    finally:
+        rig.log = write
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", nargs="?", choices=["plan", "collect"], default="plan")
+    parser.add_argument(
+        "--verified-working-kgf",
+        type=float,
+        help="Verified working limit of the weakest loaded component",
+    )
+    parser.add_argument(
+        "--workspace-checked",
+        action="store_true",
+        help="Full swept volume and self-clearance checked on the rig",
+    )
+    args = parser.parse_args()
+    steps = schedule()
+    print(f"Qualification {LargeGuard.window:g} s, trip {LargeGuard.cutoff:g} kgf")
+    for phase, seconds, forces in steps:
+        print(phase, seconds, *forces)
+    if args.mode == "plan":
+        return
+    limit = args.verified_working_kgf
+    if not (
+        args.workspace_checked
+        and limit is not None
+        and np.isfinite(limit)
+        and limit > LargeGuard.cutoff
+    ):
+        parser.error("Check workspace and verify working limit above the force trip")
+    sys.path[:0] = [
+        str(Path(__file__).resolve().parents[1] / "support"),
+        str(ROOT / "stream-mocap"),
+    ]
+    from homing import run_on_hardware
+
+    session = datetime.now(timezone.utc).strftime("large-l2-m1-%Y%m%dT%H%M%S%fZ")
+    dest = Path.home() / "spirob_py_code/data/staging" / session
+    dest.mkdir(parents=True, exist_ok=False)
+    print(dest, flush=True)
+    run_on_hardware(
+        collect,
+        actions=np.stack([u - BASE for _, _, u in steps]),
+        mode="large-l2-m1",
+        data=dest,
+        config=ROOT / "pins.json",
+        seed=0,
+        force_cap=LargeGuard.cutoff,
+        protocol_ceiling=LargeGuard.cutoff,
+    )
+
+
+if __name__ == "__main__":
+    main()
