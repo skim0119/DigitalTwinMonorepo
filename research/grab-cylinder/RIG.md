@@ -55,7 +55,7 @@ synthetic. Physical tracking, contact and camera timing require a connected chec
    | `model_to_base_yaw_deg`, `model_origin_in_base_mm` | Registration of the model in the base rigid body. Confirm the inherited yaw and origin against this mount. The base must have the calibrated vertical alignment. |
    | `marker_links`, `marker_offsets_mm` | Map body names to zero-based link ends. The previous mount used `arm_tip` at 18 and `arm_L2` at 6. Add L1 or L2 when available. Each offset points from marker origin to link end in that marker's frame. Omitted offsets mean zero. |
    | `target_limit_kgf`, `trip_kgf`, `slew_kgf_s` | Verified per-tendon target ceiling, measured force trip and maximum rate of change of the target. Require 0.1 < target < trip ≤ the native force ceiling. The global ceiling alone gives no operating range for a grasp. |
-   | `cameras` | Follow [camera setup](../../camera-rig/README.md) before recording. An empty list collects without video. |
+   | `cameras` | Use the [Pi calibration page](../../camera-rig/README.md) before recording. Enter only the name, device and fps for each webcam. The Pi stores the calibration and loads it at preflight. Stop the calibration server before starting the collector. An empty list collects without video. |
    | `require_aux` | With true, require a fresh auxiliary reading before starting. The recorder writes the stream separately. It never enters the controller or determines grasp success. |
    | `goals`, `rounds`, `speed` | Each goal is [winding ±1, axial mm from center, angle to the cylinder axis in degrees]. 90° is perpendicular. Speed from above zero through 1 scales the ramps. The slew limit can slow them further. |
 

@@ -46,13 +46,11 @@ def load(path, calibrated=True):
     if calibrated:
         if not cfg["cameras"]:
             print("Video is off. Add cameras to the setup to record them.")
-        for c in cfg["cameras"]:
-            if "calibration_file" in c:
-                c["calibration"] = json.loads(
-                    (path.parent / c.pop("calibration_file")).read_text()
-                )
         rig.check_config(cfg)
-    check(cfg["cameras"], calibrated)
+    for cam in cfg["cameras"]:
+        cam.pop("calibration_file", None)
+        cam.pop("calibration", None)
+    check(cfg["cameras"], False)
     return cfg
 
 

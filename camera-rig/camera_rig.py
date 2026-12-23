@@ -77,6 +77,7 @@ class Camera:
         (self.folder / "camera.json").write_text(json.dumps(cam, indent=2))
         self.count = self.size = self.gaps = 0
         self.issue = None
+        self.latest = None
         self.last = 0
         self.recent = []
         self.proc = None
@@ -117,6 +118,8 @@ class Camera:
                     "framecrc",
                     "pipe:1",
                     *maps,
+                    "-flush_packets",
+                    "1",
                     "-f",
                     "mjpeg",
                     str(self.folder / "video.mjpg"),
@@ -185,6 +188,7 @@ class Camera:
                         ]
                     )
                     out.flush()
+                    self.latest = (stamp, self.size, size)
                     self.size += size
                     self.recent = [*self.recent[-2:], stamp]
                     self.count += 1
