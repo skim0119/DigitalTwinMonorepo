@@ -94,7 +94,7 @@ class TwinDisplay:
         self.info.content = message + f"**Control:** {owner}  \n" + "\n".join(lines)
 
 
-def main():
+def main(*, study=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/digital-twin.json")
     parser.add_argument("--device", default="cpu")
@@ -224,6 +224,12 @@ def main():
                 rebuild_locked(editor.active, path)
                 return True
 
+        # Optional local study owns the simulated rig until it returns to the
+        # regular viewer. Reserve it before exposing either controller.
+        if study:
+            if not selector or not actuator.supported:
+                raise ValueError("Viewer studies require a six-tendon force model")
+            actuator.study = shared.owner = "Simulation study"
         board_server = serve(stack, ("0.0.0.0", args.debug_port), BoardHandler, board=board)
         board_server.experiment_port = args.experiment_port
         serve(stack, ("0.0.0.0", args.experiment_port),
@@ -233,6 +239,22 @@ def main():
         logging.info("Twin ready. Viewer %s, experiment %s, debug %s, monitor %s",
                      args.port, args.experiment_port, args.debug_port, args.monitor_port)
 
+        if study:
+            try:
+                study(view, editor, display, selector, plant, stopping, board.process)
+            except Exception:
+                logging.exception("Study stopped. Returning to normal simulation.")
+            finally:
+                view.robot = mocap.robot = plant.robot
+                view.reset_requested.clear()
+                selector.choice.disabled = False
+                selector.status.content = f"Active: **{selector.active}**"
+                reset()
+                with shared.lock:
+                    shared.owner = shared.realtime_factor = None
+                    shared.steps.fill(0)
+                    shared.rate.fill(0)
+                actuator.study = None
         last_render = 0.0
         timings = deque()
         deadline = time.monotonic()

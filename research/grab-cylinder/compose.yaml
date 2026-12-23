@@ -1,0 +1,6 @@
+# Opt-in override for the standard digital-twin Compose project.
+services:
+  twin:
+    entrypoint: ["python", "-Bu", "/repo/research/grab-cylinder/show.py"]
+    volumes:
+      - ../research/grab-cylinder:/repo/research/grab-cylinder:ro

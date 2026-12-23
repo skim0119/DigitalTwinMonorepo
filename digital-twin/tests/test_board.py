@@ -72,6 +72,16 @@ class FakeMocap:
 
 
 class BoardTest(unittest.TestCase):
+    def test_simulated_study_reserves_both_control_paths(self):
+        pins = dict(max_force_kgf=2, max_step_rate=100, max_tightening_steps=10)
+        actuator = Actuator(Shared(), pins, SimpleNamespace(port=5050))
+        actuator.study = "Simulation study"
+        with self.assertRaisesRegex(ValueError, "Exit the study"):
+            actuator.validate(None)
+        with self.assertRaisesRegex(RuntimeError, "Exit the study"):
+            actuator.acquire("debug-board")
+        self.assertIsNone(actuator.controller)
+
     def setUp(self):
         self.actuator = FakeActuator()
         self.shared = SimpleNamespace(lock=threading.RLock(), measured_kgf=np.zeros(6))

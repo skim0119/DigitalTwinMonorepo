@@ -109,8 +109,11 @@ class Actuator:
         self.owner = None
         self.lease = None
         self.supported = supported
+        self.study = None
 
     def validate(self, table):
+        if self.study:
+            raise ValueError("Exit the study in the twin viewer first.")
         if self.shared.fault:
             raise ValueError(f"Simulation fault: {self.shared.fault}. Reset the arm in the viewer.")
         if not self.supported:
@@ -124,6 +127,8 @@ class Actuator:
 
     def acquire(self, owner, *, manual=False, uncapped_steps=False, max_force=None, max_rate=None):
         with self.lock:
+            if self.study:
+                raise RuntimeError("Exit the study in the twin viewer first.")
             if self.shared.fault:
                 raise RuntimeError(f"Simulation fault: {self.shared.fault}. Reset the arm in the viewer.")
             if not self.supported:
