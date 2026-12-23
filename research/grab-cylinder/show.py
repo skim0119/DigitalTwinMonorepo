@@ -55,6 +55,7 @@ def prepare(archive, motor):
     """Re-solve the selected policies on this host before occupying the viewer."""
     if archive:
         book = Repertoire(archive)
+        unwind = book.unwind
         target = book.target
         labels = {r["id"]: r for r in book.archive["winners"]}
         plans = [
@@ -62,18 +63,30 @@ def prepare(archive, motor):
             for i in book.archive["examples"]
         ]
     else:
+        unwind = False
         target, plans = sample(47), [(DEMO, None)]
     playlist = []
     for plan, reference in plans:
-        preview = run(target, plan, motor=motor)
+        preview = run(target, plan, motor=motor, unwind=unwind)
         report = evaluate(target, preview)
         if not report["success"] or (
             reference
-            and any(report[k] != reference[k] for k in ("zone", "guide", "link"))
+            and any(
+                report[k] != reference[k]
+                for k in ("zone", "guide", "link", "winding")
+                if k in reference
+            )
         ):
             raise RuntimeError(f"Wrap verification failed: {report}")
+        report["label"] = (
+            "Unclassified" if report["zone"] < 0 else ZONES[report["zone"]]
+        )
+        if archive and book.archive.get("comparison") == "winding":
+            report["label"] = {1: "Counterclockwise", -1: "Clockwise"}[
+                report["winding"]
+            ]
         logging.info("Cylinder verification %s", json.dumps(report))
-        playlist.append((report, preview, *schedule(plan, motor)))
+        playlist.append((report, preview, *schedule(plan, motor, unwind=unwind)))
     return target, playlist
 
 
@@ -102,6 +115,17 @@ def trial(view, editor, display, selector, base, stopping, process_board):
     leave, requests = Event(), SimpleQueue()
     order = list(range(len(playlist)))
     upcoming = order[1:] if archive else [0, 0]
+
+    def axial_view(event):
+        x, _, z = target.rotation.as_matrix().T
+        center = target.position - 0.028 * x
+        with event.client.atomic():
+            camera = event.client.camera
+            camera.position = center + 0.34 * z
+            camera.look_at = center
+            camera.up_direction = -x
+            camera.fov = np.radians(45.0)
+
     with panel:
         status = server.gui.add_markdown("Preparing simulated arm…")
         if archive:
@@ -110,9 +134,13 @@ def trial(view, editor, display, selector, base, stopping, process_board):
             )
             for i, (r, *_) in enumerate(playlist):
                 part = "tip" if r["link"] == 20 else f"link {r['link']}"
-                server.gui.add_button(f"{ZONES[r['zone']]} · {part} first").on_click(
+                server.gui.add_button(f"{r['label']} · {part} first").on_click(
                     lambda _, index=i: requests.put([index])
                 )
+            server.gui.add_button("Look down cylinder").on_click(axial_view)
+            server.gui.add_button("Show full arm").on_click(
+                lambda e: view.reset_view(e.client)
+            )
         else:
             server.gui.add_button("Replay grasp and release", color="green").on_click(
                 lambda _: requests.put([0])
@@ -198,7 +226,7 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                         "Cylinder cycle %d released, all %d frames matched, %s, guide %d",
                         cycles,
                         robot.frame,
-                        ZONES[report["zone"]],
+                        report["label"],
                         report["guide"],
                     )
                     wait_until = now + 1.5
@@ -226,7 +254,7 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                     else "Unloading"
                 )
                 status.content = (
-                    f"**{ZONES[report['zone']]}** · Initial guide {report['guide']}  \n"
+                    f"**{report['label']}** · Initial guide {report['guide']}  \n"
                     f"First touch · Link {report['link']} at {report['touch_mm']:+.1f} mm  \n"
                     f"**{phase}** · {t:.2f} s  \n"
                     f"Loaded links **{active.sum()}** · Contact arc **{span:.0f}°**"

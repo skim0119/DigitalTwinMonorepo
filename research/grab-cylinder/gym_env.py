@@ -11,10 +11,11 @@ from task import BOUNDARIES, ZONES, decode, evaluate, observation, reward
 class CylinderGraspEnv(gym.Env):
     """Use reset(options={"target": asset, "goal": 0}) for an end A grasp."""
 
-    def __init__(self, target=None, *, fit="vfp", randomize=False):
+    def __init__(self, target=None, *, fit="vfp", randomize=False, unwind=False):
         self.default = target if target is not None else sample(47)
         self.randomize = randomize
         self.fit = fit
+        self.unwind = unwind
         self.action_space = gym.spaces.Box(-1, 1, (2,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(
             -np.inf, np.inf, observation(self.default, 0).shape, dtype=np.float32
@@ -54,7 +55,7 @@ class CylinderGraspEnv(gym.Env):
         self.actions[self.phase] = a
         # Compute the delayed ramp from the entire command prefix, integrating
         # only the new segment. Plasticity, inertia and friction persist.
-        steps, _ = schedule(decode(self.actions))
+        steps, _ = schedule(decode(self.actions), unwind=self.unwind)
         hz = self.arm.hz
         start, end = [round(t * hz) for t in BOUNDARIES[self.phase : self.phase + 2]]
         f = inputs(steps, MOTOR, hz)[start:end]

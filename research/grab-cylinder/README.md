@@ -5,6 +5,37 @@ virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
 supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
 provides the fitted material law. This study runs in simulation only.
 
+## Demonstrate opposite winding directions
+
+Run [opposite.py](opposite.py) to verify just two trajectories for a fixed
+cylinder of radius 10 mm and length 170 mm. Its center is (50, 55, −100) mm.
+The local Z axis tilts 20° from vertical toward an azimuth of 40°. These
+settings were selected to leave space for the straight arm on reset and allow
+the tip to cross behind the cylinder from either side.
+
+```sh
+.venv/bin/python research/grab-cylinder/opposite.py
+python3 research/grab-cylinder/launch.py --archive data/grab-cylinder/SESSION
+```
+
+Replace `SESSION` with the directory name printed by the first command.
+In the viewer choose **Look down cylinder**, then **Play all approaches**.
+**Show full arm** restores the oblique view. As seen from the positive end
+of the cylinder axis, the signed angle follows the arm from the first to
+the last loaded side contact in link order. Unwrap around the intervening
+links. Every timestep of the hold must exceed +180° for counterclockwise
+or stay below −180° for clockwise. Both examples also pass the standard
+release test at 240, 480 and 960 Hz. The angle can span gaps between contacts.
+Lifting capacity remains untested.
+
+The pair uses the same initial material state and the same opening action.
+After the hold, the fourth bend replaces the closing command over 1 s,
+stays constant to 5.15 s and unloads to the baseline at 5.85 s. This
+earlier counterbend frees the arm from the inclined barrel. Set
+`unwind=book.unwind` when replaying an archive in the Gymnasium task.
+The demo exports two traces with the matching scene, archive and episodes.
+It does not start a collection run.
+
 ## Compare grasps on Kole
 
 Open the [shared viewer](https://kole.mechse.illinois.edu:8443/). In **Cylinder
@@ -112,7 +143,7 @@ from repertoire import Repertoire
 
 book = Repertoire(sys.argv[1])
 batch = book.sample(np.random.default_rng(9), 1)
-env = CylinderGraspEnv(book.target)
+env = CylinderGraspEnv(book.target, unwind=book.unwind)
 obs, info = env.reset(options=dict(goal=batch["zone"][0], guide=batch["guide"][0]))
 for action in batch["actions"][0]:
     obs, reward, terminated, truncated, info = env.step(action)

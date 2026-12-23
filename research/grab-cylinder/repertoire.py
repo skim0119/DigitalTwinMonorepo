@@ -11,6 +11,7 @@ class Repertoire:
         folder = Path(directory)
         self.target = read_target(folder / "scene.json")
         self.archive = json.loads((folder / "archive.json").read_text())
+        self.unwind = self.archive.get("unwind", False)
         with np.load(folder / "episodes.npz") as data:
             self.data = dict(data)
 

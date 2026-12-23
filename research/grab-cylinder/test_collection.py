@@ -4,6 +4,7 @@ import unittest
 import numpy as np
 from collect import choose_examples, propose
 from plant import COEFFICIENTS
+from opposite import PLANS, case, verify
 from policy import DEMO, run
 from repertoire import Repertoire
 from target import sample
@@ -11,6 +12,25 @@ from task import decode, encode, evaluate, observation, transitions
 
 
 class DataTest(unittest.TestCase):
+    @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
+    def test_opposite_wraps(self):
+        target = case()
+        for sign, plan in PLANS.items():
+            action = encode(plan)
+            sim, checks = verify(target, sign, action)
+            hold = (sim["t"] > 2.4) & (sim["t"] <= 3.4)
+            self.assertTrue(np.all(sign * sim["turn_deg"][hold] > 180))
+            self.assertTrue(all(c["released"] for c in checks))
+            if importlib.util.find_spec("gymnasium"):
+                from gym_env import CylinderGraspEnv
+
+                env = CylinderGraspEnv(target, unwind=True)
+                env.reset()
+                for a in action:
+                    _, _, _, _, info = env.step(a)
+                self.assertEqual(info["winding"], sign)
+                self.assertTrue(info["is_success"])
+
     def test_actions_represent_commands(self):
         np.testing.assert_allclose(decode(encode(DEMO))[:3], DEMO, atol=1e-5)
         a = propose(np.random.default_rng(2), sample(47), [DEMO], 25)

@@ -21,7 +21,7 @@ PINS = json.loads((ROOT / "pins.json").read_text())
 MOTOR = load_settings(ROOT / "digital-twin/settings.json")["motor"]
 
 
-def tendons(vectors, time):
+def tendons(vectors, time, *, unwind=False):
     """Resolve each desired bend between adjacent, pull-only guide directions."""
     vectors = np.asarray(vectors)
     if vectors.shape not in ((3, 2), (4, 2)):
@@ -30,6 +30,31 @@ def tendons(vectors, time):
     distance = abs((np.arange(6) * 60 - direction[:, None] + 180) % 360 - 180)
     weights = np.sin(np.deg2rad(np.maximum(60 - distance, 0))) / np.sin(np.pi / 3)
     f = weights * magnitude[:, None]
+    if unwind:
+        if len(f) != 4:
+            raise ValueError("Unwinding needs a fourth bend vector")
+        # Steer out of the wrap while reducing the closing command. Holding
+        # the counterbend until 5.15 s clears the cylinder before unloading.
+        knots = [*TIMES[:6], 4.4, 5.15, 5.85, TIMES[-1]]
+        return np.column_stack(
+            [
+                np.interp(
+                    time,
+                    knots,
+                    [
+                        0,
+                        0.98,
+                        *(0.98 + c[:3]),
+                        0.98 + c[2],
+                        0.98 + c[3],
+                        0.98 + c[3],
+                        0.98,
+                        0,
+                    ],
+                )
+                for c in f.T
+            ]
+        )
     # A small simulated baseline, removed smoothly at the end.
     tension = np.column_stack(
         [
@@ -43,10 +68,10 @@ def tendons(vectors, time):
     return tension
 
 
-def schedule(vectors, motor=MOTOR, *, slow=False):
+def schedule(vectors, motor=MOTOR, *, slow=False, unwind=False):
     stretch = 4 if slow else 1
     times = np.arange(1, round(TIMES[-1] * FPS * stretch) + 1) / FPS
-    f = tendons(vectors, times / stretch)
+    f = tendons(vectors, times / stretch, unwind=unwind)
     scale = motor["force_kgf_per_step"] * NEWTONS_PER_KGF
     steps = np.empty_like(f)
     steps[:, MAPPING] = np.rint(f / scale)
@@ -98,10 +123,17 @@ def observe(target, poses, loads, hits):
         np.where(active, angle, -1e3).max(axis=1)
         - np.where(active, angle, 1e3).min(axis=1),
     )
+    # Follow the arm from proximal to distal, with the same cylinder frame
+    # for both trials. No contact or a single loaded link has zero turn.
+    rows = np.arange(len(active))
+    first = active.argmax(axis=1)
+    last = active.shape[1] - 1 - active[:, ::-1].argmax(axis=1)
+    turn = np.where(active.any(axis=1), angle[rows, last] - angle[rows, first], 0.0)
     i, j = np.triu_indices(20, 3)
     sep = np.linalg.norm(center[:, i] - center[:, j], axis=2) - RADII[i] - RADII[j]
     return dict(
         span_deg=spread,
+        turn_deg=turn,
         active=active,
         axial_mm=local[..., 2],
         gap_mm=hits[..., 6] * 1000,
@@ -120,8 +152,9 @@ def run(
     search=False,
     dynamic=True,
     stiffness=20000.0,
+    unwind=False,
 ):
-    steps, rate = schedule(vectors, motor, slow=slow)
+    steps, rate = schedule(vectors, motor, slow=slow, unwind=unwind)
     arm = Arm(target, fit=fit, hz=hz, dynamic=dynamic, stiffness=stiffness)
     if search:
         steps = steps[: round(3.4 * FPS) * (4 if slow else 1)]
@@ -148,10 +181,13 @@ def summary(sim, slow=False):
     hold = (t > 2.4) & (t <= 3.4)
     end = t >= 6
     span = sim["span_deg"][hold]
+    turn = sim["turn_deg"][hold]
     links = sim["active"][hold]
     gap = sim["gap_mm"]
     return dict(
         min_span_deg=float(span.min()),
+        winding=1 if turn.min() > 180 else -1 if turn.max() < -180 else 0,
+        min_abs_turn_deg=float(np.abs(turn).min()),
         mean_span_deg=float(span.mean()),
         peak_overlap_mm=float(max(0, -gap.min())),
         min_loaded_links=int(links.sum(axis=1).min()),
