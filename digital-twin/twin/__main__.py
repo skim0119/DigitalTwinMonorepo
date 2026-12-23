@@ -156,6 +156,7 @@ def main(*, study=None):
         replay = ReplayDownload(server.gui, cfg, settings=settings,
                                 mapping=mapping if actuator.supported else None)
         original_reset = view.reset
+        timings = deque()
 
         def reset():
             with actuator.lock:
@@ -256,7 +257,6 @@ def main(*, study=None):
                     shared.rate.fill(0)
                 actuator.study = None
         last_render = 0.0
-        timings = deque()
         deadline = time.monotonic()
         while not stopping.is_set() and (model_viewer is None or model_viewer.is_running()):
             start = time.monotonic()
