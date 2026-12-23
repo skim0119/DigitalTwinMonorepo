@@ -65,6 +65,28 @@ in `execution.npz`. Frame boundaries are zero-based 60 Hz indices with an
 exclusive stop. Poses and forces use 240 Hz. The fixed-cylinder experiment
 tests wrapping and release. It cannot establish lifting capacity.
 
+### Render the executed motion
+
+Use the printed directory, or a locally verified copy from Kole. The renderer
+reads the executed link poses and the cylinder scene. It uses the twin's
+tapered link profiles, a C++17 offscreen renderer, Pillow and FFmpeg with
+libx264. The two videos show the same simulation at real-time speed. No
+webcam, GPU context, remote connection or trained model is required.
+
+```sh
+session=data/grab-cylinder/SESSION
+.venv/bin/python research/grab-cylinder/render_batch.py "$session"
+.venv/bin/python research/grab-cylinder/render_batch.py "$session" --orbit
+.venv/bin/python research/grab-cylinder/render_batch.py "$session" --stills
+```
+
+`grasp.mp4` pairs a fixed overview with a view down the cylinder axis.
+`orbit.mp4` uses a single moving view. Both are 1920 × 1080 at 60 fps.
+`--stills` renders the midpoint of each hold as a 3840 × 2160 PNG.
+The views are framed for the inclined demo cylinder. The small end bevel,
+mount and tendon lines are visual details and have no effect on contact.
+The older Viser study archives below use a different command format.
+
 ### Collection plan
 
 Keep a camera-free digital twin mode through each subsequent stage.
