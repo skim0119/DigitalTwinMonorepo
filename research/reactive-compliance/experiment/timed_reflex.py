@@ -8,7 +8,13 @@ CFG = json.loads(Path(__file__).with_name("timed_reflex.json").read_text())
 
 
 class Candidate:
-    def __init__(self, *, dual=False):
+    def __init__(self, *, dual=False, temporal=None):
+        self.gate = None
+        if temporal is not None:
+            if not dual:
+                raise ValueError("Pooled gate needs dual sensory cells")
+            from temporal_gate import TemporalGate
+            self.gate = TemporalGate(**temporal)
         self.dual = dual
         self.deadband_cn = 28
         self.dendrite = np.zeros(6, dtype=int)
@@ -79,6 +85,8 @@ class Candidate:
             and rising
             and i - self.event >= p["lockout_ticks"]
         )
+        if self.gate is not None:
+            hit = self.gate.step(fired)
         if hit:
             self.event = i
             # A slack tendon can spike. Weight by available commanded tension instead.
@@ -100,7 +108,8 @@ class Candidate:
 class TimedReflex:
     """Run one causal sensory update per fresh gauge sample at most every 50 ms."""
 
-    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None, memory_s=0., early_reflex=False):
+    def __init__(self, amplitude=0.15, *, dual=False, rise_N=None, memory_s=0., early_reflex=False, temporal=None):
+        self.temporal = temporal
         if early_reflex and (not dual or memory_s != 3.5):
             raise ValueError("Early reflex requires dual LIF with 3.5 s memory")
         self.deadband_cn = 18 if early_reflex else 28
@@ -117,7 +126,7 @@ class TimedReflex:
         self.last = None
 
     def new_candidate(self):
-        candidate = Candidate(dual=self.dual)
+        candidate = Candidate(dual=self.dual, temporal=self.temporal)
         candidate.deadband_cn = self.deadband_cn
         if self.rise_N is not None:
             if not self.dual or not 1.0 <= self.rise_N <= 3.5:
@@ -135,6 +144,8 @@ class TimedReflex:
         return dict(
             **(dict(dendrite=self.net.dendrite.tolist(), soma=self.net.v.tolist())
                if self.dual else {}),
+            **(dict(gate_voltage=self.net.gate.pre_reset, gate_tick=self.net.gate.tick-1)
+               if self.net.gate is not None else {}),
             sensory=spikes.astype(int).tolist(),
             event=event,
             drive=drive.tolist(),
