@@ -1,5 +1,6 @@
 """Start the opt-in study in an already provisioned, idle Docker twin."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,18 @@ from manage import GENERATED, TWIN, compose_command  # noqa: E402
 
 
 def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--archive", type=Path, help="Completed grasp collection directory")
+    args = p.parse_args()
     state = json.loads((GENERATED / "compose-state.json").read_text())
+    state["CYLINDER_ARCHIVE"] = ""
+    if args.archive:
+        folder = args.archive.resolve()
+        if folder.parent != (ROOT / "data/grab-cylinder").resolve():
+            p.error("Choose a session directly under data/grab-cylinder")
+        if not json.loads((folder / "archive.json").read_text())["examples"]:
+            p.error("This session has no verified grasps")
+        state["CYLINDER_ARCHIVE"] = folder.name
 
     def get(port, path):
         with urlopen(
@@ -22,8 +34,13 @@ def main():
             return json.load(r)
 
     info = get("MONITOR", "/api/status")
+    finished = (
+        info["owner"] == "Simulation study"
+        and info["sim_time_s"] == 6.5
+        and not any(info["rate_steps_s"])
+    )
     if (
-        info["owner"]
+        (info["owner"] and not finished)
         or info["fault"]
         or any(info["position_steps"])
         or get("EXPERIMENT", "/status")["state"] != "ready"

@@ -1,0 +1,255 @@
+# Cylinder grasp
+
+The [digital twin](../../digital-twin/README.md) supplies the viewer, scene format,
+virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
+supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
+provides the fitted material law. This study runs in simulation only.
+
+## Compare grasps on Kole
+
+Open the [shared viewer](https://kole.mechse.illinois.edu:8443/). In **Cylinder
+grasp**, choose **Play all approaches** or start from **End A**, **Middle** or
+**End B**. Each run starts from the same unloaded arm state. The labels refer
+to the first sustained contact along the cylinder's axis. End A is toward
+negative local Z. The three approaches can produce similar final wraps.
+
+**Exit study to twin controls** restores the standard simulator and leaves
+the cylinder in place. The study reserves virtual motors and blocks experiment
+uploads and manual control. It exits after five minutes without a connected
+viewer. Standard deployment removes the study override.
+
+## Collect one cylinder
+
+Use Python 3.11, the [numerical dependencies](../../numeric-rigidlink/requirements.txt),
+C++17 and the [provisioned VFP fit](../../digital-twin/README.md#switch-arm-models).
+Run from the repository root. Only the Gymnasium interface needs the extra
+package in [requirements.txt](requirements.txt).
+
+```sh
+uv pip install --python .venv/bin/python -r research/grab-cylinder/requirements.txt
+.venv/bin/python research/grab-cylinder/collect.py
+.venv/bin/python research/grab-cylinder/collect.py --scene path/to/scene.json
+```
+
+The default scene uses seed 47, selected from an underhand approach sector.
+[collect.py](collect.py) prints its new private directory under
+`data/grab-cylinder/`. Its own `--seed` controls the search. Supply a twin
+scene with one contact-enabled cylinder to change the target. The planner
+starts a fresh archive for each pose and size. No learned weights are needed.
+
+On a host with a running Docker twin, the collector can use the same image,
+mounts and provisioned fit without touching the viewer. The following command
+adds one writable output directory to a separate offline container.
+
+```sh
+mkdir -p data/grab-cylinder
+image=$(docker inspect -f '{{.Image}}' digital-twin-twin-1)
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  --volumes-from digital-twin-twin-1:ro \
+  --mount "type=bind,source=$PWD/data/grab-cylinder,target=/repo/data/grab-cylinder" \
+  --entrypoint python "$image" -Bu /repo/research/grab-cylinder/collect.py
+```
+
+For playback, set `session` to the host directory of a completed collection.
+Save any current scene or replay first. The launcher checks that the twin is
+idle or has finished the previous study and recreates the services with
+their existing images and ports.
+
+```sh
+session=data/grab-cylinder/SESSION
+python3 research/grab-cylinder/launch.py --archive "$session"
+```
+
+Without `--archive` the launcher plays the original example twice and pauses
+on the third hold. Choose **Continue to release** or **Replay grasp and release**.
+
+## How the search preserves choices
+
+Each episode specifies a bend in the base XY plane at 0.9, 1.55 and 2.15 s.
+Each vector pulls up to two adjacent guides above the simulated baseline.
+The arm holds the last command to 3.4 s and unloads by 6.5 s. An optional
+fourth action can add a counterbend during release. Collection uses passive
+release. Each trajectory starts with reset material memory and retains that
+memory across the entire motion.
+
+The collector uses MAP-Elites, a quality-diversity search. It evaluates five
+batches of 384 dynamic trials at 240 Hz by default.
+
+1. Sample bends around the cylinder bearing, including sweeps across the
+   bearing. Keep all simulation results, including misses.
+2. Check sustained enclosure and release. Label the first link to bear over
+   0.08 N if it stays in side contact for 50 ms. Divide the cylinder into
+   three equal thirds by this contact's axial position. Pair that third with
+   the guide carrying the greatest integrated tension in the first 0.9 s.
+3. Rank only within each of the 18 possible combinations. Favor more loaded
+   links and a larger minimum arc up to 200°. Penalize high peak tendon
+   tension, high tip speed and holds close to the caps. Keep six candidates
+   per combination. When there are winners, draw three quarters of the next
+   batch by uniformly selecting occupied combinations and perturbing their
+   best motions. The remaining quarter explores new motions.
+4. Test ranked candidates again at 480 and 960 Hz. Keep the first per
+   combination that still passes with the same first link, third and guide.
+   For the viewer choose one per occupied third, preferring distinct guides.
+
+This separates where the arm first touches from how it gets there. A strong
+middle grasp cannot displace an end grasp. The search can leave combinations
+empty. A match counts as a distinct approach, without implying a different
+winding direction, different stable equilibrium or independent test of
+generalization.
+
+## Train or replay in Gymnasium
+
+[Gymnasium](gym_env.py) exposes a four-step, partially observed control task.
+Use the same `session` directory as above. The following example samples
+a verified sequence and checks it against the environment.
+
+```sh
+PYTHONPATH=research/grab-cylinder .venv/bin/python - "$session" <<'PY'
+import sys
+import numpy as np
+from gym_env import CylinderGraspEnv
+from repertoire import Repertoire
+
+book = Repertoire(sys.argv[1])
+batch = book.sample(np.random.default_rng(9), 1)
+env = CylinderGraspEnv(book.target)
+obs, info = env.reset(options=dict(goal=batch["zone"][0], guide=batch["guide"][0]))
+for action in batch["actions"][0]:
+    obs, reward, terminated, truncated, info = env.step(action)
+print(info["is_success"], info["touch_mm"], info["min_span_deg"])
+PY
+```
+
+- `reset(options={"target": asset})` sets one known cylinder. Use
+  `CylinderGraspEnv(randomize=True)` to sample the sector on each seeded reset.
+  Goal codes 0, 1 and 2 mean A, middle and B. The default −1 accepts any
+  grasp. Guide numbers are 1–6 in angular order, with 0 for any guide.
+- `step([x, y])` takes a normalized XY vector. The unit disk maps to 33,
+  43, 49 or 24 N of bend magnitude by phase. The corners of the action box
+  project onto that disk. Decision times are 0, 0.9, 1.55 and 3.4 s.
+  Only the last action controls release. Zero requests passive opening.
+- Observations contain the cylinder center (3, m), unit axis (3), radius
+  and length (2, m), four true simulated marker endpoints (12, m), six
+  simulated tendon loads (6, N), phase fraction (1), desired third (3)
+  and desired guide (6). Both goals use one-hot encoding or zeros for any.
+  Contact reactions and hidden material states stay outside the observation.
+- The first three rewards sum a proximity term up to 0.1 and an arc term up
+  to 0.2 each. Terminal reward is +1 for a matching success, 0 for a different
+  successful approach and −1 for failure. `info["success"]` reports the
+  physical test in simulation. `info["is_success"]` includes goal matching.
+- [Repertoire.sample](repertoire.py) draws uniformly over available thirds,
+  then available guides, then whole successful episodes. Set `elite=False`
+  to include labeled 240 Hz successes. The sampler relabels goals from the
+  trajectory that actually occurred. Keep this goal fixed for all four
+  decisions when training or executing a policy. Averaging competing first
+  actions can erase a sweep. Split evaluation by cylinder pose before
+  sampling if testing transfer.
+
+## Private data layout
+
+| File | Contents |
+|---|---|
+| `scene.json`, `settings.json` | Pose, dimensions, search seed, model fingerprint, index mapping and sample rates |
+| `episodes.npz` | Arrays of observations [N, 5, 36], actions [N, 4, 2], rewards [N, 4], success, zone, guide and elite flags |
+| `episodes.jsonl` | One row per attempt, including metrics, actions and zero-based episode ID. A zone of −1 means missing or unstable first side contact |
+| `motion-*.npz` | One batch per file with episode IDs, time, 60 Hz marker positions in m, motor positions in steps, guide tensions and modeled link reactions in N, and arc in degrees |
+| `refinement.jsonl`, `archive.json` | Higher rate checks, selected policies and viewer examples |
+| `trial-*.npz` | Full 240 Hz state, contact and command traces for the viewer examples |
+
+The fraction of successful attempts describes an adaptive collection run on
+one known pose. It cannot estimate the success rate on unseen cylinders.
+Different machines may disagree on borderline contact transitions.
+
+## Single-plan references
+
+```sh
+.venv/bin/python research/grab-cylinder/run.py
+.venv/bin/python research/grab-cylinder/run.py --slow
+.venv/bin/python research/grab-cylinder/run.py --search
+.venv/bin/python research/grab-cylinder/run.py --radius-mm 15.25
+.venv/bin/python research/grab-cylinder/run.py --radius-mm 19.25
+.venv/bin/python research/grab-cylinder/sensitivity.py
+.venv/bin/python -m unittest discover -s research/grab-cylinder
+```
+
+The cylinder center in the arm base frame is (42.76, 51.56, −87.93) mm. Its
+radius is 17.25 mm, its length is 122.21 mm, and the twin's XYZ Euler rotation
+is (63.94°, 0°, 64.86°). Its local Z axis points 26.06° above horizontal.
+The cylinder stays fixed. The experiment tests enclosure and release.
+Lifting, retention against a disturbance and marker tracking remain untested.
+
+For a new target, pass `--scene path/to/scene.json` with one contact-enabled
+**Cylinder** exported from the twin, or supply another `--seed`. Convert the
+tracked rigid body to the cylinder center and axis in the base frame first.
+Use the calibrated marker-to-cylinder transform. The scene uses mm and
+extrinsic XYZ degrees. Rotation about the cylinder axis is immaterial.
+The planner can reject a case. Exhausting its search budget does not establish
+that the cylinder is unreachable.
+
+## Single-plan search and actuation
+
+[policy.py](policy.py) resolves three time-varying bend vectors into pairs of
+adjacent unilateral tendon commands. It searches magnitudes and directions
+with a cross-entropy method. It favors sustained side contacts spread around
+the cylinder and small gaps, and penalizes end-cap approaches, large commands,
+indentation and possible self-intersection. Candidate screening drops inertia
+for speed. Final checks include inertia and release at 240, 480 and 960 Hz.
+The seed 47 policies store selected, rounded knots for immediate replay.
+The 26 s sequence has separate knots. Simply slowing the 6.5 s sequence
+changes material history and loses enclosure. No policy training is needed.
+
+The reference command passed one-at-a-time ±1 mm position and radius
+changes and ±1° rotations. A ±2 mm radius change broke the hold criterion.
+Replanning at 15.25 and 19.25 mm recovered the wrap and release in local
+simulation. The unchanged command also depends on assumed surface friction.
+
+The input is a feedforward schedule of ideal virtual motor positions at 60 Hz.
+The study uses the twin's motor mapping, quantization, delay and force-per-step
+scale, and checks travel, rate and tension limits against [pins.json](../../pins.json)
+and the model ceiling. The live session also runs the twin's virtual sensors
+and compares every streamed pose with the batch solve. It does not close a
+loop on those observations. The motor model assumes zero backlash and omits
+the PID, acceleration limits, changing transmission and slack of a real
+drive. Do not send the simulation trajectory to the robot.
+
+## Interpreting the result
+
+A loaded side contact has a modeled normal reaction above 0.08 N, gap below
+0.2 mm and at least 3 mm of margin from either cap. The contact arc unwraps
+angles around the cylinder in link order. It spans the outermost loaded
+points and can include gaps. The acceptance test requires all of the following.
+
+- Throughout 2.4–3.4 s, at least three loaded links and an arc over 180°.
+- Under 0.6 mm peak modeled indentation and positive center spacing after
+  subtracting radii for pairs at least three links apart.
+- Throughout 6.0–6.5 s, zero modeled normal reaction and over 5 mm clearance.
+
+Multiply these times by four for the slow case. A clear arm can retain a bend.
+The spacing test is a proxy. The solver does not resolve self-collisions.
+The reported forces come from the contact solve, independently of tendon
+tensions. No contact force has been measured.
+
+[dynamics.cpp](dynamics.cpp) retains the VFP memory, plastic flow, tendon
+routing and joint friction update. [contact.hpp](contact.hpp) adds a
+linearized backward Euler inertia solve and projected unilateral contact with
+Coulomb friction. It uses effective link weights and cylindrical inertia,
+the convex envelope of the printed link rings, flat cylinder ends and one
+contact per link. The numerical normal stiffness is 20 kN/m and the example
+surface friction coefficient is 0.4. Both need physical calibration.
+The stock free-space VFP preset is unchanged. The study tests agreement with
+it by disabling inertia and contact.
+
+The live case uses the December 20 final-transfer fit provisioned on Kole.
+Two optional sensitivity checks require separate private files locally.
+
+- `--fit transmission` uses the locked transmission-v1 update.
+- `--fit profile` uses the December 21 L2 profile with lowest training loss
+  in the yield sweep. The fit covers small motions. A large curl extrapolates
+  well outside that evidence. It stays curled after unloading, so the
+  reference sequence adds an opposing tendon pulse to open the arm.
+
+Each result contains the scene, selected vectors and acceptance metrics,
+plus the 240 Hz trace of endpoint positions in metres, XYZW orientations,
+contact locations, normals, gaps, model reactions, tendon tensions and
+the 60 Hz virtual motor commands. Tests at three timesteps check numerical
+sensitivity. The same profile and reset state underlie all three.

@@ -1,13 +1,17 @@
 """Optional, simulated-only session in the existing digital twin viewer."""
 
 from threading import Event
+from queue import SimpleQueue
+import os
 import json
 import logging
 import time
 
 import numpy as np
-from policy import DEMO, FPS, observe, passed, run, schedule, summary
-from target import sample
+from policy import DEMO, FPS, observe, run, schedule
+from repertoire import Repertoire
+from task import ZONES, decode, evaluate
+from target import ROOT, sample
 from plant import Arm
 from environment import scene_data
 from instrumentation import Plant
@@ -47,18 +51,41 @@ class ContactArm(VFP):
         q[:, :3] -= rotate(self.ends[:, 3:], self.offset)
 
 
+def prepare(archive, motor):
+    """Re-solve the selected policies on this host before occupying the viewer."""
+    if archive:
+        book = Repertoire(archive)
+        target = book.target
+        labels = {r["id"]: r for r in book.archive["winners"]}
+        plans = [
+            (decode(book.data["actions"][i]), labels[i])
+            for i in book.archive["examples"]
+        ]
+    else:
+        target, plans = sample(47), [(DEMO, None)]
+    playlist = []
+    for plan, reference in plans:
+        preview = run(target, plan, motor=motor)
+        report = evaluate(target, preview)
+        if not report["success"] or (
+            reference
+            and any(report[k] != reference[k] for k in ("zone", "guide", "link"))
+        ):
+            raise RuntimeError(f"Wrap verification failed: {report}")
+        logging.info("Cylinder verification %s", json.dumps(report))
+        playlist.append((report, preview, *schedule(plan, motor)))
+    return target, playlist
+
+
 def trial(view, editor, display, selector, base, stopping, process_board):
-    target = sample(47)
+    archive = os.environ.get("CYLINDER_ARCHIVE")
+    folder = ROOT / "data/grab-cylinder" / archive if archive else None
+    target, playlist = prepare(folder, base.settings)
     # Install the same scene on the ordinary twin for return to manual mode.
     editor.command(dict(action="load", scene=scene_data([target])), False)
-    preview = run(target, DEMO, motor=base.settings)
-    report = summary(preview)
-    if not passed(report):
-        raise RuntimeError(f"Wrap verification failed: {report}")
-    logging.info("Cylinder verification %s", json.dumps(report))
     robot = ContactArm(target)
     model = Plant(robot, base.settings, base.motor_mapping)
-    positions, rates = schedule(DEMO, base.settings)
+    report, preview, positions, rates = playlist[0]
     server = view.server
     mocap, shared = display.mocap, display.shared
     view.robot = mocap.robot = robot
@@ -72,11 +99,24 @@ def trial(view, editor, display, selector, base, stopping, process_board):
     view.view_zoom.value = 1.55
     view.reset_view()
     panel = server.gui.add_folder("Cylinder grasp", order=-2000)
-    leave, restart = Event(), Event()
+    leave, requests = Event(), SimpleQueue()
+    order = list(range(len(playlist)))
+    upcoming = order[1:] if archive else [0, 0]
     with panel:
         status = server.gui.add_markdown("Preparing simulated arm…")
-        play = server.gui.add_button("Replay grasp and release", color="green")
-        play.on_click(lambda _: restart.set())
+        if archive:
+            server.gui.add_button("Play all approaches", color="green").on_click(
+                lambda _: requests.put(order.copy())
+            )
+            for i, (r, *_) in enumerate(playlist):
+                part = "tip" if r["link"] == 20 else f"link {r['link']}"
+                server.gui.add_button(f"{ZONES[r['zone']]} · {part} first").on_click(
+                    lambda _, index=i: requests.put([index])
+                )
+        else:
+            server.gui.add_button("Replay grasp and release", color="green").on_click(
+                lambda _: requests.put([0])
+            )
         release = server.gui.add_button("Continue to release", visible=False)
         release.on_click(lambda _: setattr(view.paused, "value", False))
         server.gui.add_markdown(
@@ -98,9 +138,9 @@ def trial(view, editor, display, selector, base, stopping, process_board):
     view.paused.value = False
     final_hold = round(3.3 * FPS)
     cycles = 0
-    automatic = True
+    pause_third = not archive
     deadline = time.monotonic()
-    wait_until = deadline + 3
+    wait_until = deadline + (12 if archive else 3)
     last_client = deadline
     last_update = 0.0
     last_sim = 0.0
@@ -114,12 +154,14 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                 break
             process_board()
             editor.process(True)
-            if restart.is_set() or (
-                robot.frame == len(positions) and automatic and now >= wait_until
+            requested = not requests.empty()
+            if requested or (
+                upcoming and robot.frame == len(positions) and now >= wait_until
             ):
-                if restart.is_set():
-                    automatic = False
-                    restart.clear()
+                while not requests.empty():
+                    upcoming = requests.get()
+                    pause_third = False
+                report, preview, positions, rates = playlist[upcoming.pop(0)]
                 robot.reset()
                 model.reset()
                 mocap.pending.clear()
@@ -147,15 +189,17 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                         len(server.get_clients()),
                         (np.flatnonzero(robot.normal > 0.08) + 1).tolist(),
                     )
-                    if automatic and cycles >= 2:
+                    if pause_third and cycles >= 2:
                         view.paused.value = True
-                        automatic = False
+                        pause_third = False
                 if robot.frame == len(positions):
                     cycles += 1
                     logging.info(
-                        "Cylinder cycle %d released, all %d frames matched",
+                        "Cylinder cycle %d released, all %d frames matched, %s, guide %d",
                         cycles,
                         robot.frame,
+                        ZONES[report["zone"]],
+                        report["guide"],
                     )
                     wait_until = now + 1.5
             mocap.update(now)
@@ -182,6 +226,8 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                     else "Unloading"
                 )
                 status.content = (
+                    f"**{ZONES[report['zone']]}** · Initial guide {report['guide']}  \n"
+                    f"First touch · Link {report['link']} at {report['touch_mm']:+.1f} mm  \n"
                     f"**{phase}** · {t:.2f} s  \n"
                     f"Loaded links **{active.sum()}** · Contact arc **{span:.0f}°**"
                 )

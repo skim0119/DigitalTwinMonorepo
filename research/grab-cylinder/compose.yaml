@@ -2,5 +2,8 @@
 services:
   twin:
     entrypoint: ["python", "-Bu", "/repo/research/grab-cylinder/show.py"]
+    environment:
+      CYLINDER_ARCHIVE: "${CYLINDER_ARCHIVE:-}"
     volumes:
       - ../research/grab-cylinder:/repo/research/grab-cylinder:ro
+      - ../data/grab-cylinder:/repo/data/grab-cylinder:ro
