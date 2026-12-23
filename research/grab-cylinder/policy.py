@@ -9,9 +9,11 @@ from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
 from spirob.twin_config import load_settings, motor_mapping
 
-# Three vectors (magnitude N, direction in the base XY plane in degrees).
-# Best stable branch for the seeded milestone, also usable without a search.
+# Magnitude in N and direction in the base XY plane in degrees. These are
+# reference solutions for seed 47. An optional fourth vector actively opens.
 DEMO = np.array([[13.2, 45.0], [27.9, 66.8], [45.5, 21.2]])
+SLOW = np.array([[0.0, 0.0], [33.54, 34.17], [43.64, 17.83]])
+PROFILE_DEMO = np.vstack((DEMO, [19.0, 216.0]))
 TIMES = np.array([0, 0.2, 0.9, 1.55, 2.15, 3.4, 4.9, 6.5])
 FPS = 60
 MAPPING = motor_mapping(ROOT / "experiment-runner/experiment_runner/config.ini")
@@ -21,17 +23,24 @@ MOTOR = load_settings(ROOT / "digital-twin/settings.json")["motor"]
 
 def tendons(vectors, time):
     """Resolve each desired bend between adjacent, pull-only guide directions."""
-    magnitude, direction = np.asarray(vectors).T
+    vectors = np.asarray(vectors)
+    if vectors.shape not in ((3, 2), (4, 2)):
+        raise ValueError("Expected three bend vectors and an optional release vector")
+    magnitude, direction = vectors.T
     distance = abs((np.arange(6) * 60 - direction[:, None] + 180) % 360 - 180)
     weights = np.sin(np.deg2rad(np.maximum(60 - distance, 0))) / np.sin(np.pi / 3)
     f = weights * magnitude[:, None]
     # A small simulated baseline, removed smoothly at the end.
-    return np.column_stack(
+    tension = np.column_stack(
         [
             np.interp(time, TIMES, [0, 0.98, *(0.98 + c), 0.98 + c[-1], 0.98, 0])
-            for c in f.T
+            for c in f[:3].T
         ]
     )
+    if len(f) == 4:
+        pulse = np.interp(time, [4.3, 5.05, 5.8], [0, 1, 0])
+        tension += pulse[:, None] * f[3]
+    return tension
 
 
 def schedule(vectors, motor=MOTOR, *, slow=False):
@@ -205,9 +214,13 @@ def search(target, *, seed=9, workers=6, slow=False, fit="vfp", iterations=7):
             sd = np.maximum([1, 2], elite.std(axis=0) * 1.12)
             print(f"Round {gen + 1}   best score {candidates[0][0]:.1f}", flush=True)
     for score_value, vec in candidates[:30]:
-        if np.isfinite(score_value) and all(
+        if not np.isfinite(score_value):
+            break
+        if fit == "profile":
+            vec = np.vstack((vec, [19, vec[-1, 1] + 195]))
+        if all(
             passed(summary(run(target, vec, hz=hz, slow=slow, fit=fit), slow))
-            for hz in (240, 480)
+            for hz in (240, 480, 960)
         ):
             return vec
     raise RuntimeError("No verified wrap and release in this search budget")

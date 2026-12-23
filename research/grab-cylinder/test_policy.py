@@ -3,8 +3,19 @@ from dataclasses import replace
 
 import numpy as np
 from target import sample
-from plant import Arm, COEFFICIENTS, GUIDES, LENGTHS
-from policy import DEMO, MOTOR, MAPPING, FPS, run, summary, passed, schedule
+from plant import Arm, COEFFICIENTS, GUIDES, LENGTHS, PROFILE, TRANSMISSION
+from policy import (
+    DEMO,
+    SLOW,
+    PROFILE_DEMO,
+    MOTOR,
+    MAPPING,
+    FPS,
+    run,
+    summary,
+    passed,
+    schedule,
+)
 from show import ContactArm
 from instrumentation import Plant
 from simulation import build_simulation
@@ -56,6 +67,25 @@ class CylinderTest(unittest.TestCase):
             (replace(target, position_mm=(300, 0, 0)), 20000.0),
         ]:
             self.assertFalse(passed(summary(run(scene, DEMO, stiffness=stiffness))))
+
+    @unittest.skipUnless(COEFFICIENTS.exists(), "Private VFP fit unavailable")
+    def test_slow_and_overdamped(self):
+        for inertia in (False, True):
+            self.assertTrue(
+                passed(
+                    summary(
+                        run(sample(47), SLOW, slow=True, dynamic=inertia), slow=True
+                    )
+                )
+            )
+
+    @unittest.skipUnless(
+        all(p.exists() for p in (COEFFICIENTS, PROFILE, TRANSMISSION)),
+        "Private L2 sensitivity fits unavailable",
+    )
+    def test_active_open(self):
+        self.assertFalse(summary(run(sample(47), DEMO, fit="profile"))["released"])
+        self.assertTrue(passed(summary(run(sample(47), PROFILE_DEMO, fit="profile"))))
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Private VFP fit unavailable")
     def test_live_steps(self):
