@@ -3,7 +3,19 @@
 The [digital twin](../../digital-twin/README.md) supplies the viewer, scene format,
 virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
 supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
-provides the fitted material law. This study runs in simulation only.
+provides the fitted material law. The [physical experiment guide](RIG.md)
+connects the workstation planner to the [Pi controller](../../control_core/README.md),
+[stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
+
+## Physical collection · Work in progress
+
+Run the simulated rehearsal without connecting to any devices. For live use,
+start with [setup, limits, calibration and the operator controls](RIG.md).
+The collector requires an explicit live launch and a selected batch.
+
+~~~sh
+.venv/bin/python research/grab-cylinder/collect_rig.py --rehearse
+~~~
 
 ## Repeat a goal at preload
 
@@ -87,25 +99,14 @@ The views are framed for the inclined demo cylinder. The small end bevel,
 mount and tendon lines are visual details and have no effect on contact.
 The older Viser study archives below use a different command format.
 
-### Collection plan
+### Collection status
 
-Keep a camera-free digital twin mode through each subsequent stage.
-It should rehearse the entire experiment and supply the 3D motion for
-presentations and figures. Keep the physical and simulated logs distinct.
-
-1. Refresh a snapshot of arm markers, preload and the cylinder's calibrated
-   pose and size. Reconstruct several plausible starting states. The current
-   demo starts from a known history, so unknown plasticity remains open.
-2. Offer a web gallery ordered by differences in final posture. Use path and
-   dynamics as secondary criteria. Show attempts and predicted reliability.
-   Re-solve after speed changes. Include matched slow and dynamic motions.
-3. Once the operator selects goals, schedule repeats, releases and returns
-   to preload without interactive decisions. Report expected completion time
-   and retain failed trials. Recheck the observed state before each attempt.
-4. For hardware, integrate a separate calibrated multicamera recorder and
-   record motor counts, measured and target tensions, mocap and synchronized
-   video. Keep the auxiliary contact channel strictly for later labeling.
-   Verify the archive before the next placement.
+The [terminal collector](RIG.md) supports a registered marker snapshot, goal
+selection, repeated searches, integrated release, synchronized recording and
+verified archiving. The independent noisy twin above remains the source for
+the presentation videos. The initial material estimate, tracking performance
+and actual grasp outcomes still require hardware validation. A web gallery
+and online state estimation remain future work.
 
 ## Grab again from the released shape
 

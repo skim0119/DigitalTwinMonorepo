@@ -107,6 +107,8 @@ def native():
         lib = ct.CDLL(str(out))
     lib.system_bytes.restype = ct.c_size_t
     lib.start.argtypes = [ct.c_void_p] * 2
+    lib.rest_curvature.argtypes = [ct.c_void_p] * 2
+    lib.rest_curvature.restype = None
     lib.step.argtypes = (
         [ct.c_void_p] * 6
         + [ct.c_int, ct.c_int, ct.c_double, ct.c_int]
@@ -138,6 +140,13 @@ class Arm:
 
     def reset(self):
         self.lib.start(self.state, np.zeros(6).ctypes.data_as(ct.c_void_p))
+
+    def reset_curved(self, local_rotations):
+        a = np.ascontiguousarray(local_rotations, dtype="d")
+        if a.shape != (len(LENGTHS) - 1, 3) or not np.isfinite(a).all():
+            raise ValueError("Expected one local rotation vector per joint")
+        self.reset()
+        self.lib.rest_curvature(self.state, a.ctypes.data_as(ct.c_void_p))
 
     def fork(self):
         """Branch a prediction without changing this arm. System owns no pointers."""

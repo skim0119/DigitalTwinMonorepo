@@ -1,0 +1,291 @@
+"""Exercise the physical session contract without a network or motor device."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+import sys
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+
+import rig
+import pi_run
+from collect_rig import TestController, TestTime, exchange
+from index_session import index, nearest
+from playback import Playback, Halt, table
+from rig_plan import scene, fixture, rest_fit, Program
+from target import axis
+
+
+def make_job():
+    cfg, snap = fixture()
+    cfg.update(rounds=1, goals=[cfg["goals"][0]])
+    t = np.full((125, 6), rig.PRELOAD)
+    t[:, 0] += np.interp(np.arange(len(t)), [0, 20, 40, 60], [0, 0.4, 0.4, 0])
+    return dict(
+        schema="grab-cylinder/1",
+        session=str(uuid4()),
+        setup=str(uuid4()),
+        config=cfg,
+        units="kgf_motor_order",
+        mapping=rig.motor_order(),
+        geometry=rig.geometry(snap["bodies"], cfg),
+        snapshot=snap,
+        targets=t.tolist(),
+        rate=rig.RATE,
+        trials=[
+            dict(
+                uuid=str(uuid4()),
+                goal_id=str(uuid4()),
+                goal=cfg["goals"][0],
+                repetition=1,
+                start=0,
+                hold=20,
+                release=40,
+                stop=len(t),
+                prediction=dict(wrapped=False, admissible=True, rest={"ready": True}),
+            )
+        ],
+    )
+
+
+class TestRig(unittest.TestCase):
+    def setUp(self):
+        self.job = make_job()
+        self.ctrl = TestController()
+        self.clock = TestTime()
+        self.runner = Playback(
+            self.job, self.ctrl, lambda: self.job["geometry"], lambda: None, self.clock
+        )
+
+    def test_registration(self):
+        cfg, s = fixture()
+        cfg["center_in_body_mm"] = [10, 0, 0]
+        cfg["axis_in_body"] = [1, 0, 0]
+        s["bodies"][cfg["cylinder"]][3:] = [0, 0, 2**-0.5, 2**-0.5]
+        geom = rig.geometry(s["bodies"], cfg)
+        np.testing.assert_allclose(geom["center_mm"], [50, 65, -100], atol=1e-9)
+        np.testing.assert_allclose(axis(scene(cfg, geom)), [0, 1, 0], atol=1e-8)
+        geom["markers_mm"]["arm_tip"] = [25, 8, -267]
+        with self.assertRaisesRegex(ValueError, "Rest fit"):
+            rest_fit(cfg, geom)
+        geom["markers_mm"]["arm_tip"] = [25, 8, -258]
+        angles, error = rest_fit(cfg, geom)
+        self.assertGreater(abs(angles).max(), 0.001)
+        self.assertLess(error, 1.0)
+        self.assertEqual(rig.radius("arm_cyl_30mm"), 30)
+
+    def test_feasible_ramp_before_solving(self):
+        cfg = self.job["config"]
+        cfg.update(target_limit_kgf=1.5, trip_kgf=2, slew_kgf_s=0.7, speed=0.8)
+        p = Program(cfg, self.job["geometry"])
+        from policy import MOTOR
+
+        a = (
+            p.commands(None, np.array([45, 200, 1, 1, 180, 1, 180, 49, 60]))
+            * MOTOR["force_kgf_per_step"]
+        )
+        self.assertGreater(p.stretch, 1)
+        self.assertEqual(len(a), p.grab)
+        self.assertAlmostEqual(a[-1, 2], 1.5)
+        self.assertAlmostEqual(a[-1, 0], 0.1)
+        self.assertLessEqual(abs(np.diff(a, axis=0)).max() * 60, 0.700001)
+
+    def test_wire_validation(self):
+        for key, value in (
+            ("rate", 15),
+            ("units", "steps"),
+            ("session", "../output"),
+            ("mapping", list(range(6))),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                rig.validate(dict(self.job, **{key: value}))
+        for idx, value in ((-1, 0.11), (25, 0.9), (10, float("nan")), (30, 7)):
+            bad = deepcopy(self.job)
+            bad["targets"][idx][0] = value
+            with self.assertRaises(ValueError):
+                rig.validate(bad)
+        with self.assertRaises(ValueError):
+            rig.check_config(rig.profile())
+
+    def test_force_order_complete_attempt(self):
+        self.assertEqual(self.runner.execute(), "complete")
+        self.assertTrue(self.ctrl.stopped)
+        self.assertEqual(len(self.runner.completed), 1)
+        t = list(table(self.job, self.runner))[0]
+        self.assertEqual(t["status"], "completed")
+        self.assertIsNone(t["grasp_outcome"])
+        self.assertAlmostEqual(self.runner.log[30]["target_kgf"][0], 0.5)
+        self.assertEqual(self.runner.log[-1]["target_kgf"], [0.1] * 6)
+        self.assertIn("motor_steps", self.runner.log[-1])
+        self.assertGreater(t["events_ns"]["release"], t["events_ns"]["hold"])
+
+    def test_preflight_no_motion(self):
+        self.runner.preflight()
+        self.assertEqual(self.ctrl.sent, 0)
+        self.ctrl.loads[0] = 0.3
+        with self.assertRaises(Halt):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 0)
+        self.assertTrue(self.ctrl.stopped)
+
+    def test_shifted_start_rejected(self):
+        pose = deepcopy(self.job["geometry"])
+        pose["markers_mm"]["arm_tip"][0] += 8
+        self.runner.read_pose = lambda: pose
+        with self.assertRaises(ValueError):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 0)
+
+    def test_force_trip(self):
+        def action():
+            if self.ctrl.sent == 15:
+                self.ctrl.loads[3] = self.job["config"]["trip_kgf"]
+
+        self.runner.action = action
+        with self.assertRaises(Halt):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 15)
+        self.assertTrue(self.ctrl.stopped)
+        self.assertEqual(list(table(self.job, self.runner))[0]["status"], "partial")
+
+    def test_release_on_request(self):
+        self.runner.action = lambda: "release" if self.ctrl.sent == 22 else None
+        self.assertEqual(self.runner.execute(), "released")
+        self.assertEqual(self.runner.log[-1]["target_kgf"], [0.1] * 6)
+        self.assertEqual(self.runner.completed, [])
+        self.assertTrue(self.ctrl.stopped)
+
+    def test_operator_loss(self):
+        self.runner.action = lambda: "stop" if self.ctrl.sent == 15 else None
+        with self.assertRaises(Halt):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 15)
+
+    def test_stream_delay(self):
+        def action():
+            if self.ctrl.sent == 15:
+                self.clock.sleep(0.15)
+
+        self.runner.action = action
+        with self.assertRaises(Halt):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 15)
+
+    def test_stale_pose(self):
+        m = pi_run.MotionCapture()
+        m.frames = [
+            dict(
+                monotonic_ns=time.monotonic_ns(), bodies=self.job["snapshot"]["bodies"]
+            )
+        ] * 2
+        names = rig.required(self.job["config"])
+        m.changed = {k: time.monotonic_ns() for k in names}
+        m.recent(names)
+        m.changed["arm_tip"] -= int(5e8)
+        with self.assertRaisesRegex(RuntimeError, "arm_tip"):
+            m.recent(names)
+
+    def test_alignment(self):
+        times = [1000, 3000, 8000]
+        self.assertEqual(
+            [i for i, _ in nearest(times, [0, 2999, 3100, 8100])], [0, 1, 1, 2]
+        )
+        self.assertAlmostEqual(nearest(times, [3100])[0][1], -0.0001)
+        self.assertEqual(nearest([], [10]), [("", "")])
+
+    def test_transport(self):
+        # Real local pipes, heartbeat and a simulated remote status line.
+        cmd = [
+            sys.executable,
+            "-u",
+            "-c",
+            'import json,sys; j=json.loads(sys.stdin.buffer.readline()); assert sys.stdin.buffer.read(1)==b"."; '
+            'print(\'@{"phase":"preflight","remaining":1,"trial":0}\'); '
+            'print(json.dumps(dict(status="checked",session=j["session"])))',
+        ]
+        with patch("collect_rig.remote", return_value=cmd), redirect_stdout(StringIO()):
+            result = exchange("check", self.job)
+        self.assertEqual(result["session"], self.job["session"])
+        self.assertEqual(result["status"], "checked")
+
+    def test_pi_capture_and_failure(self):
+        class Stub:
+            def __init__(self):
+                self.worker = self.done = self
+                self.samples = []
+
+            def start(self):
+                self.samples = [(time.monotonic(), dict(raw=900, kg=999.0))]
+
+            def close(self):
+                pass
+
+            def join(self):
+                pass
+
+            def set(self):
+                pass
+
+        snap = self.job["snapshot"]
+        snap["monotonic_ns"] = time.monotonic_ns()
+        mocap = SimpleNamespace(
+            worker=Stub(),
+            done=Stub(),
+            frames=[snap],
+            snapshot=lambda names: snap,
+            recent=lambda names: snap,
+        )
+        for mode, fail_at in (("execute", None), ("check", None), ("execute", 5)):
+            ctrl = TestController()
+            with (
+                TemporaryDirectory() as tmp,
+                patch("pi_run.open_controller", return_value=ctrl) as factory,
+                patch("experiment_runner.auxiliary.Auxiliary", Stub),
+            ):
+                if snap.get("synthetic"):
+                    report = pi_run.run_capture(
+                        self.job, mocap, lambda: None, Path(tmp), mode
+                    )
+                    self.assertEqual(report["status"], "failed")
+                    factory.assert_not_called()
+                    snap.pop("synthetic")
+                report = pi_run.run_capture(
+                    self.job,
+                    mocap,
+                    lambda: "stop" if ctrl.sent == fail_at else None,
+                    Path(tmp),
+                    mode,
+                )
+                self.assertTrue(ctrl.stopped)
+                self.assertEqual(
+                    report["status"],
+                    "stopped"
+                    if fail_at
+                    else "checked"
+                    if mode == "check"
+                    else "complete",
+                    report,
+                )
+                self.assertTrue((Path(tmp) / "auxiliary.jsonl").is_file())
+                if mode == "check":
+                    self.assertEqual(ctrl.sent, 0)
+                else:
+                    folders = index(Path(tmp), Path(tmp) / "index")
+                    lines = (folders / "alignment.csv").read_text().splitlines()
+                    self.assertEqual(len(lines), ctrl.sent + 1)
+                    self.assertIn(
+                        self.job["trials"][0]["uuid"],
+                        (folders / "trials.csv").read_text(),
+                    )
+                if fail_at:
+                    self.assertEqual(ctrl.sent, fail_at)
+                    row = json.loads((Path(tmp) / "trials.jsonl").read_text())
+                    self.assertEqual(row["status"], "partial")

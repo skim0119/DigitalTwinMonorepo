@@ -13,6 +13,12 @@ extern "C" void start(System &s, const double *f) {
     j.q = j.ref = {{}, 1};
   copy_n(f, 6, s.held);
 }
+// Smooth initial curvature fitted from the measured unloaded markers.
+// Reference strain and velocity are unobserved at the first snapshot.
+extern "C" void rest_curvature(System &s, const double *r) {
+  for (int i = 0; i < N; ++i)
+    s.a[i].q = s.a[i].ref = expq({r[3*i], r[3*i+1], r[3*i+2]});
+}
 static_assert(sizeof(Cylinder) == 30 * sizeof(double));
 
 // Each input is the tension at the end of one integration step, guide order.

@@ -171,9 +171,9 @@ def recovery_cost(rest):
     )
 
 
-def cost(sim, hz, target, goal):
+def cost(sim, hz, target, goal, grab=GRAB):
     margin = limits(sim)
-    start = len(sim["poses"]) - round(3.4 * hz) if goal else len(sim["poses"])
+    start = len(sim["poses"]) - grab * (hz // FPS) if goal else len(sim["poses"])
     loss = 150 * max(0, margin["overlap_mm"] - 0.4) + 40 * max(
         0, 3 - margin["nonlocal_gap_mm"]
     )
@@ -227,62 +227,70 @@ def initial_distribution(previous, goal):
     return mean, [3, 13, 0.4, 7, 42, 7, 24, 3, 12]
 
 
-def search(pool, models, history, previous, goal, seed, rounds=5):
+def search(pool, models, history, previous, goal, seed, rounds=5, program=None):
     """Screen at 60 Hz, then rank finalists using full-rate perturbed predictions."""
     mean, sd = initial_distribution(previous, goal)
+    build = commands if program is None else program.commands
+    grab = GRAB if program is None else program.grab
+    offset = 0 if program is None else program.azimuth
+    for k in (1, 4, 6, 8):
+        mean[k] += offset
     rng = np.random.default_rng(seed)
     elite = []
     arm = models[0]
 
     def screen(row):
         try:
-            steps = commands(previous, row, goal is None)
+            steps = build(previous, row, goal is None)
             f = forces(steps, history)
             sim = trace(arm.fork(), f, HZ // FPS)
-            return cost(sim, FPS, arm.target, goal)
+            return cost(sim, FPS, arm.target, goal, grab)
         except (ValueError, RuntimeError):
             return np.inf, False
 
+    # Slower trajectories cost more integration steps per sample.
+    size = 80 if program is None else max(16, round(80 / program.stretch))
+    keep = max(4, size // 8)
     for _ in range(rounds if goal else 2):
-        rows = rng.normal(mean, sd, (80, 9))
+        rows = rng.normal(mean, sd, (size, 9))
         cols = [0, 2, 3, 5, 7]
         rows[:, cols] = np.clip(
             rows[:, cols], [34, 0.2, 1, 4, 30], [48, 2.2, 30, 43, 49]
         )
-        rows[:, 1] = np.clip(rows[:, 1], 155, 298)
+        rows[:, 1] = np.clip(rows[:, 1], 155 + offset, 298 + offset)
         rows[:, 2] = np.rint(rows[:, 2] * FPS) / FPS
         elite.extend(zip(pool.map(screen, rows), rows))
         elite.sort(key=lambda pair: pair[0][0])
-        top = np.stack([row for _, row in elite[:10]])
+        top = np.stack([row for _, row in elite[:keep]])
         mean = top.mean(0)
         sd = np.maximum([1, 4, 0.12, 2, 9, 1, 4, 1, 2], top.std(0) * 1.15)
-        if elite[0][0][0] < 13 and any(ok for (_, ok), _ in elite[:10]):
+        if elite[0][0][0] < 13 and any(ok for (_, ok), _ in elite[:keep]):
             break
 
     def refine(row):
-        steps = commands(previous, row, goal is None)
+        steps = build(previous, row, goal is None)
         f = forces(steps, history)
         scores = []
         for model in models:
             sim = trace(model.fork(), f)
-            loss, allowed = cost(sim, HZ, model.target, goal)
+            loss, allowed = cost(sim, HZ, model.target, goal, grab)
             if not allowed:
                 return np.inf
             scores.append(loss)
         return float(0.7 * scores[0] + 0.3 * max(scores))
 
-    finalists = [row for (_, ok), row in elite if ok][:10]
+    finalists = [row for (_, ok), row in elite if ok][:keep]
     ranked = sorted(
         zip(pool.map(refine, finalists), finalists), key=lambda pair: pair[0]
     )
     if not ranked or not np.isfinite(ranked[0][0]):
         return None, None, dict(candidates=len(elite), cost=np.inf)
     score, best = ranked[0]
-    steps = commands(previous, best, goal is None)
+    steps = build(previous, best, goal is None)
     return steps, best, dict(candidates=len(elite), cost=score)
 
 
-def plan(target, goals, pool, seed=8):
+def plan(target, goals, pool, seed=8, program=None):
     if not goals:
         raise ValueError("At least one grasp goal is required")
     # Prediction ensemble. No access to execution perturbations or future measurements.
@@ -290,9 +298,13 @@ def plan(target, goals, pool, seed=8):
         Arm(replace(target, friction=target.friction * scale))
         for scale in (1.0, 0.99, 1.01)
     ]
+    grab = GRAB if program is None else program.grab
     timeline = WARM
     for model in models:
-        model.advance(inputs(WARM, MOTOR, HZ))
+        if program is None:
+            model.advance(inputs(WARM, MOTOR, HZ))
+        else:
+            program.initialize(model)
     previous, trials = None, []
     for i, goal in enumerate([*goals, None]):
         options, count = [], 0
@@ -305,6 +317,7 @@ def plan(target, goals, pool, seed=8):
                 goal,
                 seed + i + retry,
                 rounds=8 if retry else 5,
+                program=program,
             )
             count += info["candidates"]
             if step is None:
@@ -315,7 +328,7 @@ def plan(target, goals, pool, seed=8):
                 for m in models
             )
             options.append((matched, info["cost"], step, row))
-            if matched:
+            if matched or (program is not None and program.stretch >= 3):
                 break
         if not options:
             raise RuntimeError("No clear return to preload within the search budget")
@@ -326,7 +339,7 @@ def plan(target, goals, pool, seed=8):
         for model in models:
             model.advance(f)
         timeline = np.vstack((timeline, step))
-        boundary = len(timeline) - (GRAB if goal else 0)
+        boundary = len(timeline) - (grab if goal else 0)
         if previous is not None:
             trials[-1].update(stop=boundary, counterbend=row[:3].tolist())
         if goal:
@@ -334,8 +347,8 @@ def plan(target, goals, pool, seed=8):
             trials.append(
                 dict(
                     start=boundary,
-                    hold=boundary + GRAB - HOLD,
-                    release=boundary + GRAB,
+                    hold=boundary + grab - HOLD,
+                    release=boundary + grab,
                     vectors=vectors.tolist(),
                     **search_info,
                 )
