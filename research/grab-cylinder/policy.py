@@ -94,7 +94,10 @@ def inputs(steps, motor, hz):
         raise ValueError("Use a multiple of 60 Hz and a zero-backlash motor model")
     delay = int(np.ceil(motor["command_delay_s"] * FPS))
     applied = np.pad(steps[:, MAPPING], ((delay + 1, 0), (0, 0)))[: len(steps) + 1]
-    applied *= motor["force_kgf_per_step"] * NEWTONS_PER_KGF
+    # Match Plant.advance's two conversions exactly. Changing the rounding
+    # order can select a different active contact during the unwind.
+    applied *= motor["force_kgf_per_step"]
+    applied *= NEWTONS_PER_KGF
     fraction = (np.arange(1, hz // FPS + 1) / (hz // FPS))[None, :, None]
     return (
         applied[:-1, None, :] + np.diff(applied, axis=0)[:, None, :] * fraction
