@@ -1,0 +1,99 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from importlib.util import find_spec
+import unittest
+
+import numpy as np
+from opposite import case, PLANS
+from plant import Arm, COEFFICIENTS
+from policy import FPS, MAPPING, MOTOR, rollout
+from rest import Move, assess, idle, pulse, rest_info, solve
+from rest_demo import WAIT, replay
+from show import ContactArm, progress
+from task import encode
+from instrumentation import Plant
+
+
+@unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
+class RestTest(unittest.TestCase):
+    def test_rest_requires_idle_motion_and_clearance(self):
+        arm = Arm(case())
+        sim = rollout(arm, idle(1))
+        self.assertGreater(rest_info(sim, arm.hz)["gap_mm"], 5)
+        for key, value in (
+            ("steps", 1),
+            ("forces_n", 1),
+            ("gap_mm", 2),
+            ("normal_n", 1),
+            ("separation_mm", 0),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bad = {**sim, key: sim[key].copy()}
+                bad[key][-1] = value
+                rest_info(bad, arm.hz)
+        sim["poses"][-20, -1, 0] += 0.004
+        with self.assertRaisesRegex(ValueError, "moving"):
+            rest_info(sim, arm.hz)
+        with self.assertRaises(ValueError):
+            pulse(100, 90, 1)
+
+    def test_plan_and_stream_two_grabs(self):
+        target = case()
+        arm = Arm(target)
+        first = Move(-1, PLANS[-1])
+        history = np.vstack((WAIT, first.commands(), WAIT))
+        prior = rollout(arm, history)
+        info = rest_info(prior, arm.hz)
+        self.assertGreater(np.linalg.norm(info["markers_mm"][-1][:2]), 50)
+        before = arm.state.raw
+        failed = rollout(arm.fork(), Move(1, PLANS[1]).commands())
+        self.assertFalse(assess(target, failed, arm.hz, 1)["success"])
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertIsNone(solve([arm], info, 1, pool, rounds=0))
+            solution = solve([arm], info, 1, pool)
+        self.assertEqual(arm.state.raw, before)
+        self.assertIsNotNone(solution)
+        second = Move(**solution["move"])
+        self.assertIsNotNone(second.clear)
+        sim = rollout(arm, second.commands())
+        self.assertTrue(assess(target, sim, arm.hz, 1)["success"])
+        self.assertFalse(assess(target, sim, arm.hz, -1)["success"])
+        events, full = replay(target, [dict(move=asdict(first)), solution])
+        a, b = events[1]["start"], events[1]["stop"]
+        self.assertEqual(progress(dict(events=events), a + 1)[-1], "Move clear")
+        self.assertEqual(progress(dict(events=events), b + 1)[-1], "Released")
+        np.testing.assert_array_equal(sim["poses"], full["poses"][4 * a : 4 * b])
+        robot = ContactArm(target)
+        motor = Plant(robot, MOTOR, MAPPING)
+        robot.reset()
+        motor.reset()
+        for i, steps in enumerate(full["steps"]):
+            motor.advance(i / FPS, steps)
+            np.testing.assert_allclose(
+                robot.ends, full["poses"][4 * i + 3], atol=1e-10, rtol=0
+            )
+
+        if find_spec("gymnasium"):
+            from gym_env import CylinderGraspEnv
+
+            env = CylinderGraspEnv(target, unwind=True)
+            obs, meta = env.reset(
+                options=dict(
+                    history_steps=history.astype(int), clear=second.clear, winding=1
+                )
+            )
+            self.assertEqual(meta["rest"], info)
+            self.assertTrue(meta["clear"]["entry_clear"])
+            np.testing.assert_allclose(
+                obs[17:20], full["poses"][events[1]["grip"] * 4 - 1, -1, :3], atol=1e-7
+            )
+            for action in encode(second.vectors):
+                _, _, _, _, stats = env.step(action)
+            self.assertTrue(stats["is_success"])
+            np.testing.assert_array_equal(
+                env.segments[-1]["poses"][-1], sim["poses"][-1]
+            )
+            env.reset(options=dict(winding=-1))
+            for action in encode(PLANS[1]):
+                _, _, _, _, stats = env.step(action)
+            self.assertFalse(stats["is_success"])

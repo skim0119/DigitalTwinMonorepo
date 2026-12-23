@@ -1,6 +1,7 @@
 """One streaming study arm. No network or hardware interfaces."""
 
 import ctypes as ct
+from copy import copy
 from functools import lru_cache
 from hashlib import sha256
 import json
@@ -137,6 +138,12 @@ class Arm:
 
     def reset(self):
         self.lib.start(self.state, np.zeros(6).ctypes.data_as(ct.c_void_p))
+
+    def fork(self):
+        """Branch a prediction without changing this arm. System owns no pointers."""
+        branch = copy(self)
+        branch.state = ct.create_string_buffer(self.state.raw, len(self.state))
+        return branch
 
     def advance(self, forces, stride=1):
         f = np.asarray(forces, dtype=float)

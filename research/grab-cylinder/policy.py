@@ -21,15 +21,18 @@ PINS = json.loads((ROOT / "pins.json").read_text())
 MOTOR = load_settings(ROOT / "digital-twin/settings.json")["motor"]
 
 
-def tendons(vectors, time, *, unwind=False):
+def pulls(vectors):
     """Resolve each desired bend between adjacent, pull-only guide directions."""
-    vectors = np.asarray(vectors)
-    if vectors.shape not in ((3, 2), (4, 2)):
-        raise ValueError("Expected three bend vectors and an optional release vector")
-    magnitude, direction = vectors.T
+    magnitude, direction = np.asarray(vectors).T
     distance = abs((np.arange(6) * 60 - direction[:, None] + 180) % 360 - 180)
     weights = np.sin(np.deg2rad(np.maximum(60 - distance, 0))) / np.sin(np.pi / 3)
-    f = weights * magnitude[:, None]
+    return weights * magnitude[:, None]
+
+
+def tendons(vectors, time, *, unwind=False):
+    if np.shape(vectors) not in ((3, 2), (4, 2)):
+        raise ValueError("Expected three bend vectors and an optional release vector")
+    f = pulls(vectors)
     if unwind:
         if len(f) != 4:
             raise ValueError("Unwinding needs a fourth bend vector")
@@ -72,12 +75,24 @@ def schedule(vectors, motor=MOTOR, *, slow=False, unwind=False):
     stretch = 4 if slow else 1
     times = np.arange(1, round(TIMES[-1] * FPS * stretch) + 1) / FPS
     f = tendons(vectors, times / stretch, unwind=unwind)
+    return quantize(f, motor)
+
+
+def quantize(f, motor=MOTOR):
     scale = motor["force_kgf_per_step"] * NEWTONS_PER_KGF
     steps = np.empty_like(f)
     steps[:, MAPPING] = np.rint(f / scale)
+    return steps, checked_rates(steps, motor)
+
+
+def checked_rates(steps, motor=MOTOR):
+    scale = motor["force_kgf_per_step"] * NEWTONS_PER_KGF
+    if steps.ndim != 2 or steps.shape[1] != 6 or not len(steps):
+        raise ValueError("Expected a nonempty sequence of six motor positions")
     rate = np.diff(steps, axis=0, prepend=np.zeros((1, 6))) * FPS
     if (
         not np.isfinite(steps).all()
+        or not np.array_equal(steps, np.rint(steps))
         or steps.min() < 0
         or steps.max() > PINS["max_tightening_steps"]
         or abs(rate).max() > PINS["max_step_rate"]
@@ -85,7 +100,7 @@ def schedule(vectors, motor=MOTOR, *, slow=False, unwind=False):
         > min(MAX_TENDON_FORCE_N, PINS["max_force_kgf"] * NEWTONS_PER_KGF)
     ):
         raise ValueError("Outside the simulated travel, rate or tension envelope")
-    return steps, rate
+    return rate
 
 
 def inputs(steps, motor, hz):
@@ -93,7 +108,9 @@ def inputs(steps, motor, hz):
     if hz % FPS or hz < FPS or motor["backlash_steps"]:
         raise ValueError("Use a multiple of 60 Hz and a zero-backlash motor model")
     delay = int(np.ceil(motor["command_delay_s"] * FPS))
-    applied = np.pad(steps[:, MAPPING], ((delay + 1, 0), (0, 0)))[: len(steps) + 1]
+    applied = np.pad(
+        np.asarray(steps, dtype=float)[:, MAPPING], ((delay + 1, 0), (0, 0))
+    )[: len(steps) + 1]
     # Match Plant.advance's two conversions exactly. Changing the rounding
     # order can select a different active contact during the unwind.
     applied *= motor["force_kgf_per_step"]
@@ -157,16 +174,23 @@ def run(
     stiffness=20000.0,
     unwind=False,
 ):
-    steps, rate = schedule(vectors, motor, slow=slow, unwind=unwind)
+    steps, _ = schedule(vectors, motor, slow=slow, unwind=unwind)
     arm = Arm(target, fit=fit, hz=hz, dynamic=dynamic, stiffness=stiffness)
     if search:
         steps = steps[: round(3.4 * FPS) * (4 if slow else 1)]
-    f = inputs(steps, motor, hz)
     stride = hz // 30 if search else 1
+    return rollout(arm, steps, motor, stride=stride)
+
+
+def rollout(arm, steps, motor=MOTOR, *, stride=1):
+    """Advance a persistent arm. Begin with idle motors and an empty delay queue."""
+    hz = arm.hz
+    rate = checked_rates(steps, motor)
+    f = inputs(steps, motor, hz)
     p, loads = arm.advance(f, stride)
     h = arm.surface(p)
     t = np.arange(1, len(p) + 1) * stride / hz
-    stats = observe(target, p, loads, h)
+    stats = observe(arm.target, p, loads, h)
     return dict(
         t=t,
         poses=p,
@@ -174,7 +198,7 @@ def run(
         contact=h,
         forces_n=f[stride - 1 :: stride],
         steps=steps,
-        rate=rate[: len(steps)],
+        rate=rate,
         **stats,
     )
 

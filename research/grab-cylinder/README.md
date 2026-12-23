@@ -5,6 +5,73 @@ virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
 supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
 provides the fitted material law. This study runs in simulation only.
 
+## Grab again from the released shape
+
+Use the same inclined cylinder as in the opposite winding demo below. Generate
+two continuous runs, starting clockwise and counterclockwise. Each run alternates
+direction. The arm unloads for two seconds between grabs. Only a new run resets
+the arm. The optional benchmark also compares both directions from 29 histories.
+
+```sh
+.venv/bin/python research/grab-cylinder/rest_demo.py --cycles 6 --benchmark
+python3 research/grab-cylinder/launch.py --archive data/grab-cylinder/SESSION
+```
+
+In Viser, choose **Play all runs** or select a starting direction. **Move clear**
+means the arm is correcting its residual bend before the approach. Red points
+show loaded side contacts. Each run replays a precomputed motor timeline.
+Planning time is recorded separately and the simulation clock stops during
+search. Exit the study before launching a different archive.
+
+[The planner](rest.py) checks unloaded motors, a drained command queue, at most
+3 mm of marker drift over the last 250 ms and over 5 mm of barrel clearance.
+It tries the original commands on copies of the current arm. If necessary,
+cross-entropy search varies the strength, azimuth and dwell of a preparatory
+bend and the three approach and closing vectors. The measured tip offset
+seeds the search. The planner can skip the bend. The original active
+unwind stays fixed. Each search tests up to six batches of 64 candidates
+with up to three seeds, favoring a 10° margin over the half turn.
+
+Require over 3 mm clearance through the preparatory motion and the first
+0.9 s of approach. For the next stages require the requested signed turn
+over 180° with at least three loaded links for the full second of hold, the
+usual overlap and separation checks, and release. The continuous runs carry
+three independent copies of the complete history at 240, 480 and 960 Hz.
+All three must pass before accepting a move. An exhausted search stops the
+run. The planner uses the simulated material and friction history. Four
+marker positions alone do not determine that state on a physical arm.
+
+`benchmark.json` compares fixed and planned actions at 240 Hz from identical
+states. `histories.npz` contains the preceding motor commands for each state.
+These include an unbent arm, either release after 2 or 30 seconds, 16 single
+bends and eight seeded pairs of bends. To reproduce a successful row in
+Gymnasium, use the same study directory printed by the first command.
+
+```python
+import json
+from pathlib import Path
+import numpy as np
+from gym_env import CylinderGraspEnv
+from opposite import case
+from task import encode
+
+folder = Path("data/grab-cylinder/SESSION")
+rows = json.loads((folder / "benchmark.json").read_text())
+row = next(r for r in rows if r["name"] == "release_-1_2" and r["sign"] == 1)
+move = row["planned"]["move"]
+env = CylinderGraspEnv(case(), unwind=True)
+with np.load(folder / "histories.npz") as histories:
+    obs, info = env.reset(options=dict(history_steps=histories[row["name"]],
+                                       clear=move["clear"], winding=row["sign"]))
+for action in encode(move["vectors"]):
+    obs, reward, done, truncated, info = env.step(action)
+assert info["is_success"]
+```
+
+The reset replays the requested history and optional clearing pulse. It
+returns the resulting markers and reports the pre-pulse rest shape in
+`info["rest"]`. The four grasp actions then run on that same arm.
+
 ## Demonstrate opposite winding directions
 
 Run [opposite.py](opposite.py) to verify just two trajectories for a fixed

@@ -11,7 +11,8 @@ import numpy as np
 from policy import DEMO, FPS, observe, run, schedule
 from repertoire import Repertoire
 from task import ZONES, decode, evaluate
-from target import ROOT, sample
+from target import ROOT, read_target, sample
+from rest_demo import replay
 from plant import Arm
 from environment import scene_data
 from instrumentation import Plant
@@ -19,6 +20,8 @@ from rotations import rotate
 from solvers.vfp import VFP
 from spirob.config import load_config
 from spirob.paths import CONFIGS
+
+WINDING = {1: "Counterclockwise", -1: "Clockwise"}
 
 
 class ContactArm(VFP):
@@ -54,6 +57,17 @@ class ContactArm(VFP):
 def prepare(archive, motor):
     """Re-solve the selected policies on this host before occupying the viewer."""
     if archive:
+        data = json.loads((archive / "archive.json").read_text())
+        if data.get("comparison") == "continuous":
+            target = read_target(archive / "scene.json")
+            playlist = []
+            for i in data["examples"]:
+                events, sim = replay(target, data["series"][i], motor)
+                first = events[0]
+                label = f"{WINDING[first['winding']]} first · {len(events)} grabs"
+                report = dict(**first["report"], label=label, events=events)
+                playlist.append((report, sim, sim["steps"], sim["rate"]))
+            return target, playlist
         book = Repertoire(archive)
         unwind = book.unwind
         target = book.target
@@ -82,12 +96,30 @@ def prepare(archive, motor):
             "Unclassified" if report["zone"] < 0 else ZONES[report["zone"]]
         )
         if archive and book.archive.get("comparison") == "winding":
-            report["label"] = {1: "Counterclockwise", -1: "Clockwise"}[
-                report["winding"]
-            ]
+            report["label"] = WINDING[report["winding"]]
         logging.info("Cylinder verification %s", json.dumps(report))
         playlist.append((report, preview, *schedule(plan, motor, unwind=unwind)))
     return target, playlist
+
+
+def progress(report, frame):
+    """Describe the current grasp, with a local clock starting after clearance."""
+    events = report.get("events")
+    if not events:
+        return report, report["label"], frame / FPS, ""
+    index = next(
+        (i for i, e in enumerate(events) if frame <= e["stop"]), len(events) - 1
+    )
+    event = events[index]
+    title = f"Grab {index + 1} of {len(events)} · {WINDING[event['winding']]}"
+    stage = ""
+    if frame > event["stop"]:
+        stage = "Released"
+    elif frame <= event["start"]:
+        stage = "Unloaded rest"
+    elif frame <= event["grip"]:
+        stage = "Move clear"
+    return event["report"], title, (frame - event["grip"]) / FPS, stage
 
 
 def trial(view, editor, display, selector, base, stopping, process_board):
@@ -99,6 +131,7 @@ def trial(view, editor, display, selector, base, stopping, process_board):
     robot = ContactArm(target)
     model = Plant(robot, base.settings, base.motor_mapping)
     report, preview, positions, rates = playlist[0]
+    continuous = "events" in report
     server = view.server
     mocap, shared = display.mocap, display.shared
     view.robot = mocap.robot = robot
@@ -129,12 +162,18 @@ def trial(view, editor, display, selector, base, stopping, process_board):
     with panel:
         status = server.gui.add_markdown("Preparing simulated arm…")
         if archive:
-            server.gui.add_button("Play all approaches", color="green").on_click(
+            play = "Play all runs" if continuous else "Play all approaches"
+            server.gui.add_button(play, color="green").on_click(
                 lambda _: requests.put(order.copy())
             )
+            if continuous:
+                server.gui.add_markdown(
+                    "The arm keeps its shape between grabs. Each new run starts straight."
+                )
             for i, (r, *_) in enumerate(playlist):
                 part = "tip" if r["link"] == 20 else f"link {r['link']}"
-                server.gui.add_button(f"{r['label']} · {part} first").on_click(
+                label = r["label"] if continuous else f"{r['label']} · {part} first"
+                server.gui.add_button(label).on_click(
                     lambda _, index=i: requests.put([index])
                 )
             server.gui.add_button("Look down cylinder").on_click(axial_view)
@@ -210,7 +249,12 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                     shared.true_kgf = loads
                     shared.steps = positions[i]
                     shared.rate = rates[i]
-                if robot.frame == final_hold:
+                if (not continuous and robot.frame == final_hold) or (
+                    continuous
+                    and any(
+                        robot.frame == e["grip"] + final_hold for e in report["events"]
+                    )
+                ):
                     logging.info(
                         "Cylinder hold cycle %d, clients %d, loaded links %s",
                         cycles + 1,
@@ -240,26 +284,27 @@ def trial(view, editor, display, selector, base, stopping, process_board):
                 if points.visible:
                     points.points = hit[0, active, :3].astype(np.float32)
                 span = stats["span_deg"][0]
-                phase = (
+                current, title, local, stage = progress(report, robot.frame)
+                phase = stage or (
                     "Approach"
-                    if t < 1.55
+                    if local < 1.55
                     else "Wrap"
-                    if t < 2.4
+                    if local < 2.4
                     else "Hold"
-                    if t <= 3.4
+                    if local <= 3.4
                     else "Release"
-                    if t < 5
+                    if local < 5
                     else "Clear"
                     if stats["gap_mm"].min() > 5
                     else "Unloading"
                 )
                 status.content = (
-                    f"**{report['label']}** · Initial guide {report['guide']}  \n"
-                    f"First touch · Link {report['link']} at {report['touch_mm']:+.1f} mm  \n"
+                    f"**{title}** · Initial guide {current['guide']}  \n"
+                    f"First touch · Link {current['link']} at {current['touch_mm']:+.1f} mm  \n"
                     f"**{phase}** · {t:.2f} s  \n"
                     f"Loaded links **{active.sum()}** · Contact arc **{span:.0f}°**"
                 )
-                release.visible = bool(view.paused.value and 2.4 <= t <= 3.4)
+                release.visible = bool(view.paused.value and 2.4 <= local <= 3.4)
                 if t != last_sim:
                     view.record_response()
                 view.render()
