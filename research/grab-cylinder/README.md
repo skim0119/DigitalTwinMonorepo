@@ -5,6 +5,86 @@ virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
 supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
 provides the fitted material law. This study runs in simulation only.
 
+## Repeat a goal at preload
+
+Run the independent prediction and execution twins without a camera, network
+service or operator. The fixed cylinder in [opposite.py](opposite.py) has a
+10 mm radius, a length of 170 mm and a 20° tilt. This demo exercises one
+placement. It uses the dynamic VFP model deployed on Kole.
+
+```sh
+.venv/bin/python research/grab-cylinder/batch.py --rounds 2
+```
+
+The default order is A, B, A, B. Supply repeated `--goal WINDING AXIAL_MM
+ANGLE_DEG` arguments to change the goal list. The planning seeds are specific
+to this scene. The planner uses numerical search alone. All decisions for
+the motor timeline are complete before the separate execution begins.
+
+| Goal | Winding from positive cylinder axis | Axial position | Angle to axis |
+|---|---|---:|---:|
+| A | Clockwise (−1) | +42 mm | 51° |
+| B | Counterclockwise (+1) | +28 mm | 58° |
+
+For each frame of the one-second hold, take the section of the arm from
+the first to the last loaded side contact. Average link midpoint heights
+in the cylinder frame and acute link tangent angles to its axis, weighting
+by link length. Then average these over time. Zero height is at the center.
+The angle approaches 90° for a perpendicular grasp. The separate wrap
+angle measures how far the arm goes around the cylinder.
+
+Each goal gets a new search from the predicted material history. Between
+holds the optimizer jointly chooses the release counterbend and the next
+approach. It blends out of the closing tension, returns all six tendons
+to 0.1 kgf and waits one second. The following trial begins directly from
+that resting shape. The final release favors a resting tip near vertical.
+The optimizer samples batches of 80 trajectories, updates the distribution
+using the top ten and checks finalists at 240 Hz across three friction
+values. It keeps feasible attempts even if the posture misses its goal.
+
+The execution twin starts independently and retains all history between
+trials. By default the friction is 0.75% higher, the six effort gains have
+up to 2% fixed error and 0.4% sinusoidal drift, and simulated tension and
+marker readings have 0.01 N and 0.15 mm noise standard deviations.
+These are illustrative perturbations. The 60 Hz virtual servo estimates
+per-tendon gain from delayed tension samples. Contact labels and markers
+are logged separately. Use `--noise 0` for exact replay or change
+`--execution-seed` independently of the planner seed.
+
+Success requires the requested winding throughout the hold, over 180° of
+wrap, at least three loaded links, errors within 5 mm and 5°, over 3 mm
+clearance in the first 0.9 s, the study overlap and separation checks, and
+a clear return to preload. The last half second must have over 5 mm gap and
+no normal reactions. Marker displacement from the endpoint must stay within
+4 mm over the last quarter second. These are simulation study criteria.
+
+The printed session directory contains the scene, trial UUIDs, predictions,
+outcomes and pairwise final posture distances in `batch.json`, motor and
+sensor traces in `control.npz` and the executed geometry and contact labels
+in `execution.npz`. Frame boundaries are zero-based 60 Hz indices with an
+exclusive stop. Poses and forces use 240 Hz. The fixed-cylinder experiment
+tests wrapping and release. It cannot establish lifting capacity.
+
+### Collection plan
+
+Keep a camera-free digital twin mode through each subsequent stage.
+It should rehearse the entire experiment and supply the 3D motion for
+presentations and figures. Keep the physical and simulated logs distinct.
+
+1. Refresh a snapshot of arm markers, preload and the cylinder's calibrated
+   pose and size. Reconstruct several plausible starting states. The current
+   demo starts from a known history, so unknown plasticity remains open.
+2. Offer a web gallery ordered by differences in final posture. Use path and
+   dynamics as secondary criteria. Show attempts and predicted reliability.
+   Re-solve after speed changes. Include matched slow and dynamic motions.
+3. Once the operator selects goals, schedule repeats, releases and returns
+   to preload without interactive decisions. Report expected completion time
+   and retain failed trials. Recheck the observed state before each attempt.
+4. For hardware, integrate a separate calibrated multicamera recorder and
+   record motor counts, measured and target tensions, mocap and synchronized
+   video. Keep the auxiliary contact channel strictly for later labeling.
+   Verify the archive before the next placement.
+
 ## Grab again from the released shape
 
 Use the same inclined cylinder as in the opposite winding demo below. Generate
