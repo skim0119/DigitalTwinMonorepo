@@ -19,7 +19,7 @@ class Clip:
             if self.active:
                 return
             root.mkdir(parents=True, exist_ok=True)
-            self.path = Path(tempfile.mkdtemp(dir=root, prefix="clip-")) / "video.mov"
+            self.path = Path(tempfile.mkdtemp(dir=root, prefix="clip-")) / "video.mp4"
             self.raw = self.path.with_suffix(".mjpeg").open("wb")
             self.csv = self.path.with_name("frames.csv").open("w")
             self.csv.write("frame,arrival_monotonic_ns,interval_ms\n")
@@ -84,6 +84,28 @@ class Clip:
                     self.raw.name,
                     "-c:v",
                     "copy",
+                    str(self.path.with_suffix(".mov")),
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(self.path.with_suffix(".mov")),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "17",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
                     str(self.path),
                 ],
                 check=True,

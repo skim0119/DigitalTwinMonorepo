@@ -10,7 +10,8 @@ saved Pi profiles during recording.
 Open the [lens panel](http://127.0.0.1:8770/) after starting the server below.
 Press **Record**, then **Stop**. Each clip gets its own directory under
 `data/camera-rig/<camera>/timing/`. The panel shows the full video path.
-`video.mov` plays at approximately the average rate. Use `frames.csv` for
+Play `video.mp4` (H.264) at approximately the average rate. The original
+MJPEG stream is preserved in `video.mov`. Use `frames.csv` for
 actual JPEG arrival intervals, including gaps. The browser preview updates
 more slowly. For a rough delay estimate, film a millisecond stopwatch and
 photograph the live preview beside the current stopwatch reading. This includes
