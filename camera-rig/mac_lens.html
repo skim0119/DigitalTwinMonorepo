@@ -33,7 +33,7 @@ img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;
 <div><div class="row"><strong id="count">0 / 18</strong><small>views saved</small></div><progress id="bar" max="18" value="0"></progress></div>
 <div><div class="row"><h2>Board positions</h2><small id="spread"></small></div>
 <div id="map"><svg viewBox="0 0 1280 720" id="dots"></svg></div></div>
-<p>Move across the frame and tilt both ways. Pause briefly at each position. Fitting starts at 18 views.</p>
+<p id="tips">Move across the frame and tilt both ways. Pause briefly at each position. Fitting starts at 18 views.</p>
 <div class="row"><button id="undo" disabled>Undo</button><button id="fit" disabled>Fit now</button></div>
 <button id="reset">Start a new set</button>
 </aside></section></main>
@@ -47,23 +47,25 @@ async function api(action,extra={}){
  const s=await r.json();if(s.error&&!s.points)throw Error(s.error);return s;
 }
 function show(s){
- const n=s.points.length,done=s.rms!==null;
+ const n=s.points.length,done=s.rms!==null&&!s.extending;
  if(state&&n>state.points.length&&!first)$('count').animate([{color:'#66edbd',transform:'scale(1.13)'},{color:'#edf4f6',transform:'scale(1)'}],450);
  first=false;state=s;
  $('camera').textContent=s.name+'   /   1280 × 720';
  $('pattern').value=s.pattern;$('pattern').disabled=n>0||s.running;
  $('power').textContent=s.live?'Stop camera':'Open camera';
- $('run').textContent=done?'Lens fit saved':s.running?'Pause capture':n?'Resume auto capture':'Start auto capture';
- $('run').disabled=done||!s.live;
- $('undo').disabled=!n||done;$('fit').disabled=n<12||done;
- $('count').textContent=n+' / '+Math.max(18,n);$('bar').value=n;
+ $('run').textContent=done?'Add more views':s.running?'Pause capture':n?'Resume auto capture':'Start auto capture';
+ $('run').disabled=!done&&!s.live;
+ $('undo').disabled=n<=s.saved_count;$('fit').disabled=n<12||n<=s.saved_count;
+ $('fit').textContent=s.extending?'Refit & save':'Fit now';
+ $('tips').textContent=s.extending?'Collect as many extra views as you like. Refit & save uses the combined set. Undo removes only new views.':done?'Add more views keeps this set. Start a new set clears the working selection.':'Move across the frame and tilt both ways. Pause briefly at each position. Fitting starts at 18 views.';
+ $('count').textContent=s.extending?s.saved_count+' + '+(n-s.saved_count):done?String(n):n+' / '+Math.max(18,n);$('bar').value=n;
  $('tag').textContent=!s.live?'Camera off':done?'Saved':s.running?'●  Capturing':'Live preview';
  $('tag').style.color=s.running?'#66edbd':'white';
  $('board').setAttribute('points',s.live&&!done?s.outline.map(p=>p.join(',')).join(' '):'');
  $('dots').innerHTML=s.points.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="22" fill="#66edbd"/>').join('');
  $('spread').textContent=new Set(s.points.map(([x,y])=>Math.floor(x*3/1280)+3*Math.floor(y*3/720))).size+' / 9 areas';
  $('guide').textContent=done?'Saved · '+s.rms.toFixed(3)+' px RMS':!s.live?'Camera stopped':s.running?s.hint:n?'Capture paused':s.outline.length?'Board detected · ready to start':'Show the whole checkerboard';
- $('detail').textContent=done?'Lens calibration complete. You can stop the camera.':s.running?'Sharp, distinct views are saved automatically.':s.live?'Choose the inner corner count, then press Start auto capture or Space.':'Your accepted views are preserved.';
+ $('detail').textContent=s.extending?'Saved fit · '+s.rms.toFixed(3)+' px RMS. Refit when ready.':done?'Select Add more views to extend this fit, or stop the camera.':s.running?'Sharp, distinct views are saved automatically.':s.live?'Choose the inner corner count, then press Start auto capture or Space.':'Your accepted views are preserved.';
  $('issue').textContent=s.error;
  if(!s.live)$('image').removeAttribute('src');
 }
@@ -79,7 +81,7 @@ async function preview(){
  if(state?.live)try{const blob=await api('preview');if(state.live){if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);$('image').src=url}}catch(e){$('issue').textContent=e.message}
  setTimeout(preview,70);
 }
-$('run').onclick=()=>update(state.running?'pause':'run');
+$('run').onclick=()=>update(state.rms!==null&&!state.extending?'add':state.running?'pause':'run');
 $('power').onclick=()=>update(state?.live?'stop':'open');
 $('pattern').onchange=e=>update('pattern',{width:Number(e.target.value)});
 $('reset').onclick=()=>{if(confirm('Start a fresh set? Earlier images stay on disk.'))update('reset')};

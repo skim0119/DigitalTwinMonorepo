@@ -28,11 +28,42 @@ class Lens:
         (DATA / name).mkdir(exist_ok=True, parents=True)
         self.process = None
         self.last = None
-        self.reset()
+        fits = (DATA / name).glob("lens-*/lens.json")
+        for path in sorted(fits, key=lambda f: f.stat().st_mtime_ns, reverse=True):
+            saved = json.loads(path.read_text())
+            if saved.get("serial") == serial and saved.get("name") == name:
+                self.restore(path, saved)
+                break
+        else:
+            self.reset()
         self.start()
 
-    def reset(self):
-        self.folder = Path(tempfile.mkdtemp(prefix="lens-", dir=DATA / self.name))
+    def restore(self, path, saved):
+        self.reset(path.parent)
+        self.pattern = tuple(saved["inner_corners"])
+        stamps = saved.get("captured_ns")
+        if stamps is None:
+            # Legacy sets kept every accepted JPEG, including fit outliers.
+            stamps = sorted(
+                int(f.stem) for f in self.folder.glob("*.jpg") if f.stem.isdigit()
+            )
+        for stamp in stamps:
+            gray = cv.imread(str(self.folder / f"{stamp}.jpg"), cv.IMREAD_GRAYSCALE)
+            if gray is None:
+                raise ValueError(f"Missing saved view {stamp}")
+            reason, v = detect(gray, self.pattern)
+            if reason:
+                raise ValueError(f"Cannot reload {stamp}: {reason}")
+            self.views.append((*v, stamp))
+        self.result = saved["rms_px"]
+        self.saved_count = len(self.views)
+
+    def reset(self, folder=None):
+        self.folder = folder or Path(
+            tempfile.mkdtemp(prefix="lens-", dir=DATA / self.name)
+        )
+        self.saved_count = 0
+        self.extending = False
         self.views = []
         self.pattern = (6, 9)
         self.outline = []
@@ -163,7 +194,11 @@ class Lens:
         self.views.append((*v, stamp))
         self.candidate = None
         self.hint = "View saved · move the board"
-        if len(self.views) >= 18 and len(self.views) >= self.last_fit + 3:
+        if (
+            not self.extending
+            and len(self.views) >= 18
+            and len(self.views) >= self.last_fit + 3
+        ):
             self.solve()
 
     def solve(self):
@@ -174,11 +209,21 @@ class Lens:
             self.error = str(exc)
             return
         result["frame_monotonic_ns"] = result.pop("frame_indices")
+        result["captured_ns"] = [v[3] for v in self.views]
         result.update(name=self.name, serial=self.serial, kind="intrinsics")
         target = DATA / "intrinsics" / (self.name + ".json")
         target.parent.mkdir(exist_ok=True)
         raw = json.dumps(result, indent=2, allow_nan=False)
-        (self.folder / "lens.json").write_text(raw)
+        current = self.folder / "lens.json"
+        if current.exists():
+            (self.folder / f"previous-{time.time_ns()}.json").write_bytes(
+                current.read_bytes()
+            )
+        temp = current.with_suffix(".tmp")
+        temp.write_text(raw)
+        temp.replace(current)
+        self.saved_count = len(self.views)
+        self.extending = False
         tmp = target.with_suffix(".tmp")
         tmp.write_text(raw)
         tmp.replace(target)
@@ -194,20 +239,30 @@ class Lens:
             self.start()
         elif cmd == "reset":
             self.reset()
-        elif cmd == "undo" and self.views and self.result is None:
+        elif cmd == "add" and self.result is not None:
+            self.start()
+            self.extending = True
+            self.running = True
+            self.candidate = None
+            self.error = ""
+        elif cmd == "undo" and len(self.views) > self.saved_count:
             self.views.pop()
             self.candidate = None
             self.error = ""
         elif cmd == "pause":
             self.running = False
-        elif cmd == "run" and self.result is None:
+        elif cmd == "run" and (self.result is None or self.extending):
             self.running = True
-        elif cmd == "fit" and len(self.views) >= 12:
+        elif (
+            cmd == "fit"
+            and len(self.views) >= 12
+            and len(self.views) > self.saved_count
+        ):
             self.solve()
         elif cmd == "pattern" and not self.views:
             self.pattern = (5, 8) if d["width"] == 5 else (6, 9)
             self.candidate = None
-        elif cmd == "status" and self.last and self.result is None:
+        elif cmd == "status" and self.last and (self.result is None or self.extending):
             stamp, jpeg = self.frame()
             if stamp - self.checked >= 200_000_000:
                 self.checked = stamp
@@ -221,6 +276,8 @@ class Lens:
             outline=self.outline,
             hint=self.hint,
             error=self.error,
+            saved_count=self.saved_count,
+            extending=self.extending,
             rms=self.result,
         )
 

@@ -36,3 +36,29 @@ class CaptureTest(unittest.TestCase):
             self.assertTrue(
                 (Path(folder) / "intrinsics/arm_webcam_right.json").exists()
             )
+            from unittest.mock import Mock
+
+            active = Path(folder) / "intrinsics/arm_webcam_right.json"
+            before = active.read_bytes()
+            s = mac_lens.Lens("arm_webcam_right", "test")
+            s.process = Mock()
+            s.process.poll.return_value = None
+            self.assertEqual(s.saved_count, 18)
+            s.action(dict(action="add"))
+            s.action(dict(action="undo"))
+            self.assertEqual(len(s.views), 18)
+            for i in (18, 19):
+                send(i, 100 + i)
+                send(i, 200 + i)
+            self.assertEqual(len(s.views), 20)
+            self.assertTrue(s.running)
+            with patch("mac_lens.fit", side_effect=ValueError("test rejection")):
+                s.action(dict(action="fit"))
+            self.assertEqual(active.read_bytes(), before)
+            self.assertTrue(s.extending)
+            s.action(dict(action="fit"))
+            self.assertFalse(s.extending)
+            self.assertEqual(s.saved_count, 20)
+            self.assertEqual(
+                next(s.folder.glob("previous-*.json")).read_bytes(), before
+            )

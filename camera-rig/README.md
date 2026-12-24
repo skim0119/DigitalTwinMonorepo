@@ -24,6 +24,13 @@ position. The position map shows the centers of accepted boards.
 **Fit now** is available from 12 views. Automatic fitting begins at 18.
 If the fit needs more coverage, keep moving the board to new poses.
 
+**Add more views** reopens a completed set for automatic capture. Collect
+any number of additional poses, then choose **Refit & save**. The previous
+fit stays active until the combined fit succeeds. Undo affects new views
+only. The previous fit is preserved in the session as `previous-*.json`.
+Restarting the server restores the last successfully fitted set for this
+camera name and serial. Choose **Start a new set** if the optics changed.
+
 Accepted views stay under `data/camera-rig/NAME/`. A successful fit saves
 a session copy and updates `data/camera-rig/intrinsics/NAME.json`.
 Click **Stop camera** to release the webcam. Ctrl+C exits the server.
