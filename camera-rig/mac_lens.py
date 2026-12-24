@@ -14,6 +14,7 @@ import cv2 as cv
 import numpy as np
 
 import calibrate_pi as web
+from timing_clip import Clip
 from lens_calibration import detect, fit
 
 DATA = web.ROOT / "data/camera-rig"
@@ -26,6 +27,7 @@ class Lens:
         self.name = name
         self.serial = serial
         (DATA / name).mkdir(exist_ok=True, parents=True)
+        self.clip = Clip()
         self.process = None
         self.last = None
         fits = (DATA / name).glob("lens-*/lens.json")
@@ -114,8 +116,8 @@ class Lens:
                 "uyvy422",
                 "-i",
                 matches[0] + ":none",
-                "-vf",
-                "fps=12",
+                "-fps_mode",
+                "passthrough",
                 "-c:v",
                 "mjpeg",
                 "-q:v",
@@ -136,9 +138,12 @@ class Lens:
                     if p is self.process:
                         self.last = (time.monotonic_ns(), jpeg + b"\xff\xd9")
 
+                        self.clip.append(*self.last)
+
         threading.Thread(target=pump, daemon=True).start()
 
     def close(self):
+        self.clip.stop()
         self.running = False
         if self.process and self.process.poll() is None:
             self.process.terminate()
@@ -235,7 +240,12 @@ class Lens:
 
     def action(self, d):
         cmd = d["action"]
-        if cmd == "stop":
+        if cmd == "record":
+            self.frame()
+            self.clip.start(DATA / self.name / "timing")
+        elif cmd == "finish":
+            self.clip.stop()
+        elif cmd == "stop":
             self.close()
         elif cmd == "open":
             self.start()
@@ -271,6 +281,7 @@ class Lens:
                 self.sample(stamp, jpeg)
         return dict(
             name=self.name,
+            clip=self.clip.status(),
             live=self.process.poll() is None,
             running=self.running,
             pattern=self.pattern[0],

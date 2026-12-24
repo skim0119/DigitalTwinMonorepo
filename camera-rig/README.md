@@ -5,6 +5,17 @@ marker clouds. [Control core](../control_core/README.md) handles arm motion.
 The [cylinder collector](../research/grab-cylinder/RIG.md) uses the
 saved Pi profiles during recording.
 
+## Webcam timing on a Mac
+
+Open the [lens panel](http://127.0.0.1:8770/) after starting the server below.
+Press **Record**, then **Stop**. Each clip gets its own directory under
+`data/camera-rig/<camera>/timing/`. The panel shows the full video path.
+`video.mov` plays at approximately the average rate. Use `frames.csv` for
+actual JPEG arrival intervals, including gaps. The browser preview updates
+more slowly. For a rough delay estimate, film a millisecond stopwatch and
+photograph the live preview beside the current stopwatch reading. This includes
+browser delay. Frame rate alone cannot measure exposure latency.
+
 ## Hands-free lens calibration on a Mac
 
 For a webcam attached directly to the laptop, run the following from the

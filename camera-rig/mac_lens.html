@@ -22,6 +22,12 @@ img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;
 </style>
 <main><header><div><h1>Lens calibration</h1><p id="camera">Connecting to webcam…</p></div>
 <button id="power">Stop camera</button></header>
+<div style="display:flex;gap:12px;align-items:center;margin:12px 0;flex-wrap:wrap">
+<strong>Video timing</strong>
+<button id="record" disabled style="color:#ff998c">● Record</button>
+<button id="finish" disabled>■ Stop</button>
+<span id="rate"></span></div>
+<p id="file" style="overflow-wrap:anywhere;user-select:all"></p>
 <section><div id="feed">
 <div id="preview"><img id="image" alt=""><svg viewBox="0 0 1280 720"><polygon id="board" fill="#66edbd22" stroke="#66edbd" stroke-width="5"/></svg><span id="tag">Connecting</span></div>
 <div id="guide" aria-live="polite">Waiting for the camera…</div>
@@ -47,7 +53,15 @@ async function api(action,extra={}){
  if(r.headers.get('content-type').includes('image'))return r.blob();
  const s=await r.json();if(s.error&&!s.points)throw Error(s.error);return s;
 }
+$('record').onclick=()=>update('record');
+$('finish').onclick=()=>update('finish');
 function show(s){
+ const c=s.clip;
+ $('record').disabled=c.active||!s.live;
+ $('finish').disabled=!c.active;
+ $('power').disabled=c.active;
+ $('rate').textContent=c.error||(c.path?(c.active?'Recording':'Saved')+' · '+c.seconds.toFixed(1)+' s · '+c.frames+' frames · '+c.fps.toFixed(2)+' fps · longest gap '+c.gap.toFixed(1)+' ms':'Ready');
+ $('file').textContent=c.path;
  const n=s.points.length,done=s.rms!==null&&!s.extending;
  if(state&&n>state.points.length&&!first)$('count').animate([{color:'#66edbd',transform:'scale(1.13)'},{color:'#edf4f6',transform:'scale(1)'}],450);
  first=false;state=s;
