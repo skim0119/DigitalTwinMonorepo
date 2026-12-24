@@ -75,18 +75,19 @@ class Tracking:
             while not self.done.is_set():
                 r.poll(0.04)
 
-    def point(self, when):
+    def point(self, when, *, immediate=False):
         def closest(source, t):
             rows = list(source)
             if not rows:
                 raise ValueError("Need the webcam rigid body and NatNet marker cloud")
             k, item = min(rows, key=lambda pair: abs(pair[0] - t))
             if abs(k - t) > 30_000_000:
-                raise ValueError("Missing synchronized mocap. Hold still and retry.")
+                raise ValueError("Missing synchronized mocap. Capture again.")
             return item
 
         xyz = []
-        for t in (when - 180_000_000, when - 90_000_000, when):
+        times = (when,) if immediate else (when - 180_000_000, when - 90_000_000, when)
+        for t in times:
             p, R = pose(closest(self.poses, t))
             cloud = closest(self.clouds, t)
             print(
@@ -101,7 +102,7 @@ class Tracking:
                 flush=True,
             )
             xyz.append(R.T @ (middle(cloud) - p))
-        if np.max(np.linalg.norm(np.diff(xyz, axis=0), axis=1)) > 3:
+        if not immediate and np.max(np.linalg.norm(np.diff(xyz, axis=0), axis=1)) > 3:
             raise ValueError("Hold the wand still for half a second")
         return xyz[-1].tolist()
 

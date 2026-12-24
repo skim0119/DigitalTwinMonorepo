@@ -22,11 +22,11 @@ img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;
 </style>
 <main><header><h1>CW-500 registration</h1><p id="camera">Connecting…</p></header>
 <section><div><div id="preview"><img id="image" draggable="false"><span id="tag">Live</span></div>
-<div id="guide">Hold the wand still</div><p id="issue"></p></div>
+<div id="guide">Press Space to capture a frame</div><p id="issue"></p></div>
 <aside><h2>Tracking</h2><p id="track">Checking Motive…</p>
-<button id="run" disabled>Freeze wand · Space</button>
+<button id="run" disabled>Capture · Space</button>
 <div id="count">0 views</div>
-<p>Use configuration A. Hold for one second. Freeze, then click the center of the interior sphere.</p>
+<p>Use configuration A. Press Space, then click the center of the sphere between the two ends. Avoid fast motion.</p>
 <p>Collect 10–15 placements across the frame and at several depths. The final point checks the fit.</p>
 <button id="undo" disabled>Undo last point</button><button id="fit" disabled>Verify fit</button><button id="save" disabled>Save registration</button>
 </aside></section></main>
@@ -59,12 +59,12 @@ async function live(){
 async function act(cmd,more={}){
  if(busy)return;busy=true;version++;$('issue').textContent='';
  try{
- const d=cmd==='cancel'?{message:'Hold the wand still'}:await api(cmd,more);
+ const d=cmd==='cancel'?{message:'Press Space to capture a frame'}:await api(cmd,more);
  stamp=d.stamp||null;
  if(stamp){img.src='data:image/jpeg;base64,'+d.image;await img.decode()}
  $('guide').textContent=d.message;
  }catch(e){$('issue').textContent=e.message}
- finally{busy=false;img.style.cursor=stamp?'crosshair':'default';$('tag').textContent=stamp?'Frozen':'Live';$('run').textContent=stamp?'Return to live':'Freeze wand · Space'}
+ finally{busy=false;img.style.cursor=stamp?'crosshair':'default';$('tag').textContent=stamp?'Frozen':'Live';$('run').textContent=stamp?'Return to live':'Capture · Space'}
 }
 $('run').onclick=()=>act(stamp?'cancel':'freeze');
 document.onkeydown=e=>{if(e.code==='Space'&&!e.repeat){e.preventDefault();$('run').click()}};

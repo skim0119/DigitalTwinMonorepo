@@ -1,6 +1,10 @@
 """CW-500 registration using the running Mac lens preview and direct NatNet."""
 
 import argparse
+import base64
+import subprocess
+import shlex
+from collections import deque
 import json
 import re
 import socket
@@ -17,7 +21,12 @@ import natnet
 import stream_mocap as sm
 
 
-class Direct(web.Tracking):
+class SnapshotTracking(web.Tracking):
+    def point(self, when):
+        return super().point(when, immediate=True)
+
+
+class Direct(SnapshotTracking):
     def __init__(self, name, log, host):
         self.host = host
         self.issue = "Waiting for Motive"
@@ -139,6 +148,80 @@ class Multicast(Direct):
                         self.accept(data, names, now)
 
 
+class Relay(SnapshotTracking):
+    host = "spirob · unicast"
+    issue = "Connecting to spirob"
+
+    def run(self):
+        code = Path(__file__).with_name("wand_relay.py").read_text()
+        command = (
+            "cd ~/spirob_py_code && PYTHONPATH=stream-mocap .venv/bin/python -u -c "
+            + shlex.quote(code)
+            + " "
+            + shlex.quote(self.name)
+        )
+        while not self.done.is_set():
+            with subprocess.Popen(
+                [
+                    "ssh",
+                    "-T",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ConnectTimeout=5",
+                    "spirob",
+                    command,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            ) as p:
+                try:
+                    self.receive(p)
+                except (OSError, ValueError) as e:
+                    self.issue = str(e)
+                finally:
+                    p.terminate()
+            self.issue = "Pi link interrupted · reconnecting"
+            self.done.wait(1)
+
+    def receive(self, p):
+        clocks = deque(maxlen=20)
+        ping = 0
+        while not self.done.is_set():
+            now = time.monotonic_ns()
+            if now - ping > (250_000_000 if len(clocks) < 5 else 2_000_000_000):
+                p.stdin.write(str(now) + "\n")
+                p.stdin.flush()
+                ping = now
+            if not select.select([p.stdout], [], [], 0.1)[0]:
+                continue
+            line = p.stdout.readline()
+            arrival = time.monotonic_ns()
+            if not line:
+                return
+            row = json.loads(line)
+            if row[0] == "clock":
+                clocks.append((arrival - row[1], (arrival + row[1]) // 2 - row[2]))
+                continue
+            if not clocks:
+                continue
+            rtt, offset = min(clocks)
+            if rtt > 50_000_000:
+                self.issue = "Synchronizing Pi clock"
+                continue
+            _, t, at, pose, raw = row
+            cloud = np.frombuffer(base64.b64decode(raw), "<f4").reshape(-1, 3) * 1000
+            self.clouds.append((t + offset, cloud))
+            if pose:
+                self.poses.append((at + offset, pose))
+            self.issue = "" if pose else "Waiting for " + self.name
+
+    def point(self, when):
+        time.sleep(0.075)
+        return super().point(when)
+
+
 class Wand(web.Station):
     def __init__(self, host, group=None, interface="0.0.0.0", port=1511):
         self.url = "http://127.0.0.1:8770"
@@ -157,9 +240,13 @@ class Wand(web.Station):
         self.folder = Path(tempfile.mkdtemp(prefix="wand-", dir=DATA / name))
         self.log = (self.folder / "tracking.jsonl").open("w")
         self.tracking = (
-            Multicast(name, self.log, group, interface, port)
-            if group
-            else Direct(name, self.log, host)
+            Relay(name, self.log)
+            if host is None and not group
+            else (
+                Multicast(name, self.log, group, interface, port)
+                if group
+                else Direct(name, self.log, host)
+            )
         )
         self.samples = []
         self.pending = self.solution = None
@@ -237,7 +324,7 @@ class Page(web.Handler):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--host", default=sm.settings()["host"])
+    p.add_argument("--host", help="Use direct NatNet instead of the spirob relay")
     p.add_argument("--multicast", nargs="?", const="239.255.42.99")
     p.add_argument("--interface", default="0.0.0.0")
     p.add_argument("--port", type=int, default=1511)

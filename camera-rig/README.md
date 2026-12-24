@@ -34,6 +34,7 @@ camera name and serial. Choose **Start a new set** if the optics changed.
 Accepted views stay under `data/camera-rig/NAME/`. A successful fit saves
 a session copy and updates `data/camera-rig/intrinsics/NAME.json`.
 Click **Stop camera** to release the webcam. Ctrl+C exits the server.
+
 ## CW-500 registration on the Mac
 
 Keep the lens server running with the selected webcam open and its fit saved.
@@ -43,15 +44,19 @@ In a second terminal run the following command from the repository root.
 .venv-webcam/bin/python camera-rig/mac_wand.py
 ~~~
 
-Open [CW-500 registration](http://127.0.0.1:8771/). The Mac receives
-NatNet 4.2 unicast directly from the Motive host in pins.json by default.
+Open [CW-500 registration](http://127.0.0.1:8771/). Send NatNet unicast to
+`spirob`. The Mac opens a read-only SSH session to the Pi's mocap service
+and requests the selected webcam body and marker cloud. It estimates the
+clock offset using recent round trips. Keep the wand still during capture.
+The relay does not open motor devices or write files on the Pi.
+For direct unicast to the Mac use `--host MOTIVE_IP`.
 For multicast, launch with `--multicast`. The default group is
 `239.255.42.99` on UDP 1511. Use `--multicast GROUP --port PORT --interface LOCAL_IP`
 to choose the group, data port and laptop adapter. The listener requests
 rigid body names from the frame sender on UDP 1510. For unicast use
 `--host IP` for a temporary override. Stream the tracked webcam body
 and labeled markers. Use configuration A as described below.
-Hold the wand stationary for a full second before pressing Space. Click the
+Press Space to capture immediately. No timed hold is required. Click the
 interior sphere on the frozen image. Collect 10–15 views across different
 depths, verify the fit and save it. The last view checks the result.
 The Mac uses host receive timestamps, so avoid moving during capture.
