@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import re
+import numpy as np
 from camera_rig import check
 
 STORE = Path(__file__).resolve().parents[1] / "data/camera-rig/profiles"
@@ -36,6 +37,50 @@ def optics(device, lock=False):
         return values
     except (OSError, subprocess.SubprocessError):
         return {}
+
+
+def lens_path(cam):
+    check([cam], calibrated=False)
+    return STORE.parent / "intrinsics" / (cam["name"] + ".json")
+
+
+def load_lens(cam, upload=None):
+    """A checkerboard fit alone cannot authorize a tracked recording."""
+    path = lens_path(cam)
+    if upload is None and not path.exists():
+        raise ValueError("Import a lens file first")
+    data = upload if upload is not None else json.loads(path.read_text())
+    if (
+        data.get("kind") != "intrinsics"
+        or data.get("name") != cam["name"]
+        or data.get("image_size") != [1280, 720]
+    ):
+        raise ValueError("Choose a 1280 × 720 lens file for this tracked camera")
+    K = np.asarray(data["camera_matrix"], float)
+    dist = np.asarray(data["distortion"], float)
+    if (
+        K.shape != (3, 3)
+        or not np.isfinite(K).all()
+        or min(K[0, 0], K[1, 1]) <= 0
+        or not np.allclose(K[2], [0, 0, 1])
+        or dist.shape != (5,)
+        or not np.isfinite(dist).all()
+        or not 0 <= data["rms_px"] < 0.8
+    ):
+        raise ValueError("Invalid checkerboard calibration")
+    lens = dict(
+        camera_matrix=K.tolist(),
+        distortion=dist.tolist(),
+        image_size=[1280, 720],
+        rms_px=data["rms_px"],
+        imported_lens=data,
+    )
+    if upload is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, allow_nan=False))
+        tmp.replace(path)
+    return lens
 
 
 def publish(cam, cal):

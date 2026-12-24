@@ -1,13 +1,11 @@
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
 import cv2 as cv
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lens_calibration import calibrate, detect, frames
 
 

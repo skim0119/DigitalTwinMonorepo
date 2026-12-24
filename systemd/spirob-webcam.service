@@ -1,11 +1,1 @@
-[Unit]
-Description=Spirob on-demand webcam monitor
-
-[Service]
-WorkingDirectory=%h/spirob_py_code
-ExecStart=/usr/bin/sg video -c "exec /usr/bin/python3 control_core/webcam.py"
-Restart=on-failure
-Nice=10
-
-[Install]
-WantedBy=default.target
+../camera-rig/spirob-webcam.service

@@ -33,7 +33,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere} .pin{position:sticky;top:18px}
 <button class="primary" data-action="open">Open camera</button> <button data-action="close">Close camera</button>
 <button data-action="lock">Try focus lock</button>
 <p>Optional. Let the image sharpen at working distance first.</p></fieldset>
-<fieldset><h2>2 · Checkerboard</h2>
+<fieldset><h2>2 · Lens calibration</h2>
+<p>Same webcam and optics? Load its previous fit to skip the board.</p>
+<input hidden id="lensFile" type="file" accept=".json,application/json">
+<button id="importLens">Import lens JSON</button>
+<button hidden id="reuse" data-action="reuse">Use saved lens</button>
+<hr><strong>New checkerboard fit</strong>
 <p>Cover the center and edges. Tilt both ways. Hold still for each sample.</p>
 <button data-action="board">Keep view</button> <button data-action="lens">Fit lens</button></fieldset>
 <fieldset><h2>3 · CW-500 / A</h2>
@@ -68,18 +73,25 @@ async function act(action,data={}){
   if(action==='open')for(const id of ['name','device','fps','pattern'])data[id]=el(id).value;
   const r=await post(action,data);
   if(r.devices)for(const d of r.devices)el('device').add(new Option(d,d));
-  if(action==='open'){live=true;el('config').textContent=''}
-  if(action==='close'){live=false;img.removeAttribute('src')}
+  if(action==='open'){live=true;el('reuse').hidden=!r.savedLens;el('config').textContent=''}
+  if(action==='close'){live=false;el('reuse').hidden=true;img.removeAttribute('src')}
   if(r.camera)el('config').textContent='Camera entry for setup.json\n'+JSON.stringify(r.camera,null,2);
   frozen=r.stamp||null;
   if(r.image)img.src='data:image/jpeg;base64,'+r.image;
   message(r.message||'Choose the tracked body and its video device.');
  }catch(e){frozen=null;message(e.message,true)}
  finally{busy=false;img.style.cursor=frozen?'crosshair':'default';document.querySelectorAll('button').forEach(b=>b.disabled=false);
- document.querySelectorAll('input,select').forEach(b=>b.disabled=live)}
+ document.querySelectorAll('input:not([type=file]),select').forEach(b=>b.disabled=live)}
 }
 img.onclick=e=>{if(frozen){const r=img.getBoundingClientRect();act('point',{stamp:frozen,pixel:[1280*(e.clientX-r.left)/r.width,720*(e.clientY-r.top)/r.height]})}};
 document.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.action));
+el('importLens').onclick=()=>live?el('lensFile').click():message('Open the matching webcam first',true);
+el('lensFile').onchange=async e=>{
+ const file=e.target.files[0];e.target.value='';
+ if(!file)return;
+ try{await act('import',{lens:JSON.parse(await file.text())})}
+ catch(err){message('Choose a valid lens JSON file',true)}
+};
 act('devices');preview();
 </script>
 </html>

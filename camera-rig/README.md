@@ -1,8 +1,8 @@
 # Tracked USB cameras · Work in progress
 
 [Stream-mocap](../stream-mocap/README.md) supplies webcam body poses and
-marker clouds. [Control core](../control_core/README.md) supplies checkerboard
-detection. The [cylinder collector](../research/grab-cylinder/RIG.md) uses the
+marker clouds. [Control core](../control_core/README.md) handles arm motion.
+The [cylinder collector](../research/grab-cylinder/RIG.md) uses the
 saved Pi profiles during recording.
 
 ## Where things run
@@ -37,6 +37,22 @@ Open [Camera calibration](http://127.0.0.1:8769/) in a browser on that
 computer. The Pi listens only on loopback. SSH carries the page, images
 and clicks across the network. The server holds the experiment hardware
 lock while open. No motor interface is opened.
+
+## Reuse the left C920 lens fit
+
+On the workstation with the original calibration, open the Pi page through
+the tunnel above. Select `arm_webcam_left` and the corresponding physical
+C920 at 1280 × 720. Confirm that its focus and zoom match the original setup.
+Before taking any checkerboard samples, choose **Import lens JSON** and
+select `data/camera-rig/intrinsics/arm_webcam_left.json`. This private file
+stays outside Git. The page sends the lens parameters and fit metadata to
+the Pi, which stores them at the same relative path. **Use saved lens**
+reloads that Pi copy on subsequent visits.
+
+Skip to step 4 for CW-500 registration. The previous checkerboard session
+measured lens intrinsics only. The Pi creates the full recording profile
+after the wand check and **Save on Pi**. The original calibration footage
+and fit remain under `data/archives/` on the workstation.
 
 ## Calibrate each webcam
 
@@ -126,3 +142,66 @@ Run the offline tests on the workstation with
 ~~~sh
 .venv-webcam/bin/python -m unittest discover -s camera-rig -v
 ~~~
+
+## Legacy single-camera viewer
+
+Use this optional viewer for a single C920. The Pi calibration page above is the primary workflow for tracked cameras. Existing user services keep their old path through a compatibility link. After pulling, run the following on the idle Pi if the viewer was already enabled.
+
+~~~sh
+systemctl --user daemon-reload
+systemctl --user restart spirob-webcam.service
+~~~
+
+With FFmpeg installed and the Pi account in the video group, run these commands
+on the Pi from the checkout root to install the [user service](spirob-webcam.service).
+
+```sh
+systemctl --user enable --now "$PWD/camera-rig/spirob-webcam.service"
+```
+
+On the viewing computer, keep this SSH tunnel open while monitoring.
+
+```sh
+ssh -N -L 127.0.0.1:8766:127.0.0.1:8766 spirob
+```
+
+Open [Spirob camera](http://127.0.0.1:8766/) and choose **Start camera**.
+One viewer at a time can use /dev/video0. Stop the feed before recording with
+another tool. The viewer requests 720p MJPEG at 15 fps and saves nothing.
+The service runs with the Pi user session and listens only on loopback.
+
+### Calibrate the C920 on a Mac
+
+Use the following setup **instead of** the direct forward above. Close the
+old forward on port 8766 first. From the repository root, prepare OpenCV once.
+
+```sh
+uv venv --python 3.11 .venv-webcam
+uv pip install --python .venv-webcam/bin/python 'opencv-python-headless>=4.10,<5'
+```
+
+Forward the Pi viewer to port 8768 and run the local viewer on port 8766.
+
+```sh
+ssh -fN -o ExitOnForwardFailure=yes -L 127.0.0.1:8768:127.0.0.1:8766 spirob
+.venv-webcam/bin/python camera-rig/webcam_local.py
+```
+
+In [Spirob camera](http://127.0.0.1:8766/), choose the 25 mm layout.
+6 × 9 inner corners means 7 × 10 squares. A board with 6 × 9 squares
+has 5 × 8 inner corners. Click **Start calibration** and pause at 15–25
+different positions, including the edges. Tilt the flat board about both
+axes and keep it in focus. Click **Stop & calibrate**. Disconnecting or
+reaching 180 seconds also ends capture. Leave the Mac viewer running until
+analysis finishes. Close the stream to release the camera.
+
+The Mac writes original MJPEG frames directly to a new ignored
+`data/archives/c920-calibration-*/video.mjpg` alongside capture metadata
+and rejection counts. A successful fit adds `calibration.json` with
+zero-based selected frame indices, camera matrix, OpenCV distortion
+coefficients and pixel reprojection errors. Use it on native 1280 × 720
+frames before rotating for display, with the same focus and zoom.
+The viewer does not apply the correction automatically.
+
+Run the synthetic checks with
+`.venv-webcam/bin/python camera-rig/test_lens_calibration.py`.

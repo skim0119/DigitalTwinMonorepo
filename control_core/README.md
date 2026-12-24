@@ -2,6 +2,7 @@
 
 ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
 
+**Camera tools** [Camera rig](../camera-rig/README.md) handles preview, calibration and recording.<br>
 **Live force feedback from** [`stream-gpio`](../stream-gpio/README.md)<br>
 **Used by** [`experiment-runner`](../experiment-runner/README.md) · [`debug`](../debug/README.md) · [`debug-board`](../debug-board/README.md)
 
@@ -258,56 +259,4 @@ python -m unittest discover -s control_core/tests
 
 ## Live webcam
 
-With FFmpeg installed and the Pi account in the video group, run these commands
-on the Pi from the checkout root to install the [user service](../systemd/spirob-webcam.service).
-
-```sh
-systemctl --user enable --now "$PWD/systemd/spirob-webcam.service"
-```
-
-On the viewing computer, keep this SSH tunnel open while monitoring.
-
-```sh
-ssh -N -L 127.0.0.1:8766:127.0.0.1:8766 spirob
-```
-
-Open [Spirob camera](http://127.0.0.1:8766/) and choose **Start camera**.
-One viewer at a time can use /dev/video0. Stop the feed before recording with
-another tool. The viewer requests 720p MJPEG at 15 fps and saves nothing.
-The service runs with the Pi user session and listens only on loopback.
-
-### Calibrate the C920 on a Mac
-
-Use the following setup **instead of** the direct forward above. Close the
-old forward on port 8766 first. From the repository root, prepare OpenCV once.
-
-```sh
-uv venv --python 3.11 .venv-webcam
-uv pip install --python .venv-webcam/bin/python 'opencv-python-headless>=4.10,<5'
-```
-
-Forward the Pi viewer to port 8768 and run the local viewer on port 8766.
-
-```sh
-ssh -fN -o ExitOnForwardFailure=yes -L 127.0.0.1:8768:127.0.0.1:8766 spirob
-.venv-webcam/bin/python control_core/webcam_local.py
-```
-
-In [Spirob camera](http://127.0.0.1:8766/), choose the 25 mm layout.
-6 × 9 inner corners means 7 × 10 squares. A board with 6 × 9 squares
-has 5 × 8 inner corners. Click **Start calibration** and pause at 15–25
-different positions, including the edges. Tilt the flat board about both
-axes and keep it in focus. Click **Stop & calibrate**. Disconnecting or
-reaching 180 seconds also ends capture. Leave the Mac viewer running until
-analysis finishes. Close the stream to release the camera.
-
-The Mac writes original MJPEG frames directly to a new ignored
-`data/archives/c920-calibration-*/video.mjpg` alongside capture metadata
-and rejection counts. A successful fit adds `calibration.json` with
-zero-based selected frame indices, camera matrix, OpenCV distortion
-coefficients and pixel reprojection errors. Use it on native 1280 × 720
-frames before rotating for display, with the same focus and zoom.
-The viewer does not apply the correction automatically.
-
-Run the synthetic checks with
-`.venv-webcam/bin/python control_core/tests/test_lens_calibration.py`.
+The [webcam viewer and lens calibration](../camera-rig/README.md#legacy-single-camera-viewer) now live in Camera rig.

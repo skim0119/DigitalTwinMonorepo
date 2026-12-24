@@ -11,7 +11,7 @@ import cv2 as cv
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "control_core"), str(ROOT / "research/grab-cylinder")]
+sys.path.insert(0, str(ROOT / "research/grab-cylinder"))
 from lens_calibration import calibrate  # noqa: E402
 from camera_rig import check  # noqa: E402
 from rig import pose, vector  # noqa: E402

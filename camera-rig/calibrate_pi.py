@@ -16,7 +16,7 @@ import numpy as np
 import cv2 as cv
 from register import ROOT, solve
 from camera_rig import Recorder, check
-from profiles import optics, publish
+from profiles import optics, publish, load_lens, lens_path
 from lens_calibration import detect, fit
 from rig import pose
 
@@ -183,16 +183,25 @@ class Station:
                 raise
             self.settings = optics(cam["device"])
             return dict(
+                savedLens=lens_path(cam).is_file(),
                 message="Live · "
                 + str(
                     self.settings
                     or "Lens controls unavailable. Calibration can continue."
-                )
+                ),
             )
         if not self.cam:
             raise ValueError("Open a camera first")
+        if cmd in ("import", "reuse"):
+            if self.views or self.lens:
+                raise ValueError("Reopen the camera to switch lens fits")
+            self.lens = load_lens(self.cam, d["lens"] if cmd == "import" else None)
+            self.save("lens", self.lens)
+            return dict(
+                message=f"Lens loaded · RMS {self.lens['rms_px']:.3f} px · continue with the CW-500"
+            )
         if cmd == "lock":
-            if self.views:
+            if self.views or self.lens:
                 raise ValueError("Reopen the camera to change focus after sampling")
             self.settings = optics(self.cam["device"], True)
             self.lock = any(

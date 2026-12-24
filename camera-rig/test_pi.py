@@ -25,6 +25,39 @@ class TestPi(unittest.TestCase):
     def test_uncontrolled(self, _):
         self.assertEqual(optics("/dev/video0", True), {})
 
+    def test_lens_import(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("profiles.STORE", Path(folder) / "profiles"),
+        ):
+            s = Station()
+            s.folder = Path(folder)
+            s.cam = dict(name="arm_webcam_left", device="/dev/video0", fps=15)
+            s.views = []
+            s.lens = None
+            lens = dict(
+                name=s.cam["name"],
+                kind="intrinsics",
+                image_size=[1280, 720],
+                camera_matrix=[[915, 0, 640], [0, 914, 360], [0, 0, 1]],
+                distortion=[0] * 5,
+                rms_px=0.23,
+            )
+            for bad in (
+                dict(lens, name="arm_webcam_right"),
+                dict(lens, image_size=[640, 480]),
+                dict(lens, rms_px=2),
+            ):
+                with self.assertRaises(ValueError):
+                    s.action(dict(action="import", lens=bad))
+            s.action(dict(action="import", lens=lens))
+            self.assertNotIn("body_to_optical_mm", s.lens)
+            with self.assertRaises(ValueError):
+                resolve([s.cam])
+            s.lens = None
+            s.action(dict(action="reuse"))
+            self.assertEqual(s.lens["camera_matrix"], lens["camera_matrix"])
+
     def test_wand_and_persistence(self):
         with (
             tempfile.TemporaryDirectory() as folder,
