@@ -34,8 +34,26 @@ camera name and serial. Choose **Start a new set** if the optics changed.
 Accepted views stay under `data/camera-rig/NAME/`. A successful fit saves
 a session copy and updates `data/camera-rig/intrinsics/NAME.json`.
 Click **Stop camera** to release the webcam. Ctrl+C exits the server.
-This panel handles laptop lens calibration only. The tracked registration
-and ROI controls are on the separate calibration page below.
+## CW-500 registration on the Mac
+
+Keep the lens server running with the selected webcam open and its fit saved.
+In a second terminal run the following command from the repository root.
+
+~~~sh
+.venv-webcam/bin/python camera-rig/mac_wand.py
+~~~
+
+Open [CW-500 registration](http://127.0.0.1:8771/). The Mac receives
+NatNet 4.2 unicast directly from the Motive host in pins.json. Use
+`--host IP` for a temporary override. Stream the tracked webcam body
+and labeled markers. Use configuration A as described below.
+Hold the wand stationary for a full second before pressing Space. Click the
+interior sphere on the frozen image. Collect 10–15 views across different
+depths, verify the fit and save it. The last view checks the result.
+The Mac uses host receive timestamps, so avoid moving during capture.
+This step does not calibrate exposure latency. The resulting local profile
+is in `data/camera-rig/mac-profiles/`. Pi profiles remain separate.
+Restart the wand server if the lens server or camera changes.
 
 ## Where things run
 

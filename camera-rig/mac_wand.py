@@ -1,0 +1,188 @@
+"""CW-500 registration using the running Mac lens preview and direct NatNet."""
+
+import argparse
+import json
+import re
+import socket
+import struct
+import tempfile
+import time
+import urllib.request as request
+from pathlib import Path
+import numpy as np
+import calibrate_pi as web
+from mac_lens import DATA
+import natnet
+import stream_mocap as sm
+
+
+class Direct(web.Tracking):
+    def __init__(self, name, log, host):
+        self.host = host
+        self.issue = "Waiting for Motive"
+        super().__init__(name, log)
+
+    def run(self):
+        while not self.done.is_set():
+            try:
+                self.listen()
+            except (OSError, ValueError, struct.error) as e:
+                self.issue = f"Motive {self.host} · {e} · retrying"
+                self.done.wait(0.5)
+
+    def listen(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(1.5)
+
+            def send(kind, data=b""):
+                sock.sendto(
+                    struct.pack("<HH", kind, len(data)) + data, (self.host, 1510)
+                )
+
+            send(0, natnet.PING)
+            names = None
+            beat = time.monotonic()
+            while not self.done.is_set():
+                data, peer = sock.recvfrom(65535)
+                now = time.monotonic_ns()
+                if peer[0] != self.host or len(data) < 4:
+                    continue
+                if time.monotonic() - beat > 1:
+                    send(10)
+                    beat = time.monotonic()
+                    if not names:
+                        send(4)
+                if data[0] == 1:
+                    if data[264:266] != b"\x04\x02" or data[278]:
+                        raise ValueError("Select NatNet 4.2 unicast")
+                    send(4)
+                elif data[0] == 5:
+                    names = natnet.models(data)
+                elif data[0] == 7 and names is not None:
+                    if data[-6] & 2:
+                        names = None
+                        send(4)
+                        continue
+                    _, poses, cloud = natnet.frame(data, names, now)
+                    bodies = sm.decode(poses)[2]
+                    if self.name in bodies:
+                        self.poses.append((now, bodies[self.name]))
+                    self.clouds.append(
+                        (
+                            now,
+                            np.frombuffer(cloud, "<f4", offset=sm.HEADER.size).reshape(
+                                -1, 3
+                            )
+                            * 1000,
+                        )
+                    )
+                    self.issue = (
+                        ""
+                        if self.name in bodies
+                        else f"Waiting for tracked body {self.name}"
+                    )
+
+
+class Wand(web.Station):
+    def __init__(self, host):
+        self.url = "http://127.0.0.1:8770"
+        self.key = re.search(
+            "'X-Session':'([^']+)'",
+            request.urlopen(self.url, timeout=3).read().decode(),
+        )[1]
+        status = json.loads(self.local("status"))
+        if not status["live"]:
+            self.local("open")
+        name = status["name"]
+        self.lens = json.loads((DATA / "intrinsics" / (name + ".json")).read_text())
+        if self.lens["name"] != name or status["rms"] != self.lens["rms_px"]:
+            raise ValueError("Finish lens calibration first")
+        self.cam = dict(name=name, serial=self.lens["serial"])
+        self.folder = Path(tempfile.mkdtemp(prefix="wand-", dir=DATA / name))
+        self.log = (self.folder / "tracking.jsonl").open("w")
+        self.tracking = Direct(name, self.log, host)
+        self.samples = []
+        self.pending = self.solution = None
+        self.settings = {}
+        self.lock = False
+
+    def local(self, cmd):
+        r = request.Request(
+            self.url,
+            headers={"Origin": self.url, "X-Session": self.key},
+            data=json.dumps(dict(action=cmd)).encode(),
+        )
+        return request.urlopen(r, timeout=3).read()
+
+    def frame(self):
+        jpg = self.local("preview")
+        if not jpg.startswith(b"\xff\xd8"):
+            raise ValueError("Open the camera in the lens panel")
+        return time.monotonic_ns(), jpg
+
+    def action(self, d):
+        cmd = d["action"]
+        if cmd == "status":
+            issue = self.tracking.issue
+            if not issue:
+                try:
+                    if (
+                        not self.tracking.clouds
+                        or time.monotonic_ns() - self.tracking.clouds[-1][0] > 200000000
+                    ):
+                        raise ValueError("Waiting for fresh mocap")
+                    web.middle(self.tracking.clouds[-1][1])
+                except ValueError as e:
+                    issue = str(e)
+            return dict(
+                issue=issue,
+                count=len(self.samples),
+                fit=bool(self.solution),
+                name=self.cam["name"],
+                host=self.tracking.host,
+            )
+        if cmd == "save" and self.solution:
+            self.save("profile", self.solution)
+            root = DATA / "mac-profiles"
+            root.mkdir(exist_ok=True)
+            dest = root / (self.cam["name"] + ".json")
+            tmp = dest.with_suffix(".tmp")
+            tmp.write_bytes((self.folder / "profile.json").read_bytes())
+            tmp.replace(dest)
+            return dict(message=f"Saved · {dest.name}")
+        if cmd not in ("point", "freeze", "undo", "fit"):
+            raise ValueError("Unknown action")
+        result = super().action(d)
+        if cmd == "freeze":
+            import base64
+
+            (self.folder / (result["stamp"] + ".jpg")).write_bytes(
+                base64.b64decode(result["image"])
+            )
+        return result
+
+
+class Page(web.Handler):
+    def do_GET(self):
+        if self.headers.get("Host") != "127.0.0.1:8771" or self.path != "/":
+            return self.send_error(403)
+        self.send(
+            Path(__file__)
+            .with_suffix(".html")
+            .read_bytes()
+            .replace(b"SESSION_KEY", web.TOKEN.encode()),
+            "text/html; charset=utf-8",
+        )
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--host", default=sm.settings()["host"])
+    web.PORT = 8771
+    with web.ThreadingHTTPServer(("127.0.0.1", 8771), Page) as server:
+        web.station = Wand(p.parse_args().host)
+        try:
+            server.serve_forever()
+        finally:
+            web.station.tracking.done.set()
+            web.station.log.close()

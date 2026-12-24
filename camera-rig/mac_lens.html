@@ -35,6 +35,7 @@ img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;
 <div id="map"><svg viewBox="0 0 1280 720" id="dots"></svg></div></div>
 <p id="tips">Move across the frame and tilt both ways. Pause briefly at each position. Fitting starts at 18 views.</p>
 <div class="row"><button id="undo" disabled>Undo</button><button id="fit" disabled>Fit now</button></div>
+<a hidden id="wand" style="color:#66edbd;text-align:center" href="http://127.0.0.1:8771/" target="_blank">Open CW-500 panel ↗</a>
 <button id="reset">Start a new set</button>
 </aside></section></main>
 <script>
@@ -54,6 +55,7 @@ function show(s){
  $('pattern').value=s.pattern;$('pattern').disabled=n>0||s.running;
  $('power').textContent=s.live?'Stop camera':'Open camera';
  $('run').textContent=done?'Add more views':s.running?'Pause capture':n?'Resume auto capture':'Start auto capture';
+ $('wand').hidden=!done;
  $('run').disabled=!done&&!s.live;
  $('undo').disabled=n<=s.saved_count;$('fit').disabled=n<12||n<=s.saved_count;
  $('fit').textContent=s.extending?'Refit & save':'Fit now';

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CW-500 registration · SpiRob</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11181d;color:#edf4f6;font:16px/1.45 system-ui}main{max-width:1740px;margin:auto;padding:2.4vw}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:12px}header{margin-bottom:22px}h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.7px}h2{font-size:17px}p,small,label{color:#adc0ca;font-size:14px}
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(285px,24%);gap:22px}
+aside{background:#1b272f;padding:22px;border-radius:14px;display:flex;flex-direction:column;gap:15px}
+button,select{font:inherit;font-size:15px;font-weight:600;background:#24353f;color:inherit;border:1px solid #40515b;padding:10px 15px;border-radius:8px;cursor:pointer}
+button:disabled,select:disabled{opacity:.4;cursor:default}button:hover:enabled{filter:brightness(1.2)}button:focus-visible{outline:3px solid white}
+#run{background:#66edbd;color:#082a20;border:0;font-size:18px;padding:15px}select{width:100%;margin-top:6px}
+#preview{position:relative;background:#06090a;aspect-ratio:16/9;border-radius:12px;overflow:hidden}
+img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;top:15px;left:16px;background:#10191bcc;border-radius:20px;padding:5px 14px;font-size:13px}
+#guide{font-size:clamp(22px,2.2vw,38px);font-weight:650;letter-spacing:-.5px;margin:14px 0 4px}
+#count{font-size:34px;font-weight:700}progress{width:100%;height:10px;accent-color:#66edbd}
+#map{aspect-ratio:16/9;background:#0e191f;border-radius:6px;position:relative;overflow:hidden}
+#map svg{background-image:linear-gradient(#384750 1px,transparent 1px),linear-gradient(90deg,#384750 1px,transparent 1px);background-size:33.33% 33.33%}
+#issue{color:#ffd698;margin-top:8px}#fit{flex:1}#reset{border:0;background:transparent;color:#adc0ca}#feed{min-width:0}
+@media(max-width:820px){section{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}#run{grid-column:1/-1}header{flex-wrap:wrap}#map{max-height:120px}}
+</style>
+<main><header><h1>CW-500 registration</h1><p id="camera">Connecting…</p></header>
+<section><div><div id="preview"><img id="image" draggable="false"><span id="tag">Live</span></div>
+<div id="guide">Hold the wand still</div><p id="issue"></p></div>
+<aside><h2>Tracking</h2><p id="track">Checking Motive…</p>
+<button id="run" disabled>Freeze wand · Space</button>
+<div id="count">0 views</div>
+<p>Use configuration A. Hold for one second. Freeze, then click the center of the interior sphere.</p>
+<p>Collect 10–15 placements across the frame and at several depths. The final point checks the fit.</p>
+<button id="undo" disabled>Undo last point</button><button id="fit" disabled>Verify fit</button><button id="save" disabled>Save registration</button>
+</aside></section></main>
+<script>
+const $=id=>document.getElementById(id),img=$('image');
+let stamp=null,busy=false,url=null,version=0;
+async function api(action,more={}){
+ const r=await fetch('/',{method:'POST',headers:{'X-Session':'SESSION_KEY','Content-Type':'application/json'},body:JSON.stringify({action,...more})});
+ if(r.headers.get('content-type')?.includes('image'))return r.blob();
+ const d=await r.json();if(d.error)throw Error(d.error);return d;
+}
+async function poll(){
+ try{
+ const s=await api('status');
+ $('camera').textContent=s.name+' · Motive '+s.host;
+ $('track').textContent=s.issue||'Camera body and wand tracked';
+ $('track').style.color=s.issue?'#ffd698':'#66edbd';
+ $('run').disabled=busy||(!stamp&&!!s.issue);
+ $('count').textContent=s.count+' views';
+ $('undo').disabled=busy||stamp||!s.count;$('fit').disabled=busy||stamp||s.count<9;$('save').disabled=busy||stamp||!s.fit;
+ }catch(e){$('track').textContent=e.message}
+ setTimeout(poll,500)
+}
+async function live(){
+ const v=version;
+ try{if(!stamp&&!busy){const blob=await api('preview');if(v===version){if(url)URL.revokeObjectURL(url);img.src=url=URL.createObjectURL(blob)}}}
+ catch(e){$('issue').textContent=e.message}
+ setTimeout(live,100)
+}
+async function act(cmd,more={}){
+ if(busy)return;busy=true;version++;$('issue').textContent='';
+ try{
+ const d=cmd==='cancel'?{message:'Hold the wand still'}:await api(cmd,more);
+ stamp=d.stamp||null;
+ if(stamp){img.src='data:image/jpeg;base64,'+d.image;await img.decode()}
+ $('guide').textContent=d.message;
+ }catch(e){$('issue').textContent=e.message}
+ finally{busy=false;img.style.cursor=stamp?'crosshair':'default';$('tag').textContent=stamp?'Frozen':'Live';$('run').textContent=stamp?'Return to live':'Freeze wand · Space'}
+}
+$('run').onclick=()=>act(stamp?'cancel':'freeze');
+document.onkeydown=e=>{if(e.code==='Space'&&!e.repeat){e.preventDefault();$('run').click()}};
+for(const id of ['undo','fit','save'])$(id).onclick=()=>act(id);
+img.onclick=e=>{if(stamp){const b=img.getBoundingClientRect();act('point',{stamp,pixel:[1280*(e.clientX-b.left)/b.width,720*(e.clientY-b.top)/b.height]})}};
+poll();live();
+</script></html>
