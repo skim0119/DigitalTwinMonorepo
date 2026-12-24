@@ -1,0 +1,30 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5f6;color:#20262e;font:15px/1.45 system-ui;font-variant-numeric:tabular-nums}
+main{max-width:1640px;margin:auto;padding:20px 3vw}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #c9ced4;padding-bottom:16px;margin-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:21px;font-weight:600}h2{font-size:16px}
+p,small,label,summary{color:#4a5765;font-size:14px}
+section{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:26px}
+aside,details[open]>div{display:flex;flex-direction:column;gap:12px}
+aside{min-width:0}details{border-top:1px solid #ccd2da;padding:10px 0 0}
+summary{font-weight:600;cursor:pointer}details[open]>div{margin-top:12px}
+button,select,a{font:inherit;font-size:14px;border:1px solid #b6bfc8;background:white;color:#20262e;border-radius:5px;padding:9px 13px;cursor:pointer;text-decoration:none;text-align:center}
+button:hover:enabled,a:hover{border-color:#1756ad}button:disabled,select:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:3px solid #2773ce;outline-offset:2px}
+#run,#wand,#sweep:enabled,#save:enabled{color:white;background:#1656ad;border-color:#1656ad;font-weight:600}
+#run:disabled{background:#dce1e7;color:#455569;border-color:transparent;opacity:1}
+select{width:100%;margin-top:6px}progress,input{accent-color:#1656ad}progress{width:100%;height:7px}
+#preview,#map{position:relative;aspect-ratio:16/9;overflow:hidden;background:#15191c;border-radius:4px}
+img,svg{position:absolute;inset:0;width:100%;height:100%}
+#tag{position:absolute;top:12px;left:12px;background:#131820dc;color:white;font-size:13px;padding:4px 9px;border-radius:3px}
+#guide{font-size:17px;font-weight:600;margin:12px 0 3px}
+#issue{color:#9f2f16;margin-top:6px}
+#count{font-weight:600}#map{background:#29333e}
+#map svg{background-image:linear-gradient(#ffffff42 1px,transparent 1px),linear-gradient(90deg,#ffffff42 1px,transparent 1px);background-size:33.33% 33.33%}
+#ready{font-weight:600;font-size:16px}
+#ready[data-ok=true]{color:#116440}
+#file{overflow-wrap:anywhere;user-select:all}
+#roi{fill:#497cff18;stroke:#fff;stroke-width:3;stroke-dasharray:9 5}
+[hidden]{display:none!important}
+@media(max-width:850px){main{padding:14px}section{grid-template-columns:1fr;gap:14px}header{flex-wrap:wrap;margin-bottom:12px}aside{gap:10px}#map{max-height:160px}button{min-height:42px}}

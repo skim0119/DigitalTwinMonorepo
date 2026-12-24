@@ -345,6 +345,9 @@ class Wand(web.Station):
                 host=self.tracking.host,
             )
         if cmd == "save" and self.solution:
+            current = DATA / "intrinsics" / (self.cam["name"] + ".json")
+            if json.loads(current.read_text()) != self.lens:
+                raise ValueError("Lens changed. Restart wand calibration.")
             self.save("profile", self.solution)
             root = DATA / "mac-profiles"
             root.mkdir(exist_ok=True)
@@ -352,7 +355,7 @@ class Wand(web.Station):
             tmp = dest.with_suffix(".tmp")
             tmp.write_bytes((self.folder / "profile.json").read_bytes())
             tmp.replace(dest)
-            return dict(message=f"Saved · {dest.name}")
+            return dict(message="Calibration saved · ready to record")
         if cmd in ("freeze", "sweep"):
             return self.snapshot(cmd == "sweep")
         if cmd in ("review", "edit", "exclude"):
@@ -418,6 +421,10 @@ class Page(web.Handler):
             Path(__file__)
             .with_suffix(".html")
             .read_bytes()
+            .replace(
+                b"CALIBRATION_CSS",
+                Path(__file__).with_name("calibration.css").read_bytes(),
+            )
             .replace(b"SESSION_KEY", web.TOKEN.encode()),
             "text/html; charset=utf-8",
         )

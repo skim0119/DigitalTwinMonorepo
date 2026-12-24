@@ -3,7 +3,54 @@
 [Stream-mocap](../stream-mocap/README.md) supplies webcam body poses and
 marker clouds. [Control core](../control_core/README.md) handles arm motion.
 The [cylinder collector](../research/grab-cylinder/RIG.md) uses the
-saved Pi profiles during recording.
+saved laptop or Pi profiles during recording.
+
+## Laptop experiment recorder
+
+Calibrate each camera once with the [lens panel](#hands-free-lens-calibration-on-a-mac)
+and [wand panel](#cw-500-registration-on-the-mac). In **Crop**, choose **Draw
+region** and drag across the preview, or keep the full frame. The saved
+rectangle uses left, top, width and height in 1280 × 720 pixels. The export
+applies those coordinates after distortion correction. Recheck framing after
+export near the edges. Calibration complete means the current lens and mount
+profiles match. Close both calibration servers before starting capture.
+
+Run from the laptop checkout with an existing writable output directory.
+Use only camera names with a completed Mac registration.
+
+~~~sh
+.venv-webcam/bin/python camera-rig/mac_record.py serve /Volumes/Experiments arm_webcam_left arm_webcam_right
+~~~
+
+Wait for **Ready**. The service opens cameras by USB serial and logs connections,
+requests, frame counts, frame rate and errors. Leave it running. No browser is
+needed. Use the [collector](../research/grab-cylinder/RIG.md) with
+`--mac-cameras` and an empty Pi cameras list, or test directly in a second terminal.
+
+~~~sh
+session=$(uuidgen)
+.venv-webcam/bin/python camera-rig/mac_record.py status
+.venv-webcam/bin/python camera-rig/mac_record.py start "$session"
+.venv-webcam/bin/python camera-rig/mac_record.py stop "$session"
+~~~
+
+Local scripts can call `mac_control.request("start", session)` and
+`request("stop", session)` over the user-only socket. Ctrl+C closes the service.
+Each `grab-UUID/NAME/` contains full-frame `video.mjpeg`, `frames.csv` and a
+`camera.json` calibration and ROI snapshot. AVFoundation delivers UYVY,
+encoded once as high-quality MJPEG at the requested 30 fps. Capture writes
+these JPEGs unchanged. Use arrival timestamps for timing, including gaps.
+The **Test recording** panel is separate and still creates a playback copy.
+
+After the session, batch export all finished runs under the specified directory.
+
+~~~sh
+.venv-webcam/bin/python camera-rig/mac_record.py export /Volumes/Experiments
+~~~
+
+This writes undistorted, cropped PNGs under each camera's `corrected/` folder,
+preserves original files, and skips completed exports. Frame numbers match
+`frames.csv`. Allow space for the image sequences.
 
 ## Webcam timing on a Mac
 

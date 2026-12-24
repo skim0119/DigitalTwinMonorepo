@@ -219,6 +219,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
         dump(folder / "pins.json", rig.pins())
         if mode == "capture":
             names = {c["name"] for c in cfg["cameras"]}
+            names.update(job.get("mac_cameras", []))
             if not names or not 0 < job["seconds"] <= 600:
                 raise ValueError("Choose cameras and a duration of up to 600 seconds")
         else:
@@ -238,7 +239,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             recording_regions(cfg["cameras"])
             dump(folder / "job.json", job)
         check(cfg["cameras"], calibrated=mode != "capture")
-        opening = mocap.snapshot(names)
+        opening = mocap.snapshot(set(names).union(job.get("mac_cameras", [])))
         recorder = Recorder(cfg["cameras"], folder, calibrated=mode != "capture")
         recorder.start()
         report["mocap_minus_video_ms"] = recorder.verify_timing(mocap.frames)

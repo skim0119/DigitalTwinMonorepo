@@ -19,6 +19,7 @@ from index_session import index
 from playback import Playback, table
 from pi_run import dump, records
 from camera_rig import check
+from mac_control import request as camera_request
 
 sys.path.insert(0, str(rig.ROOT / "scripts"))
 import archive_staging  # noqa: E402
@@ -44,8 +45,6 @@ def remote(mode):
 def load(path, calibrated=True):
     cfg = json.loads(path.read_text())
     if calibrated:
-        if not cfg["cameras"]:
-            print("Video is off. Add cameras to the setup to record them.")
         rig.check_config(cfg)
     for cam in cfg["cameras"]:
         cam.pop("calibration_file", None)
@@ -287,11 +286,59 @@ def exchange(mode, job):
     return json.loads(data[-1])
 
 
-def collect(mode, job, dest):
+def camera_clock():
+    """Pair laptop JPEG arrival times with Pi monotonic experiment timestamps."""
+    with subprocess.Popen(
+        [
+            *REMOTE[:-1],
+            """python3 -u -c 'import sys,time
+for line in sys.stdin: print(time.monotonic_ns())'""",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        pairs = []
+        try:
+            for _ in range(10):
+                start = time.monotonic_ns()
+                proc.stdin.write("ping\n")
+                proc.stdin.flush()
+                if not select.select([proc.stdout], [], [], 8)[0]:
+                    raise RuntimeError("Pi clock timeout")
+                pi = int(proc.stdout.readline())
+                end = time.monotonic_ns()
+                pairs.append((end - start, pi - (start + end) // 2))
+        finally:
+            proc.stdin.close()
+        rtt, delta = min(pairs)
+        return dict(pi_minus_mac_ns=delta, round_trip_ns=rtt)
+
+
+def collect(mode, job, dest, mac=False):
     key = "grab-" + job["session"]
+    recording = None
+    if mac:
+        if job["config"]["cameras"]:
+            raise ValueError("Use an empty Pi cameras list with --mac-cameras")
+        state = camera_request("status")
+        if state["session"]:
+            raise RuntimeError("Laptop recorder already in use")
+        job["mac_cameras"] = state["cameras"]
+        job["camera_clock"] = camera_clock()
+        recording = camera_request("start", job["session"])
+        print("Laptop video", recording["folder"])
     print("Pi staging session", key, flush=True)
     try:
-        summary = exchange(mode, job)
+        try:
+            summary = exchange(mode, job)
+        finally:
+            if recording:
+                try:
+                    recording = camera_request("stop", job["session"])
+                except (OSError, RuntimeError, ValueError) as exc:
+                    print("Verify laptop recording", recording["folder"], exc)
+                    recording["error"] = str(exc)
         if summary["session"] != job["session"] or "closed_ns" not in summary:
             raise RuntimeError("Missing Pi session close report")
         print(
@@ -319,6 +366,20 @@ def collect(mode, job, dest):
                 c["issue"] or "",
             )
         path = archive_staging.archive(key) / key
+        if recording:
+            recording["clock"] = job["camera_clock"]
+            dump(path / "laptop-video.json", recording)
+            video = Path(recording["folder"])
+            if video.is_dir():
+                dump(video / "clock.json", job["camera_clock"])
+                (path / "laptop-video").symlink_to(video, target_is_directory=True)
+            for name, info in recording.get("cameras", {}).items():
+                print(name, info["frames"], "frames", info["error"] or "saved")
+            if recording.get("error") or any(
+                info["error"] for info in recording.get("cameras", {}).values()
+            ):
+                summary["video_interruption"] = "Laptop video incomplete"
+                print(summary["video_interruption"])
     except BaseException:
         print(
             f"After verifying all Pi writers have closed, recover any staged files with\npython3 scripts/archive_staging.py {key}"
@@ -423,7 +484,10 @@ def live(args):
                 else:
                     job = None
                 report = collect(
-                    "check" if choice == "c" else "execute", request, args.video_dir
+                    "check" if choice == "c" else "execute",
+                    request,
+                    args.video_dir,
+                    args.mac_cameras,
                 )
                 if choice == "run":
                     if report["status"] != "complete":
@@ -467,6 +531,9 @@ def main():
         type=Path,
         help="Also copy verified recordings to this mounted directory",
     )
+    p.add_argument(
+        "--mac-cameras", action="store_true", help="Use the laptop camera service"
+    )
     p.add_argument("--workers", type=int, default=6)
     args = p.parse_args()
     if args.video_dir and not args.video_dir.is_dir():
@@ -484,18 +551,27 @@ def main():
         live(args)
     elif args.capture is not None:
         cfg = load(args.profile, False)
-        if not cfg["cameras"] or not 0 < args.capture <= 600:
+        if not (cfg["cameras"] or args.mac_cameras) or not 0 < args.capture <= 600:
             p.error("Choose cameras and a duration in (0,600] seconds")
         report = collect(
             "capture",
             dict(config=cfg, seconds=args.capture, session=str(uuid4())),
             args.video_dir,
+            args.mac_cameras,
         )
-        if report["status"] != "captured" or any(c["issue"] for c in report["video"]):
+        if (
+            report["status"] != "captured"
+            or report.get("video_interruption")
+            or any(c["issue"] for c in report["video"])
+        ):
             raise SystemExit(1)
     else:
         job = plan_snapshot(load(args.profile), snapshot(), args.workers)
-        if args.check and collect("check", job, args.video_dir)["status"] != "checked":
+        if (
+            args.check
+            and collect("check", job, args.video_dir, args.mac_cameras)["status"]
+            != "checked"
+        ):
             raise SystemExit(1)
 
 

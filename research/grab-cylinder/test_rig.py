@@ -17,6 +17,7 @@ import numpy as np
 
 import rig
 import pi_run
+import collect_rig
 from collect_rig import TestController, TestTime, exchange
 from index_session import index, nearest
 from playback import Playback, Halt, table
@@ -57,6 +58,52 @@ def make_job():
 
 
 class TestRig(unittest.TestCase):
+    def test_laptop_video(self):
+        job = make_job()
+        job["config"]["cameras"] = []
+        uid = job["session"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / ("grab-" + uid)
+            archive.mkdir()
+            video = root / "drive" / archive.name
+            video.mkdir(parents=True)
+            events = []
+
+            def control(action, session=None):
+                events.append((action, session))
+                return (
+                    dict(session=session, cameras=["arm_webcam_left"])
+                    if action == "status"
+                    else dict(session=session, folder=str(video), cameras={})
+                )
+
+            with (
+                patch.object(collect_rig, "camera_request", control),
+                patch.object(
+                    collect_rig, "camera_clock", return_value={"pi_minus_mac_ns": 42}
+                ),
+                patch.object(collect_rig.archive_staging, "archive", return_value=root),
+                patch.object(collect_rig, "exchange") as exchange,
+                redirect_stdout(StringIO()),
+            ):
+                exchange.return_value = dict(
+                    session=uid, closed_ns=123, status="captured", mocap_frames=5
+                )
+                collect_rig.collect("capture", job, None, True)
+                self.assertEqual((archive / "laptop-video").resolve(), video.resolve())
+                self.assertEqual(
+                    json.loads((video / "clock.json").read_text())["pi_minus_mac_ns"],
+                    42,
+                )
+                self.assertEqual(
+                    events, [("status", None), ("start", uid), ("stop", uid)]
+                )
+                exchange.side_effect = RuntimeError("Pi unavailable")
+                with self.assertRaisesRegex(RuntimeError, "Pi unavailable"):
+                    collect_rig.collect("capture", job, None, True)
+                self.assertEqual(events[-2:], [("start", uid), ("stop", uid)])
+
     def setUp(self):
         self.job = make_job()
         self.ctrl = TestController()

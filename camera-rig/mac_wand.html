@@ -3,23 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CW-500 registration · SpiRob</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#11181d;color:#edf4f6;font:16px/1.45 system-ui}main{max-width:1740px;margin:auto;padding:2.4vw}
-header,.row{display:flex;justify-content:space-between;align-items:center;gap:12px}header{margin-bottom:22px}h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.7px}h2{font-size:17px}p,small,label{color:#adc0ca;font-size:14px}
-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(285px,24%);gap:22px}
-aside{background:#1b272f;padding:22px;border-radius:14px;display:flex;flex-direction:column;gap:15px}
-button,select{font:inherit;font-size:15px;font-weight:600;background:#24353f;color:inherit;border:1px solid #40515b;padding:10px 15px;border-radius:8px;cursor:pointer}
-button:disabled,select:disabled{opacity:.4;cursor:default}button:hover:enabled{filter:brightness(1.2)}button:focus-visible{outline:3px solid white}
-#run{background:#66edbd;color:#082a20;border:0;font-size:18px;padding:15px}select{width:100%;margin-top:6px}
-#preview{position:relative;background:#06090a;aspect-ratio:16/9;border-radius:12px;overflow:hidden}
-img,svg{position:absolute;inset:0;width:100%;height:100%}#tag{position:absolute;top:15px;left:16px;background:#10191bcc;border-radius:20px;padding:5px 14px;font-size:13px}
-#guide{font-size:clamp(22px,2.2vw,38px);font-weight:650;letter-spacing:-.5px;margin:14px 0 4px}
-#count{font-size:34px;font-weight:700}progress{width:100%;height:10px;accent-color:#66edbd}
-#map{aspect-ratio:16/9;background:#0e191f;border-radius:6px;position:relative;overflow:hidden}
-#map svg{background-image:linear-gradient(#384750 1px,transparent 1px),linear-gradient(90deg,#384750 1px,transparent 1px);background-size:33.33% 33.33%}
-#issue{color:#ffd698;margin-top:8px}#fit{flex:1}#reset{border:0;background:transparent;color:#adc0ca}#feed{min-width:0}
-@media(max-width:820px){section{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}#run{grid-column:1/-1}header{flex-wrap:wrap}#map{max-height:120px}}
-</style>
+<style>CALIBRATION_CSS</style>
 <main><header><h1>CW-500 registration</h1><p id="camera">Connecting…</p></header>
 <section><div><div id="preview"><img id="image" draggable="false"><svg id="marks" viewBox="0 0 1280 720" style="pointer-events:none"></svg><span id="tag">Live</span></div>
 <div id="guide">Press Space to capture a frame</div><p id="issue"></p></div>
@@ -52,8 +36,15 @@ function controls(){
  const s=state;
  $('camera').textContent=s.name+' · '+s.host;
  $('track').textContent=s.issue||'Camera body and wand tracked';
- $('track').style.color=s.issue?'#ffd698':'#66edbd';
- $('count').style.fontSize='18px';
+ $('track').style.color=s.issue?'#974411':'#116440';
+ $('count').style.fontSize='14px';
+ $('review').parentElement.hidden=!s.count;
+ $('exclude').parentElement.hidden=!frame;
+ $('save').hidden=!s.fit;
+ $('fit').hidden=s.accepted<15||s.fit;
+ $('sweep').hidden=s.seeds<3;
+ $('sweep').nextElementSibling.hidden=s.seeds<3||s.fit;
+ $('count').nextElementSibling.hidden=s.seeds>=3;
  $('count').textContent=s.seeds+' manual views · '+s.accepted+' sweep frames · '+s.rejected+' skipped';
  $('run').disabled=busy||sweeping||(!frame&&!!s.issue);
  $('run').textContent=frame?'Return to live':'Capture · Space';

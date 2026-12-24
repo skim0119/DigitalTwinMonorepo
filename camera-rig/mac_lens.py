@@ -15,6 +15,7 @@ import numpy as np
 
 import calibrate_pi as web
 from timing_clip import Clip
+from mac_profile import profile, settings, validate_roi
 from lens_calibration import detect, fit
 
 DATA = web.ROOT / "data/camera-rig"
@@ -240,6 +241,13 @@ class Lens:
 
     def action(self, d):
         cmd = d["action"]
+        if cmd == "region":
+            validate_roi(d["roi"])
+            dest = DATA / "regions" / (self.name + ".json")
+            dest.parent.mkdir(exist_ok=True)
+            tmp = dest.with_suffix(".tmp")
+            tmp.write_text(json.dumps(d["roi"]))
+            tmp.replace(dest)
         if cmd == "snapshot":
             import base64
 
@@ -284,7 +292,13 @@ class Lens:
             if stamp - self.checked >= 200_000_000:
                 self.checked = stamp
                 self.sample(stamp, jpeg)
+        try:
+            ready = profile(DATA, self.name)["serial"] == self.serial
+        except (FileNotFoundError, ValueError):
+            ready = False
         return dict(
+            registered=ready,
+            roi=settings(DATA, self.name),
             name=self.name,
             clip=self.clip.status(),
             live=self.process.poll() is None,
@@ -308,6 +322,10 @@ class Page(web.Handler):
             Path(__file__)
             .with_suffix(".html")
             .read_bytes()
+            .replace(
+                b"CALIBRATION_CSS",
+                Path(__file__).with_name("calibration.css").read_bytes(),
+            )
             .replace(b"SESSION_KEY", web.TOKEN.encode()),
             "text/html; charset=utf-8",
         )

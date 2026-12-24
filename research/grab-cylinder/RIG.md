@@ -11,6 +11,21 @@ map, hardware lock convention and auxiliary recorder.
 An unconfigured checkout cannot issue a grasp. The rehearsal's limits are
 synthetic. Physical tracking, contact and camera timing require a connected check.
 
+## Laptop USB cameras
+
+Start the [terminal recorder](../../camera-rig/README.md#laptop-experiment-recorder)
+on the laptop running this collector. Set `cameras` to `[]` in the Pi setup.
+Add `--mac-cameras` to `--capture 10`, `--check` or `--live`. Each session
+starts recording before Pi acquisition and closes after the Pi reports back.
+The Pi checks tracked webcam bodies. The local session archive contains
+`laptop-video.json` and a `laptop-video` link to the matching drive folder.
+Keep the drive mounted. For estimated Pi monotonic time, add
+`clock.pi_minus_mac_ns` to laptop frame arrival times and subtract each
+profile's `arrival_lag_ms` converted to nanoseconds. Check timing with a
+tracked motion before using the data for contact labels. The clock estimate
+uses the shortest of ten round trips at startup and does not model drift.
+The Pi camera and ROI instructions below apply only to Pi-connected devices.
+
 ## Bring up the rig
 
 1. On the idle Pi, use the existing checkout on main.
