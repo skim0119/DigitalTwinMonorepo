@@ -5,6 +5,31 @@ marker clouds. [Control core](../control_core/README.md) handles arm motion.
 The [cylinder collector](../research/grab-cylinder/RIG.md) uses the
 saved Pi profiles during recording.
 
+## Hands-free lens calibration on a Mac
+
+For a webcam attached directly to the laptop, run the following from the
+checkout with FFmpeg and the OpenCV environment described below. Replace
+the body name and USB serial for a different camera. This mode uses
+AVFoundation with 1280 × 720 UYVY input at 30 fps.
+
+~~~sh
+.venv-webcam/bin/python camera-rig/mac_lens.py arm_webcam_right 6C52BA6E
+~~~
+
+Open [the laptop panel](http://127.0.0.1:8770/), choose the inner corner
+count for a 25 mm board, and press **Space** to start or pause. Keep the
+tab visible. A green outline means that the board is detected. Hold each
+pose still until the counter advances. Vary tilt and distance as well as
+position. The position map shows the centers of accepted boards.
+**Fit now** is available from 12 views. Automatic fitting begins at 18.
+If the fit needs more coverage, keep moving the board to new poses.
+
+Accepted views stay under `data/camera-rig/NAME/`. A successful fit saves
+a session copy and updates `data/camera-rig/intrinsics/NAME.json`.
+Click **Stop camera** to release the webcam. Ctrl+C exits the server.
+This panel handles laptop lens calibration only. The tracked registration
+and ROI controls are on the separate calibration page below.
+
 ## Where things run
 
 | Machine | Responsibility |
