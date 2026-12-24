@@ -44,7 +44,11 @@ In a second terminal run the following command from the repository root.
 ~~~
 
 Open [CW-500 registration](http://127.0.0.1:8771/). The Mac receives
-NatNet 4.2 unicast directly from the Motive host in pins.json. Use
+NatNet 4.2 unicast directly from the Motive host in pins.json by default.
+For multicast, launch with `--multicast`. The default group is
+`239.255.42.99` on UDP 1511. Use `--multicast GROUP --port PORT --interface LOCAL_IP`
+to choose the group, data port and laptop adapter. The listener requests
+rigid body names from the frame sender on UDP 1510. For unicast use
 `--host IP` for a temporary override. Stream the tracked webcam body
 and labeled markers. Use configuration A as described below.
 Hold the wand stationary for a full second before pressing Space. Click the

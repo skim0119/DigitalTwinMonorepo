@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import socket
+import select
 import struct
 import tempfile
 import time
@@ -63,28 +64,83 @@ class Direct(web.Tracking):
                         names = None
                         send(4)
                         continue
-                    _, poses, cloud = natnet.frame(data, names, now)
-                    bodies = sm.decode(poses)[2]
-                    if self.name in bodies:
-                        self.poses.append((now, bodies[self.name]))
-                    self.clouds.append(
-                        (
-                            now,
-                            np.frombuffer(cloud, "<f4", offset=sm.HEADER.size).reshape(
-                                -1, 3
-                            )
-                            * 1000,
+                    self.accept(data, names, now)
+
+    def accept(self, data, names, now):
+        _, poses, cloud = natnet.frame(data, names, now)
+        bodies = sm.decode(poses)[2]
+        if self.name in bodies:
+            self.poses.append((now, bodies[self.name]))
+        self.clouds.append(
+            (
+                now,
+                np.frombuffer(cloud, "<f4", offset=sm.HEADER.size).reshape(-1, 3)
+                * 1000,
+            )
+        )
+        self.issue = (
+            "" if self.name in bodies else f"Waiting for tracked body {self.name}"
+        )
+
+
+class Multicast(Direct):
+    def __init__(self, name, log, group, interface, port):
+        self.group, self.interface, self.port = group, interface, port
+        super().__init__(name, log, f"{group}:{port}")
+
+    def listen(self):
+        with (
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream,
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as command,
+        ):
+            stream.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            stream.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            stream.bind(("", self.port))
+            stream.setsockopt(
+                socket.IPPROTO_IP,
+                socket.IP_ADD_MEMBERSHIP,
+                socket.inet_aton(self.group) + socket.inet_aton(self.interface),
+            )
+            command.bind((self.interface, 0))
+            source = None
+            names = None
+            last = requested = 0
+            while not self.done.is_set():
+                if time.monotonic() - last > 2:
+                    self.issue = f"No multicast frames on {self.group}:{self.port}"
+                    names = source = None
+                for sock in select.select([stream, command], [], [], 0.25)[0]:
+                    data, peer = sock.recvfrom(65535)
+                    now = time.monotonic_ns()
+                    if (
+                        len(data) < 4
+                        or struct.unpack_from("<H", data, 2)[0] != len(data) - 4
+                    ):
+                        continue
+                    if sock is command:
+                        if peer[0] == source and data[0] == 5:
+                            names = natnet.models(data)
+                        continue
+                    if data[0] != 7 or source not in (None, peer[0]):
+                        continue
+                    source = peer[0]
+                    self.host = source + " · multicast"
+                    last = time.monotonic()
+                    if data[-6] & 2:
+                        names = None
+                    if names is None:
+                        self.issue = (
+                            f"Receiving frames from {source} · waiting for body names"
                         )
-                    )
-                    self.issue = (
-                        ""
-                        if self.name in bodies
-                        else f"Waiting for tracked body {self.name}"
-                    )
+                        if last - requested > 1:
+                            command.sendto(struct.pack("<HH", 4, 0), (source, 1510))
+                            requested = last
+                    else:
+                        self.accept(data, names, now)
 
 
 class Wand(web.Station):
-    def __init__(self, host):
+    def __init__(self, host, group=None, interface="0.0.0.0", port=1511):
         self.url = "http://127.0.0.1:8770"
         self.key = re.search(
             "'X-Session':'([^']+)'",
@@ -100,7 +156,11 @@ class Wand(web.Station):
         self.cam = dict(name=name, serial=self.lens["serial"])
         self.folder = Path(tempfile.mkdtemp(prefix="wand-", dir=DATA / name))
         self.log = (self.folder / "tracking.jsonl").open("w")
-        self.tracking = Direct(name, self.log, host)
+        self.tracking = (
+            Multicast(name, self.log, group, interface, port)
+            if group
+            else Direct(name, self.log, host)
+        )
         self.samples = []
         self.pending = self.solution = None
         self.settings = {}
@@ -178,9 +238,13 @@ class Page(web.Handler):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--host", default=sm.settings()["host"])
+    p.add_argument("--multicast", nargs="?", const="239.255.42.99")
+    p.add_argument("--interface", default="0.0.0.0")
+    p.add_argument("--port", type=int, default=1511)
+    args = p.parse_args()
     web.PORT = 8771
     with web.ThreadingHTTPServer(("127.0.0.1", 8771), Page) as server:
-        web.station = Wand(p.parse_args().host)
+        web.station = Wand(args.host, args.multicast, args.interface, args.port)
         try:
             server.serve_forever()
         finally:
