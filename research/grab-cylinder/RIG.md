@@ -73,8 +73,13 @@ synthetic. Physical tracking, contact and camera timing require a connected chec
 ## Run one placement
 
 - **r** reads one fresh snapshot and reloads the profile. **g**, **n** and
-  **s** change goals, rounds and speed for the current placement. Any edit
+  **s** change goals, rounds and speed for the current placement. Any motion edit
   invalidates the earlier plan.
+- **o** sets the [post-processing ROI](../../camera-rig/README.md#choose-a-region-for-post-processing)
+  for each selected camera. Enter four space-separated pixels such as
+  `160 90 960 540` for left, top, width and height. Enter `full` to keep
+  the whole frame, `saved` to use the camera default or press Enter to
+  keep the selection. ROI changes preserve the plan and the original video.
 - **p** solves and saves all trials, including releases. Inspect predicted
   hold positions, angles, turns and the matrix of distances between final
   arm shapes. The planner keeps safe-to-simulate misses as attempts.

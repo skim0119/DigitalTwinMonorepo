@@ -9,10 +9,52 @@ import cv2 as cv
 import numpy as np
 
 from calibrate_pi import middle, Station
-from profiles import resolve, optics
+from profiles import resolve, optics, recording_regions
+from camera_rig import Recorder
+import json
 
 
 class TestPi(unittest.TestCase):
+    def test_rectangle_metadata(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("profiles.STORE", Path(folder) / "profiles"),
+        ):
+            s = Station()
+            s.folder = Path(folder)
+            s.cam = dict(name="arm_webcam_left", device="/dev/video0", fps=15)
+            roi = [130, 50, 1150, 670]
+            s.action(dict(action="roi", roi_px=roi))
+            for bad in (
+                [0, 0, 0, 10],
+                [1, 1, 1280, 720],
+                [-1, 1, 3, 4],
+                [True, 0, 3, 5],
+                [0.2, 0, 2, 3],
+            ):
+                with self.assertRaises(ValueError):
+                    s.action(dict(action="roi", roi_px=bad))
+            cams = [
+                dict(s.cam),
+                dict(s.cam, name="arm_webcam_right", device="/dev/video2"),
+            ]
+            recording_regions(cams)
+            self.assertEqual(cams[0]["roi_px"], roi)
+            self.assertIsNone(cams[1]["roi_px"])
+            Recorder(cams, s.folder, calibrated=False)
+            override = dict(s.cam, roi_px=None)
+            recording_regions([override])
+            self.assertIsNone(override["roi_px"])
+            s.action(dict(action="roi", roi_px=None))
+            fresh = dict(s.cam)
+            recording_regions([fresh])
+            self.assertIsNone(fresh["roi_px"])
+            recorded = json.loads(
+                (s.folder / s.cam["name"] / "camera.json").read_text()
+            )
+            self.assertEqual(recorded["roi_px"], roi)
+            self.assertEqual(recorded["image_size"], [1280, 720])
+
     def test_wand(self):
         a = np.array([[100, 30, 5], [600, 30, 5], [250, 30, 5], [70, 80, 30]])
         np.testing.assert_equal(middle(a), a[2])

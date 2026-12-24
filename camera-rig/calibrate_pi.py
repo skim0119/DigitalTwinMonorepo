@@ -16,7 +16,7 @@ import numpy as np
 import cv2 as cv
 from register import ROOT, solve
 from camera_rig import Recorder, check
-from profiles import optics, publish, load_lens, lens_path
+from profiles import optics, publish, load_lens, lens_path, saved_region, save_region
 from lens_calibration import detect, fit
 from rig import pose
 
@@ -165,6 +165,7 @@ class Station:
             check([cam], False)
             if cam["device"] not in devices():
                 raise ValueError("Select a connected webcam")
+            region = saved_region(cam)
             self.folder = ROOT / "data/staging" / ("webcam-" + str(uuid4()))
             self.folder.mkdir(parents=True)
             self.cam = cam
@@ -184,6 +185,7 @@ class Station:
             self.settings = optics(cam["device"])
             return dict(
                 savedLens=lens_path(cam).is_file(),
+                roi_px=region,
                 message="Live · "
                 + str(
                     self.settings
@@ -192,6 +194,16 @@ class Station:
             )
         if not self.cam:
             raise ValueError("Open a camera first")
+        if cmd == "roi":
+            rect = d["roi_px"]
+            save_region(self.cam, rect)
+            self.save("region", dict(roi_px=rect, image_size=[1280, 720]))
+            return dict(
+                roi_px=rect,
+                message="Region saved for future recordings"
+                if rect
+                else "Full frame selected",
+            )
         if cmd in ("import", "reuse"):
             if self.views or self.lens:
                 raise ValueError("Reopen the camera to switch lens fits")

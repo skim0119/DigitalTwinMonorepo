@@ -12,11 +12,27 @@ import time
 import numpy as np
 
 
+def validate_roi(rect):
+    """Half-open rectangle in native image pixels. None selects the whole frame."""
+    if rect is None:
+        return
+    if (
+        type(rect) is not list
+        or len(rect) != 4
+        or any(type(v) is not int for v in rect)
+    ):
+        raise ValueError("ROI needs four integer pixels [left, top, width, height]")
+    x, y, w, h = rect
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > 1280 or y + h > 720:
+        raise ValueError("ROI must fit inside the 1280 × 720 frame")
+
+
 def check(cameras, calibrated=True):
     for key in ("device", "name"):
         if len({c[key] for c in cameras}) != len(cameras):
             raise ValueError(f"Duplicate camera {key}")
     for cam in cameras:
+        validate_roi(cam.get("roi_px"))
         if not re.fullmatch(r"arm_webcam_[A-Za-z0-9_-]+", cam["name"]):
             raise ValueError("Use an arm_webcam_* rigid body")
         if not re.fullmatch(

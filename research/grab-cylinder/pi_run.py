@@ -230,10 +230,12 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
 
             aux = Auxiliary()
             aux.worker.start()
-        if mode != "capture" and cfg["cameras"]:
-            from profiles import resolve
+        if cfg["cameras"]:
+            from profiles import resolve, recording_regions
 
-            resolve(cfg["cameras"])
+            if mode != "capture":
+                resolve(cfg["cameras"])
+            recording_regions(cfg["cameras"])
             dump(folder / "job.json", job)
         check(cfg["cameras"], calibrated=mode != "capture")
         opening = mocap.snapshot(names)

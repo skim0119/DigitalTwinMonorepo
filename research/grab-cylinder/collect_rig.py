@@ -364,6 +364,14 @@ def live(args):
             f"\nGoals {cfg['goals']}    {cfg['rounds']} rounds    Requested speed {cfg['speed']}×    {len(cfg['cameras'])} cameras"
         )
         prompt = "[r] refresh  [g] goals  [s] speed  [n] rounds  [p] plan  [q] quit"
+        if cfg["cameras"]:
+            prompt += "  [o] recording ROI"
+            for camera in cfg["cameras"]:
+                print(
+                    camera["name"],
+                    "ROI",
+                    camera.get("roi_px", "saved setting") or "full frame",
+                )
         if job:
             prompt += "  [c] check only  [run] start physical batch"
         choice = input(prompt + "\n> ").strip()
@@ -376,6 +384,22 @@ def live(args):
                 refreshed = snapshot()
                 cfg = load(args.profile)
                 s = refreshed
+            elif choice == "o" and cfg["cameras"]:
+                cams = deepcopy(cfg["cameras"])
+                for cam in cams:
+                    raw = input(
+                        f"{cam['name']} · left top width height, full, saved or Enter to keep > "
+                    ).strip()
+                    if raw == "saved":
+                        cam.pop("roi_px", None)
+                    elif raw:
+                        cam["roi_px"] = (
+                            None if raw == "full" else list(map(int, raw.split()))
+                        )
+                check(cams, False)
+                cfg["cameras"] = cams
+                if job:
+                    job["config"]["cameras"] = cams
             elif choice in ("g", "s", "n"):
                 updated = deepcopy(cfg)
                 if choice == "g":

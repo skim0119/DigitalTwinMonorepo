@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import re
 import numpy as np
-from camera_rig import check
+from camera_rig import check, validate_roi
 
 STORE = Path(__file__).resolve().parents[1] / "data/camera-rig/profiles"
 
@@ -120,3 +120,46 @@ def resolve(cameras):
                     continue
                 if k in old and k in new and old[k] != new[k]:
                     raise ValueError(f"{c['name']} {k} changed since calibration")
+
+
+def region_path(cam):
+    check([cam], False)
+    return STORE.parent / "regions" / (cam["name"] + ".json")
+
+
+def saved_region(cam):
+    path = region_path(cam)
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text())
+    if data["device"] != cam["device"] or data["image_size"] != [1280, 720]:
+        return None
+    validate_roi(data["roi_px"])
+    return data["roi_px"]
+
+
+def save_region(cam, rect):
+    validate_roi(rect)
+    path = region_path(cam)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(
+            dict(
+                name=cam["name"],
+                device=cam["device"],
+                image_size=[1280, 720],
+                roi_px=rect,
+            ),
+            indent=2,
+        )
+    )
+    tmp.replace(path)
+
+
+def recording_regions(cameras):
+    for c in cameras:
+        if "roi_px" not in c:
+            c["roi_px"] = saved_region(c)
+        validate_roi(c["roi_px"])
+        c["image_size"] = [1280, 720]

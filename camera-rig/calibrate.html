@@ -13,6 +13,11 @@ input,select{width:100%;margin-top:3px}button{cursor:pointer;font-weight:600;fon
 button:hover{background:#dfedf1}button.primary{background:#056451;color:white;border-color:#056451}
 button:disabled{opacity:.5;cursor:wait}p{font-size:14px;color:#486072;margin:5px 0 10px}
 img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:12px;background:#112837;color:#cfdae0}
+#stage{position:relative;overflow:hidden;border-radius:12px}
+#stage.edit img{cursor:crosshair;touch-action:none;user-select:none}
+#outline{position:absolute;pointer-events:none;border:2px solid #5af5bd;outline:1px solid #143528;box-shadow:0 0 0 2000px #061e3666}
+#area{margin-top:12px;padding:12px;background:white;border-radius:10px}
+#dimensions{font-variant-numeric:tabular-nums;font-size:14px}
 output{display:block;font-weight:600;padding:14px 0;overflow-wrap:anywhere}
 pre{white-space:pre-wrap;overflow-wrap:anywhere} .pin{position:sticky;top:18px}
 @media(max-width:850px){main{grid-template-columns:1fr}.pin{position:static}}
@@ -20,7 +25,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere} .pin{position:sticky;top:18px}
 <h1>Camera calibration <span style="color:#57767d;font-weight:400">/ spirob</span></h1>
 <main>
 <section><div class="pin">
-<img id="view" alt="Open a webcam to start the live preview">
+<div id="stage">
+<img id="view" draggable="false" alt="Open a webcam to start the live preview">
+<div hidden id="outline"></div></div>
+<div hidden id="area">
+<strong>Post-processing ROI</strong> · <span id="dimensions"></span>
+<p>Drag on the preview to save a region. Video stays at 1280 × 720.</p>
+<button id="clearArea">Use full frame</button>
+</div>
 <output id="status" aria-live="polite">Connecting…</output>
 <pre id="config"></pre>
 </div></section>
@@ -49,6 +61,37 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere} .pin{position:sticky;top:18px}
 <script>
 const el=id=>document.getElementById(id), img=el('view');
 let live=false, frozen=null, busy=false, url=null, generation=0;
+let region=null, origin=null;
+function draw(rect){
+ const box=el('outline');
+ box.hidden=!rect||!live||!!frozen;
+ if(rect){
+  const [x,y,w,h]=rect;
+  Object.assign(box.style,{left:x/12.8+'%',top:y/7.2+'%',width:w/12.8+'%',height:h/7.2+'%'});
+  el('dimensions').textContent=w+' × '+h+' px at ('+x+', '+y+')';
+ }else el('dimensions').textContent='Full frame';
+}
+function pixel(e){
+ const b=img.getBoundingClientRect();
+ return [Math.round(1280*Math.max(0,Math.min(1,(e.clientX-b.left)/b.width))),
+         Math.round(720*Math.max(0,Math.min(1,(e.clientY-b.top)/b.height)))];
+}
+function bounds(e){
+ const [a,b]=origin,[x,y]=pixel(e);
+ return [Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)];
+}
+img.onpointerdown=e=>{
+ if(!live||busy||frozen||!e.isPrimary||e.button!==0||!img.naturalWidth)return;
+ img.setPointerCapture(e.pointerId);origin=pixel(e);
+};
+img.onpointermove=e=>{if(origin&&e.isPrimary)draw(bounds(e))};
+img.onpointercancel=()=>{origin=null;draw(region)};
+img.onpointerup=e=>{
+ if(!origin||!e.isPrimary)return;
+ const rect=bounds(e);origin=null;
+ if(rect[2]&&rect[3])act('roi',{roi_px:rect});else draw(region);
+};
+el('clearArea').onclick=()=>act('roi',{roi_px:null});
 function message(text,error=false){el('status').textContent=text;el('status').style.color=error?'#aa321d':'#065b4b'}
 async function post(action,data={}){
  const response=await fetch('/',{method:'POST',headers:{'X-Session':'SESSION_KEY','Content-Type':'application/json'},body:JSON.stringify({action,...data})});
@@ -76,11 +119,16 @@ async function act(action,data={}){
   if(action==='open'){live=true;el('reuse').hidden=!r.savedLens;el('config').textContent=''}
   if(action==='close'){live=false;el('reuse').hidden=true;img.removeAttribute('src')}
   if(r.camera)el('config').textContent='Camera entry for setup.json\n'+JSON.stringify(r.camera,null,2);
+  if('roi_px' in r)region=r.roi_px;
   frozen=r.stamp||null;
   if(r.image)img.src='data:image/jpeg;base64,'+r.image;
   message(r.message||'Choose the tracked body and its video device.');
  }catch(e){frozen=null;message(e.message,true)}
- finally{busy=false;img.style.cursor=frozen?'crosshair':'default';document.querySelectorAll('button').forEach(b=>b.disabled=false);
+ finally{
+ origin=null;draw(region);
+ el('area').hidden=!live||!!frozen;
+ el('stage').classList.toggle('edit',live&&!frozen);
+ busy=false;img.style.cursor=live?'crosshair':'default';document.querySelectorAll('button').forEach(b=>b.disabled=false);
  document.querySelectorAll('input:not([type=file]),select').forEach(b=>b.disabled=live)}
 }
 img.onclick=e=>{if(frozen){const r=img.getBoundingClientRect();act('point',{stamp:frozen,pixel:[1280*(e.clientX-r.left)/r.width,720*(e.clientY-r.top)/r.height]})}};

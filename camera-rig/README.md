@@ -93,6 +93,28 @@ and fit remain under `data/archives/` on the workstation.
    `python3 scripts/archive_staging.py webcam-UUID` command. Closing just
    the browser tab leaves the server running.
 
+## Choose a region for post-processing
+
+Open a webcam and drag a rectangle on the live preview. The page shows
+its size and top-left corner in native pixels. Each drag saves the new
+region immediately. **Use full frame** clears it. This also works before
+a recording with no lens or wand steps. Close the camera and stop the
+server before starting the experiment. Frozen wand frames use clicks
+only for registration.
+
+The camera host stores defaults under `data/camera-rig/regions/` by
+tracked name and checks the device path. Each recording snapshots
+`roi_px` in `job.json` and each camera's `camera.json`. The value is
+`[left, top, width, height]` on the original 1280 × 720 image, with the
+origin at the upper left. Missing or null means full frame. For example,
+`[160, 90, 960, 540]` selects `frame[90:630, 160:1120]` after decoding.
+The MJPEG packets and calibration stay in full-frame coordinates.
+Changing a default leaves earlier recordings unchanged.
+
+In the [experiment menu](../research/grab-cylinder/RIG.md), **o** overrides
+a saved region for the current setup. An explicit `roi_px` in a camera's
+setup entry also overrides the saved setting. Refresh reloads the setup.
+
 ## Persistent profiles and recordings
 
 The active calibration lives at `data/camera-rig/profiles/arm_webcam_NAME.json`
