@@ -16,6 +16,7 @@ import urllib.request as request
 from pathlib import Path
 import numpy as np
 import calibrate_pi as web
+import wand_fit as wf
 from mac_lens import DATA
 import natnet
 import stream_mocap as sm
@@ -248,6 +249,7 @@ class Wand(web.Station):
                 else Direct(name, self.log, host)
             )
         )
+        self.initial = None
         self.samples = []
         self.pending = self.solution = None
         self.settings = {}
@@ -262,10 +264,61 @@ class Wand(web.Station):
         return request.urlopen(r, timeout=3).read()
 
     def frame(self):
-        jpg = self.local("preview")
-        if not jpg.startswith(b"\xff\xd8"):
-            raise ValueError("Open the camera in the lens panel")
-        return time.monotonic_ns(), jpg
+        data = json.loads(self.local("snapshot"))
+        if "image" not in data:
+            raise ValueError(data.get("error", "Restart the lens panel"))
+        return data["stamp"], base64.b64decode(data["image"])
+
+    def snapshot(self, sweep):
+        stamp, jpg = self.frame()
+        if self.samples and stamp <= self.samples[-1]["stamp"]:
+            raise ValueError("Waiting for a new frame")
+        if sweep and self.initial is None:
+            self.initial = wf.seed(self.lens, self.samples)
+        time.sleep(0.075)
+        track = wf.history(self.tracking, stamp, sweep)
+        pixels = None
+        if sweep:
+            gray = web.cv.imdecode(np.frombuffer(jpg, np.uint8), 0)
+            pixels = wf.detect(
+                gray, self.lens, np.array(self.initial["body_to_optical_mm"]), track
+            )
+        (self.folder / f"{stamp}.jpg").write_bytes(jpg)
+        item = dict(
+            stamp=stamp,
+            track=track.tolist(),
+            pixels=pixels,
+            use=pixels is not None,
+            automatic=sweep,
+        )
+        if sweep:
+            self.samples.append(item)
+            self.changed()
+        else:
+            self.pending = item
+        return self.display(item, len(self.samples) - 1 if sweep else -1)
+
+    def display(self, item, index):
+        stamp = item["stamp"]
+        return dict(
+            stamp=str(stamp),
+            index=index,
+            image=base64.b64encode(
+                (self.folder / f"{stamp}.jpg").read_bytes()
+            ).decode(),
+            pixels=item["pixels"],
+            use=item["use"],
+            sweep=len(item["track"]) > 1,
+            rms=item.get("rms_px"),
+            projected=item.get("projected"),
+        )
+
+    def changed(self):
+        self.solution = None
+        for row in self.samples:
+            row.pop("rms_px", None)
+            row.pop("projected", None)
+        self.save("triplets", self.samples)
 
     def action(self, d):
         cmd = d["action"]
@@ -278,12 +331,15 @@ class Wand(web.Station):
                         or time.monotonic_ns() - self.tracking.clouds[-1][0] > 200000000
                     ):
                         raise ValueError("Waiting for fresh mocap")
-                    web.middle(self.tracking.clouds[-1][1])
+                    wf.triplet(self.tracking.clouds[-1][1])
                 except ValueError as e:
                     issue = str(e)
             return dict(
                 issue=issue,
                 count=len(self.samples),
+                seeds=sum(len(r["track"]) == 1 and r["use"] for r in self.samples),
+                accepted=sum(len(r["track"]) > 1 and r["use"] for r in self.samples),
+                rejected=sum(not r["use"] for r in self.samples),
                 fit=bool(self.solution),
                 name=self.cam["name"],
                 host=self.tracking.host,
@@ -297,16 +353,61 @@ class Wand(web.Station):
             tmp.write_bytes((self.folder / "profile.json").read_bytes())
             tmp.replace(dest)
             return dict(message=f"Saved · {dest.name}")
-        if cmd not in ("point", "freeze", "undo", "fit"):
-            raise ValueError("Unknown action")
-        result = super().action(d)
-        if cmd == "freeze":
-            import base64
-
-            (self.folder / (result["stamp"] + ".jpg")).write_bytes(
-                base64.b64decode(result["image"])
+        if cmd in ("freeze", "sweep"):
+            return self.snapshot(cmd == "sweep")
+        if cmd in ("review", "edit", "exclude"):
+            index = int(d["index"])
+            if index < -1 or index >= len(self.samples):
+                raise ValueError("Choose a saved frame")
+            item = self.pending if index == -1 else self.samples[index]
+            if item is None:
+                raise ValueError("Capture again")
+            if cmd == "review":
+                return self.display(item, index)
+            if str(item["stamp"]) != d["stamp"]:
+                raise ValueError("Refresh this view")
+            if cmd == "exclude":
+                if index < 0:
+                    raise ValueError("Choose a saved frame")
+                item["use"] = False
+            else:
+                xy = np.array(d["pixels"], float)
+                if xy.shape != (3, 2) or not np.all((xy >= 0) & (xy < [1280, 720])):
+                    raise ValueError("Click all three centers")
+                a, b, c = xy
+                if (
+                    np.linalg.norm(a - c) < 30
+                    or np.dot(b - a, c - b) <= 0
+                    or np.linalg.norm(b - a) + np.linalg.norm(b - c)
+                    > np.linalg.norm(a - c) + 3
+                ):
+                    raise ValueError("Check order · short end, interior, long end")
+                item.update(pixels=xy.tolist(), automatic=False, use=True)
+                if index == -1:
+                    self.samples.append(item)
+                    self.pending = None
+            if len(item["track"]) == 1:
+                self.initial = None
+            self.changed()
+            return dict(message="View updated")
+        if cmd == "fit":
+            self.solution = None
+            try:
+                result = wf.fit(self.lens, self.samples)
+            finally:
+                self.save("triplets", self.samples)
+            self.solution = dict(
+                self.lens,
+                **result,
+                optics={},
+                lock_focus=False,
+                session=self.folder.name,
+                kind="registration",
             )
-        return result
+            return dict(
+                message=f"Delay {result['arrival_lag_ms']} ms · fit {result['registration_rms_px']:.2f} px · held out {result['validation_px']:.2f} px · {len(result['excluded_stamps'])} outliers"
+            )
+        raise ValueError("Unknown action")
 
 
 class Page(web.Handler):

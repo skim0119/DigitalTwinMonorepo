@@ -59,7 +59,7 @@ In a second terminal run the following command from the repository root.
 Open [CW-500 registration](http://127.0.0.1:8771/). Send NatNet unicast to
 `spirob`. The Mac opens a read-only SSH session to the Pi's mocap service
 and requests the selected webcam body and marker cloud. It estimates the
-clock offset using recent round trips. Keep the wand still during capture.
+clock offset using recent round trips.
 The relay does not open motor devices or write files on the Pi.
 For direct unicast to the Mac use `--host MOTIVE_IP`.
 For multicast, launch with `--multicast`. The default group is
@@ -68,12 +68,35 @@ to choose the group, data port and laptop adapter. The listener requests
 rigid body names from the frame sender on UDP 1510. For unicast use
 `--host IP` for a temporary override. Stream the tracked webcam body
 and labeled markers. Use configuration A as described below.
-Press Space to capture immediately. No timed hold is required. Click the
-interior sphere on the frozen image. Collect 10–15 views across different
-depths, verify the fit and save it. The last view checks the result.
-The Mac uses host receive timestamps, so avoid moving during capture.
-This step does not calibrate exposure latency. The resulting local profile
-is in `data/camera-rig/mac-profiles/`. Pi profiles remain separate.
+
+1. Hold the CW500-A steady for each of 3–5 views at different angles and
+   depths. Press **Space**, then click the sphere at the short end, the
+   interior sphere, and the remaining end. The short end is 175 mm from
+   the interior sphere. The long end is 325 mm away. Avoid pointing the
+   wand straight into the lens.
+2. Press **Start sweep**. Move across the frame for 15–30 seconds, varying
+   speed and depth and reversing direction. The panel samples the latest
+   JPEG, projects all three mocap markers over a 0–240 ms delay window,
+   and searches for circular edges around those paths. It assumes roughly
+   16 mm diameter spheres. Green rings show candidate centers. Keep the
+   panel visible. **Stop sweep** ends sampling early.
+3. Scrub **Review frame**. Click near an existing center to replace it,
+   use **Undo click** to redo the order, or mark all three on a skipped
+   image. **Exclude frame** keeps the original JPEG but omits it from fitting.
+4. **Verify fit** requires 15 selected sweep frames. It fits a shared delay
+   and camera pose using the first 80%, rejects mismatched training frames,
+   and checks the last 20% without trimming. Both RMS limits are 3 px.
+   Review frame errors after fitting. Green rings mark the observed centers
+   and gold crosses show projected mocap centers. A flat timing minimum needs more varied
+   motion. Any edit requires another fit before **Save registration**.
+
+The Mac saves sampled images and interpolated camera-relative marker histories
+under `data/camera-rig/NAME/wand-*/` and the verified profile under
+`data/camera-rig/mac-profiles/`. Positive `arrival_lag_ms` means subtract
+that many milliseconds from laptop JPEG arrival time to estimate the matching
+mocap instant. It includes capture and transport delays under this setup.
+The 1 ms search step does not imply 1 ms accuracy. This panel does not change
+experiment timestamps or Pi profiles.
 Restart the wand server if the lens server or camera changes.
 
 ## Where things run

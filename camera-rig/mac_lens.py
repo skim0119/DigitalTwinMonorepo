@@ -240,6 +240,11 @@ class Lens:
 
     def action(self, d):
         cmd = d["action"]
+        if cmd == "snapshot":
+            import base64
+
+            stamp, jpeg = self.frame()
+            return dict(stamp=stamp, image=base64.b64encode(jpeg).decode())
         if cmd == "record":
             self.frame()
             self.clip.start(DATA / self.name / "timing")
