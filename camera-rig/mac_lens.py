@@ -170,12 +170,14 @@ class Lens:
             return
         outline = v[1]
         self.outline = outline.tolist()
+        # Scale the duplicate-view radius down for small projected boards.
+        separation = min(38, 0.15 * np.sqrt(cv.contourArea(outline)))
         if any(
             min(
                 np.linalg.norm(outline - np.roll(o, i, axis=0), axis=1).mean()
                 for i in (0, 2)
             )
-            < 38
+            < separation
             for _, o, _, _ in self.views
         ):
             self.hint = "Move to a new area or tilt the board"

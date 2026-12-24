@@ -7,6 +7,7 @@ import numpy as np
 
 SQUARE_MM = 25
 MIN_VIEWS = 12
+MIN_BOARD_FRACTION = 0.01
 
 
 def frames(path):
@@ -32,12 +33,15 @@ def detect(gray, pattern):
     flags = cv.CALIB_CB_ADAPTIVE_THRESH | cv.CALIB_CB_NORMALIZE_IMAGE | cv.CALIB_CB_FAST_CHECK
     found, corners = cv.findChessboardCorners(gray, pattern, flags)
     if not found:
-        return "Board missing or incomplete", None
+        # The fast detector can miss smaller squares in the full frame.
+        found, corners = cv.findChessboardCornersSB(gray, pattern, cv.CALIB_CB_NORMALIZE_IMAGE)
+        if not found:
+            return "Board missing or incomplete", None
     cv.cornerSubPix(gray, corners, (4, 4), (-1, -1),
                     (cv.TERM_CRITERIA_EPS | cv.TERM_CRITERIA_COUNT, 30, 0.01))
     grid = corners.reshape(pattern[1], pattern[0], 2)
     outline = grid[[0, 0, -1, -1], [0, -1, -1, 0]]
-    if cv.contourArea(outline) < gray.size * .035:
+    if cv.contourArea(outline) < gray.size * MIN_BOARD_FRACTION:
         return "Board too small", None
     if np.any(outline < 10) or np.any(outline > np.array(gray.shape[::-1]) - 10):
         return "Board clipped", None

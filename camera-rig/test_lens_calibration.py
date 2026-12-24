@@ -24,6 +24,19 @@ def board(i):
 
 
 class CalibrationTest(unittest.TestCase):
+    def test_distant_board(self):
+        # 17 px per square puts the inner corners at 1.25% of a 720p image.
+        for pitch, accepted in ((17, True), (13, False)):
+            gray = np.full((720, 1280), 210, np.uint8)
+            tiles = np.indices((10, 7)).sum(axis=0) % 2
+            gray[200:200+10*pitch, 400:400+7*pitch] = cv.resize(
+                (tiles * 255).astype(np.uint8), (7*pitch, 10*pitch),
+                interpolation=cv.INTER_NEAREST)
+            reason, view = detect(gray, (6, 9))
+            self.assertEqual(view is not None, accepted, reason)
+            if not accepted:
+                self.assertEqual(reason, "Board too small")
+
     def test_padded_packets_and_truncated_frame(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "video.mjpg"
