@@ -5,11 +5,12 @@ import csv
 import json
 from itertools import combinations, permutations
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data/grab-cylinder/marker-kit-snap"
+OUT = ROOT / "data/grab-cylinder/marker-kit-firm"
 # Zero-based link -> (lateral peg plane from base, lateral angles, three peg
 # end radii, upright radius, upright peg end height above the ring midplane).
 # Distinct scalene triangles even when one of the four balls is hidden.
@@ -20,15 +21,23 @@ DESIGNS = {
     18: (258.02, (-39, 53), (38, 38, 38), 17, 7),
 }
 ORIGINAL_TIP = ((-30, 41), (23, 38, 27), 24, 11)
-# Radial band width, angle of each rounded jaw center, inward lip (mm, deg, mm).
+
+
+class Jaw(NamedTuple):
+    width: float  # radial band width in mm
+    degrees: float  # angle of the rounded jaw center from the middle spoke
+    lip: float  # additional inward projection in mm
+    interference: float = 0.15  # radial fit on the cylindrical land in mm
+
+
+# Link 3 adds 0.10 mm on either side of the original band centerline.
 # The angular budget on link 11 is particularly tight during wrapping.
 JAWS = {
-    2: (1.95, 113, 0.24),
-    6: (1.85, 112, 0.20),
-    10: (1.45, 107, 0.16),
-    18: (1.35, 109, 0.12),
+    2: Jaw(2.15, 113, 0.24, interference=0.25),
+    6: Jaw(1.85, 112, 0.20),
+    10: Jaw(1.45, 107, 0.16),
+    18: Jaw(1.35, 109, 0.12),
 }
-PRELOAD_MM = 0.15  # radial interference along the main bore
 PEG = 3.2
 THICK = 2.56
 BEAM = 2.8
@@ -59,22 +68,26 @@ def section(i):
         raise ValueError("R2 link table mismatch")
     radius = float(link["Outer diameter (mm)"]) / 2
     seat = float(link["Measured distance"]) - DESIGNS[i][0]
-    inner = radius - PRELOAD_MM
-    return inner, inner + JAWS[i][0], seat
+    inner = radius - JAWS[i].interference
+    return inner, inner + JAWS[i].width, seat
 
 
 def jaw(i, outer):
     """Polar location and radius of the round end tangent to the outer band."""
-    width, degrees, lip = JAWS[i]
-    radius = (width + lip) / 2
-    return outer - radius, np.deg2rad(degrees), radius
+    spec = JAWS[i]
+    radius = (spec.width + spec.lip) / 2
+    return outer - radius, np.deg2rad(spec.degrees), radius
 
 
 def rim_bounds(i, inner, outer):
     """Free bore through seated outer radius, and angular extent in radians."""
     distance, angle, radius = jaw(i, outer)
-    lip = JAWS[i][2]
-    return inner - lip, outer + PRELOAD_MM + lip, angle + np.arcsin(radius / distance)
+    spec = JAWS[i]
+    return (
+        inner - spec.lip,
+        outer + spec.interference + spec.lip,
+        angle + np.arcsin(radius / distance),
+    )
 
 
 def tip_style(kit):

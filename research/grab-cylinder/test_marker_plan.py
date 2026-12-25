@@ -86,6 +86,15 @@ class MarkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tip"):
             rig.check_config(self.cfg)
 
+    def test_firmer_fit_is_limited_to_link_three(self):
+        for i, diameter in zip(mount.DESIGNS, (32.25, 26.26, 21.24, 13.87)):
+            inner, outer, _ = mount.section(i)
+            self.assertAlmostEqual(2 * inner, diameter)
+        inner, outer, _ = mount.section(2)
+        self.assertAlmostEqual((inner + outer) / 2, 17.20)
+        self.assertAlmostEqual(outer - inner, 2.15)
+        self.assertAlmostEqual(mount.rim_bounds(2, inner, outer)[1], 18.765)
+
     def test_snap_jaws_and_seated_clearance_envelope(self):
         for i in mount.DESIGNS:
             inner, outer, seat = mount.section(i)
@@ -94,14 +103,15 @@ class MarkerTests(unittest.TestCase):
             # 104-degree half arc, even before its corner fillet.
             throat = distance * np.sin(angle) - radius
             self.assertLess(throat, inner * np.sin(np.deg2rad(104)))
-            self.assertGreater(throat, 0.88 * (inner + mount.PRELOAD_MM))
+            land = inner + mount.JAWS[i].interference
+            self.assertGreater(throat, 0.88 * land)
             self.assertLess(distance - radius, inner)
             cloud = cover(i, self.cfg["marker_clip"])
             rays = np.linspace(0, 2 * np.pi, 72, endpoint=False)
             circle = np.array([np.cos(rays), np.sin(rays)]).T * radius
             for sign in (-1, 1):
                 a = sign * (angle + np.deg2rad(rig.CLIP_TOLERANCE))
-                for d in (distance, inner + mount.PRELOAD_MM + radius):
+                for d in (distance, land + radius):
                     xy = circle + d * np.array([np.cos(a), np.sin(a)])
                     for z in (0, mount.wall(i)):
                         dz = seat - mount.THICK / 2 + z - cloud[:, 2]

@@ -30,7 +30,7 @@ twin assets and open no devices.
 Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
 Run the following from the repository root to regenerate the plate, individual
 STEP and STL solids, ring-only fit plate, peg coordinates and example setup
-fields in `data/grab-cylinder/marker-kit-snap/`.
+fields in `data/grab-cylinder/marker-kit-firm/`.
 
 ~~~sh
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
@@ -44,20 +44,26 @@ Inspect the horizontal posts. The snap fit has not been physically verified.
 
 | Dots | Link | Motive body | Land OD (mm) | Clip ID (mm) | Lateral peg plane from base, straight R2 (mm) |
 |---:|---:|---|---:|---:|---:|
-| 1 | 3 | arm_L1 | 32.75 | 32.45 | 52.34 |
+| 1 | 3 | arm_L1 | 32.75 | 32.25 | 52.34 |
 | 2 | 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
 | 3 | 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
 | 4 | 19 | arm_tip | 14.17 | 13.87 | 258.02 |
 
-The snap revision keeps the main bore and wide-tip marker coordinates.
+The firmer revision changes only link 3. Relative to the previous snap clip,
+its bore decreases from 32.45 to 32.25 mm and its radial band width increases
+from 1.95 to 2.15 mm. Both versions have a 17.20 mm band centerline radius,
+the same axial thickness and the same nominal marker coordinates. Compare
+the two on the same land with the drives off. Check that you can still
+rotate the clip by hand and verify registration under the increased preload.
+
 Each rounded end extends past the widest part of the link and presses
 inward locally. The middle opening stays clear for cylinder contact.
 The CAD dimensions below refer to the unloaded clip. The jaw gap is the
 shortest distance across its mouth. Band width is measured radially.
 
-| Link | Old gap (mm) | Snap gap (mm) | Inward lip per side (mm) | Band width (mm) |
+| Link | Plain ring gap (mm) | Current gap (mm) | Inward lip per side (mm) | Band width (mm) |
 |---:|---:|---:|---:|---:|
-| 3 | 31.67 | 29.25 | 0.24 | 1.95 |
+| 3 | 31.67 | 29.05 | 0.24 | 2.15 |
 | 7 | 25.66 | 23.83 | 0.20 | 1.85 |
 | 11 | 20.78 | 19.94 | 0.16 | 1.45 |
 | 19 | 13.62 | 12.81 | 0.12 | 1.35 |
