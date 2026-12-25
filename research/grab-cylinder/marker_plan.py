@@ -44,15 +44,16 @@ def cover(i, kit):
                 )
         beam(start, p, np.hypot(mount.THICK, mount.BEAM) / 2)
     beam(tips[3] * [1, 1, 0] - [0, 0, mount.THICK / 2], tips[3], mount.MAST)
-    # Include nominal radial expansion on the land and clocking error.
-    outer += 0.15
+    # Bound both the original plain ring and the deeper snap jaws, allowing
+    # for the full nominal deflection of the lips once seated.
+    inner, outer, extent = mount.rim_bounds(i, inner, outer)
     cloud = np.array(balls)
     cloud[:, 3] += (
         2
         * np.linalg.norm(cloud[:, :2], axis=1)
         * np.sin(np.deg2rad(rig.CLIP_TOLERANCE / 2))
     )
-    half = np.deg2rad(mount.ARC + rig.CLIP_TOLERANCE)
+    half = extent + np.deg2rad(rig.CLIP_TOLERANCE)
     rim = []
     edges = np.linspace(inner, outer, 4 if i == 18 else 2)
     for lo, hi in zip(edges, edges[1:]):

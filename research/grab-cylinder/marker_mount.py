@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data/grab-cylinder/marker-kit-wide"
+OUT = ROOT / "data/grab-cylinder/marker-kit-snap"
 # Zero-based link -> (lateral peg plane from base, lateral angles, three peg
 # end radii, upright radius, upright peg end height above the ring midplane).
 # Distinct scalene triangles even when one of the four balls is hidden.
@@ -20,7 +20,15 @@ DESIGNS = {
     18: (258.02, (-39, 53), (38, 38, 38), 17, 7),
 }
 ORIGINAL_TIP = ((-30, 41), (23, 38, 27), 24, 11)
-ARC = 104  # half of the clip, leaves a 152 degree opening on the contact side
+# Radial band width, angle of each rounded jaw center, inward lip (mm, deg, mm).
+# The angular budget on link 11 is particularly tight during wrapping.
+JAWS = {
+    2: (1.95, 113, 0.24),
+    6: (1.85, 112, 0.20),
+    10: (1.45, 107, 0.16),
+    18: (1.35, 109, 0.12),
+}
+PRELOAD_MM = 0.15  # radial interference along the main bore
 PEG = 3.2
 THICK = 2.56
 BEAM = 2.8
@@ -51,8 +59,22 @@ def section(i):
         raise ValueError("R2 link table mismatch")
     radius = float(link["Outer diameter (mm)"]) / 2
     seat = float(link["Measured distance"]) - DESIGNS[i][0]
-    # Same diametral interference as the earlier R2 targets.
-    return radius - 0.15, radius - 0.15 + (1.6 if i < 10 else 1.35), seat
+    inner = radius - PRELOAD_MM
+    return inner, inner + JAWS[i][0], seat
+
+
+def jaw(i, outer):
+    """Polar location and radius of the round end tangent to the outer band."""
+    width, degrees, lip = JAWS[i]
+    radius = (width + lip) / 2
+    return outer - radius, np.deg2rad(degrees), radius
+
+
+def rim_bounds(i, inner, outer):
+    """Free bore through seated outer radius, and angular extent in radians."""
+    distance, angle, radius = jaw(i, outer)
+    lip = JAWS[i][2]
+    return inner - lip, outer + PRELOAD_MM + lip, angle + np.arcsin(radius / distance)
 
 
 def tip_style(kit):
@@ -137,18 +159,56 @@ def register(observations, offset, tip="wide"):
     return cfg
 
 
-def solid(i):
+def band(i):
+    """Mirror one continuous, tangent jaw profile about the middle spoke."""
     import cadquery as cq
 
     inner, outer, _ = section(i)
+    distance, angle, radius = jaw(i, outer)
+    # A concave blend is tangent to the bore internally and to the lip
+    # externally. Avoid a sharp corner where the loaded jaw meets the ring.
+    blend = 2.4
+    d = inner - blend
+    delta = np.arccos((distance**2 + d**2 - (radius + blend) ** 2) / (2 * distance * d))
+
+    def polar(r, a):
+        return r * np.array([np.cos(a), np.sin(a)])
+
+    end = polar(distance, angle)
+    center = polar(d, angle - delta)
+    joint = center + (end - center) * blend / (radius + blend)
+    bore = polar(inner, angle - delta)
+    mid = (joint + bore) / 2 - center
+    blend_mid = center + mid * blend / np.linalg.norm(mid)
+    lead = end + polar(radius, angle + np.pi / 2)
+    edge = polar(outer, angle)
+
+    def mirror(p):
+        return (p[0], -p[1])
+
+    return (
+        cq.Workplane("XY", origin=(0, 0, -THICK / 2))
+        .moveTo(*mirror(edge))
+        .threePointArc((outer, 0), tuple(edge))
+        .threePointArc(tuple(lead), tuple(joint))
+        .threePointArc(tuple(blend_mid), tuple(bore))
+        .threePointArc((inner, 0), mirror(bore))
+        .threePointArc(mirror(blend_mid), mirror(joint))
+        .threePointArc(mirror(lead), mirror(edge))
+        .close()
+        .extrude(wall(i))
+    )
+
+
+def solid(i):
+    import cadquery as cq
+
+    inner, _, _ = section(i)
 
     def bed():
         return cq.Workplane("XY", origin=(0, 0, -THICK / 2))
 
-    clip = bed().circle(outer).circle(inner).extrude(wall(i))
-    y = 40 * np.tan(np.deg2rad(180 - ARC))
-    cut = bed().polyline([(0, 0), (-40, y), (-40, -y)]).close().extrude(THICK)
-    clip = clip.cut(cut).edges("|Z").fillet(0.45)
+    clip = band(i)
     tips, axes = pegs(i)
     for j, (p, d) in enumerate(zip(tips, axes)):
         if j == 3:
@@ -211,6 +271,7 @@ def build(folder, offset):
     (folder / "setup-markers.json").write_text(json.dumps(cfg, indent=2) + "\n")
     centers = []
     assembly = cq.Assembly()
+    samples = cq.Assembly()
     if signatures([p + offset * d for p, d in map(pegs, DESIGNS)]) < 3:
         raise ValueError("Marker triangles are too similar")
     with (folder / "pegs.csv").open("w", newline="") as f:
@@ -221,6 +282,11 @@ def build(folder, offset):
         for j, i in enumerate(DESIGNS):
             model = solid(i)
             name = f"R2-{i + 1:02d}"
+            samples.add(
+                band(i),
+                name=name,
+                loc=cq.Location(cq.Vector(25 + 40 * j, 25, THICK / 2)),
+            )
             assembly.add(
                 model,
                 name=name,
@@ -241,12 +307,13 @@ def build(folder, offset):
             print(
                 f"{name}  {dot_label(i)}  ID {inner * 2:.2f} mm   {model.val().Volume() / 1000:.2f} cm³"
             )
-    cq.exporters.export(
-        assembly.toCompound(),
-        str(folder / "R2-plate.3mf"),
-        tolerance=0.01,
-        angularTolerance=0.06,
-    )
+    for plate, filename in ((assembly, "R2-plate.3mf"), (samples, "R2-fit.3mf")):
+        cq.exporters.export(
+            plate.toCompound(),
+            str(folder / filename),
+            tolerance=0.01,
+            angularTolerance=0.06,
+        )
     print(
         f"Closest three-ball distance signature difference {signatures(centers):.2f} mm"
     )

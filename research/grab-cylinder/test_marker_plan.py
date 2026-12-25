@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 
 import collect_rig
 import marker_mount as mount
-from marker_plan import guide, instructions, solve
+from marker_plan import cover, guide, instructions, solve
 from plant import LENGTHS
 import rig
 from rig_plan import fixture
@@ -85,6 +85,29 @@ class MarkerTests(unittest.TestCase):
         self.cfg["marker_clip"]["tip"] = "unknown"
         with self.assertRaisesRegex(ValueError, "tip"):
             rig.check_config(self.cfg)
+
+    def test_snap_jaws_and_seated_clearance_envelope(self):
+        for i in mount.DESIGNS:
+            inner, outer, seat = mount.section(i)
+            distance, angle, radius = mount.jaw(i, outer)
+            # The throat captures more of the link than the previous
+            # 104-degree half arc, even before its corner fillet.
+            throat = distance * np.sin(angle) - radius
+            self.assertLess(throat, inner * np.sin(np.deg2rad(104)))
+            self.assertGreater(throat, 0.88 * (inner + mount.PRELOAD_MM))
+            self.assertLess(distance - radius, inner)
+            cloud = cover(i, self.cfg["marker_clip"])
+            rays = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+            circle = np.array([np.cos(rays), np.sin(rays)]).T * radius
+            for sign in (-1, 1):
+                a = sign * (angle + np.deg2rad(rig.CLIP_TOLERANCE))
+                for d in (distance, inner + mount.PRELOAD_MM + radius):
+                    xy = circle + d * np.array([np.cos(a), np.sin(a)])
+                    for z in (0, mount.wall(i)):
+                        dz = seat - mount.THICK / 2 + z - cloud[:, 2]
+                        diff = xy[:, None, :] - cloud[:, :2]
+                        dist2 = np.sum(diff**2, axis=2) + dz**2
+                        self.assertTrue(np.any(dist2 <= cloud[:, 3] ** 2, axis=1).all())
 
     def test_mid_motion_only_obstruction(self):
         self.assertIn("mounts", solve(self.poses, self.geom, self.cfg))

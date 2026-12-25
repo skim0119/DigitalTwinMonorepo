@@ -29,8 +29,8 @@ twin assets and open no devices.
 
 Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
 Run the following from the repository root to regenerate the plate, individual
-STEP and STL solids, peg coordinates and example setup fields in
-`data/grab-cylinder/marker-kit-wide/`.
+STEP and STL solids, ring-only fit plate, peg coordinates and example setup
+fields in `data/grab-cylinder/marker-kit-snap/`.
 
 ~~~sh
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
@@ -40,7 +40,7 @@ Count links from the base, starting at 1. Identify each clip by the recessed
 dots on the middle spoke next to the upright post. Print flat with
 the raised peg up. The offline slice used P1S, 0.4 mm nozzle, PLA Basic,
 0.16 mm layers, three walls and normal automatic build plate supports.
-Inspect the horizontal posts. No physical print has been verified.
+Inspect the horizontal posts. The snap fit has not been physically verified.
 
 | Dots | Link | Motive body | Land OD (mm) | Clip ID (mm) | Lateral peg plane from base, straight R2 (mm) |
 |---:|---:|---|---:|---:|---:|
@@ -48,6 +48,34 @@ Inspect the horizontal posts. No physical print has been verified.
 | 2 | 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
 | 3 | 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
 | 4 | 19 | arm_tip | 14.17 | 13.87 | 258.02 |
+
+The snap revision keeps the main bore and wide-tip marker coordinates.
+Each rounded end extends past the widest part of the link and presses
+inward locally. The middle opening stays clear for cylinder contact.
+The CAD dimensions below refer to the unloaded clip. The jaw gap is the
+shortest distance across its mouth. Band width is measured radially.
+
+| Link | Old gap (mm) | Snap gap (mm) | Inward lip per side (mm) | Band width (mm) |
+|---:|---:|---:|---:|---:|
+| 3 | 31.67 | 29.25 | 0.24 | 1.95 |
+| 7 | 25.66 | 23.83 | 0.20 | 1.85 |
+| 11 | 20.78 | 19.94 | 0.16 | 1.45 |
+| 19 | 13.62 | 12.81 | 0.12 | 1.35 |
+
+**Try `R2-fit.3mf` first.** It contains the four bare bands, largest to
+smallest by link order. With drives off and the arm supported, press the
+band onto its cylindrical land. Stop if the ends crack, whiten or stay
+spread. Check three motions separately. Pull gently across the opening,
+slide along the link and turn about the axis. The jaws resist sideways
+removal. Axial and rotational retention still depend on friction. Check that
+the band holds its position but can be clocked by hand. If it slides, record
+the link number and measured land diameter before changing the bore.
+
+Repeat with the complete clips from `R2-plate.3mf`. The spokes change
+stiffness and apply leverage. Check for creep and verify the ball coordinates
+while mounted. A bare band passing the fit check cannot establish dynamic
+retention. Replan old sequences to apply the larger clearance envelope,
+which also covers the earlier plain rings.
 
 **Check the four-dot clip before planning.** On the wide tip the dots are
 between the upright post and the outer peg. On the original tip they are
@@ -62,7 +90,7 @@ Slide it toward the distal edge of its cylindrical land with the flat print
 face about 0.18 mm inside that edge. The lip and spoke roots here are only
 1.28 mm thick to clear the preceding link. Center the other clips on their
 lands. The upright peg points toward the base. The middle lateral spoke
-defines the direction to turn. The 152° opening faces the opposite side.
+defines the direction to turn. The opening faces the opposite side.
 
 Each body uses three lateral ball centers and one raised center. For either
 nominal ball size all 16 possible three-ball subsets have distinct sets of
