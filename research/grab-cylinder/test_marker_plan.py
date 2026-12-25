@@ -2,8 +2,11 @@
 
 from copy import deepcopy
 from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import numpy as np
 from scipy.spatial.distance import pdist
@@ -11,7 +14,7 @@ from scipy.spatial.transform import Rotation
 
 import collect_rig
 import marker_mount as mount
-from marker_plan import instructions, solve
+from marker_plan import guide, instructions, solve
 from plant import LENGTHS
 import rig
 from rig_plan import fixture
@@ -112,14 +115,41 @@ class MarkerTests(unittest.TestCase):
             ),
             patch.object(collect_rig, "collect") as collect,
             patch("builtins.print"),
-            patch("builtins.input", side_effect=["-", "run", "q"]),
+            patch("webbrowser.open") as show,
+            patch("builtins.input", side_effect=["-", "v", "run", "q"]),
         ):
             self.cfg["goals"].append([1, 28, 58])
             self.geom["clip_targets"] = {}
             collect_rig.live(type("Args", (), dict(profile=None, workers=1))())
             self.assertEqual(len(planner.call_args.args[0]["goals"]), 1)
             self.assertEqual(len(self.cfg["goals"]), 2)
+            self.assertTrue(
+                show.call_args.args[0].endswith(f"/{self.job['session']}/markers.svg")
+            )
             collect.assert_not_called()
+
+    def test_fixed_motor_clock_and_dot_ids(self):
+        result = solve(self.poses, self.geom, self.cfg)
+        self.geom["clip_targets"] = result["mounts"]
+        self.job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
+        # The link is twisted relative to the base. Its local zero points right.
+        row = self.geom["clip_targets"]["arm_L1"]
+        row.update(angle_deg=0, front=[0, -0.8, 0.6], up=[0, 0.6, 0.8])
+        self.geom["clip_axes"]["arm_L1"] = [[1, 0, 0], row["up"]]
+        first = next(instructions(self.geom, self.geom))
+        self.assertEqual((first[2], first[-1]), ("3:00", "90.0° CW"))
+        with TemporaryDirectory() as tmp, patch("builtins.print"):
+            self.assertFalse(guide(self.job, Path(tmp), self.geom))
+            svg = ElementTree.parse(Path(tmp) / "markers.svg")
+            labels = list(svg.getroot().itertext())
+            self.assertIn("Top view · Motor 0 at 12 o’clock", labels)
+            self.assertIn("3:00", labels)
+            for dots, link in enumerate((3, 7, 11, 19), 1):
+                self.assertIn(
+                    f"Link {link:02d} · {dots} dot" + ("s" if dots > 1 else ""), labels
+                )
+        row.update(front=[0, 0, 1], up=[0, 1, 0])
+        self.assertEqual(next(instructions(self.geom, self.geom))[2], "Vertical")
 
     def test_pair_clearance_includes_ball_separation(self):
         from plant import native

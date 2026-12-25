@@ -28,6 +28,16 @@ TIP_WALL = 1.28
 TIP_ROOT = 10.8
 
 
+def dot_count(i):
+    """Station ID on the base-facing side of the middle spoke."""
+    return sorted(DESIGNS).index(i) + 1
+
+
+def dot_label(i):
+    n = dot_count(i)
+    return f"{n} dot" if n == 1 else f"{n} dots"
+
+
 def wall(i):
     return TIP_WALL if i == 18 else THICK
 
@@ -139,6 +149,15 @@ def solid(i):
                 1.2, PEG + 0.2, cq.Vector(*(p - (PEG + 0.2) * d)), cq.Vector(*d)
             )
         )
+    # Recesses only, so the collision envelope and ball positions stay unchanged.
+    dots = [(tips[3, 0] - 3.5 - 2.4 * n, 0) for n in range(dot_count(i))]
+    cutters = (
+        cq.Workplane("XY", origin=(0, 0, THICK / 2))
+        .pushPoints(dots)
+        .circle(0.72)
+        .extrude(-0.48)
+    )
+    clip = clip.cut(cutters)
     if len(clip.solids().vals()) != 1 or not clip.val().isValid():
         raise ValueError(f"Invalid solid at link {i + 1}")
     return clip.translate((0, 0, THICK / 2))
@@ -162,6 +181,8 @@ def build(folder, offset):
     (folder / "setup-markers.json").write_text(json.dumps(cfg, indent=2) + "\n")
     centers = []
     assembly = cq.Assembly()
+    if signatures([p + offset * d for p, d in map(pegs, DESIGNS)]) < 3:
+        raise ValueError("Marker triangles are too similar")
     with (folder / "pegs.csv").open("w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(
@@ -188,7 +209,7 @@ def build(folder, offset):
             for k, (p, d, c) in enumerate(zip(tips, axes, centers[-1]), 1):
                 writer.writerow([i + 1, k, *np.round([seat, *p, *d, *c], 5)])
             print(
-                f"{name}  ID {inner * 2:.2f} mm   {model.val().Volume() / 1000:.2f} cm³"
+                f"{name}  {dot_label(i)}  ID {inner * 2:.2f} mm   {model.val().Volume() / 1000:.2f} cm³"
             )
     cq.exporters.export(
         assembly.toCompound(),

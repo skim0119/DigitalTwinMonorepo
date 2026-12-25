@@ -3,6 +3,7 @@
 import ctypes as ct
 from functools import lru_cache
 from itertools import combinations
+from xml.sax.saxutils import escape
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -214,15 +215,25 @@ def solve(poses, geometry, cfg):
     return {"mounts": rows, "min_ball_spacing_mm": minimum_spacing(p, rows, kit)}
 
 
+def top_angle(front):
+    """In the motor frame +X is motor 0 (12), +Y points left (9)."""
+    x, y, _ = front
+    if np.hypot(x, y) < 1e-6:
+        return None
+    return float(np.degrees(np.arctan2(y, x)))
+
+
 def instructions(geometry, measured):
-    """View from base toward tip. Positive link azimuth is counterclockwise."""
+    """Display a fixed top view but compute the physical turn about the link."""
     for name, row in sorted(
         geometry["clip_targets"].items(), key=lambda pair: pair[1]["link"]
     ):
         turn, tilt = rig.clip_turn(measured["clip_axes"][name], row)
-        angle = row["angle_deg"]
-        hour, minute = divmod((-angle * 2) % 720, 60)
-        label = f"{hour or 12}:{minute:02d}"
+        angle = top_angle(row["front"])
+        label = "Vertical"
+        if angle is not None:
+            hour, minute = divmod(round(-angle * 2) % 720, 60)
+            label = f"{hour or 12}:{minute:02d}"
         if tilt > rig.CLIP_TOLERANCE:
             action = f"Check tilt ({tilt:.1f}°)"
         elif abs(turn) <= rig.CLIP_TOLERANCE:
@@ -240,28 +251,32 @@ def guide(job, folder, measured):
     directions = {g[0] for g in cfg["goals"]}
     winding = "CW" if directions == {-1} else "CCW" if directions == {1} else "mixed"
     title = f"{label}   /   {cfg['cylinder']}   /   {winding} grasp   /   {len(job['trials'])} trials   /   {job['session'][:8]}"
-    print(f"\n{title}  •  View from base toward tip. 12 = local +X.")
+    print(f"\n{title}  •  Top view from base to tip. Motor 0 at 12 o’clock.")
     print("Adjust with drives off. Point the upright peg toward the base.")
     print(f"Minimum predicted ball spacing {job['min_ball_spacing_mm']:.1f} mm")
-    print("Link   Body          Target   Turn middle spoke")
+    print("Link   Clip     Body          Target     Turn middle spoke")
     svg = [
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="455" viewBox="0 0 1060 455">',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="518" viewBox="0 0 1060 518">',
         '<rect width="100%" height="100%" fill="#f5f5ef"/>',
         '<g fill="#192e38" font-family="Arial, sans-serif">',
-        f'<text x="32" y="38" font-size="16" font-weight="bold">{title}</text>',
-        '<text x="32" y="76" font-size="25">Look from base to tip · 12 = local +X</text>',
+        f'<text x="32" y="36" font-size="16" font-weight="bold">{escape(title)}</text>',
+        '<text x="32" y="76" font-size="26" font-weight="bold">Top view · Motor 0 at 12 o’clock</text>',
+        '<text x="1028" y="74" text-anchor="end" font-size="17">Look from base to tip · Count links from the base</text>',
+        '<path d="M32 98H1028 M32 449H1028" stroke="#c0ccc8"/>',
     ]
     aligned = True
-    for idx, (name, link, clockface, angle, turn, action) in enumerate(
+    for idx, (name, link, clockface, angle, _, action) in enumerate(
         instructions(job["geometry"], measured)
     ):
-        print(f"{link:4d}   {name:12}  {clockface:>5}   {action}")
+        dots = mount.dot_label(link - 1)
+        print(f"{link:4d}   {dots:7}  {name:12}  {clockface:>8}   {action}")
         aligned &= action == "Aligned"
-        tips, _ = mount.pegs(link - 1)
+        current = top_angle(measured["clip_axes"][name][0])
         svg.extend(
             [
-                f'<g transform="translate({140 + 260 * idx},228)" text-anchor="middle">',
-                f'<text y="-105" font-size="18" font-weight="bold">{link:02d} · {name}</text>',
+                f'<g transform="translate({140 + 260 * idx},270)" text-anchor="middle">',
+                f'<text y="-136" font-size="21" font-weight="bold">Link {link:02d} · {dots}</text>',
+                f'<text y="-112" font-size="16">{escape(name)}</text>',
                 '<circle r="86" fill="white" stroke="#c0ccc8"/>',
             ]
         )
@@ -270,29 +285,39 @@ def guide(job, folder, measured):
             svg.append(
                 f'<text x="{73 * np.sin(t)}" y="{5 - 73 * np.cos(t)}" font-size="14">{hour or 12}</text>'
             )
-        svg.extend(
-            [
-                f'<path transform="rotate({turn - angle})" d="M0 0V-61" stroke="#b45b2b" stroke-width="3" stroke-dasharray="5,4"/>',
-                f'<g transform="rotate({-angle})" stroke="#006c66" stroke-width="4">',
-                '<circle r="12" fill="#e0eeea"/>',
-            ]
-        )
-        for x, y, _ in tips[:3]:
+        if current is not None:
             svg.append(
-                f'<path d="M0 0L{-1.33 * y} {-1.33 * x}"/><circle cx="{-1.33 * y}" cy="{-1.33 * x}" r="3" fill="#006c66"/>'
+                f'<path transform="rotate({-current})" d="M0 0V-61" stroke="#b45b2b" stroke-width="3" stroke-dasharray="5,4"/>'
             )
+        if angle is not None:
+            svg.append(
+                f'<g transform="rotate({-angle})" stroke="#006c66" stroke-width="4">'
+            )
+            tips, _ = mount.pegs(link - 1)
+            for x, y, _ in tips[:3:2]:
+                svg.append(
+                    f'<path d="M0 0L{-1.33 * y} {-1.33 * x}"/><circle cx="{-1.33 * y}" cy="{-1.33 * x}" r="3" fill="#006c66"/>'
+                )
+            svg.append(
+                '<circle r="12" fill="#e0eeea"/><path d="M0 -12V-55" stroke-width="8"/>'
+                '<path d="M-9 -49L0 -62L9 -49Z" stroke="none" fill="#006c66"/>'
+            )
+            for n in range(mount.dot_count(link - 1)):
+                svg.append(
+                    f'<circle cy="{-22 - 7 * n}" r="2" stroke="none" fill="white"/>'
+                )
+            svg.append("</g>")
         svg.extend(
             [
-                '<path d="M0 -20V-58 M-5 -52L0 -59L5 -52" fill="none"/></g>',
                 f'<text y="120" font-size="23" font-weight="bold">{clockface}</text>',
                 f'<text y="147" font-size="18">{action}</text></g>',
             ]
         )
     svg.extend(
         [
-            '<text x="32" y="423" fill="#006c66" font-size="17">Solid arrow = middle spoke target</text>',
-            '<text x="388" y="423" fill="#a34820" font-size="17">Dashed = measured</text>',
-            '<text x="680" y="423" font-size="17">Upright peg faces the base</text></g></svg>',
+            '<text x="32" y="488" fill="#006c66" font-size="17">Solid arrow · Aim the dotted spoke here</text>',
+            '<text x="405" y="488" fill="#a34820" font-size="17">Dashed · Measured</text>',
+            '<text x="1028" y="488" text-anchor="end" font-size="17">Drives off · Upright peg toward the base</text></g></svg>',
         ]
     )
     path = folder / "markers.svg"

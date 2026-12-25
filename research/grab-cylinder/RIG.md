@@ -36,18 +36,18 @@ STEP and STL solids, peg coordinates and example setup fields in
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
 ~~~
 
-Count from the base, starting at 1. The front row of the geometry-only plate
-is 03, 07, 11 from left to right. The remaining clip is 19. Print flat with
+Count links from the base, starting at 1. Identify each clip by the recessed
+dots on the middle spoke next to the upright post. Print flat with
 the raised peg up. The offline slice used P1S, 0.4 mm nozzle, PLA Basic,
 0.16 mm layers, three walls and normal automatic build plate supports.
 Inspect the horizontal posts. No physical print has been verified.
 
-| Link | Motive body | Land OD (mm) | Clip ID (mm) | Lateral peg plane from base, straight R2 (mm) |
-|---|---|---:|---:|---:|
-| 3 | arm_L1 | 32.75 | 32.45 | 52.34 |
-| 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
-| 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
-| 19 | arm_tip | 14.17 | 13.87 | 258.02 |
+| Dots | Link | Motive body | Land OD (mm) | Clip ID (mm) | Lateral peg plane from base, straight R2 (mm) |
+|---:|---:|---|---:|---:|---:|
+| 1 | 3 | arm_L1 | 32.75 | 32.45 | 52.34 |
+| 2 | 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
+| 3 | 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
+| 4 | 19 | arm_tip | 14.17 | 13.87 | 258.02 |
 
 Test the thinnest clip (19) first. It fits link 19, one before the terminal cap.
 Slide it toward the distal edge of its cylindrical land with the flat print
@@ -56,7 +56,10 @@ face about 0.18 mm inside that edge. The lip and spoke roots here are only
 lands. The upright peg points toward the base. The middle lateral spoke
 defines the direction to turn. The 152° opening faces the opposite side.
 
-Each body uses three lateral ball centers and one raised center. The
+Each body uses three lateral ball centers and one raised center. For either
+nominal ball size all 16 possible three-ball subsets have distinct sets of
+edge lengths and each triangle is scalene. Test identification in Motive
+with one reflector obscured on each clip after assembly. The
 2.4 mm posts project 3.2 mm and end in flat bonding faces. Attach the
 reflectors separately. The nominal design assumes 3 mm spheres centered
 1.5 mm beyond the peg ends. For 2 mm spheres seated on the ends, use
@@ -98,14 +101,18 @@ the measured opening error when estimating roll.
    **+** just the counterclockwise goals, each from a fresh snapshot. Reduce
    rounds or change placement if a group still conflicts. Each group is a
    separate batch and needs its own plan and start.
-2. Read the corrections on the terminal or open the printed `markers.svg`
-   path. Look along each link **from base toward tip**. The clock uses that
-   link's predicted rest +X at 12. The signed turn is relative to the
-   currently measured middle spoke. The clock is independent of cylinder
-   winding. Use the correction if you lack an index mark. Adjust with drives
-   off and hands clear before starting. Keep each setting for the whole batch.
+2. Press **v** to open `markers.svg` or read the terminal. Look down from
+   the base toward the tip with **Motor 0 at 12 o’clock** for every link.
+   Verify that the registered model +X points toward Motor 0. The dashed
+   line shows the measured middle spoke. Aim the dotted spoke along the
+   solid arrow. The clock projects that spoke into the base plane. On a
+   tilted link use the indicated CW or CCW turn about the link itself,
+   looking from its base end. A vertical spoke has no clock heading.
+   Adjust with drives off and hands clear before starting. Keep each
+   setting for the whole batch.
 3. Press **m** for a fresh measurement and updated sheet without replanning.
-   A tilt error calls for checking seating, tracking and rest fit. The
+   Reload the open sheet to see the correction. A tilt error calls for
+   checking seating, tracking and rest fit. The
    workstation rechecks before **c** or **run**. Pi preflight independently
    checks clock and tilt within 2°. A moved arm or cylinder may require a
    refresh and a new plan. The targets are saved under

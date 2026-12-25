@@ -464,7 +464,7 @@ def live(args):
                 )
         if job:
             if "clip_targets" in job["geometry"]:
-                prompt += "  [m] check marker angles"
+                prompt += "  [v] view clip placement  [m] check marker angles"
             prompt += "  [c] check only  [run] start physical batch"
         choice = input(prompt + "\n> ").strip()
         if choice == "q":
@@ -519,6 +519,12 @@ def live(args):
                     )
                 s = snapshot()
                 job = plan_snapshot(group, s, args.workers)
+            elif choice == "v" and job and "clip_targets" in job["geometry"]:
+                import webbrowser
+
+                sheet = DATA / "plans" / job["session"] / "markers.svg"
+                if not webbrowser.open(sheet.resolve().as_uri()):
+                    print("Open the placement guide at", sheet)
             elif choice in ("m", "c", "run") and job:
                 if "clip_targets" in job["geometry"]:
                     try:
