@@ -181,13 +181,14 @@ def check_config(cfg):
     if type(cfg["require_aux"]) is not bool:
         raise ValueError("require_aux must be boolean")
     if cfg.get("marker_clip") is not None:
-        from marker_mount import DESIGNS
+        from marker_mount import DESIGNS, tip_style
 
         if set(links.values()) != set(DESIGNS) or links["arm_tip"] != 18:
             raise ValueError("R2 clips require links 3, 7, 11 and 19 (arm_tip)")
         kit = cfg["marker_clip"]
         if not isinstance(kit, dict):
             raise ValueError("Expected marker_clip dimensions")
+        tip_style(kit)
         diameter, offset, gap = vector(
             [
                 kit.get(key)

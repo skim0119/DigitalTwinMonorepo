@@ -30,7 +30,7 @@ twin assets and open no devices.
 Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
 Run the following from the repository root to regenerate the plate, individual
 STEP and STL solids, peg coordinates and example setup fields in
-`data/grab-cylinder/marker-kit-r2/`.
+`data/grab-cylinder/marker-kit-wide/`.
 
 ~~~sh
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
@@ -48,6 +48,14 @@ Inspect the horizontal posts. No physical print has been verified.
 | 2 | 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
 | 3 | 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
 | 4 | 19 | arm_tip | 14.17 | 13.87 | 258.02 |
+
+**Check the four-dot clip before planning.** On the wide tip the dots are
+between the upright post and the outer peg. On the original tip they are
+between the ring and the upright post. Use the matching setup. New profiles
+set `marker_clip.tip` to `wide`. Older profiles without this key use
+`original`. Both the clearance check and the placement sheet use this
+setting. When replacing the tip, redefine its Motive body, register again
+and replan. The other three clips are unchanged.
 
 Test the thinnest clip (19) first. It fits link 19, one before the terminal cap.
 Slide it toward the distal edge of its cylindrical land with the flat print
@@ -67,6 +75,33 @@ reflectors separately. The nominal design assumes 3 mm spheres centered
 friction, flex and cable clearance with the arm supported and drives off.
 Check marker identity and visibility through representative poses before
 using a powered trial. A loose clip invalidates section roll measurements.
+
+### Find the center and orientation from the balls
+
+On the wide tip the three lateral balls sit at equal radius and unequal
+angles (−39°, 0°, +53°). With equal seating, their circumcenter is the ring
+center in the lateral peg plane. The raised ball marks the base side of
+that plane. The closest tip pair is 23.41 mm apart with 2 mm balls or
+24.05 mm with 3 mm balls seated on the peg ends. The other clips have
+different lateral radii. Use the template fit below for all four stations.
+
+Save one frame as a JSON object with one or more body names from the table.
+Each value is a list of unordered ball XYZ positions in millimeters, in the
+same coordinate frame. Run the following for the wide tip. Append
+`--tip original` for the first print, including when using `--register`.
+
+~~~sh
+.venv/bin/python research/grab-cylinder/marker_mount.py --locate data/grab-cylinder/frame.json --offset 1.5
+~~~
+
+For each known station, `center_mm` is the ring axis at the lateral peg plane,
+`normal` points toward the base and `front` points down the dotted spoke.
+The remaining unit axis is `normal × front`. All outputs use the input
+coordinate frame. The center differs from the distal link endpoint by the
+CSV seat distance along the normal. Use all four balls whenever possible.
+With one missing ball, the fit uses the remaining triangle and its known
+station. Check `max_error_mm` and discard ambiguous fits. Three-ball fits
+have less redundancy and are for inspection, not registration.
 
 ### Register once per rigid body
 

@@ -16,7 +16,7 @@ import rig
 def cover(i, kit):
     """Overlapping spheres enclosing the clip, pegs and seated reflectors."""
     inner, outer, seat = mount.section(i)
-    tips, axes = mount.pegs(i)
+    tips, axes = mount.pegs(i, mount.tip_style(kit))
     balls = [
         [*p, kit["ball_diameter_mm"] / 2] for p in tips + axes * kit["peg_offset_mm"]
     ]
@@ -248,9 +248,10 @@ def guide(job, folder, measured):
     simulated = job["snapshot"].get("synthetic", False)
     label = "SIMULATION" if simulated else "SETUP"
     cfg = job["config"]
+    tip = mount.tip_style(cfg["marker_clip"])
     directions = {g[0] for g in cfg["goals"]}
     winding = "CW" if directions == {-1} else "CCW" if directions == {1} else "mixed"
-    title = f"{label}   /   {cfg['cylinder']}   /   {winding} grasp   /   {len(job['trials'])} trials   /   {job['session'][:8]}"
+    title = f"{label}   /   {cfg['cylinder']}   /   {winding} grasp   /   {len(job['trials'])} trials   /   {tip} tip   /   {job['session'][:8]}"
     print(f"\n{title}  •  Top view from base to tip. Motor 0 at 12 o’clock.")
     print("Adjust with drives off. Point the upright peg toward the base.")
     print(f"Minimum predicted ball spacing {job['min_ball_spacing_mm']:.1f} mm")
@@ -293,7 +294,7 @@ def guide(job, folder, measured):
             svg.append(
                 f'<g transform="rotate({-angle})" stroke="#006c66" stroke-width="4">'
             )
-            tips, _ = mount.pegs(link - 1)
+            tips, _ = mount.pegs(link - 1, tip)
             for x, y, _ in tips[:3:2]:
                 svg.append(
                     f'<path d="M0 0L{-1.33 * y} {-1.33 * x}"/><circle cx="{-1.33 * y}" cy="{-1.33 * x}" r="3" fill="#006c66"/>'

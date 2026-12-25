@@ -47,10 +47,44 @@ class MarkerTests(unittest.TestCase):
                 p = tips + offset * axes
                 shapes.append(p)
                 self.assertGreater(pdist(p).min(), 15)
+                if i == 18:
+                    self.assertGreater(pdist(p).min(), 22)
+                    np.testing.assert_allclose(
+                        np.linalg.norm(p[:3], axis=1), 38 + offset
+                    )
                 self.assertTrue((p[:, 0] > 0).all())
                 for tri in combinations(p, 3):
                     self.assertGreater(np.diff(np.sort(pdist(tri))).min(), 1)
             self.assertGreater(mount.signatures(shapes), 3)
+
+    def test_center_and_directed_normal_with_one_ball_hidden(self):
+        rot = Rotation.from_euler("xyz", [154, -22, 60], degrees=True)
+        center = np.array([130.0, -28.0, 75.0])
+        for i in mount.DESIGNS:
+            for offset in (1, 1.5):
+                pegs, axes = mount.pegs(i)
+                balls = rot.apply(pegs + offset * axes) + center
+                for tri in combinations(balls[::-1], 3):
+                    pose = mount.locate(i, tri, offset)
+                    np.testing.assert_allclose(pose["center_mm"], center, atol=1e-9)
+                    np.testing.assert_allclose(pose["normal"], rot.apply([0, 0, 1]))
+                    np.testing.assert_allclose(pose["front"], rot.apply([1, 0, 0]))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            mount.locate(18, np.zeros((3, 3)))
+
+    def test_original_tip_profile(self):
+        del self.cfg["marker_clip"]["tip"]
+        result = solve(self.poses, self.geom, self.cfg)
+        self.assertAlmostEqual(result["min_ball_spacing_mm"], 17.72, places=1)
+        pegs, axes = mount.pegs(18, "original")
+        balls = pegs + 1.5 * axes
+        pose = mount.locate(18, balls, tip="original")
+        np.testing.assert_allclose(pose["center_mm"], 0, atol=1e-9)
+        with self.assertRaisesRegex(ValueError, "poor or ambiguous"):
+            mount.locate(18, balls)
+        self.cfg["marker_clip"]["tip"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "tip"):
+            rig.check_config(self.cfg)
 
     def test_mid_motion_only_obstruction(self):
         self.assertIn("mounts", solve(self.poses, self.geom, self.cfg))
@@ -87,7 +121,7 @@ class MarkerTests(unittest.TestCase):
         result = solve(self.poses, self.geom, self.cfg)
         self.geom["clip_targets"] = result["mounts"]
         self.job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
-        self.assertAlmostEqual(result["min_ball_spacing_mm"], 17.72, places=1)
+        self.assertAlmostEqual(result["min_ball_spacing_mm"], 18.56, places=1)
         rig.validate(self.job)
         rig.consistent(self.geom, self.geom, opening=True)
         adjusted = deepcopy(self.job["snapshot"]["bodies"])
