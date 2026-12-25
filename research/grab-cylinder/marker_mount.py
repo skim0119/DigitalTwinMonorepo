@@ -10,7 +10,7 @@ from typing import NamedTuple
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data/grab-cylinder/marker-kit-firm"
+OUT = ROOT / "data/grab-cylinder/marker-kit-strong"
 # Zero-based link -> (lateral peg plane from base, lateral angles, three peg
 # end radii, upright radius, upright peg end height above the ring midplane).
 # Distinct scalene triangles even when one of the four balls is hidden.
@@ -35,8 +35,8 @@ class Jaw(NamedTuple):
 JAWS = {
     2: Jaw(2.15, 113, 0.24, interference=0.25),
     6: Jaw(1.85, 112, 0.20),
-    10: Jaw(1.45, 107, 0.16),
-    18: Jaw(1.35, 109, 0.12),
+    10: Jaw(1.60, 107, 0.16),
+    18: Jaw(1.55, 109, 0.12),
 }
 PEG = 3.2
 THICK = 2.56

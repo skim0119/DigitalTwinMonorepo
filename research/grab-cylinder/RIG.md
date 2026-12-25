@@ -30,7 +30,7 @@ twin assets and open no devices.
 Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
 Run the following from the repository root to regenerate the plate, individual
 STEP and STL solids, ring-only fit plate, peg coordinates and example setup
-fields in `data/grab-cylinder/marker-kit-firm/`.
+fields in `data/grab-cylinder/marker-kit-strong/`.
 
 ~~~sh
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
@@ -49,12 +49,17 @@ Inspect the horizontal posts. The snap fit has not been physically verified.
 | 3 | 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
 | 4 | 19 | arm_tip | 14.17 | 13.87 | 258.02 |
 
-The firmer revision changes only link 3. Relative to the previous snap clip,
+On link 3, relative to the first snap clip,
 its bore decreases from 32.45 to 32.25 mm and its radial band width increases
 from 1.95 to 2.15 mm. Both versions have a 17.20 mm band centerline radius,
 the same axial thickness and the same nominal marker coordinates. Compare
 the two on the same land with the drives off. Check that you can still
 rotate the clip by hand and verify registration under the increased preload.
+
+The thicker three-dot and four-dot clips keep their original bores, axial
+heights and nominal ball positions. The extra material extends outward.
+The radial width increased from 1.45 to 1.60 mm on link 11 and from 1.35
+to 1.55 mm on link 19. Replan with the updated dimensions before use.
 
 Each rounded end extends past the widest part of the link and presses
 inward locally. The middle opening stays clear for cylinder contact.
@@ -65,8 +70,8 @@ shortest distance across its mouth. Band width is measured radially.
 |---:|---:|---:|---:|---:|
 | 3 | 31.67 | 29.05 | 0.24 | 2.15 |
 | 7 | 25.66 | 23.83 | 0.20 | 1.85 |
-| 11 | 20.78 | 19.94 | 0.16 | 1.45 |
-| 19 | 13.62 | 12.81 | 0.12 | 1.35 |
+| 11 | 20.78 | 19.93 | 0.16 | 1.60 |
+| 19 | 13.62 | 12.80 | 0.12 | 1.55 |
 
 **Try `R2-fit.3mf` first.** It contains the four bare bands, largest to
 smallest by link order. With drives off and the arm supported, press the

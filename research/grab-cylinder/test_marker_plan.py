@@ -86,13 +86,18 @@ class MarkerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tip"):
             rig.check_config(self.cfg)
 
-    def test_firmer_fit_is_limited_to_link_three(self):
-        for i, diameter in zip(mount.DESIGNS, (32.25, 26.26, 21.24, 13.87)):
+    def test_ring_dimensions_by_station(self):
+        for i, diameter, width in (
+            (2, 32.25, 2.15),
+            (6, 26.26, 1.85),
+            (10, 21.24, 1.60),
+            (18, 13.87, 1.55),
+        ):
             inner, outer, _ = mount.section(i)
             self.assertAlmostEqual(2 * inner, diameter)
+            self.assertAlmostEqual(outer - inner, width)
         inner, outer, _ = mount.section(2)
         self.assertAlmostEqual((inner + outer) / 2, 17.20)
-        self.assertAlmostEqual(outer - inner, 2.15)
         self.assertAlmostEqual(mount.rim_bounds(2, inner, outer)[1], 18.765)
 
     def test_snap_jaws_and_seated_clearance_envelope(self):
