@@ -10,7 +10,7 @@ from typing import NamedTuple
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data/grab-cylinder/marker-kit-strong"
+OUT = ROOT / "data/grab-cylinder/marker-kit-bevel"
 # Zero-based link -> (lateral peg plane from base, lateral angles, three peg
 # end radii, upright radius, upright peg end height above the ring midplane).
 # Distinct scalene triangles even when one of the four balls is hidden.
@@ -36,13 +36,15 @@ JAWS = {
     2: Jaw(2.15, 113, 0.24, interference=0.25),
     6: Jaw(1.85, 112, 0.20),
     10: Jaw(1.60, 107, 0.16),
-    18: Jaw(1.55, 109, 0.12),
+    18: Jaw(1.85, 109, 0.12),
 }
 PEG = 3.2
 THICK = 2.56
 BEAM = 2.8
 MAST = 1.6
-TIP_WALL = 1.28
+TIP_WALL = 2.08
+TIP_LAND = 1.44
+TIP_BEVEL_RADIUS = 7.55
 TIP_ROOT = 10.8
 
 
@@ -58,6 +60,13 @@ def dot_label(i):
 
 def wall(i):
     return TIP_WALL if i == 18 else THICK
+
+
+def rim_height(i, radius):
+    """Height from the flat print face, including the 45° tip relief."""
+    if i != 18:
+        return THICK
+    return np.clip(TIP_LAND + radius - TIP_BEVEL_RADIUS, TIP_LAND, TIP_WALL)
 
 
 def section(i):
@@ -199,7 +208,7 @@ def band(i):
     def mirror(p):
         return (p[0], -p[1])
 
-    return (
+    ring = (
         cq.Workplane("XY", origin=(0, 0, -THICK / 2))
         .moveTo(*mirror(edge))
         .threePointArc((outer, 0), tuple(edge))
@@ -211,6 +220,18 @@ def band(i):
         .close()
         .extrude(wall(i))
     )
+    if i == 18:
+        # Keep the bore low next to link 18, leaving a tall outer shoulder.
+        rise = TIP_WALL - TIP_LAND
+        ring = ring.cut(
+            cq.Solid.makeCone(
+                TIP_BEVEL_RADIUS,
+                TIP_BEVEL_RADIUS + rise,
+                rise,
+                cq.Vector(0, 0, TIP_LAND - THICK / 2),
+            )
+        )
+    return ring
 
 
 def solid(i):
@@ -230,6 +251,8 @@ def solid(i):
             )
         else:
             start, end = inner + 0.25, np.linalg.norm(p) - PEG
+            if i == 18:
+                start = TIP_BEVEL_RADIUS + TIP_WALL - TIP_LAND
             rib = (
                 bed()
                 .center((start + end) / 2, 0)

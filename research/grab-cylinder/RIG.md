@@ -30,7 +30,7 @@ twin assets and open no devices.
 Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
 Run the following from the repository root to regenerate the plate, individual
 STEP and STL solids, ring-only fit plate, peg coordinates and example setup
-fields in `data/grab-cylinder/marker-kit-strong/`.
+fields in `data/grab-cylinder/marker-kit-bevel/`.
 
 ~~~sh
 uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
@@ -56,10 +56,9 @@ the same axial thickness and the same nominal marker coordinates. Compare
 the two on the same land with the drives off. Check that you can still
 rotate the clip by hand and verify registration under the increased preload.
 
-The thicker three-dot and four-dot clips keep their original bores, axial
-heights and nominal ball positions. The extra material extends outward.
-The radial width increased from 1.45 to 1.60 mm on link 11 and from 1.35
-to 1.55 mm on link 19. Replan with the updated dimensions before use.
+The thicker three-dot and four-dot clips keep their original bores and
+nominal ball positions. The radial width is 1.60 mm on link 11 and 1.85 mm
+on link 19. Replan with the updated dimensions before use.
 
 Each rounded end extends past the widest part of the link and presses
 inward locally. The middle opening stays clear for cylinder contact.
@@ -71,7 +70,7 @@ shortest distance across its mouth. Band width is measured radially.
 | 3 | 31.67 | 29.05 | 0.24 | 2.15 |
 | 7 | 25.66 | 23.83 | 0.20 | 1.85 |
 | 11 | 20.78 | 19.93 | 0.16 | 1.60 |
-| 19 | 13.62 | 12.80 | 0.12 | 1.55 |
+| 19 | 13.62 | 12.78 | 0.12 | 1.85 |
 
 **Try `R2-fit.3mf` first.** It contains the four bare bands, largest to
 smallest by link order. With drives off and the arm supported, press the
@@ -98,8 +97,10 @@ and replan. The other three clips are unchanged.
 
 Test the thinnest clip (19) first. It fits link 19, one before the terminal cap.
 Slide it toward the distal edge of its cylindrical land with the flat print
-face about 0.18 mm inside that edge. The lip and spoke roots here are only
-1.28 mm thick to clear the preceding link. Center the other clips on their
+face about 0.18 mm inside that edge. To clear the preceding link, the ring
+is 1.44 mm high at the bore. Its base-facing surface rises at 45° from
+7.55 to 8.19 mm radius to a 2.08 mm outer shoulder. The spoke roots are
+also 2.08 mm high. Center the other clips on their
 lands. The upright peg points toward the base. The middle lateral spoke
 defines the direction to turn. The opening faces the opposite side.
 

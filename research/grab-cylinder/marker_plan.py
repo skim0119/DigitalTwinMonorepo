@@ -55,19 +55,21 @@ def cover(i, kit):
     )
     half = extent + np.deg2rad(rig.CLIP_TOLERANCE)
     rim = []
-    edges = np.linspace(inner, outer, 4 if i == 18 else 2)
+    # For each thin annulus take the maximum height of the sloping tip rim.
+    edges = np.linspace(inner, outer, 9 if i == 18 else 2)
     for lo, hi in zip(edges, edges[1:]):
+        height = mount.rim_height(i, hi)
         r = (lo + hi) / 2
-        n = int(np.ceil(2 * half * r / (0.6 if i == 18 else 1.5)))
+        n = int(np.ceil(2 * half * r / (0.4 if i == 18 else 1.5)))
         radius = np.sqrt(
-            (mount.wall(i) / 2) ** 2 + ((hi - lo) / 2) ** 2 + hi * r * (half / n) ** 2
+            (height / 2) ** 2 + ((hi - lo) / 2) ** 2 + hi * r * (half / n) ** 2
         )
         for t in half * ((2 * np.arange(n) + 1) / n - 1):
             rim.append(
                 [
                     r * np.cos(t),
                     r * np.sin(t),
-                    (mount.wall(i) - mount.THICK) / 2,
+                    (height - mount.THICK) / 2,
                     radius,
                 ]
             )

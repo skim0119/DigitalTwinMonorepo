@@ -91,7 +91,7 @@ class MarkerTests(unittest.TestCase):
             (2, 32.25, 2.15),
             (6, 26.26, 1.85),
             (10, 21.24, 1.60),
-            (18, 13.87, 1.55),
+            (18, 13.87, 1.85),
         ):
             inner, outer, _ = mount.section(i)
             self.assertAlmostEqual(2 * inner, diameter)
@@ -99,6 +99,10 @@ class MarkerTests(unittest.TestCase):
         inner, outer, _ = mount.section(2)
         self.assertAlmostEqual((inner + outer) / 2, 17.20)
         self.assertAlmostEqual(mount.rim_bounds(2, inner, outer)[1], 18.765)
+        np.testing.assert_allclose(
+            mount.rim_height(18, np.array([6.935, 7.55, 7.87, 8.19, 8.785])),
+            [1.44, 1.44, 1.76, 2.08, 2.08],
+        )
 
     def test_snap_jaws_and_seated_clearance_envelope(self):
         for i in mount.DESIGNS:
@@ -118,8 +122,10 @@ class MarkerTests(unittest.TestCase):
                 a = sign * (angle + np.deg2rad(rig.CLIP_TOLERANCE))
                 for d in (distance, land + radius):
                     xy = circle + d * np.array([np.cos(a), np.sin(a)])
-                    for z in (0, mount.wall(i)):
-                        dz = seat - mount.THICK / 2 + z - cloud[:, 2]
+                    heights = mount.rim_height(i, np.linalg.norm(xy, axis=1))
+                    for z in (0, heights):
+                        top = seat - mount.THICK / 2 + np.asarray(z).reshape(-1, 1)
+                        dz = top - cloud[:, 2]
                         diff = xy[:, None, :] - cloud[:, :2]
                         dist2 = np.sum(diff**2, axis=2) + dz**2
                         self.assertTrue(np.any(dist2 <= cloud[:, 3] ** 2, axis=1).all())
