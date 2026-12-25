@@ -11,6 +11,117 @@ map, hardware lock convention and auxiliary recorder.
 An unconfigured checkout cannot issue a grasp. The rehearsal's limits are
 synthetic. Physical tracking, contact and camera timing require a connected check.
 
+## Four one-sided R2 marker clips
+
+The optional clip planner uses the [digital twin](../../digital-twin/README.md)
+to check a whole batch and [stream-mocap](../../stream-mocap/README.md) to
+measure the turns. The original single-tip workflow stays available with
+the original setup. Only enable the clip workflow for the corresponding
+physical mounts. The two offline examples below require the usual local
+twin assets and open no devices.
+
+~~~sh
+.venv/bin/python research/grab-cylinder/collect_rig.py --rehearse --clip-demo -1
+.venv/bin/python research/grab-cylinder/collect_rig.py --rehearse --clip-demo 1
+~~~
+
+### Print and fit
+
+Use the local R2 link table at `numeric-rigidlink/assets/taper_arm_geometry_joint.csv`.
+Run the following from the repository root to regenerate the plate, individual
+STEP and STL solids, peg coordinates and example setup fields in
+`data/grab-cylinder/marker-kit-r2/`.
+
+~~~sh
+uv run --no-project --python 3.12 --with cadquery==2.8.0 python research/grab-cylinder/marker_mount.py
+~~~
+
+Count from the base, starting at 1. The front row of the geometry-only plate
+is 03, 07, 11 from left to right. The remaining clip is 19. Print flat with
+the raised peg up. The offline slice used P1S, 0.4 mm nozzle, PLA Basic,
+0.16 mm layers, three walls and normal automatic build plate supports.
+Inspect the horizontal posts. No physical print has been verified.
+
+| Link | Motive body | Land OD (mm) | Clip ID (mm) | Lateral peg plane from base, straight R2 (mm) |
+|---|---|---:|---:|---:|
+| 3 | arm_L1 | 32.75 | 32.45 | 52.34 |
+| 7 | arm_L2 | 26.56 | 26.26 | 120.60 |
+| 11 | arm_L3 | 21.54 | 21.24 | 175.96 |
+| 19 | arm_tip | 14.17 | 13.87 | 258.02 |
+
+Test the thinnest clip (19) first. It fits link 19, one before the terminal cap.
+Slide it toward the distal edge of its cylindrical land with the flat print
+face about 0.18 mm inside that edge. The lip and spoke roots here are only
+1.28 mm thick to clear the preceding link. Center the other clips on their
+lands. The upright peg points toward the base. The middle lateral spoke
+defines the direction to turn. The 152° opening faces the opposite side.
+
+Each body uses three lateral ball centers and one raised center. The
+2.4 mm posts project 3.2 mm and end in flat bonding faces. Attach the
+reflectors separately. The nominal design assumes 3 mm spheres centered
+1.5 mm beyond the peg ends. For 2 mm spheres seated on the ends, use
+`--offset 1`. Measure the actual center offset. Verify retention, clocking
+friction, flex and cable clearance with the arm supported and drives off.
+Check marker identity and visibility through representative poses before
+using a powered trial. A loose clip invalidates section roll measurements.
+
+### Register once per rigid body
+
+Define four independent rigid bodies. The clip frame origin is on the ring
+axis at the height of the three lateral peg centers (1.28 mm above the print
+face). +X follows the middle spoke, +Z points along the upright peg. The CSV
+uses that frame. If Motive already uses exactly those pivots and axes, merge
+the three fields from `setup-markers.json` into a copy of the measured setup.
+
+Otherwise prepare a private JSON object keyed by the four body names in the
+table. Each value is four arrays of three numbers, the ball centers **in that
+rigid body's local frame in mm**, in any order. Use your measured offset.
+
+~~~sh
+.venv/bin/python research/grab-cylinder/marker_mount.py --register data/grab-cylinder/balls.json --offset 1.5
+~~~
+
+Merge the printed fields into the measured setup for `--profile`. They include
+the rotated pivot-to-end offsets and the clip axes in the body frame. The
+helper tests all 24 assignments with a proper rigid transform, rejecting
+ambiguous fits and maximum residuals over 1 mm. Keep the calibration with
+that body definition. Repeat if the Motive pivot, geometry or axes change.
+Verify against the measured straight section centers. After rotating a clip
+the recovered endpoint should remain stationary. Reconstruct link orientation
+from the recorded clip frame by removing its planned local Z rotation. Retain
+the measured opening error when estimating roll.
+
+### Before each batch
+
+1. In `--live`, press **p** for one common setup over all selected trials.
+   If no shared setting exists, **-** plans just the clockwise goals and
+   **+** just the counterclockwise goals, each from a fresh snapshot. Reduce
+   rounds or change placement if a group still conflicts. Each group is a
+   separate batch and needs its own plan and start.
+2. Read the corrections on the terminal or open the printed `markers.svg`
+   path. Look along each link **from base toward tip**. The clock uses that
+   link's predicted rest +X at 12. The signed turn is relative to the
+   currently measured middle spoke. The clock is independent of cylinder
+   winding. Use the correction if you lack an index mark. Adjust with drives
+   off and hands clear before starting. Keep each setting for the whole batch.
+3. Press **m** for a fresh measurement and updated sheet without replanning.
+   A tilt error calls for checking seating, tracking and rest fit. The
+   workstation rechecks before **c** or **run**. Pi preflight independently
+   checks clock and tilt within 2°. A moved arm or cylinder may require a
+   refresh and a new plan. The targets are saved under
+   `geometry.clip_targets` in the job alongside the initial snapshot.
+
+The search considers 24 angles per clip at 15° intervals. It retains a
+current setting when feasible, checks every 240 Hz predicted frame against
+the finite cylinder and other link envelopes, then tests clip pairs jointly.
+The geometric screen covers the rim, ribs, posts and reflectors with spheres,
+including ±2° clock error. It requires at least 15 mm nominal center spacing
+and uses a configurable model clearance (0.5 mm minimum). It can reject
+feasible motions. It cannot guarantee physical clearance between samples or
+account for model error, printing tolerances, clip slip, added mass, cables,
+the tripod, other apparatus markers or camera occlusion. Verify the fit,
+tracked motion and actual margins on the apparatus. Keep normal stops active.
+
 ## Laptop USB cameras
 
 Start the [terminal recorder](../../camera-rig/README.md#laptop-experiment-recorder)

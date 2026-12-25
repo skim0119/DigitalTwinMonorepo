@@ -1,6 +1,7 @@
 // Force law adapted from plasticity-estimation/transmission/extended.cpp,
 // mode 0. Use the fitted free increment as the RHS for the contact solve.
 #include "contact.hpp"
+#include "marker_clearance.hpp"
 struct System {
   Joint a[N];
   V velocity[N], omega[N];

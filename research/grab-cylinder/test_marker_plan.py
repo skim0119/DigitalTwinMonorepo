@@ -1,0 +1,140 @@
+"""R2 clip geometry and preflight. No CAD package or physical devices needed."""
+
+from copy import deepcopy
+from itertools import combinations
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from scipy.spatial.distance import pdist
+from scipy.spatial.transform import Rotation
+
+import collect_rig
+import marker_mount as mount
+from marker_plan import instructions, solve
+from plant import LENGTHS
+import rig
+from rig_plan import fixture
+from test_rig import make_job
+
+
+class MarkerTests(unittest.TestCase):
+    def setUp(self):
+        self.job = make_job()
+        cfg, state = fixture()
+        cfg.update(mount.profile(), goals=self.job["config"]["goals"], rounds=1)
+        self.cfg = cfg
+        for k, i in cfg["marker_links"].items():
+            state["bodies"][k] = [0, 0, -mount.DESIGNS[i][0] / 1000, 0, 0, 0, 1]
+        state["updating"] = list(state["bodies"])
+        self.geom = rig.geometry(state["bodies"], cfg)
+        self.job.update(snapshot=state, config=cfg, geometry=self.geom)
+        self.poses = np.zeros((3, 20, 7))
+        self.poses[:, :, 2] = -LENGTHS.cumsum()
+        self.poses[:, :, 6] = 1
+
+    def test_geometry_and_partial_visibility(self):
+        for offset in (0, 1, 1.5):
+            shapes = []
+            for k, i in self.cfg["marker_links"].items():
+                np.testing.assert_allclose(
+                    self.geom["markers_mm"][k], [0, 0, -1000 * sum(LENGTHS[: i + 1])]
+                )
+                tips, axes = mount.pegs(i)
+                p = tips + offset * axes
+                shapes.append(p)
+                self.assertGreater(pdist(p).min(), 15)
+                self.assertTrue((p[:, 0] > 0).all())
+                for tri in combinations(p, 3):
+                    self.assertGreater(np.diff(np.sort(pdist(tri))).min(), 1)
+            self.assertGreater(mount.signatures(shapes), 3)
+
+    def test_mid_motion_only_obstruction(self):
+        self.assertIn("mounts", solve(self.poses, self.geom, self.cfg))
+        self.cfg["cylinder"] = "arm_cyl_30mm"
+        # Only the middle frame places the thick link's seat inside the cylinder.
+        self.poses[1, 2, :3] = np.array(self.geom["center_mm"]) / 1000
+        self.assertIn("arm_L1", solve(self.poses, self.geom, self.cfg)["blocked"])
+        with self.assertRaises(ValueError):
+            solve(self.poses[:0], self.geom, self.cfg)
+
+    def test_unordered_balls_in_arbitrary_body_frames(self):
+        rot = Rotation.from_euler("xyz", [64, 55, 22], degrees=True)
+        shift = np.array([18.0, -30.0, 6.0])
+        bodies = deepcopy(self.job["snapshot"]["bodies"])
+        observations = {}
+        for name, i in self.cfg["marker_links"].items():
+            pegs, dirs = mount.pegs(i)
+            observations[name] = rot.apply(pegs + dirs * 1.5)[[3, 1, 0, 2]] + shift
+            pos = np.array(bodies[name][:3]) - rot.inv().apply(shift) / 1000
+            bodies[name] = [*pos, *rot.inv().as_quat()]
+        self.cfg.update(mount.register(observations, 1.5))
+        rig.check_config(self.cfg)
+        recovered = rig.geometry(bodies, self.cfg)
+        for key in ("markers_mm", "clip_axes"):
+            for name, row in self.geom[key].items():
+                np.testing.assert_allclose(recovered[key][name], row, atol=1e-9)
+        observations["arm_L1"] = observations["arm_L3"]
+        with self.assertRaisesRegex(ValueError, "poor or ambiguous"):
+            mount.register(observations, 1.5)
+
+    def test_clock_sign_and_pi_gate(self):
+        with self.assertRaisesRegex(ValueError, "Missing marker"):
+            rig.validate(self.job)
+        result = solve(self.poses, self.geom, self.cfg)
+        self.geom["clip_targets"] = result["mounts"]
+        self.job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
+        self.assertAlmostEqual(result["min_ball_spacing_mm"], 17.72, places=1)
+        rig.validate(self.job)
+        rig.consistent(self.geom, self.geom, opening=True)
+        adjusted = deepcopy(self.job["snapshot"]["bodies"])
+        adjusted["arm_L1"][3:] = (
+            Rotation.from_euler("z", 30, degrees=True).as_quat().tolist()
+        )
+        actual = rig.geometry(adjusted, self.cfg)
+        row = next(instructions(self.geom, actual))
+        self.assertEqual((row[2], row[-1]), ("12:00", "30.0° CW"))
+        with self.assertRaisesRegex(ValueError, "arm_L1 clip"):
+            rig.consistent(actual, self.geom, opening=True)
+        self.geom["clip_targets"]["arm_L1"].update(angle_deg=90, front=[0, 1, 0])
+        row = next(instructions(self.geom, actual))
+        self.assertEqual((row[2], row[-1]), ("9:00", "60.0° CCW"))
+
+    def test_live_rechecks_before_recording(self):
+        with (
+            patch.object(collect_rig, "snapshot", return_value=self.job["snapshot"]),
+            patch.object(collect_rig, "load", return_value=self.cfg),
+            patch.object(
+                collect_rig, "plan_snapshot", return_value=self.job
+            ) as planner,
+            patch.object(
+                collect_rig, "check_clips", side_effect=ValueError("misaligned")
+            ),
+            patch.object(collect_rig, "collect") as collect,
+            patch("builtins.print"),
+            patch("builtins.input", side_effect=["-", "run", "q"]),
+        ):
+            self.cfg["goals"].append([1, 28, 58])
+            self.geom["clip_targets"] = {}
+            collect_rig.live(type("Args", (), dict(profile=None, workers=1))())
+            self.assertEqual(len(planner.call_args.args[0]["goals"]), 1)
+            self.assertEqual(len(self.cfg["goals"]), 2)
+            collect.assert_not_called()
+
+    def test_pair_clearance_includes_ball_separation(self):
+        from plant import native
+
+        solve(self.poses, self.geom, self.cfg)
+        a = np.array([[0.0, 0.0, 0.0, 1.5]])
+        p = self.poses.copy()
+        p[:, 6] = p[:, 2]
+        p[:, 6, 0] = 0.025
+
+        def check():
+            return native().mount_pair(
+                p.ctypes.data, len(p), 2, a.ctypes.data, 1, 6, a.ctypes.data, 1, 0.5
+            )
+
+        self.assertTrue(check())
+        p[1, 6, 0] = 0.014
+        self.assertFalse(check())

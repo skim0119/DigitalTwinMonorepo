@@ -183,6 +183,18 @@ def prepare(cfg, snapshot, workers=6, seed=8):
         trials=trials,
         targets=(steps * MOTOR["force_kgf_per_step"]).tolist(),
     )
+    if cfg.get("marker_clip") is not None:
+        from marker_plan import solve
+
+        result = solve(sim["poses"], geom, cfg)
+        if "blocked" in result:
+            raise ValueError(
+                f"No common clip setting for {result['blocked']}. "
+                "Plan one winding or one repetition at a time, or reposition the cylinder."
+            )
+        geom["clip_targets"] = result["mounts"]
+        job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
+        job["planning_s"] = perf_counter() - start
     rig.validate(job)
     return job, sim["poses"]
 

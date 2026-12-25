@@ -103,6 +103,10 @@ def save_plan(job, poses, mode):
     folder.mkdir(parents=True)
     dump(folder / "job.json", job)
     np.savez_compressed(folder / "prediction.npz", poses=poses, hz=240)
+    if "clip_targets" in job["geometry"]:
+        from marker_plan import guide
+
+        guide(job, folder, job["geometry"])
     print("Plan saved in", folder)
     return folder
 
@@ -145,10 +149,17 @@ class TestController:
         self.stopped = True
 
 
-def rehearse(workers):
+def rehearse(workers, winding=None):
     from rig_plan import fixture, prepare
 
     cfg, s = fixture()
+    if winding is not None:
+        import marker_mount
+
+        cfg.update(marker_mount.profile())
+        cfg["goals"] = [row for row in cfg["goals"] if row[0] == winding]
+        for name, i in cfg["marker_links"].items():
+            s["bodies"][name] = [0, 0, -marker_mount.DESIGNS[i][0] / 1000, 0, 0, 0, 1]
     job, poses = prepare(cfg, s, workers)
     present(job)
     folder = save_plan(job, poses, "rehearsals")
@@ -159,6 +170,8 @@ def rehearse(workers):
 
     def read():
         pose = deepcopy(job["geometry"])
+        for name, row in pose.get("clip_targets", {}).items():
+            pose["clip_axes"][name] = [row["front"], row["up"]]
         if session.log:
             i = int((session.log[-1]["sample"] or 0) * 4)
             for k, j in cfg["marker_links"].items():
@@ -416,6 +429,20 @@ def plan_snapshot(cfg, s, workers):
     return job
 
 
+def check_clips(job):
+    from marker_plan import guide
+
+    state = snapshot()
+    missing = rig.required(job["config"]) - set(state["updating"])
+    if missing:
+        raise ValueError("Missing or frozen bodies " + ", ".join(sorted(missing)))
+    measured = rig.geometry(state["bodies"], job["config"])
+    if not guide(job, DATA / "plans" / job["session"], measured):
+        raise ValueError("Adjust the clips with drives off, then press m to recheck.")
+    rig.consistent(measured, job["geometry"], opening=True)
+    print("All four clips aligned.")
+
+
 def live(args):
     s = snapshot()
     cfg = load(args.profile)
@@ -425,6 +452,8 @@ def live(args):
             f"\nGoals {cfg['goals']}    {cfg['rounds']} rounds    Requested speed {cfg['speed']}×    {len(cfg['cameras'])} cameras"
         )
         prompt = "[r] refresh  [g] goals  [s] speed  [n] rounds  [p] plan  [q] quit"
+        if cfg.get("marker_clip") is not None:
+            prompt += "\n[-] plan clockwise  [+] plan counterclockwise"
         if cfg["cameras"]:
             prompt += "  [o] recording ROI"
             for camera in cfg["cameras"]:
@@ -434,6 +463,8 @@ def live(args):
                     camera.get("roi_px", "saved setting") or "full frame",
                 )
         if job:
+            if "clip_targets" in job["geometry"]:
+                prompt += "  [m] check marker angles"
             prompt += "  [c] check only  [run] start physical batch"
         choice = input(prompt + "\n> ").strip()
         if choice == "q":
@@ -477,7 +508,26 @@ def live(args):
             elif choice == "p":
                 job = None
                 job = plan_snapshot(cfg, s, args.workers)
-            elif choice in ("c", "run") and job:
+            elif choice in ("-", "+") and cfg.get("marker_clip") is not None:
+                job = None
+                group = deepcopy(cfg)
+                winding = -1 if choice == "-" else 1
+                group["goals"] = [g for g in cfg["goals"] if g[0] == winding]
+                if not group["goals"]:
+                    raise ValueError(
+                        "No goals for this winding. Press g to edit goals."
+                    )
+                s = snapshot()
+                job = plan_snapshot(group, s, args.workers)
+            elif choice in ("m", "c", "run") and job:
+                if "clip_targets" in job["geometry"]:
+                    try:
+                        check_clips(job)
+                    except (ValueError, RuntimeError) as error:
+                        print("Batch not started.", error)
+                        continue
+                if choice == "m":
+                    continue
                 request = deepcopy(job)
                 if choice == "c":
                     request["session"] = str(uuid4())
@@ -535,7 +585,15 @@ def main():
         "--mac-cameras", action="store_true", help="Use the laptop camera service"
     )
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument(
+        "--clip-demo",
+        type=int,
+        choices=(-1, 1),
+        help="Rehearse two grabs with four R2 clips, by winding",
+    )
     args = p.parse_args()
+    if args.clip_demo is not None and not args.rehearse:
+        p.error("--clip-demo requires --rehearse")
     if args.video_dir and not args.video_dir.is_dir():
         p.error("Mount the requested video directory first")
     if args.init:
@@ -546,7 +604,7 @@ def main():
     elif args.scan:
         snapshot()
     elif args.rehearse:
-        rehearse(args.workers)
+        rehearse(args.workers, args.clip_demo)
     elif args.live:
         live(args)
     elif args.capture is not None:

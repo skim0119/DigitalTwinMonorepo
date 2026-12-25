@@ -12,6 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
+CLIP_TOLERANCE = 2.0  # degrees, also included in the clip clearance envelope
 CYLINDER = re.compile(r"arm_cyl_(\d+(?:\.\d+)?)mm$")
 CAMERA = re.compile(r"arm_webcam_[A-Za-z0-9_-]+$")
 # Model-to-marker registration from plasticity-estimation/experiment/pack_range.py
@@ -89,8 +90,13 @@ def geometry(bodies, cfg):
     if abs(np.linalg.norm(direction) - 1) > 1e-3:
         raise ValueError("Supply cylinder axis as a unit vector in its tracked frame")
     markers = {}
+    axes = {}
     for k in cfg["marker_links"]:
         point, mount = pose(bodies[k])
+        if cfg.get("marker_clip") is not None:
+            local = cfg.get("clip_axes_in_body")
+            basis = np.asarray(local[k]) if local is not None else np.eye(3)[[0, 2]]
+            axes[k] = (basis @ (inv @ mount).T).tolist()
         offset = vector(cfg["marker_offsets_mm"].get(k, [0, 0, 0]), 3)
         pos = inv @ (point + mount @ offset - origin)
         if np.linalg.norm(pos) > 300 or np.linalg.norm(pos) < 5:
@@ -100,6 +106,7 @@ def geometry(bodies, cfg):
         center_mm=center.tolist(),
         axis=(direction / np.linalg.norm(direction)).tolist(),
         markers_mm=markers,
+        **({"clip_axes": axes} if axes else {}),
     )
 
 
@@ -173,9 +180,52 @@ def check_config(cfg):
         raise ValueError("Use zero-based link indices for tracked arm markers")
     if type(cfg["require_aux"]) is not bool:
         raise ValueError("require_aux must be boolean")
+    if cfg.get("marker_clip") is not None:
+        from marker_mount import DESIGNS
+
+        if set(links.values()) != set(DESIGNS) or links["arm_tip"] != 18:
+            raise ValueError("R2 clips require links 3, 7, 11 and 19 (arm_tip)")
+        kit = cfg["marker_clip"]
+        if not isinstance(kit, dict):
+            raise ValueError("Expected marker_clip dimensions")
+        diameter, offset, gap = vector(
+            [
+                kit.get(key)
+                for key in ("ball_diameter_mm", "peg_offset_mm", "clearance_mm")
+            ],
+            3,
+        )
+        if not (2 <= diameter <= 3 and 0 <= offset <= 1.5 and gap >= 0.5):
+            raise ValueError(
+                "R2 clips expect 2–3 mm balls, 0–1.5 mm offset and ≥0.5 mm clearance"
+            )
+        if set(cfg["marker_offsets_mm"]) != set(links):
+            raise ValueError("Supply a calibrated endpoint offset for each clip")
+        if "clip_axes_in_body" in cfg:
+            axes = cfg["clip_axes_in_body"]
+            if not isinstance(axes, dict) or set(axes) != set(links):
+                raise ValueError("Need calibrated axes for all four clips")
+            for key, rows in axes.items():
+                basis = np.asarray(rows, float)
+                if basis.shape != (2, 3) or not np.allclose(
+                    basis @ basis.T, np.eye(2), atol=1e-6
+                ):
+                    raise ValueError(f"Invalid clip registration for {key}")
     for cam in cfg["cameras"]:
         if not CAMERA.fullmatch(cam["name"]):
             raise ValueError("Use arm_webcam_* camera body names")
+
+
+def clip_turn(axes, row):
+    front, up = map(np.asarray, axes)
+    goal, normal = vector(row["front"], 3), vector(row["up"], 3)
+    if not np.allclose(
+        [goal @ goal, normal @ normal, goal @ normal], [1, 1, 0], atol=1e-6
+    ):
+        raise ValueError("Invalid clip target frame")
+    tilt = math.degrees(math.acos(np.clip(up @ normal, -1, 1)))
+    rotation = math.degrees(math.atan2(normal @ np.cross(front, goal), front @ goal))
+    return rotation, tilt
 
 
 def consistent(actual, reference, *, opening=False):
@@ -184,6 +234,12 @@ def consistent(actual, reference, *, opening=False):
     ) < math.cos(math.radians(3)):
         raise ValueError("Cylinder moved relative to base. Refresh and replan.")
     if opening:
+        for name, row in reference.get("clip_targets", {}).items():
+            turn, tilt = clip_turn(actual["clip_axes"][name], row)
+            if max(abs(turn), tilt) > CLIP_TOLERANCE:
+                raise ValueError(
+                    f"{name} clip off target. Check marker angles before starting."
+                )
         for k, pt in reference["markers_mm"].items():
             if math.dist(actual["markers_mm"][k], pt) > 6:
                 raise ValueError(
@@ -213,6 +269,16 @@ def validate(job):
     identity(job["setup"])
     reference = geometry(job["snapshot"]["bodies"], cfg)
     geom = job["geometry"]
+    if cfg.get("marker_clip") is not None:
+        mounts = geom.get("clip_targets", {})
+        if set(mounts) != set(cfg["marker_links"]):
+            raise ValueError("Missing marker clearance plan")
+        if not 15 <= float(job.get("min_ball_spacing_mm", 0)) < math.inf:
+            raise ValueError("Expected at least 15 mm between markers")
+        for name, row in mounts.items():
+            if row["link"] != cfg["marker_links"][name] + 1:
+                raise ValueError("Wrong marker station")
+            clip_turn(reference["clip_axes"][name], row)
     for key in ("center_mm", "axis"):
         if not np.allclose(vector(geom[key], 3), reference[key], rtol=0, atol=1e-6):
             raise ValueError("Target differs from the registered snapshot")
