@@ -240,6 +240,18 @@ class TestRig(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "arm_tip"):
             m.recent(names)
 
+    def test_discovery_excludes_r20_and_requires_one_free_point(self):
+        tracker = pi_run.PointTip(
+            {"r20_markers_mm": [[100, 0, 0], [150, 0, 0], [200, 0, 0]]}
+        )
+        frame = [0, 0, 0, 0, 0, 0, 1]
+        bodies = dict(arm_base=frame, arm_cyl_r20=frame)
+        raw = np.asarray(
+            [[x, 0, 0] for x in (0.10, 0.15, 0.20, 0.24, 0.26)], dtype="<f4"
+        )
+        self.assertIsNone(tracker.update(raw.tobytes(), 0, bodies))
+        self.assertAlmostEqual(tracker.update(raw[:-1].tobytes(), 1, bodies)[0], 0.24)
+
     def test_single_ball_excludes_fixed_points_and_ambiguity(self):
         tracker = pi_run.PointTip([0.01, 0.02, 1.00])
 

@@ -336,6 +336,16 @@ def validate(job):
         raise ValueError("Expected finite N by 6 kgf targets")
     if a.min() < PRELOAD - 1e-8 or a.max() > cfg["target_limit_kgf"] + 1e-8:
         raise ValueError("Target outside verified tension range")
+    if cfg.get("point_tip"):
+        total = float(cfg.get("total_target_kgf", 0))
+        if not 0 < total <= 3 or a.sum(axis=1).max() > total + 1e-8:
+            raise ValueError("Point trial exceeds total tension limit")
+        if (
+            cfg["trip_kgf"] > 3
+            or cfg["slew_kgf_s"] > 0.5
+            or cfg["target_limit_kgf"] > 2.5
+        ):
+            raise ValueError("Outside point trial force or slew limits")
     if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] + 1e-6:
         raise ValueError("Target exceeds verified slew")
     cursor = 0

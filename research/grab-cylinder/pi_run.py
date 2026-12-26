@@ -38,16 +38,38 @@ class PointTip:
     """Track a single centered ball from a measured world-space seed in metres."""
 
     def __init__(self, seed):
-        self.point = rig.vector(seed, 3).tolist()
+        self.registration = seed if isinstance(seed, dict) else None
+        self.point = (
+            None if self.registration is not None else rig.vector(seed, 3).tolist()
+        )
         self.static = None
         self.last = None
 
-    def update(self, data, wall):
+    def update(self, data, wall, bodies=None):
         # Match only a unique moving point. Never snap to a fixture marker
         # when the tip disappears behind the cylinder.
         points = {
             p for p in struct.iter_unpack("<fff", data) if all(map(math.isfinite, p))
         }
+        if self.point is None:
+            # Only discover at rest. Execution always starts with the
+            # measured, reviewed world-space seed, never a new association.
+            if not bodies or not {"arm_base", "arm_cyl_r20"} <= bodies.keys():
+                return None
+            center, rot = rig.pose(bodies["arm_cyl_r20"])
+            fixed = [
+                (center + rot @ p) / 1000 for p in self.registration["r20_markers_mm"]
+            ]
+            base = bodies["arm_base"][:3]
+            candidates = [
+                p
+                for p in points
+                if 0.09 < math.dist(p, base) < 0.29
+                and all(math.dist(p, q) > 0.012 for q in fixed)
+            ]
+            if len(candidates) != 1:
+                return None
+            self.point = list(candidates[0])
         if self.last is not None and wall - self.last > 200_000_000:
             return None
         gate = (
@@ -111,7 +133,7 @@ class MotionCapture:
                 if self.frames and self.frames[-1]["bodies"].get(item.name) != row:
                     self.changed[item.name] = mono
         if self.point:
-            tip = self.point.update(cloud, wall)
+            tip = self.point.update(cloud, wall, bodies)
             if tip is not None:
                 bodies["arm_tip"] = tip
                 if self.frames and self.frames[-1]["bodies"].get("arm_tip") != tip:
@@ -400,7 +422,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
 
 def serve(mode, job):
     if mode == "point-snapshot":
-        with MotionCapture(job["tip_m"]) as mocap:
+        with MotionCapture(job.get("tip_m", job)) as mocap:
             return mocap.snapshot({"arm_base", "arm_tip", "arm_cyl_r20"})
     if mode == "snapshot":
         with MotionCapture() as mocap:
