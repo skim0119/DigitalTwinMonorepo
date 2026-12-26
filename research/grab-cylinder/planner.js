@@ -615,12 +615,12 @@ function describe(s,keepView=false){
   $("fitWarning").hidden=$("material").value!=="profile"
   $("editor").hidden=$("setup").hidden=false
   document.body.classList.toggle("live",s.live)
-  $("mode").textContent=s.live?"Physical rig":"Simulation"
+  $("mode").textContent=s.live?"Physical rig":fallbackReason?"Mocap unavailable":"Simulation"
   $("name").textContent=s.cylinder
   $("dimensions").textContent="Ø"+s.radius*2+" × "+s.length+" mm"
   $("facts").replaceChildren()
   const facts=[
-    ...(s.custom?["Custom placement · No mocap"]:["Snapshot at "+new Date().toLocaleTimeString(),
+    ...(s.custom?["Custom placement · No mocap",fallbackReason]:["Snapshot at "+new Date().toLocaleTimeString(),
     "Tracking · "+s.tracked.join(", ")]),
     "Center XYZ · "+s.geom.center_mm.map(v=>v.toFixed(1)).join(", ")+" mm",
     s.live?"Measured start required":"Nominal rest · 0.1 kgf preload",
@@ -692,7 +692,15 @@ function refresh(){
     $("dimensions").textContent=""
     $("facts").replaceChildren()
     $("report").textContent=""
-    state=await api("refresh")
+    try{
+      state=await api("refresh")
+    }catch(err){
+      // Only a missing preview snapshot can fall back. Never substitute a
+      // simulated scene in Experiment, or when a measured plan fails.
+      if(experimentOpen)throw err
+      switchSource(true,null,err.message||"No mocap snapshot")
+      return
+    }
     measured=fromSnapshot(state)
     useMeasured=true
     model.visible=true
@@ -754,12 +762,12 @@ for(const id of ["stop","release"])$(id).onclick=async()=>{
 // Only the cylinder editor persists. Never restore a tracked snapshot or a job.
 const defaults={center:[37,-55,-137],yaw:-151.5,elevation:31.3,radius:20,length:180,pair:29.5,tip:8,roll:0}
 let custom=false, measured=null, useMeasured=false, updating=false, pending=null, version=0
-let beforeExample=null
+let beforeExample=null,fallbackReason=""
 const storeKey="grasp-planner.custom.v1"
 let saved={}
 try{saved=JSON.parse(localStorage.getItem(storeKey))||{}}catch{}
 function remember(values=saved.values){
-  saved={on:custom,values}
+  saved={on:custom&&!fallbackReason,values}
   try{localStorage.setItem(storeKey,JSON.stringify(saved))}catch{}
 }
 function fromSnapshot(s){
@@ -866,10 +874,11 @@ async function updateScene(){
   updating=false
   lock(false)
 }
-function switchSource(on,example=null){
+function switchSource(on,example=null,reason=""){
+  fallbackReason=reason
   const url=new URL(location.href)
   url.searchParams.delete("upright")
-  if(on)url.searchParams.set("custom","")
+  if(on&&!reason)url.searchParams.set("custom","")
   else url.searchParams.delete("custom")
   history.replaceState(null,"",url)
   $("experiment").hidden=!hasLab||on
@@ -881,6 +890,7 @@ function switchSource(on,example=null){
   draw()
   document.body.classList.remove("live")
   $("custom").setAttribute("aria-checked",on)
+  $("custom").title=reason?"Mocap unavailable. Turn off Offline to retry.":on?"Reconnect to mocap":"Use a custom cylinder"
   $("cylinderPanel").hidden=$("cylinderTab").hidden=!on
   $("batch").hidden=$("diagram").hidden=$("setup").hidden=true
   $("material").hidden=$("fitWarning").hidden=true
@@ -1290,7 +1300,10 @@ async function operate(){
 $("startRig").onclick=()=>{$("confirmRig").hidden=false;$("cancelRig").focus()}
 $("cancelRig").onclick=()=>{$("confirmRig").hidden=true}
 $("acceptRig").onclick=()=>operate()
-$("custom").onclick=()=>switchSource(!custom)
+$("custom").onclick=()=>{
+  switchSource(!custom)
+  if(!custom)refresh()
+}
 if(params.has("profile")){
   pointPanel(true)
   await task("Opening simulated actuation profile…",async()=>{

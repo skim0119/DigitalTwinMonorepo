@@ -48,12 +48,17 @@ No persistent planner service or changes to the shared viewer are needed.
 
 ### Custom cylinder · offline
 
-Turn on **Custom** beside **Refresh**, or open
+Turn on **Offline** beside **Refresh**, or open
 [the offline editor](http://127.0.0.1:17682/?custom) after starting the
 local server. This link skips the initial mocap request. The first edit
 after a refresh starts from the measured cylinder. **Use last mocap** restores
 that placement while the page stays open. The browser remembers the last
 custom parameters and switch position across reloads.
+
+If startup or **Refresh** cannot read the base and cylinder, the planner
+switches to **Offline** automatically. Check **Setup & tracking** for the
+reason. Turn **Offline** off to retry mocap. Automatic fallback retries
+on reload too. Experiment checks and runs never substitute simulated data.
 
 - Set the center in mm relative to the arm base in the twin frame. Z is up.
   Azimuth runs from +X toward +Y. Elevation is measured from horizontal,
