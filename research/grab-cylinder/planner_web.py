@@ -1,0 +1,274 @@
+"""Loopback browser interface. Preview and physical jobs never share a plan."""
+
+from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+import time
+from uuid import uuid4
+
+import numpy as np
+
+import cylinder_r20 as r20
+import preview
+import rig
+
+HERE = Path(__file__).parent
+THREE = rig.ROOT / "motion-board/node_modules/three"
+ASSETS = {
+    "/": (HERE / "planner.html", "text/html"),
+    "/planner.js": (HERE / "planner.js", "text/javascript"),
+    "/planner.css": (HERE / "planner.css", "text/css"),
+    "/three.module.js": (THREE / "build/three.module.js", "text/javascript"),
+    "/three.core.js": (THREE / "build/three.core.js", "text/javascript"),
+    "/orbit.js": (THREE / "examples/jsm/controls/OrbitControls.js", "text/javascript"),
+}
+
+
+class Planner:
+    def __init__(self, args, ui):
+        self.args, self.ui = args, ui
+        self.lock = threading.Lock()
+        self.snap = self.job = self.cfg = None
+        self.command = b"."
+        self.phase = ""
+        self.last = 0
+        self.revision = None
+        self.checked = False
+
+    def refresh(self):
+        self.job = self.snap = self.revision = None
+        if (
+            not self.args.live
+            and self.args.profile == self.ui.DEFAULT
+            and not self.args.profile.exists()
+        ):
+            cfg = rig.profile()
+        else:
+            cfg = self.ui.load(self.args.profile, self.args.live)
+        estimated = False
+        if not self.args.live and not cfg.get("cylinder"):
+            cfg.update(r20.registration(r20.read_spirob(), 8))
+            estimated = True
+        snap = self.ui.snapshot(devices=False)
+        missing = {"arm_base", cfg["cylinder"]} - set(snap["updating"])
+        if missing:
+            raise ValueError("Missing or frozen: " + ", ".join(sorted(missing)))
+        self.geom = rig.geometry(snap["bodies"], dict(cfg, marker_links={}))
+        self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
+        result = dict(
+            revision=self.revision,
+            live=self.args.live,
+            geom=self.geom,
+            cylinder=cfg["cylinder"],
+            radius=rig.radius(cfg["cylinder"]),
+            length=cfg["length_mm"],
+            side=cfg.get("r20_side_z_mm"),
+            assumed=estimated,
+            tip=cfg.get("r20_tip_offset_mm"),
+            goals=cfg["goals"],
+            rounds=cfg["rounds"],
+            speed=cfg["speed"],
+            cameras=cfg["cameras"] if self.args.live else [],
+            tracked=snap["updating"],
+            clips=bool(cfg.get("marker_clip")),
+            radii=(preview.RADII * 1000).tolist(),
+            lengths=(preview.LENGTHS * 1000).tolist(),
+            missing=sorted(rig.required(cfg) - set(snap["updating"])),
+        )
+        if "r20_markers_mm" in cfg:
+            _, base = rig.pose(snap["bodies"]["arm_base"])
+            _, obj = rig.pose(snap["bodies"][cfg["cylinder"]])
+            yaw = np.radians(cfg["model_to_base_yaw_deg"])
+            c, s = np.cos(yaw), np.sin(yaw)
+            transform = obj.T @ base @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+            result["markers"] = (
+                np.array(self.geom["center_mm"])
+                + (np.array(cfg["r20_markers_mm"]) - cfg["center_in_body_mm"])
+                @ transform
+            ).tolist()
+        return result
+
+    def plan(self, data):
+        self.job = None
+        self.checked = False
+        cfg = deepcopy(self.cfg)
+        cfg.update(
+            speed=float(data["speed"]), rounds=data["rounds"], goals=data["goals"]
+        )
+        if (
+            not 0.1 <= cfg["speed"] <= 1
+            or type(cfg["rounds"]) is not int
+            or cfg["rounds"] < 1
+        ):
+            raise ValueError("Choose 10–100% speed and a positive round count.")
+        for row in cfg["goals"]:
+            d, z, tilt = rig.vector(row, 3)
+            if (
+                d not in (-1, 1)
+                or abs(z) >= cfg["length_mm"] / 2
+                or not 0 <= tilt <= 90
+            ):
+                raise ValueError("Invalid winding, position or angle.")
+            if cfg["cylinder"] == r20.NAME and not cfg["r20_side_z_mm"] + 20 < z < 80:
+                raise ValueError("Move the goal away from the marker zones.")
+        if not self.args.live or data.get("auto"):
+            rows = preview.discover(
+                cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers
+            )
+            return dict(trials=rows, speed=cfg["speed"])
+        for cam, roi in zip(cfg["cameras"], data.get("roi", []), strict=True):
+            if roi == "saved":
+                cam.pop("roi_px", None)
+            else:
+                cam["roi_px"] = None if roi == "full" else [int(x) for x in roi.split()]
+        self.ui.check(cfg["cameras"], False)
+        rig.check_config(cfg)
+        winding = data.get("group")
+        if winding in (-1, 1):
+            cfg["goals"] = [g for g in cfg["goals"] if g[0] == winding]
+            if not cfg["goals"]:
+                raise ValueError("Add a goal for this winding first.")
+            fresh = self.ui.snapshot(devices=False)
+            rig.consistent(rig.geometry(fresh["bodies"], cfg), self.geom)
+            self.snap = fresh
+        job = self.ui.plan_snapshot(cfg, self.snap, self.args.workers)
+        with np.load(
+            self.ui.DATA / "plans" / job["session"] / "prediction.npz"
+        ) as archive:
+            poses = archive["poses"]
+        trials = [dict(t, frames=preview.frames(poses, t)) for t in job["trials"]]
+        self.job = job
+        return dict(
+            trials=trials,
+            session=job["session"],
+            distances=job["posture_distance_mm"],
+            duration=len(job["targets"]) / rig.RATE,
+            peak=float(np.max(job["targets"])),
+            speed=1 / job["ramp_scale"],
+        )
+
+    def guide_path(self):
+        return self.ui.DATA / "plans" / self.job["session"] / "markers.svg"
+
+    def heartbeat(self, phase, seconds):
+        self.phase = f"{phase} · {seconds:.0f} s remaining"
+        if time.monotonic() - self.last > 2:
+            self.command = b"x"
+        return self.command
+
+    def dispatch(self, path, data):
+        if path in ("/poll", "/stop", "/release"):
+            if not self.phase or data.get("session") != self.running:
+                raise ValueError("No active session")
+            if path == "/stop":
+                self.command = b"x"
+            elif path == "/release" and self.command == b".":
+                self.command = b"r"
+            self.last = time.monotonic()
+            return dict(phase=self.phase)
+        if not self.lock.acquire(False):
+            raise ValueError("Another operation is in progress.")
+        try:
+            if path == "/refresh":
+                return self.refresh()
+            if not self.snap or data["revision"] != self.revision:
+                raise ValueError("Setup changed. Refresh the snapshot.")
+            if path == "/plan":
+                return self.plan(data)
+            if (
+                not self.args.live
+                or not self.job
+                or self.job["session"] != data["session"]
+            ):
+                raise ValueError("No current physical plan.")
+            job = deepcopy(self.job)
+            if "clip_targets" in job["geometry"]:
+                self.ui.check_clips(job)
+            if path == "/clips":
+                return dict(status="Clips aligned")
+            if path == "/check":
+                self.checked = False
+                job["session"] = str(uuid4())
+                mode = "check"
+            elif path == "/run" and self.checked and data.get("confirm") is True:
+                mode = "execute"
+                self.job = self.snap = None
+            else:
+                raise ValueError("Check the equipment before starting.")
+            self.running = data["session"]
+            self.command = b"."
+            self.last = time.monotonic()
+            self.phase = "Connecting"
+            summary = self.ui.collect(
+                mode, job, self.args.video_dir, self.args.mac_cameras, self.heartbeat
+            )
+            self.checked = mode == "check" and summary["status"] == "checked"
+            return dict(
+                status=summary["status"],
+                error=summary.get("error"),
+                loads=summary.get("final_status"),
+                video=summary.get("video_interruption"),
+                session=job["session"],
+            )
+        finally:
+            self.phase = ""
+            self.lock.release()
+
+
+def serve(args, ui):
+    planner = Planner(args, ui)
+    if not THREE.is_dir():
+        raise SystemExit(
+            "Install the viewer dependency with npm ci --prefix motion-board"
+        )
+    host = f"127.0.0.1:{args.port}"
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, body, kind, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.headers.get("Host") != host:
+                return self.send_error(403)
+            if (
+                self.path == "/markers.svg"
+                and planner.job
+                and "clip_targets" in planner.job["geometry"]
+            ):
+                file = planner.guide_path()
+                return self.reply(file.read_bytes(), "image/svg+xml")
+            if self.path not in ASSETS:
+                return self.send_error(404)
+            file, kind = ASSETS[self.path]
+            self.reply(file.read_bytes(), kind)
+
+        def do_POST(self):
+            if (
+                self.headers.get("Host") != host
+                or self.headers.get("Origin") != "http://" + host
+                or self.headers.get("Content-Type") != "application/json"
+            ):
+                return self.send_error(403)
+            try:
+                size = int(self.headers["Content-Length"])
+                if not 0 < size <= 32768:
+                    return self.send_error(413)
+                result = planner.dispatch(self.path, json.loads(self.rfile.read(size)))
+                body = json.dumps(result, allow_nan=False).encode()
+            except Exception as exc:
+                return self.reply(
+                    json.dumps(dict(error=str(exc))).encode(), "application/json", 400
+                )
+            self.reply(body, "application/json")
+
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        print(f"Grasp planner  http://{host}/", flush=True)
+        server.serve_forever()

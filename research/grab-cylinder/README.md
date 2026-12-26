@@ -6,6 +6,30 @@ supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-
 provides the fitted material law. The [physical experiment guide](RIG.md)
 connects the workstation planner to the [Pi controller](../../control_core/README.md),
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
+The planner uses the local Three.js dependency from [Motion Board](../../motion-board/README.md).
+
+## Interactive simulation
+
+From the repository root install the viewer dependency once if needed
+with `npm ci --prefix motion-board`, then run
+`.venv/bin/python research/grab-cylinder/collect_rig.py --gui`.
+Open http://127.0.0.1:17682/ on the same laptop. No motors or recordings
+are enabled. This mode uses live mocap from spirob for the cylinder and base.
+With an empty cylinder profile it recognizes the R20 marker triangle on
+each refresh and assumes an 8 mm tip offset. Supply a measured profile
+using `--profile` to override that estimate.
+
+**Refresh** searches 48 independent approach and release sequences from
+nominal preload, ranking up to three by contact and shape diversity.
+Select a prediction and drag to orbit, scroll to zoom or choose **From tip**.
+Scrub through approach, hold and release. On narrow screens choose **Adjust goal**.
+The green arrow represents a target. Position increases toward the single
+marker, angle is relative to the cylinder axis and 90° means perpendicular.
+Change the sliders and winding, then choose **Plan this goal**. The preview
+ranks the candidates by closeness to that request. Compare the actual
+predicted values in the table. **Save plans** downloads the preview JSON.
+The 20 Hz viewer samples predictions made at 240 Hz. These simulations do
+not estimate the physical arm's current plasticity or certify a grasp.
 
 ## Physical collection · Work in progress
 
@@ -101,7 +125,7 @@ The older Viser study archives below use a different command format.
 
 ### Collection status
 
-The [terminal collector](RIG.md) supports a registered marker snapshot, goal
+The [browser collector](RIG.md) supports a registered marker snapshot, goal
 selection, repeated searches, integrated release, synchronized recording and
 verified archiving. The independent noisy twin above remains the source for
 the presentation videos. The initial material estimate, tracking performance

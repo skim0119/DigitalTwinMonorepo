@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grasp planner · SpiRob</title>
+<link rel="stylesheet" href="/planner.css">
+<script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
+</head><body>
+<header>
+  <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="16" cy="17" r="6" fill="#ec8530"/><path d="M6 2v15a10 10 0 0 0 20 0" fill="none" stroke="#214c83" stroke-width="4" stroke-linecap="round"/></svg>
+  <h1>Grasp planner</h1><strong id="mode">Connecting</strong>
+  <button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg>Refresh</button>
+</header>
+<div id="error" role="alert" hidden></div>
+<div id="running" hidden><strong id="phase"></strong><button id="release">Release</button><button id="stop">Stop</button></div>
+<main>
+<section id="inspect" aria-label="Trajectory viewer">
+  <div id="stage">
+    <div class="bar">
+      <div><b id="name">Cylinder</b><p id="dimensions"></p></div>
+      <select id="view" aria-label="View direction"><option>3D view</option><option>From tip</option><option>Side view</option><option>Top view</option></select>
+      <button id="reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24"><path d="M3 9V4h5M16 4h5v5M3 15v5h5M16 20h5v-5"/></svg></button>
+    </div>
+    <div id="scene" aria-label="3D simulation. Drag to rotate and scroll to zoom."></div>
+    <div id="diagram" hidden>
+      <svg viewBox="0 0 160 88" role="img" aria-label="Goal along the cylinder from mount to tip">
+        <defs><marker id="arrow" orient="auto" markerWidth="5" markerHeight="5" refX="4" refY="2.5"><path fill="#007668" d="M0 0L5 2.5 0 5Z"/></marker></defs>
+        <rect x="9" y="26" width="142" height="32" rx="4" fill="#fcd2a3" stroke="#a4531f"/>
+        <path id="ends" fill="#ab5437"/>
+        <path d="M4 42H156M80 19V65" stroke="#885331" stroke-dasharray="3 3"/>
+        <path id="tangent" stroke="#006c60" stroke-width="3" marker-end="url(#arrow)"/>
+        <circle id="point" cy="42" r="4" fill="#007668" stroke="white"/>
+        <text x="9" y="79">Mount</text><text x="151" y="79" text-anchor="end">Tip</text>
+      </svg>
+      <b id="targetLabel"></b>
+    </div>
+    <div class="legend"><span>Arm</span><span>Cylinder</span><span id="ringKey">Goal</span><span id="avoid">Keep clear</span></div>
+    <div id="waiting" role="status">Reading mocap…</div>
+  </div>
+  <div id="timeline" hidden>
+    <button id="play" aria-label="Play motion"><svg viewBox="0 0 24 24"><path id="glyph" fill="currentColor" d="M6 4v16l13-8Z"/></svg></button>
+    <div class="track"><input id="time" type="range" min="0" step="0.01" aria-label="Motion time">
+      <div id="phases"><button>Approach</button><button>Hold</button><button>Release</button></div>
+    </div>
+    <output id="clock"></output>
+  </div>
+  <nav id="tabs" aria-label="Planner workspace">
+    <button id="compare" aria-pressed="true">Compare plans</button>
+    <button id="adjust" aria-pressed="false">Adjust goal</button>
+  </nav>
+  <div class="results">
+    <div class="row"><h2 id="plans">Alternatives</h2><button id="save" disabled>Save plans</button></div>
+    <div id="list"></div>
+    <p id="caption"></p>
+    <p id="source"></p>
+  </div>
+</section>
+<aside>
+  <div class="row"><h2>Grasp goal</h2><button id="auto">Find alternatives</button></div>
+  <div id="editor">
+    <p id="prediction"></p>
+    <div class="row"><label for="position">Position along axis</label><output id="pos"></output></div>
+    <input id="position" type="range" step="1" min="-35" max="79">
+    <div class="ends"><span>Mount</span><span>Tip</span></div>
+    <div class="row"><label for="angle">Grab angle</label><output id="deg"></output></div>
+    <input id="angle" type="range" min="0" max="90" value="90">
+    <div class="ends"><span>Parallel</span><span>Perpendicular</span></div>
+    <label>Winding <small>viewed from the tip</small></label>
+    <div id="directions">
+      <button data-sign="-1"><svg viewBox="0 0 24 24"><path d="M20 4v7h-7M20 11a8 8 0 1 0-1 6"/></svg>Clockwise</button>
+      <button data-sign="1"><svg viewBox="0 0 24 24"><path d="M4 4v7h7M4 11a8 8 0 1 1 1 6"/></svg>Counterclockwise</button>
+    </div>
+    <div class="row"><label for="speed">Motion speed</label>
+    <select id="speed"><option value="1">100%</option><option value=".75">75%</option><option value=".5">50%</option><option value=".25">25%</option><option value=".1">10%</option></select></div>
+    <div id="batch" hidden>
+      <div class="row"><label for="rounds">Rounds</label><input id="rounds" type="number" min="1" value="1"></div>
+      <div id="queue"></div><button id="add">Add goal</button>
+      <div class="row" id="groupRow" hidden><label for="group">Batch</label><select id="group">
+        <option value="0">All goals</option><option value="-1">Clockwise only</option>
+        <option value="1">Counterclockwise only</option></select></div>
+    </div>
+    <button class="primary" id="plan" disabled>Plan this goal</button>
+    <p id="hint"></p>
+  </div>
+  <div id="hardware" hidden>
+    <div id="clips" hidden><a href="/markers.svg" target="_blank">Clip placement</a> <button id="align">Check clips</button></div>
+    <p id="summary"></p>
+    <div class="row"><button id="check">Check equipment</button><button id="run" disabled>Start batch</button></div>
+  </div>
+  <p id="report" role="status"></p>
+  <details id="setup"><summary>Setup &amp; tracking</summary><div id="facts"></div><div id="roi"></div></details>
+</aside>
+</main>
+<script type="module" src="/planner.js"></script>
+</body></html>

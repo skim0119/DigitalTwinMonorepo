@@ -182,28 +182,35 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual((row[2], row[-1]), ("9:00", "60.0° CCW"))
 
     def test_live_rechecks_before_recording(self):
+        from types import SimpleNamespace
+        from planner_web import Planner
+
         with (
+            TemporaryDirectory() as tmp,
+            patch.object(collect_rig, "DATA", Path(tmp)),
             patch.object(collect_rig, "snapshot", return_value=self.job["snapshot"]),
             patch.object(collect_rig, "load", return_value=self.cfg),
-            patch.object(
-                collect_rig, "plan_snapshot", return_value=self.job
-            ) as planner,
-            patch.object(
-                collect_rig, "check_clips", side_effect=ValueError("misaligned")
-            ),
+            patch.object(collect_rig, "plan_snapshot", return_value=self.job) as plan,
+            patch.object(collect_rig, "check_clips", side_effect=ValueError("misaligned")),
             patch.object(collect_rig, "collect") as collect,
-            patch("builtins.print"),
-            patch("webbrowser.open") as show,
-            patch("builtins.input", side_effect=["-", "v", "run", "q"]),
         ):
             self.cfg["goals"].append([1, 28, 58])
             self.geom["clip_targets"] = {}
-            collect_rig.live(type("Args", (), dict(profile=None, workers=1))())
-            self.assertEqual(len(planner.call_args.args[0]["goals"]), 1)
+            self.job.update(posture_distance_mm=[[0]], ramp_scale=1)
+            folder = collect_rig.DATA / "plans" / self.job["session"]
+            folder.mkdir(parents=True)
+            np.savez(folder / "prediction.npz", poses=self.poses)
+            ui = Planner(SimpleNamespace(live=True, profile=None, workers=1), collect_rig)
+            state = ui.refresh()
+            data = dict(revision=state["revision"], goals=state["goals"],
+                        group=-1, speed=1, rounds=1)
+            batch = ui.dispatch("/plan", data)
+            self.assertEqual(len(plan.call_args.args[0]["goals"]), 1)
             self.assertEqual(len(self.cfg["goals"]), 2)
-            self.assertTrue(
-                show.call_args.args[0].endswith(f"/{self.job['session']}/markers.svg")
-            )
+            self.assertEqual(ui.guide_path(), folder / "markers.svg")
+            ui.checked = True
+            with self.assertRaisesRegex(ValueError, "misaligned"):
+                ui.dispatch("/run", dict(data, session=batch["session"], confirm=True))
             collect.assert_not_called()
 
     def test_fixed_motor_clock_and_dot_ids(self):

@@ -1,4 +1,4 @@
-"""Plan and collect cylinder grasps. Live motion requires --live and typing run."""
+"""Plan and collect cylinder grasps. Only --live enables browser control."""
 
 import argparse
 from copy import deepcopy
@@ -53,7 +53,7 @@ def load(path, calibrated=True):
     return cfg
 
 
-def snapshot():
+def snapshot(devices=True):
     s = json.loads(subprocess.check_output(remote("snapshot"), text=True, timeout=15))
     print("\nTracked bodies       World XYZ in mm                  XYZW")
     for name, row in sorted(s["bodies"].items()):
@@ -65,7 +65,8 @@ def snapshot():
                 *(f"{x:6.3f}" for x in row[3:]),
                 "" if name in s["updating"] else "frozen",
             )
-    print("Pi video devices", *s.get("devices", []), sep="\n  ")
+    if devices:
+        print("Pi video devices", *s.get("devices", []), sep="\n  ")
     return s
 
 
@@ -218,7 +219,7 @@ def export_video(folder, destination):
     print("Verified video backup in", output)
 
 
-def exchange(mode, job):
+def exchange(mode, job, operator=None):
     # The job is immutable after launch. Only stop / release and heartbeat bytes follow.
     raw = (json.dumps(job, separators=(",", ":"), allow_nan=False) + "\n").encode()
     proc = subprocess.Popen(
@@ -248,7 +249,7 @@ def exchange(mode, job):
             if mode != "check"
             else 5
         )
-        if mode == "execute":
+        if mode == "execute" and operator is None:
             print(
                 "Ctrl+C requests a stop. Type release and press Enter for a controlled return."
             )
@@ -273,7 +274,10 @@ def exchange(mode, job):
                     flush=True,
                 )
                 message = b"."
-                if sys.stdin.isatty() and select.select([sys.stdin], [], [], 0.15)[0]:
+                if operator is not None:
+                    time.sleep(0.15)
+                    message = operator(status, max(0, eta))
+                elif sys.stdin.isatty() and select.select([sys.stdin], [], [], 0.15)[0]:
                     text = sys.stdin.readline().strip()
                     message = b"r" if text == "release" else b"x"
                 elif not sys.stdin.isatty():
@@ -328,7 +332,7 @@ for line in sys.stdin: print(time.monotonic_ns())'""",
         return dict(pi_minus_mac_ns=delta, round_trip_ns=rtt)
 
 
-def collect(mode, job, dest, mac=False):
+def collect(mode, job, dest, mac=False, operator=None):
     key = "grab-" + job["session"]
     recording = None
     if mac:
@@ -344,7 +348,7 @@ def collect(mode, job, dest, mac=False):
     print("Pi staging session", key, flush=True)
     try:
         try:
-            summary = exchange(mode, job)
+            summary = exchange(mode, job, operator) if operator else exchange(mode, job)
         finally:
             if recording:
                 try:
@@ -410,7 +414,7 @@ def plan_snapshot(cfg, s, workers):
     from rig_plan import prepare
 
     if s is None:
-        raise ValueError("Press r to refresh the setup first")
+        raise ValueError("Refresh the setup first")
     missing = rig.required(cfg) - set(s["updating"])
     if missing:
         raise ValueError(
@@ -438,127 +442,9 @@ def check_clips(job):
         raise ValueError("Missing or frozen bodies " + ", ".join(sorted(missing)))
     measured = rig.geometry(state["bodies"], job["config"])
     if not guide(job, DATA / "plans" / job["session"], measured):
-        raise ValueError("Adjust the clips with drives off, then press m to recheck.")
+        raise ValueError("Adjust the clips with drives off, then check alignment again.")
     rig.consistent(measured, job["geometry"], opening=True)
     print("All four clips aligned.")
-
-
-def live(args):
-    s = snapshot()
-    cfg = load(args.profile)
-    job = None
-    while True:
-        print(
-            f"\nGoals {cfg['goals']}    {cfg['rounds']} rounds    Requested speed {cfg['speed']}×    {len(cfg['cameras'])} cameras"
-        )
-        prompt = "[r] refresh  [g] goals  [s] speed  [n] rounds  [p] plan  [q] quit"
-        if cfg.get("marker_clip") is not None:
-            prompt += "\n[-] plan clockwise  [+] plan counterclockwise"
-        if cfg["cameras"]:
-            prompt += "  [o] recording ROI"
-            for camera in cfg["cameras"]:
-                print(
-                    camera["name"],
-                    "ROI",
-                    camera.get("roi_px", "saved setting") or "full frame",
-                )
-        if job:
-            if "clip_targets" in job["geometry"]:
-                prompt += "  [v] view clip placement  [m] check marker angles"
-            prompt += "  [c] check only  [run] start physical batch"
-        choice = input(prompt + "\n> ").strip()
-        if choice == "q":
-            return
-        try:
-            if choice == "r":
-                job = None
-                s = None
-                refreshed = snapshot()
-                cfg = load(args.profile)
-                s = refreshed
-            elif choice == "o" and cfg["cameras"]:
-                cams = deepcopy(cfg["cameras"])
-                for cam in cams:
-                    raw = input(
-                        f"{cam['name']} · left top width height, full, saved or Enter to keep > "
-                    ).strip()
-                    if raw == "saved":
-                        cam.pop("roi_px", None)
-                    elif raw:
-                        cam["roi_px"] = (
-                            None if raw == "full" else list(map(int, raw.split()))
-                        )
-                check(cams, False)
-                cfg["cameras"] = cams
-                if job:
-                    job["config"]["cameras"] = cams
-            elif choice in ("g", "s", "n"):
-                updated = deepcopy(cfg)
-                if choice == "g":
-                    updated["goals"] = json.loads(
-                        input("Goals as [[winding, axial mm, angle deg], ...] > ")
-                    )
-                if choice == "s":
-                    updated["speed"] = float(input("Ramp speed between 0 and 1 > "))
-                if choice == "n":
-                    updated["rounds"] = int(input("Rounds > "))
-                rig.check_config(updated)
-                cfg = updated
-                job = None
-            elif choice == "p":
-                job = None
-                job = plan_snapshot(cfg, s, args.workers)
-            elif choice in ("-", "+") and cfg.get("marker_clip") is not None:
-                job = None
-                group = deepcopy(cfg)
-                winding = -1 if choice == "-" else 1
-                group["goals"] = [g for g in cfg["goals"] if g[0] == winding]
-                if not group["goals"]:
-                    raise ValueError(
-                        "No goals for this winding. Press g to edit goals."
-                    )
-                s = snapshot()
-                job = plan_snapshot(group, s, args.workers)
-            elif choice == "v" and job and "clip_targets" in job["geometry"]:
-                import webbrowser
-
-                sheet = DATA / "plans" / job["session"] / "markers.svg"
-                if not webbrowser.open(sheet.resolve().as_uri()):
-                    print("Open the placement guide at", sheet)
-            elif choice in ("m", "c", "run") and job:
-                if "clip_targets" in job["geometry"]:
-                    try:
-                        check_clips(job)
-                    except (ValueError, RuntimeError) as error:
-                        print("Batch not started.", error)
-                        continue
-                if choice == "m":
-                    continue
-                request = deepcopy(job)
-                if choice == "c":
-                    request["session"] = str(uuid4())
-                else:
-                    job = None
-                report = collect(
-                    "check" if choice == "c" else "execute",
-                    request,
-                    args.video_dir,
-                    args.mac_cameras,
-                )
-                if choice == "run":
-                    if report["status"] != "complete":
-                        print("Check loads and arm position before resuming.")
-                        return
-                    print(
-                        "Batch finished. Reorient the cylinder and press r to load the next setup."
-                    )
-                    s = None
-            elif choice:
-                print("Choose an available action.")
-        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
-            if choice in ("run", "c"):
-                raise
-            print("Cannot proceed.", exc)
 
 
 def main():
@@ -570,7 +456,8 @@ def main():
         "rehearse": "Exercise the full planner and fake controller offline",
         "plan": "Plan from a live snapshot without opening the controller",
         "check": "Plan and check equipment at rest without sending commands",
-        "live": "Open the interactive physical experiment menu",
+        "gui": "Open the simulation planner without physical control",
+        "live": "Open the physical experiment planner",
     }.items():
         mode.add_argument("--" + flag, action="store_true", help=help_text)
     mode.add_argument(
@@ -591,6 +478,7 @@ def main():
         "--mac-cameras", action="store_true", help="Use the laptop camera service"
     )
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--port", type=int, default=17682)
     p.add_argument(
         "--clip-demo",
         type=int,
@@ -611,8 +499,10 @@ def main():
         snapshot()
     elif args.rehearse:
         rehearse(args.workers, args.clip_demo)
-    elif args.live:
-        live(args)
+    elif args.live or args.gui:
+        import planner_web
+
+        planner_web.serve(args, sys.modules[__name__])
     elif args.capture is not None:
         cfg = load(args.profile, False)
         if not (cfg["cameras"] or args.mac_cameras) or not 0 < args.capture <= 600:

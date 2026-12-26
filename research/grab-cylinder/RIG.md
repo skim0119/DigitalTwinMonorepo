@@ -171,12 +171,10 @@ the measured opening error when estimating roll.
 
 ### Before each batch
 
-1. In `--live`, press **p** for one common setup over all selected trials.
-   If no shared setting exists, **-** plans just the clockwise goals and
-   **+** just the counterclockwise goals, each from a fresh snapshot. Reduce
-   rounds or change placement if a group still conflicts. Each group is a
-   separate batch and needs its own plan and start.
-2. Press **v** to open `markers.svg` or read the terminal. Look down from
+1. In **Plan batch**, use **All goals** to find a shared clip setting.
+   If that fails, select **Clockwise only** or **Counterclockwise only**.
+   Each group takes a new snapshot and requires its own check and start.
+2. Open **Clip placement** for the clock diagram. Look down from
    the base toward the tip with **Motor 0 at 12 o’clock** for every link.
    Verify that the registered model +X points toward Motor 0. The dashed
    line shows the measured middle spoke. Aim the dotted spoke along the
@@ -185,10 +183,10 @@ the measured opening error when estimating roll.
    looking from its base end. A vertical spoke has no clock heading.
    Adjust with drives off and hands clear before starting. Keep each
    setting for the whole batch.
-3. Press **m** for a fresh measurement and updated sheet without replanning.
+3. Select **Check clips** for a fresh measurement and updated sheet without replanning.
    Reload the open sheet to see the correction. A tilt error calls for
    checking seating, tracking and rest fit. The
-   workstation rechecks before **c** or **run**. Pi preflight independently
+   workstation rechecks before equipment check and start. Pi preflight independently
    checks clock and tilt within 2°. A moved arm or cylinder may require a
    refresh and a new plan. The targets are saved under
    `geometry.clip_targets` in the job alongside the initial snapshot.
@@ -301,29 +299,34 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
 
 ## Run one placement
 
-- **r** reads one fresh snapshot and reloads the profile. **g**, **n** and
-  **s** change goals, rounds and speed for the current placement. Any motion edit
-  invalidates the earlier plan.
-- **o** sets the [post-processing ROI](../../camera-rig/README.md#choose-a-region-for-post-processing)
-  for each selected camera. Enter four space-separated pixels such as
-  `160 90 960 540` for left, top, width and height. Enter `full` to keep
-  the whole frame, `saved` to use the camera default or press Enter to
-  keep the selection. ROI changes preserve the plan and the original video.
-- **p** solves and saves all trials, including releases. Inspect predicted
-  hold positions, angles, turns and the matrix of distances between final
-  arm shapes. The planner keeps safe-to-simulate misses as attempts.
-  An entry marked matched is only a prediction.
-- **c** checks the cameras, auxiliary stream, mocap and controller at rest
-  without commanding motion. The noninteractive equivalent, `grab --check`,
-  also plans from a new snapshot. `grab --plan` stops after planning.
-- Type **run** to start that batch. The Pi rechecks the actual start before
-  the first command. Let the sequence finish automatically. The timing
-  estimate excludes transfer and any extra settling. **release** then Enter
-  requests a slew-limited return to preload while feedback remains valid.
-  **Ctrl+C** requests a stop without further recovery motion. After a hard
-  stop tension may remain. Check the final readings and the rig locally.
-- After a completed batch and verified archive, reorient the cylinder, update
-  the profile if needed, and press **r**. **q** quits the menu.
+Open http://127.0.0.1:17682/ in a WebGL browser on the workstation. Use
+one tab. The [simulation preview](README.md) uses the same viewer with
+physical commands disabled.
+
+- **Refresh** reads mocap, reloads the profile and discards the previous plan.
+  In physical mode the profile supplies the starting goals. **Find alternatives**
+  previews nominal attempts. Selecting one copies its suggested goal into
+  the active row. Edit the position, angle, winding, speed and rounds.
+  **Add goal** copies the current row so you can adjust a second grasp.
+- If the profile already specifies Pi cameras, **Setup & tracking** accepts
+  the existing ROI options (four pixel values, `full` or `saved`).
+  Keep the camera list empty for camera-free runs. XRKineScope recording
+  is separate and is not triggered by this planner.
+- **Plan batch** uses measured markers and the configured limits. The saved
+  prediction includes releases and posture distances. Select a trial,
+  rotate the model and scrub the timeline. Partial wraps remain attempts.
+  Editing a goal invalidates the batch.
+- **Check equipment** checks the auxiliary stream, mocap, configured
+  recording and controller at rest. **Start batch** requires a successful
+  check and explicit confirmation. The Pi rechecks the start. Keep the page
+  open and foregrounded. Loss of browser heartbeat requests a stop.
+  The time estimate excludes settling and transfer.
+- **Release** requests a controlled return while feedback remains valid.
+  **Stop** requests an immediate stop without recovery. Network controls
+  depend on connectivity. Keep the local stop accessible. Verify loads
+  and controller state locally after interruption.
+- After completion and archive verification, reposition and **Refresh**.
+  Stop the idle web server with Ctrl+C in the launch terminal.
 
 ## What the planner and controller do
 

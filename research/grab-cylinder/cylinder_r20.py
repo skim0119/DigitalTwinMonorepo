@@ -117,6 +117,15 @@ def check_path(poses, geom, cfg, radii):
         raise ValueError("Predicted arm path enters R20 marker exclusion zone")
 
 
+def read_spirob():
+    data = subprocess.check_output(
+        ["ssh", "-o", "BatchMode=yes", "spirob",
+         "cd ~/spirob_py_code && .venv/bin/python research/grab-cylinder/cylinder_r20.py"],
+        timeout=12,
+    )
+    return identify(json.loads(data)["r20_markers_mm"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tip-offset-mm", type=float)
@@ -124,12 +133,7 @@ def main():
     parser.add_argument("--spirob", action="store_true", help="Read markers over SSH")
     args = parser.parse_args()
     if args.spirob:
-        data = subprocess.check_output(
-            ["ssh", "-o", "BatchMode=yes", "spirob",
-             "cd ~/spirob_py_code && .venv/bin/python research/grab-cylinder/cylinder_r20.py"],
-            timeout=12,
-        )
-        points = identify(json.loads(data)["r20_markers_mm"])
+        points = read_spirob()
     else:
         points, count = observe()
         print(f"{count} matched frames", file=sys.stderr)
