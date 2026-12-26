@@ -183,6 +183,16 @@ class TestRig(unittest.TestCase):
         self.assertEqual(self.ctrl.sent, 0)
         self.assertTrue(self.ctrl.stopped)
 
+    def test_read_only_preload_inspection_never_commands(self):
+        self.ctrl.loads[2] = 0.05
+        self.runner.inspect_preload()
+        self.assertFalse(self.runner.stable())
+        self.assertEqual(self.ctrl.sent, 0)
+        self.ctrl.loads[2] = 0.25
+        with self.assertRaisesRegex(Halt, "Outside light preload"):
+            self.runner.inspect_preload()
+        self.assertEqual(self.ctrl.sent, 0)
+
     def test_shifted_start_rejected(self):
         pose = deepcopy(self.job["geometry"])
         pose["markers_mm"]["arm_tip"][0] += 8

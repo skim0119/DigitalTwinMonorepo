@@ -168,37 +168,50 @@ class Playback:
         self.settle(release=True)
         self.event("released")
 
-    def trim_preload(self):
-        """Only settle a lightly loaded, stationary arm before the normal preflight."""
-        self.event("preload")
+    def inspect_preload(self):
+        """Read-only check of whether preload can be settled before preflight."""
+        self.event("inspect")
         end = self.clock.monotonic_ns() + 5_000_000_000
-        initial = None
         while self.clock.monotonic_ns() < end:
             if self.wait_tick():
                 raise Halt("Preload interrupted")
-            if not self.controller.ready() and initial is None:
+            if not self.controller.ready():
+                self.stationary.clear()
                 self.clock.sleep(0.02)
                 continue
             status, _ = self.check(opening=True)
             loads = np.asarray(status)[:, 0]
             if loads.max() > 0.22 or loads.min() < 0.01:
                 raise Halt("Outside light preload adjustment range")
-            if initial is None:
-                if (
-                    len(self.stationary) < 2
-                    or self.stationary[-1][0] - self.stationary[0][0] < 250_000_000
-                ):
-                    self.clock.sleep(0.02)
-                    continue
-                if any(
-                    np.linalg.norm(p - self.stationary[-1][2], axis=1).max() >= 4
-                    for _, _, p in self.stationary
-                ):
-                    raise Halt("Arm moving before preload")
-                if self.stable():
-                    return
-                initial = loads
-                self.target = loads.copy()
+            if (
+                len(self.stationary) < 2
+                or self.stationary[-1][0] - self.stationary[0][0] < 250_000_000
+            ):
+                self.clock.sleep(0.02)
+                continue
+            if any(
+                np.linalg.norm(p - self.stationary[-1][2], axis=1).max() >= 4
+                for _, _, p in self.stationary
+            ):
+                raise Halt("Arm moving before preload")
+            return loads
+        raise Halt("No stable readings for preload")
+
+    def trim_preload(self):
+        """Only settle a lightly loaded, stationary arm before the normal preflight."""
+        loads = self.inspect_preload()
+        if self.stable():
+            return
+        self.event("preload")
+        self.target = loads.copy()
+        end = self.clock.monotonic_ns() + 5_000_000_000
+        while self.clock.monotonic_ns() < end:
+            if self.wait_tick():
+                raise Halt("Preload interrupted")
+            status, _ = self.check(opening=True)
+            loads = np.asarray(status)[:, 0]
+            if loads.max() > 0.22 or loads.min() < 0.01:
+                raise Halt("Outside light preload adjustment range")
             step = min(self.cfg["slew_kgf_s"], 0.15) / rig.RATE
             delta = np.clip(rig.PRELOAD - self.target, -step, step)
             self.tick(self.target + delta, delta * rig.RATE, None)

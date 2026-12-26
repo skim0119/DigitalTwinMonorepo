@@ -375,7 +375,11 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
                 playback = Playback(job, ctrl, read_pose, watch)
                 playback.progress = progress
                 if mode == "check":
-                    playback.preflight()
+                    if cfg.get("trim_preload"):
+                        playback.inspect_preload()
+                        report["needs_trim"] = not playback.stable()
+                    else:
+                        playback.preflight()
                     report.update(status="checked")
                 else:
                     report.update(status=playback.execute())
