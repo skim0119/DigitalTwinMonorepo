@@ -204,6 +204,27 @@ account for model error, printing tolerances, clip slip, added mass, cables,
 the tripod, other apparatus markers or camera occlusion. Verify the fit,
 tracked motion and actual margins on the apparatus. Keep normal stops active.
 
+## Register arm_cyl_r20
+
+Run `.venv/bin/python research/grab-cylinder/cylinder_r20.py --spirob` to
+identify the three balls without starting a simulation or controlling the arm.
+The script matches pose and cloud by timestamp and checks the triangle against
+the original Motive centroid pivot. The two side balls must be opposite each
+other at the same axial station and the tip ball must be centered.
+
+Measure from the orange tip face outward to the ball center. Supply that
+distance with `--tip-offset-mm VALUE` and add
+`--profile data/grab-cylinder/setup.json` to print a merged profile.
+Save the JSON separately under data/grab-cylinder and use the collector's
+`--profile` option. Repeat registration if the pivot or mount changes.
+The positive axis points toward the single ball. The object is 180 mm long
+with a 20 mm radius. Check registration against the fixture before live use.
+
+The planner checks the predicted links at every sampled time against the
+mounting end (45 mm radial envelope extending 20 mm toward the tip from the
+side pair) and the last 10 mm at the tip (20 mm radial envelope). These are
+provisional margins. Verify the actual mounts and tripod separately.
+
 ## Laptop USB cameras
 
 Start the [terminal recorder](../../camera-rig/README.md#laptop-experiment-recorder)

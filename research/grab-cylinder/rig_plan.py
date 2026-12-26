@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 import rig
 from batch import outcome, compare
 from goals import Goal, HZ, WARM, plan, trace, forces
-from plant import Arm, LENGTHS
+from plant import Arm, LENGTHS, RADII
 from policy import FPS, MOTOR, MAPPING, NEWTONS_PER_KGF, pulls, inputs
 from target import Asset
 
@@ -148,6 +148,10 @@ def prepare(cfg, snapshot, workers=6, seed=8):
         timeline, trials = plan(target, goals, pool, seed, program)
     steps = timeline[len(WARM) :]
     sim = trace(nominal, forces(steps, WARM))
+    if cfg["cylinder"] == "arm_cyl_r20":
+        from cylinder_r20 import check_path
+
+        check_path(sim["poses"], geom, cfg, RADII)
     ids = {g: str(uuid4()) for g in goals}
     for i, (t, g) in enumerate(zip(trials, goals, strict=True)):
         for key in ("start", "hold", "release", "stop"):

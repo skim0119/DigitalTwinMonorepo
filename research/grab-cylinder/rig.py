@@ -54,6 +54,8 @@ def profile():
 
 
 def radius(name):
+    if name == "arm_cyl_r20":
+        return 20.0
     m = CYLINDER.fullmatch(name)
     if not m or not math.isfinite(float(m[1])) or float(m[1]) <= 0:
         raise ValueError("Cylinder must be named arm_cyl_<radius>mm")
@@ -136,6 +138,15 @@ def check_config(cfg):
     if missing:
         raise ValueError("Complete the measured setup fields " + ", ".join(missing))
     radius(cfg["cylinder"])
+    if cfg["cylinder"] == "arm_cyl_r20":
+        from cylinder_r20 import registration
+
+        if "r20_markers_mm" not in cfg or "r20_tip_offset_mm" not in cfg:
+            raise ValueError("Register arm_cyl_r20 with cylinder_r20.py first")
+        expected = registration(cfg["r20_markers_mm"], cfg["r20_tip_offset_mm"])
+        for key in ("axis_in_body", "center_in_body_mm", "length_mm", "r20_side_z_mm"):
+            if key not in cfg or not np.allclose(cfg[key], expected[key]):
+                raise ValueError(f"Inconsistent R20 registration: {key}")
     peak, trip, slew, length, speed, yaw = vector(
         [
             cfg[k]
@@ -166,6 +177,8 @@ def check_config(cfg):
         raise ValueError("Goals must be a list of [winding, axial mm, angle deg]")
     for goal in cfg["goals"]:
         d, z, angle = vector(goal, 3)
+        if cfg["cylinder"] == "arm_cyl_r20" and not cfg["r20_side_z_mm"] + 20 < z < 80:
+            raise ValueError("Goal is inside an R20 marker exclusion zone")
         if d not in (-1, 1) or abs(z) >= length / 2 or not 0 <= angle <= 90:
             raise ValueError("Invalid goal or position beyond cylinder ends")
     links = cfg["marker_links"]
