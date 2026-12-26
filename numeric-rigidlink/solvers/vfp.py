@@ -59,6 +59,15 @@ class VFP:
     supports_contact = False
 
     def __init__(self, config):
+        self.load_fit(config)
+        self.lib = library()
+        self.state = ct.create_string_buffer(self.lib.state_size())
+        self.state_0 = SimpleNamespace(
+            body_q=wp.empty(20, dtype=wp.transform, device="cpu")
+        )
+        self.reset()
+
+    def load_fit(self, config):
         raw = COEFFICIENTS.read_bytes()
         if (
             len(raw) != 1223 * 8
@@ -76,13 +85,7 @@ class VFP:
         self.offset[:, 2] = -self.link_half_lengths
         self.body_indices = np.arange(20)
         self.tendon_angles = 2 * np.pi * np.arange(6) / 6
-        self.lib = library()
-        self.state = ct.create_string_buffer(self.lib.state_size())
         self.ends = np.empty((20, 7))
-        self.state_0 = SimpleNamespace(
-            body_q=wp.empty(20, dtype=wp.transform, device="cpu")
-        )
-        self.reset()
 
     def initialize(self, initial, forces):
         initial = vector(initial, (19, 4))

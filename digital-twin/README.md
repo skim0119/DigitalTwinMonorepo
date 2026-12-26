@@ -39,13 +39,38 @@ Arm v2 combines Maxwell relaxation and angular plasticity. Its configuration
 marks the parameters as initial values that require refitting.
 Routed cable simulation still requires a startup configuration.
 
+**VFP · Newton contact (experimental)** uses the December 20 fit with
+Warp material history and Newton Featherstone integration. Enable contact
+on a scene object to interact with the tapered links. The model filters
+arm-to-arm collisions and models adjacent folds through the material law.
+It starts straight and uses 32 substeps per 60 Hz frame. Contact uses a
+penalty law, so some penetration and sliding differences are expected.
+The grasp planner still uses its C++ dynamics for search and scoring.
+
+From the repo root, run
+`python research/grab-cylinder/benchmark_newton.py --device cuda:0`
+(or `--device cpu`) with a C++ compiler and the private fit installed.
+The [comparison](../research/grab-cylinder/benchmark_newton.py) replays
+two tendon sequences in free space, with an inclined R10 cylinder and
+with a horizontal R20 cylinder. The same geometric distance calculation
+scores both traces at 60 Hz. Exit status 1 flags a discrepancy above
+5 mm link RMS, 10 mm tip p95, three frames at contact onset or last
+contact, or 0.6 mm peak overlap. Missing contact or failure to release
+also fails the comparison. These are engineering checks against a model,
+not physical validation or a contact force measurement.
+
+On kole (RTX 3060), both free-space and inclined R10 sequences passed.
+The contact parameters were tuned on R10. On the separate horizontal
+R20 check, tip p95 reached 15.0 and 11.8 mm and peak overlap reached
+0.87 and 0.75 mm. Keep the C++ reference until this discrepancy is resolved.
+
 **VFP · free space only** runs the December 20 final-transfer fit from
 [plasticity estimation](../research/plasticity-estimation/README.md) on CPU.
 It interpolates loads at a maximum step of 1/240 s. Scene objects remain
 visible but exert no force. The twin resets straight, while recorded trial
 validation starts from the measured joint rotations.
 
-To enable this option, concatenate the flattened VFPm and VFPp arrays from
+To enable both options, concatenate the flattened VFPm and VFPp arrays from
 `data/plasticity-estimation/final-transfer/coefficients.npz` in that order
 as little-endian float64 in `data/digital-twin/models/vfp.bin`. Keep this
 file private. Restart the viewer after provisioning. The preset verifies

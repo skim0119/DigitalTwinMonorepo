@@ -42,6 +42,11 @@ def load_config(path=CONFIGS):
             )
     cfg["solver"].setdefault("name", "newton")
     cfg["solver"].setdefault("device", "cpu")
+    if cfg["solver"]["name"] == "newton_vfp":
+        steps = cfg["solver"].get("substeps")
+        if type(steps) is not int or steps <= 0:
+            raise ValueError("Expected positive integer VFP substeps")
+        return cfg
     if cfg["solver"]["name"] == "vfp":
         return cfg
     cfg["solver"].setdefault("integration", "implicit")

@@ -36,6 +36,7 @@ class ModelSelector:
 
         presets = dict(PRESETS)
         if COEFFICIENTS.is_file():
+            presets["VFP · Newton contact (experimental)"] = CONFIGS / "newton-vfp.json"
             presets["VFP · free space only"] = CONFIGS / "vfp.json"
         if path not in presets.values():
             presets[f"Startup · {path.name}"] = path

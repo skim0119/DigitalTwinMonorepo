@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "solver": {"name": "newton_vfp", "substeps": 32, "device": "cpu"},
+  "fit": {
+    "status": "vfp_fit",
+    "fitted_on": "2026-12-20",
+    "sha256": "6b1c4b6550387ba2d64e57bdb0bbbba82cf677465f1ea147c0c3145c569aaa3f"
+  }
+}

@@ -99,6 +99,10 @@ def build_newton_robot(
 
 
 def build_simulation(config, **kwargs):
+    if config["solver"]["name"] == "newton_vfp":
+        from solvers.newton_vfp import NewtonVFP
+
+        return NewtonVFP(config, **kwargs)
     if config["solver"]["name"] == "vfp":
         from solvers.vfp import VFP
 

@@ -8,6 +8,31 @@ from viewer.model_selector import ModelSelector, PRESETS, fit_label
 
 
 class ModelSelectorTest(unittest.TestCase):
+    def test_newton_vfp_cylinder_and_reset(self):
+        import numpy as np
+        from environment import Asset, colliders
+        from solvers.vfp import COEFFICIENTS
+        from spirob.paths import CONFIGS
+
+        if not COEFFICIENTS.is_file():
+            self.skipTest("Private VFP fit unavailable")
+        path = CONFIGS / "newton-vfp.json"
+        self.assertIn(path, self.panel.options.values())
+        cfg = load_config(path)
+        post = Asset("test", "Cylinder", position_mm=[45, 0, -150],
+                     rotation_deg=[90, 0, 0], radius_mm=20, height_mm=180)
+        free = build_simulation(cfg)
+        arm = build_simulation(cfg, scene_objects=colliders([post]))
+        initial = arm.ends.copy()
+        for robot in (free, arm):
+            for _ in range(30):
+                robot.advance_frame(np.array([10, 0, 0, 0, 0, 0]))
+        self.assertGreater(free.ends[-1, 0] - arm.ends[-1, 0], 0.005)
+        self.assertTrue(np.any(arm.history.numpy()))
+        arm.reset()
+        np.testing.assert_allclose(arm.ends, initial)
+        self.assertFalse(np.any(arm.history.numpy()))
+
     def test_gpu_solver_selection(self):
         with patch("solvers.newton.SpiRob") as robot, patch("simulation.wp") as warp:
             device = warp.get_device.return_value
