@@ -8,9 +8,9 @@ import numpy as np
 import cylinder_r20
 import rig
 from batch import outcome
-from goals import Goal, WARM, HZ, FPS, forces, inputs, predict_map, ramp, trace
+from goals import BASE, Goal, WARM, HZ, FPS, forces, inputs, predict_map, ramp, tendon_ramp, trace
 from plant import Arm, LENGTHS, PROFILE, RADII, TRANSMISSION
-from policy import MOTOR
+from policy import MAX_TENDON_FORCE_N, MOTOR
 from rig_plan import scene
 
 # Approach knots from the R20 sweep. Re-simulate at every placement.
@@ -86,7 +86,43 @@ def side_sweeps(yaw, speed):
                                                       zero, zero]), n + 1
 
 
-def routes(yaw, speed, rng, tip_yaw=None, *, vertical=False):
+def lift_routes(yaw, handedness, speed, rng):
+    """Curl high, cross the barrel, close, then lift back out before relaxing.
+
+    Each pair describes a resultant pull in N and a bearing relative to the
+    barrel normal, positive toward the free end. The scale is distributed
+    over the three facing guides, never commanded on a single tendon.
+    """
+    lift = np.array([[60.53, -147.16], [58.52, -97.19], [65.44, -25.39], [80.84, 3.28]])
+    peel = np.array([[76, -20], [53, -91], [50, -148], [60, -240]])
+    # Keep the high bend through the return sweep. Unloading at the far
+    # contact can drag the distal links across the mount or leave them hooked.
+    ticks = np.cumsum([0, *[round(34 / speed)] * 5, 75,
+                       *[round(36 / speed)] * 4, round(46 / speed), 144])
+    guides = np.arange(6) * 60
+    for i in range(32):
+        row = np.vstack([lift, [76, 130.5], peel])
+        if i < 8:
+            row[4] = [76 - 3 * (i % 4), 130.5 + 1.5 * (i // 4)]
+        else:
+            # Change the crossover independently of the grip and peel.
+            scale = (0.35, 1, 2.5)[i % 3]
+            row += scale * rng.normal(size=row.shape) * [
+                [5, 6], [6, 6], [7, 5], [6, 3], [6, 4],
+                [6, 6], [4, 6], [3, 6], [5, 10],
+            ]
+        magnitude, bearing = row.T
+        angle = yaw + handedness * bearing
+        # Sum of squared projections on the facing guides is 3/2.
+        weight = np.maximum(0, np.cos(np.radians(angle[:, None] - guides)))
+        pulls = (weight * (magnitude[:, None] / 1.5)).clip(
+            0, min(48.9, MAX_TENDON_FORCE_N - BASE)
+        )
+        zero = np.zeros(6)
+        yield ticks, np.vstack([zero, pulls[:5], pulls[4:], zero, zero]), 6
+
+
+def routes(yaw, speed, rng, tip_yaw=None, *, vertical=False, winding=None):
     """Return the complete motor timeline including the route-specific exit."""
     if vertical:
         yield from side_sweeps(yaw, speed)
@@ -124,6 +160,18 @@ def routes(yaw, speed, rng, tip_yaw=None, *, vertical=False):
             )
             vectors = [[0, 0], *row, row[-1], *recovery, [0, 0], [0, 0]]
             yield knots, np.array(vectors), len(row) + 1
+
+    if tip_yaw is not None and not vertical:
+        handedness = np.sign(np.sin(np.deg2rad(tip_yaw - yaw)))
+        if handedness and winding in (None, handedness):
+            yield from lift_routes(yaw, handedness, speed, rng)
+
+
+def replay_steps(trial):
+    times = np.array(trial["knots_60hz"]) / FPS
+    if "tendon_knots_n" in trial:
+        return tendon_ramp(times, np.asarray(trial["tendon_knots_n"]) - BASE)
+    return ramp(times, trial["bend_knots_N_deg"])
 
 
 def contact_side(sim, start, end, center, normal, axis=None):
@@ -188,7 +236,7 @@ def preload(target, fit="vfp"):
 
 def friction_check(trial, model, cfg, geom, sim=None):
     """Replay the same commands, keeping a failed sensitivity check visible."""
-    steps = ramp(np.array(trial["knots_60hz"]) / FPS, trial["bend_knots_N_deg"])
+    steps = replay_steps(trial)
     target, arm = model
     p = trial["prediction"]
     try:
@@ -233,7 +281,8 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
     rng = np.random.default_rng(18)
 
     def commands(route):
-        return forces(ramp(route[0] / FPS, route[1]), WARM)
+        interpolate = tendon_ramp if route[1].shape[1] == 6 else ramp
+        return forces(interpolate(route[0] / FPS, route[1]), WARM)
 
     def simulate(route, sim=None):
         knots, vectors, k = route
@@ -266,6 +315,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
                 sim, trial["hold"] * 4, release * 4, center, normal, axis
             )
             report["turn"] = float((sign * turns).min())
+            report["wrapped"] = report["turn"] > 180 and report["min_links"] >= 3
             score = report["turn"] + 5 * min(report["min_links"], 3)
             score -= marker_cost(report, sim["poses"], cfg, geom)
             if requested:
@@ -276,6 +326,10 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
             shape = sim["poses"][trial["hold"] * 4 : trial["release"] * 4, :, :3].mean(
                 0
             )
+            if vectors.shape[1] == 6:
+                trial.update(family="High sweep", tendon_knots_n=(vectors + BASE).tolist())
+            else:
+                trial.update(vectors=vectors[1:k].tolist(), bend_knots_N_deg=vectors.tolist())
             return (
                 score,
                 shape,
@@ -284,9 +338,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
                     fit=fit,
                     goal=requested,
                     prediction=report,
-                    vectors=vectors[1:k].tolist(),
                     knots_60hz=knots.tolist(),
-                    bend_knots_N_deg=vectors.tolist(),
                     frames=frames(sim["poses"], trial),
                 ),
             )
@@ -294,7 +346,8 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
             detail = str(exc).partition("\n")[0][:120] or type(exc).__name__
             return f"simulation errors ({detail})"
 
-    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw, vertical=upright(axis)))
+    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw, vertical=upright(axis),
+                        winding=requested[0] if requested else None))
     if shard:
         batch = batch[shard[0] :: shard[1]]
     choices = []
@@ -325,7 +378,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
                 return friction_check(t, model, cfg, geom, sim)
 
             def replay(t):
-                return commands((np.array(t["knots_60hz"]), t["bend_knots_N_deg"]))
+                return forces(replay_steps(t), WARM)
 
             checks = predict_map(pool, model[1], trials, replay, check)
             for trial, issues in zip(trials, checks, strict=True):
@@ -357,6 +410,7 @@ def select(choices, requested):
             return (
                 priority,
                 diverse,
+                row[2]["prediction"].get("wrapped", False),
                 row[0] + min(distance, 40) * (0.4 if requested else 1.5),
             )
 
@@ -371,4 +425,13 @@ def select(choices, requested):
             if key(row) != key(best) or distance >= 4.0:
                 remaining.append(row)
         choices = remaining
-    return [row[2] for row in selected]
+    trials = [row[2] for row in selected]
+    if requested and any(t["prediction"]["winding"] == requested[0] for t in trials):
+        # If both directions exist, clicking an opposite alternative chooses
+        # that winding. Only a genuinely missed direction needs a new search.
+        for trial in trials:
+            p = trial["prediction"]
+            if p["winding"] != requested[0]:
+                trial["goal"] = None
+                p.update(matched=None, success=None, min_turn_deg=p["turn"])
+    return trials

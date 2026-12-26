@@ -92,6 +92,23 @@ sweep over the barrel, close toward the base and actively open before
 unloading. For the R20 it also searches 48 sweeps toward the single-marker
 tip. **Via tip** means the simulated arm crossed the near/far plane beyond
 the free tip during approach. This is independent of which side it holds.
+
+For an inclined or horizontal R20, **Find alternatives** also tries 32
+high sweeps. Three guides share the lift. The arm crosses above the barrel,
+pulls back to close, then lifts and swings clear before unloading. Bearings
+mirror with the free end. **Plan this goal** includes these sweeps when the
+requested winding corresponds to the overhand approach. The planner measures
+winding from loaded links and checks the entire exit as well as the grasp.
+
+To reproduce the two directions in simulation, use the offline default
+center (37, −55, −137) mm, azimuth −151.5°, elevation 31.3°, radius 20 mm,
+length 180 mm, pair 29.5 mm, tip 8 mm, deployed VFP and 100% speed.
+Choose **Find alternatives**. The clockwise far-side candidate crosses
+above the cylinder. The counterclockwise near-side candidate approaches
+from below. For a specific overhead goal try CW, +42 mm and 76°.
+The high sweep uses the simulation tension envelope. It has narrow marker
+margins and is sensitive to the material fit. No physical run was validated.
+
 The two-marker mount stays blocked during approach and release. Vertical
 placements must have the single marker up. Within 15° of upright the planner
 also tries mirrored lateral sweeps. It lifts away from the mount, closes
@@ -153,7 +170,12 @@ model discards the old plans. **Same targets** shows how the selected
 commands performed under the other available fits.
 
 1. [Refinement](trajectory.py) keeps the selected contact side and free-tip
-   route. It prefers the requested CW or CCW winding, then candidates that
+   route when its winding matches the goal. If both directions are present,
+   selecting the other winding makes it the new suggestion. If every attempt
+   missed the requested winding, refinement searches globally and allows a
+   side change to achieve that winding. Without a specified goal the global
+   optimizer reserves a place for each available winding in the parent pool
+   and shortlist. It prefers the requested CW or CCW winding, then candidates that
    pass the friction checks, then a full wrap and the largest sustained
    wrap rounded to a degree. Position, angle and the other quality terms
    break ties. Without an explicit goal it keeps the selected winding.

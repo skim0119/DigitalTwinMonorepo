@@ -9,10 +9,10 @@ import numpy as np
 import cylinder_r20
 import preview
 from batch import outcome
-from goals import BASE, FPS, HZ, WARM, Goal, forces, predict_map, trace
+from goals import BASE, FPS, HZ, WARM, Goal, forces, predict_map, tendon_ramp, trace
 from opposite import PLANS
 from plant import LENGTHS, RADII
-from policy import DEMO, MAX_TENDON_FORCE_N, pulls, quantize
+from policy import DEMO, MAX_TENDON_FORCE_N, pulls
 from rig_plan import scene
 
 
@@ -46,10 +46,7 @@ class Motion:
         )
 
     def steps(self):
-        # Include the first sample to check the preload-to-motion slew.
-        time = np.arange(self.ticks[-1] + 1) / FPS
-        columns = [np.interp(time, self.ticks / FPS, x) for x in self.effort.T]
-        return quantize(BASE + np.column_stack(columns))[0][1:]
+        return tendon_ramp(self.ticks / FPS, self.effort)
 
     def vary(self, rng, scale):
         """Vary all phases, keeping a flat hold and the last two knots at rest."""
@@ -83,6 +80,9 @@ def global_routes(cfg, geom, rng):
         tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
     for ticks, v, k in preview.routes(yaw, speed, np.random.default_rng(18), tip_yaw,
                                       vertical=preview.upright(geom["axis"])):
+        if v.shape[1] == 6:
+            yield Motion(ticks, v, k, "High sweep")
+            continue
         family = "Direct" if k == 4 else "Over" if len(v) > k + 3 else "Tip sweep"
         if preview.upright(geom["axis"]) and len(v) == 2 * k + 1 and k in (4, 5):
             family = "Side sweep"
@@ -252,14 +252,15 @@ def diverse(choices, count, requested):
             item = remaining[i]
             d = min((distance(item, s) for s in selected), default=0)
             novelty = min(35, d) * (0.35 if requested else 1.2)
-            if selected and not requested:
-                if all(item.key()[0] != s.key()[0] for s in selected):
-                    novelty += 150
-                elif all(item.key() != s.key() for s in selected):
-                    novelty += 20
             if requested:
                 return item.rank(requested[0], novelty)
-            return item.score + novelty
+            # Keep a parent and a finalist for both actual windings even
+            # when the first viable overhand grasp scores far below the rest.
+            sign = item.key()[0]
+            unseen = bool(sign) and all(s.key()[0] != sign for s in selected)
+            if selected and all(item.key() != s.key() for s in selected):
+                novelty += 20
+            return unseen, item.score + novelty
 
         item = remaining.pop(max(range(len(remaining)), key=rank))
         if all(item.key() != s.key() or distance(item, s) > 1.5 for s in selected):
@@ -287,11 +288,13 @@ def search(
     arm = preview.preload(target, fit)
     rng = np.random.default_rng(seed)
     anchor = None
+    change_side = False
     preference = requested
     if selected_trial is not None:
         anchor = Motion.from_trial(selected_trial)
         original = selected_trial["prediction"]
         preference = requested or [original["winding"]]
+        change_side = original["winding"] != preference[0]
 
     def evaluate(motion, model=arm, hz=FPS, sim=None):
         trial = motion.bounds()
@@ -301,12 +304,15 @@ def search(
             p = assess(model.target, sim, trial, requested, cfg, geom, hz)
             if not feasible(p):
                 return None
-            if anchor is not None and hz == HZ and (
-                p["winding"] not in (original["winding"], preference[0])
-                or p["side"] != original["side"]
-                or p.get("via_tip", False) != original.get("via_tip", False)
-            ):
-                return None
+            if anchor is not None and hz == HZ:
+                reached_other = change_side and p["winding"] == preference[0]
+                same_route = (
+                    p["winding"] == original["winding"]
+                    and p["side"] == original["side"]
+                    and p.get("via_tip", False) == original.get("via_tip", False)
+                )
+                if not (same_route or reached_other):
+                    return None
             sl = slice(trial["hold"] * (hz // FPS), trial["release"] * (hz // FPS))
             shape = sim["poses"][sl, :, :3].mean(0)
             score = quality(p, requested)
@@ -367,16 +373,18 @@ def search(
         def screen(motions):
             return [x for x in predict(motions, arm, FPS) if x is not None]
 
-        routes = [anchor] if anchor is not None else list(global_routes(cfg, geom, rng))
+        routes = [anchor] if anchor is not None else []
+        if anchor is None or change_side:
+            routes.extend(global_routes(cfg, geom, rng))
         if shard:
             index, count = shard
             routes = routes[index::count]
             # Partition only after generating the same routes everywhere.
             # Independent mutations keep the islands from evolving in lockstep.
             rng = np.random.default_rng([seed, index, count])
-        progress("Checking selected motion" if anchor is not None else f"Searching {len(routes)} approaches")
+        progress("Checking selected motion" if len(routes) == 1 else f"Searching {len(routes)} approaches")
         initial = screen(routes)
-        if anchor is not None and not initial:
+        if anchor is not None and not any(x.motion is anchor for x in initial):
             exact = evaluate(anchor, arm, HZ)
             if exact is not None:
                 initial.append(exact)
@@ -397,8 +405,14 @@ def search(
             if shard:
                 n = len(range(index, n, count))
             motions = []
+            leaders = parents[:1]
+            if not preference and {p.key()[0] for p in parents[:2]} == {-1, 1}:
+                leaders = parents[:2]
             for i in range(n):
-                parent = parents[0 if i % 3 == 0 else rng.integers(len(parents))]
+                if i % 3 == 0:
+                    parent = leaders[(i // 3) % len(leaders)]
+                else:
+                    parent = parents[rng.integers(len(parents))]
                 scale = rng.choice([1.0, 2.5, 5.0, 9.0]) * (
                     1 - 0.5 * generation / generations
                 )
@@ -410,6 +424,8 @@ def search(
         for entry in diverse(initial, 5, preference):
             if all(entry is not other for other in shortlist):
                 shortlist.append(entry)
+        if anchor is not None and not any(x.motion is anchor for x in shortlist):
+            shortlist.extend(x for x in initial if x.motion is anchor)
         progress("Checking hold and release at 240 Hz · friction ±1%")
         variants = {}
         for percent in (-1, 1):

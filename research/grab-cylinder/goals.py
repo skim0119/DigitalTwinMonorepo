@@ -54,9 +54,14 @@ DEFAULTS = (Goal(-1, 42, 72), Goal(1, 28, 75))
 
 def ramp(times, vectors):
     """Linearly interpolate guide forces, quantize and check motor limits."""
+    return tendon_ramp(times, pulls(vectors))
+
+
+def tendon_ramp(times, effort):
+    """Interpolate six independent guide loads above preload, in newtons."""
     t = np.arange(1, round(times[-1] * FPS) + 1) / FPS
     desired = np.column_stack(
-        [np.interp(t, times, column) for column in pulls(vectors).T]
+        [np.interp(t, times, column) for column in effort.T]
     )
     # The leading preload sample makes the rate check valid for nonzero starts.
     return quantize(np.vstack((np.zeros(6), desired)) + BASE)[0][1:]
