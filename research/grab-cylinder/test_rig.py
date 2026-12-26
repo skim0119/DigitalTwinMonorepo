@@ -240,6 +240,53 @@ class TestRig(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "arm_tip"):
             m.recent(names)
 
+    def test_single_ball_excludes_fixed_points_and_ambiguity(self):
+        tracker = pi_run.PointTip([0.01, 0.02, 1.00])
+
+        def frame(*xs):
+            return np.array([[x, 0.02, 1.0] for x in xs], dtype="<f4").tobytes()
+
+        self.assertAlmostEqual(tracker.update(frame(0.01, 0.025), 0)[0], 0.01)
+        self.assertIsNone(tracker.update(frame(0.012, 0.013, 0.025), 3_000_000))
+        self.assertIsNone(tracker.update(frame(0.025), 15_000_000))
+        self.assertAlmostEqual(
+            tracker.update(frame(0.013, 0.025), 18_000_000)[0], 0.013
+        )
+        self.assertIsNone(tracker.update(frame(0.014, 0.025), 250_000_000))
+
+    def test_pair_single_tip_with_exact_pose_frame(self):
+        m = pi_run.MotionCapture([0.01, 0.02, 1.0])
+
+        def header(ns):
+            return SimpleNamespace(
+                stamp=SimpleNamespace(sec=int(time.time()), nanosec=ns)
+            )
+
+        pose = SimpleNamespace(header=header(10), poses=[])
+        cloud = SimpleNamespace(
+            header=header(11), data=np.array([0.01, 0.02, 1.0], "<f4").tobytes()
+        )
+        m.pair(pose)
+        m.pair(cloud)
+        self.assertFalse(m.frames)
+        m.pair(SimpleNamespace(header=cloud.header, poses=[]))
+        np.testing.assert_allclose(m.frames[-1]["bodies"]["arm_tip"], [0.01, 0.02, 1.0])
+
+    def test_light_preload_before_normal_checks(self):
+        self.job["config"]["trim_preload"] = True
+        self.ctrl.loads[:] = [0.14] * 6
+        self.assertEqual(self.runner.execute(), "complete")
+        self.assertEqual(self.runner.log[0]["phase"], "preload")
+        self.assertTrue(self.ctrl.stopped)
+
+    def test_trim_rejects_loaded_arm(self):
+        self.job["config"]["trim_preload"] = True
+        self.ctrl.loads[1] = 0.32
+        with self.assertRaises(Halt):
+            self.runner.execute()
+        self.assertEqual(self.ctrl.sent, 0)
+        self.assertTrue(self.ctrl.stopped)
+
     def test_alignment(self):
         times = [1000, 3000, 8000]
         self.assertEqual(

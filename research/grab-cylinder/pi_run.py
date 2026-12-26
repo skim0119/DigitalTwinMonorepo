@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import struct
 import sys
 import threading
 import time
@@ -33,15 +34,64 @@ def records(path, rows):
             print(json.dumps(row, separators=(",", ":")), file=f)
 
 
+class PointTip:
+    """Track a single centered ball from a measured world-space seed in metres."""
+
+    def __init__(self, seed):
+        self.point = rig.vector(seed, 3).tolist()
+        self.static = None
+        self.last = None
+
+    def update(self, data, wall):
+        # Match only a unique moving point. Never snap to a fixture marker
+        # when the tip disappears behind the cylinder.
+        points = {
+            p for p in struct.iter_unpack("<fff", data) if all(map(math.isfinite, p))
+        }
+        if self.last is not None and wall - self.last > 200_000_000:
+            return None
+        gate = (
+            0.012
+            if self.last is None
+            else min(0.025, 0.004 + 2.0 * (wall - self.last) * 1e-9)
+        )
+        close = [p for p in points if math.dist(p, self.point) < gate]
+        if self.static is not None:
+            close = [
+                p for p in close if all(math.dist(p, q) > 0.009 for q in self.static)
+            ]
+        if len(close) != 1:
+            return None
+        if self.static is None:
+            self.static = [q for q in points if q != close[0]]
+        self.point = list(close[0])
+        self.last = wall
+        return self.point
+
+
 class MotionCapture:
-    def __init__(self):
+    def __init__(self, point_seed=None):
+        self.point = PointTip(point_seed) if point_seed is not None else None
+        self.pending = {}
         self.frames = []
         self.changed = {}
         self.done = threading.Event()
         self.worker = threading.Thread(target=self.capture)
         self.error = None
 
-    def accept(self, frame):
+    def pair(self, frame):
+        stamp = frame.header.stamp
+        key = (stamp.sec, stamp.nanosec)
+        other = self.pending.pop(key, None)
+        if other is None:
+            self.pending[key] = frame
+            if len(self.pending) > 40:
+                self.pending.pop(next(iter(self.pending)))
+            return
+        poses, cloud = (frame, other) if hasattr(frame, "poses") else (other, frame)
+        self.accept(poses, cloud.data)
+
+    def accept(self, frame, cloud=None):
         stamp = frame.header.stamp
         wall = stamp.sec * 10**9 + stamp.nanosec
         arrival = time.monotonic_ns()
@@ -53,16 +103,31 @@ class MotionCapture:
             p, q = item.pose.position, item.pose.orientation
             row = [p.x, p.y, p.z, q.x, q.y, q.z, q.w]
             if all(map(math.isfinite, row)):
+                if self.point and item.name == "arm_tip":
+                    raise ValueError(
+                        "A named arm_tip is present. Use rigid-body tracking."
+                    )
                 bodies[item.name] = row
                 if self.frames and self.frames[-1]["bodies"].get(item.name) != row:
                     self.changed[item.name] = mono
+        if self.point:
+            tip = self.point.update(cloud, wall)
+            if tip is not None:
+                bodies["arm_tip"] = tip
+                if self.frames and self.frames[-1]["bodies"].get("arm_tip") != tip:
+                    self.changed["arm_tip"] = mono
         self.frames.append(
             dict(wall_ns=wall, monotonic_ns=mono, arrival_ns=arrival, bodies=bodies)
         )
 
     def capture(self):
         try:
-            with Reader(poses=self.accept, latest=False) as reader:
+            callbacks = (
+                dict(poses=self.pair, cloud=self.pair)
+                if self.point
+                else dict(poses=self.accept)
+            )
+            with Reader(**callbacks, latest=False) as reader:
                 while not self.done.is_set():
                     reader.poll(0.025)
         except Exception as exc:
@@ -92,7 +157,10 @@ class MotionCapture:
                 "Missing or frozen mocap bodies " + ", ".join(sorted(missing))
             )
         for name in names:
-            rig.pose(last["bodies"][name])
+            if self.point and name == "arm_tip":
+                rig.vector(last["bodies"][name], 3)
+            else:
+                rig.pose(last["bodies"][name])
         return last
 
     def snapshot(self, names=()):
@@ -331,6 +399,9 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
 
 
 def serve(mode, job):
+    if mode == "point-snapshot":
+        with MotionCapture(job["tip_m"]) as mocap:
+            return mocap.snapshot({"arm_base", "arm_tip", "arm_cyl_r20"})
     if mode == "snapshot":
         with MotionCapture() as mocap:
             snap = mocap.snapshot()
@@ -345,13 +416,19 @@ def serve(mode, job):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         folder = rig.ROOT / "data/staging" / session
         folder.mkdir(parents=True, exist_ok=False)
-        with MotionCapture() as mocap:
+        with MotionCapture(
+            job["snapshot"]["bodies"]["arm_tip"]
+            if job["config"].get("point_tip")
+            else None
+        ) as mocap:
             return run_capture(job, mocap, Operator(), folder, mode, report_progress)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("snapshot", "capture", "check", "execute"))
+    parser.add_argument(
+        "mode", choices=("snapshot", "point-snapshot", "capture", "check", "execute")
+    )
     args = parser.parse_args()
     # Raw read avoids consuming heartbeat bytes sent after this one line.
     job = None

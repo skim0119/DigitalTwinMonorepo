@@ -98,6 +98,14 @@ def geometry(bodies, cfg):
     markers = {}
     axes = {}
     for k in cfg["marker_links"]:
+        if k == "arm_tip" and cfg.get("point_tip"):
+            # A ball has no measured orientation. Keep the actual ball center
+            # for registration, stationarity tests and offline comparisons.
+            pos = inv @ (1000 * vector(bodies[k], 3) - origin)
+            if not 5 <= np.linalg.norm(pos) <= 300:
+                raise ValueError("Implausible point tip position")
+            markers[k] = pos.tolist()
+            continue
         point, mount = pose(bodies[k])
         if cfg.get("marker_clip") is not None:
             local = cfg.get("clip_axes_in_body")
@@ -193,6 +201,15 @@ def check_config(cfg):
     for goal in cfg["goals"]:
         check_goal(cfg, goal)
     links = cfg["marker_links"]
+    if cfg.get("point_tip") and (
+        cfg["point_tip"] is not True
+        or links != {"arm_tip": 19}
+        or cfg.get("marker_clip")
+        or cfg.get("marker_offsets_mm")
+    ):
+        raise ValueError(
+            "Point mode requires one centered tip ball and no pose offsets"
+        )
     if "arm_tip" not in links or len(set(links.values())) != len(links):
         raise ValueError("Specify arm_tip and distinct tracked link indices")
     if any(
@@ -204,6 +221,8 @@ def check_config(cfg):
         raise ValueError("Use zero-based link indices for tracked arm markers")
     if type(cfg["require_aux"]) is not bool:
         raise ValueError("require_aux must be boolean")
+    if type(cfg.get("trim_preload", False)) is not bool:
+        raise ValueError("trim_preload must be boolean")
     if cfg.get("marker_clip") is not None:
         from marker_mount import DESIGNS, tip_style
 
