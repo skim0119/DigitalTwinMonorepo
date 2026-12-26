@@ -90,6 +90,19 @@ class PlannerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             self.planner.dispatch("/plan", data)
 
+    def test_vertical_r20_from_both_sides(self):
+        values = dict(center=[37, -55, -137], yaw=-151.5, elevation=90,
+                      roll=0, radius=20, length=180, pair=29.5, tip=8)
+        scene = self.planner.dispatch("/custom", dict(values=values))
+        result = self.planner.dispatch("/plan", dict(
+            revision=scene["revision"], goals=[[-1, 0, 90]], speed=1, rounds=1))
+        predictions = [t["prediction"] for t in result["trials"]]
+        self.assertEqual(predictions[0]["winding"], -1)
+        self.assertEqual({p["side"] for p in predictions}, {"Left", "Right"})
+        self.assertEqual({p["winding"] for p in predictions}, {-1, 1})
+        self.assertTrue(all(p["rest"]["ready"] and p["admissible"] for p in predictions))
+        self.assertIsNone(self.planner.job)
+
     def test_custom_is_offline_and_cannot_authorize_motion(self):
         p = self.planner
         p.args.live = True

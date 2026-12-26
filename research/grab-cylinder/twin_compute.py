@@ -58,7 +58,9 @@ def simulate(operation, cfg, geom, workers, progress, **options):
     if operation == "optimize":
         return trajectory.search(*args, shard=shard, progress=progress)
     if operation == "discover":
-        return dict(trials=preview.discover(*args, shard=shard), speed=cfg["speed"])
+        rejected = {}
+        trials = preview.discover(*args, shard=shard, rejected=rejected)
+        return dict(trials=trials, speed=cfg["speed"], rejected=rejected)
     raise ValueError("Unknown simulation request")
 
 
@@ -234,6 +236,13 @@ def distributed(hosts, operation, cfg, geom, workers, progress, goal):
             trial["compute"] = owners[i]
             choices.append((score, np.asarray(shape), trial))
     if not choices:
+        if operation == "discover":
+            from collections import Counter
+            reasons = Counter()
+            for part in completed.values():
+                reasons.update(part.get("rejected", {}))
+            if reasons:
+                raise ValueError(preview.search_failure(reasons))
         raise ValueError(
             "No sustained contact with a clear release. Try another placement or speed."
         )

@@ -81,8 +81,11 @@ def global_routes(cfg, geom, rng):
             geom["axis"]
         )
         tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
-    for ticks, v, k in preview.routes(yaw, speed, np.random.default_rng(18), tip_yaw):
+    for ticks, v, k in preview.routes(yaw, speed, np.random.default_rng(18), tip_yaw,
+                                      vertical=preview.upright(geom["axis"])):
         family = "Direct" if k == 4 else "Over" if len(v) > k + 3 else "Tip sweep"
+        if preview.upright(geom["axis"]) and len(v) == 2 * k + 1 and k in (4, 5):
+            family = "Side sweep"
         # Give a passive release its own free counterbend knot.
         e = pulls(v)
         if len(v) == k + 3:
@@ -166,6 +169,7 @@ def assess(target, sim, trial, requested, cfg, geom, hz=HZ):
         b,
         np.asarray(geom["center_mm"]),
         cylinder_r20.approach_normal(geom, cfg["length_mm"]),
+        geom["axis"],
     )
     p["clearance_error"] = None
     if cfg["cylinder"] == cylinder_r20.NAME or "r20_side_z_mm" in cfg:

@@ -1,5 +1,6 @@
 """Independent nominal-start VFP attempts. Never construct an executable rig job."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import numpy as np
@@ -52,8 +53,43 @@ TIP = np.array(
 )
 
 
-def routes(yaw, speed, rng, tip_yaw=None):
+def upright(axis):
+    return axis[2] >= np.cos(np.deg2rad(15))
+
+
+def lateral_axis(axis, center):
+    """Left looking from the hanging arm toward the cylinder, tip up."""
+    left = np.cross(axis, [center[0], center[1], 0])
+    if np.linalg.norm(left) < 1e-6:
+        raise ValueError("Cylinder centered on the hanging arm. Move it sideways.")
+    return left / np.linalg.norm(left)
+
+
+def side_sweeps(yaw, speed):
+    """Lift away from the mount, sweep in laterally and retrace before unloading."""
+    for side in (-1, 1):
+        for lift, sweep in ((110, 50), (150, 50), (150, 70), (180, 90)):
+            for entry in (-5, -15, -25, -35):
+                for force, curl in ((33, None), (40, None), (49, None),
+                                    (45, -35), (45, -55), (45, -75)):
+                    row = [[47, lift], [46, sweep], [force, entry]]
+                    if curl is not None:
+                        row.append([48, curl])
+                    bends = [[f, yaw + side * a] for f, a in row]
+                    n = len(bends)
+                    times = [54] + [42] * (n - 1)
+                    exit_times = [42] * (n - 1) + [60]
+                    ticks = [0, *(round(t / speed) for t in times), 75,
+                             *(round(t / speed) for t in exit_times), 144]
+                    zero = [0, 0]
+                    yield np.cumsum(ticks), np.array([zero, *bends, *reversed(bends),
+                                                      zero, zero]), n + 1
+
+
+def routes(yaw, speed, rng, tip_yaw=None, *, vertical=False):
     """Return the complete motor timeline including the route-specific exit."""
+    if vertical:
+        yield from side_sweeps(yaw, speed)
     families = [
         (SEEDS, [54, 39, 36], [[6, 38], [12, 25], [4, 9]], yaw + 62),
         (OVER, [42] * 5, [[2, 6], [4, 5], [4, 5], [1, 8], [3, 5]], yaw),
@@ -90,8 +126,16 @@ def routes(yaw, speed, rng, tip_yaw=None):
             yield knots, np.array(vectors), len(row) + 1
 
 
-def contact_side(sim, start, end, center, normal):
-    """Side of the most proximal loaded link relative to the base vertical."""
+def contact_side(sim, start, end, center, normal, axis=None):
+    """Lateral entry for upright targets, otherwise proximal hold contact."""
+    if axis is not None and upright(axis):
+        hit = sim["active"][:end]
+        when = np.flatnonzero(hit.any(axis=1))
+        if not len(when):
+            return None
+        i = when[0]
+        first = sim["contact"][i, hit[i], :3].mean(axis=0) * 1000
+        return "Left" if (first - center) @ lateral_axis(axis, center) > 0 else "Right"
     active = sim["active"][start:end]
     valid = active.any(axis=1)
     if not valid.any() or np.linalg.norm(normal) < 1e-6:
@@ -167,7 +211,13 @@ def friction_check(trial, model, cfg, geom):
     return issues
 
 
-def discover(cfg, geom, requested, workers, *, shard=None):
+def search_failure(rejections):
+    counts = Counter(rejections)
+    details = ", ".join(f"{n} {reason}" for reason, n in counts.most_common())
+    return f"No plan retained from {sum(counts.values())} paths. {details}."
+
+
+def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
     target = scene(cfg, geom)
     fit = cfg.get("simulation_fit", "vfp")
     arm = preload(target, fit)
@@ -190,21 +240,26 @@ def discover(cfg, geom, requested, workers, *, shard=None):
             sim = trace(arm.fork(), forces(steps, WARM))
             via = None
             if tip_yaw is not None:
-                via = cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
+                try:
+                    via = cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
+                except ValueError as exc:
+                    return "blocked by mount" if "mount" in str(exc) else "blocked by tip marker"
             turns = sim["turn_deg"][trial["hold"] * 4 : trial["release"] * 4]
             sign = 1 if turns.min() > 0 else -1 if turns.max() < 0 else 0
             if not sign:
-                return
+                return "without sustained winding" if sim["active"].any() else "missed"
             goal = requested or [sign, 0, 90]
             report = outcome(target, sim, trial, Goal(*goal))
-            if not (report["admissible"] and report["rest"]["ready"]):
-                return
+            if not report["admissible"]:
+                return "outside model limits"
+            if not report["rest"]["ready"]:
+                return "without clear release"
             # Score actual winding even when a requested winding was missed.
             report["winding"] = sign
             if via is not None:
                 report["via_tip"] = bool(via[: trial["hold"] * 4].any())
             report["side"] = contact_side(
-                sim, trial["hold"] * 4, release * 4, center, normal
+                sim, trial["hold"] * 4, release * 4, center, normal, axis
             )
             report["turn"] = float((sign * turns).min())
             score = report["turn"] + 5 * min(report["min_links"], 3)
@@ -232,13 +287,21 @@ def discover(cfg, geom, requested, workers, *, shard=None):
                 ),
             )
         except (ValueError, RuntimeError, FloatingPointError):
-            return
+            return "simulation errors"
 
-    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw))
+    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw, vertical=upright(axis)))
     if shard:
         batch = batch[shard[0] :: shard[1]]
+    choices = []
+    reasons = Counter()
     with ThreadPoolExecutor(workers) as pool:
-        choices = [r for r in pool.map(simulate, batch) if r is not None]
+        for result in pool.map(simulate, batch):
+            if isinstance(result, str):
+                reasons[result] += 1
+            else:
+                choices.append(result)
+    if rejected is not None:
+        rejected.update(reasons)
     if shard:
         # Keep the exact hold shape for a second diversity pass across workers.
         for score, shape, trial in choices:
@@ -246,9 +309,7 @@ def discover(cfg, geom, requested, workers, *, shard=None):
         if not choices:
             return []
     if not choices:
-        raise ValueError(
-            "No sustained contact with a clear release. Try another placement or speed."
-        )
+        raise ValueError(search_failure(reasons))
 
     trials = select(choices, requested)
     with ThreadPoolExecutor(workers) as pool:

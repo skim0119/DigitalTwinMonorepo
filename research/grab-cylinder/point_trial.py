@@ -11,7 +11,7 @@ from uuid import uuid4
 import numpy as np
 
 import cylinder_r20 as r20
-from preview import contact_side, tip_ball as ball
+from preview import contact_side, lateral_axis, upright, tip_ball as ball
 import rig
 import rig_plan as rp
 from batch import outcome
@@ -192,7 +192,8 @@ class Search:
         self.target = rp.scene(cfg, self.geom)
         self.center = np.array(self.geom["center_mm"])
         self.axis = np.array(self.geom["axis"])
-        self.up = up_axis(self.axis)
+        self.vertical = upright(self.axis)
+        self.up = lateral_axis(self.axis, self.center) if self.vertical else up_axis(self.axis)
         tip = np.array(self.geom["markers_mm"]["arm_tip"])
         start = deepcopy(self.geom)
         start["markers_mm"]["arm_tip"] = (
@@ -290,9 +291,10 @@ class Search:
         xyz = sim["contact"][:j, :, :3] * 1000 - self.center
         i = when[0]
         first = float((xyz[i, active[i]] @ self.up).mean())
+        positive, negative = ("left", "right") if self.vertical else ("top", "bottom")
         if side is None:
-            side = "top" if first > 0 else "bottom"
-        sign = 1 if side == "top" else -1
+            side = positive if first > 0 else negative
+        sign = 1 if side == positive else -1
         if first * sign <= 0:
             raise ValueError("Wrong side")
         held = xyz[h:][active[h:]]
@@ -331,13 +333,14 @@ class Search:
             winding=winding,
             turn=float((winding * turns).min()),
             side=contact_side(sim, h, j, self.center,
-                              r20.approach_normal(self.geom, self.cfg["length_mm"])),
+                              r20.approach_normal(self.geom, self.cfg["length_mm"]), self.axis),
             contact_station_mm=station,
             first_tangent_deg=angle,
             guard_mm=margins,
             via_tip=bool(via[:h].any()),
-            first_contact_height_mm=first,
-            hold_height_mm=height,
+            first_contact_height_mm=None if self.vertical else first,
+            hold_height_mm=None if self.vertical else height,
+            first_contact_lateral_mm=first if self.vertical else None,
             ball_clearance_mm=float(clearance),
             marker_spacing_mm=spacing,
         )

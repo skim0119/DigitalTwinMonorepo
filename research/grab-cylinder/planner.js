@@ -866,8 +866,9 @@ async function updateScene(){
   updating=false
   lock(false)
 }
-function switchSource(on){
+function switchSource(on,example=null){
   const url=new URL(location.href)
+  url.searchParams.delete("upright")
   if(on)url.searchParams.set("custom","")
   else url.searchParams.delete("custom")
   history.replaceState(null,"",url)
@@ -896,7 +897,12 @@ function switchSource(on){
   lock(false)
   remember()
   if(on){
-    setControls(useMeasured?measured:saved.values||defaults)
+    const values=useMeasured?measured:saved.values||defaults
+    if(example){
+      beforeExample=values
+      $("restore").textContent="Restore"
+    }
+    setControls(example||values)
     useMeasured=false
   }
 }
@@ -916,7 +922,7 @@ hasLab=!!consoleMode.point
 document.body.classList.toggle("lab",hasLab)
 $("experiment").hidden=!hasLab
 let videoIds=consoleMode.cameras
-const sideName=s=>s==="top"?"Top":s==="bottom"?"Bottom":"Attempt"
+const sideName=s=>({top:"Top",bottom:"Bottom",left:"Left",right:"Right"})[s]||"Attempt"
 function showWorkspace(adjust){
   if(busy)return
   if(!experimentOpen)return tab(adjust)
@@ -1140,7 +1146,9 @@ function showTrial(data){
   const fit=p.contact_station_mm==null?"":" · Position "+signed(p.contact_station_mm)+" mm · Entry "+Math.round(p.first_tangent_deg)+"°"
   const gap=p.marker_spacing_mm==null?"":" · Closest markers "+p.marker_spacing_mm.toFixed(1)+" mm"
   const outcome=p.wrapped?"Wrap":p.min_links===0?"No sustained hold":"Partial attempt"
-  status("routeNote","VFP prediction · "+(height==null?"No loaded contact":("First contact "+Math.abs(height).toFixed(1)+" mm "+(height>0?"above":"below")+" axis"))+
+  const entry=p.first_contact_lateral_mm!=null?"First contact from "+trial.approach:
+    height==null?"No loaded contact":("First contact "+Math.abs(height).toFixed(1)+" mm "+(height>0?"above":"below")+" axis")
+  status("routeNote","VFP prediction · "+entry+
     fit+" · "+outcome+" · "+data.peak.toFixed(2)+" kgf target"+gap)
   if(p.guard_mm?.["tip band"]<=0){
     $("routeNote").textContent+=" · Near free end · "+p.guard_mm["tip marker"].toFixed(1)+" mm predicted clearance to padded marker mount"
@@ -1313,7 +1321,7 @@ if(params.has("profile")){
   $("custom").disabled=$("refresh").disabled=true
   await connectTwin(params.has("custom"))
   if(params.has("custom")){
-    switchSource(true)
+    switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
   }
   else if(saved.on&&!hasLab)switchSource(true)
   else refresh()

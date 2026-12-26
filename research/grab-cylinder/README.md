@@ -78,13 +78,19 @@ unloading. For the R20 it also searches 48 sweeps toward the single-marker
 tip. **Via tip** means the simulated arm crossed the near/far plane beyond
 the free tip during approach. This is independent of which side it holds.
 The two-marker mount stays blocked during approach and release. Vertical
-placements must have the single marker up. All previews start independently
+placements must have the single marker up. Within 15° of upright the planner
+also tries mirrored lateral sweeps. It lifts away from the mount, closes
+from either side and reverses the sweep before relaxing. Left and Right
+describe first contact looking from the hanging arm toward the cylinder.
+Try the [upright R20 example](http://127.0.0.1:17746/?custom&upright)
+with **Find alternatives**. **Restore** returns to the previous placement.
+All previews start independently
 from nominal preload. Each candidate
 must sustain a consistent winding through the hold and release clear.
 The list retains holds at least 4 mm apart in length-weighted RMS link
 position within each winding, contact side and free-tip route. The number
 of candidates depends on the placement and search.
-The side describes where the first loaded link from the base contacts
+For other orientations the side describes where the first loaded link from the base contacts
 the cylinder during the hold, relative to the base vertical. The sign of
 the loaded arc determines CW or CCW. A placement may yield just one side.
 Each suggestion is replayed with friction changed by −1% and +1%.
