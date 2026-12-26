@@ -27,7 +27,8 @@ def along(z):
 class NewtonVFP(VFP):
     supports_contact = True
 
-    def __init__(self, config, scene_objects=()):
+    def __init__(self, config, scene_objects=(), worlds=1):
+        self.worlds = worlds
         self.load_fit(config)
         self.device = wp.get_device(config["solver"]["device"])
         self.dynamic = config["solver"]["name"] != "vfp"
@@ -35,7 +36,14 @@ class NewtonVFP(VFP):
         self.substeps = config["solver"].get("substeps", 4)
         with wp.ScopedDevice(self.device):
             self.build(tuple(scene_objects))
-            self.reset()
+            if worlds == 1:
+                self.reset()
+            else:
+                # Replay warms up before copying a planner snapshot into each arm.
+                self.ref.assign(
+                    np.tile(np.array([0, 0, 0, 1], np.float32), (19 * worlds, 1))
+                )
+                self.fk()
 
     def build(self, objects):
         b = newton.ModelBuilder(gravity=(0.0, 0.0, 0.0))
@@ -48,7 +56,7 @@ class NewtonVFP(VFP):
                 side, 0.0, 0.0, 0.0, side, 0.0, 0.0, 0.0, float(mass * r * r / 2)
             )
             body = b.add_link(mass=mass, inertia=inertia, label=f"link_{i}")
-            if objects:
+            if objects and self.worlds == 1:
                 shape = b.add_shape_convex_hull(
                     body,
                     mesh=tapered_link_mesh(r, h, sides=24),
@@ -72,12 +80,23 @@ class NewtonVFP(VFP):
                 joint = b.add_joint_fixed(-1, body, child_xform=along(h))
             joints.append(joint)
         b.add_articulation(joints)
-        self.scene_handles = register_objects(b, objects)
+        self.scene_handles = register_objects(b, objects) if self.worlds == 1 else {}
         self.cylinder = None
         if len(objects) == 1 and getattr(objects[0].asset, "kind", None) == "Cylinder":
-            self.cylinder = CylinderContact(objects[0].asset, self.radii)
+            self.cylinder = CylinderContact(objects[0].asset, self.radii, self.worlds)
         elif objects:
             self.substeps = max(32, self.substeps)
+        if self.worlds != 1:
+            if self.worlds < 1 or self.cylinder is None or not self.dynamic:
+                raise ValueError(
+                    "Batch replay requires a single cylinder and dynamic VFP"
+                )
+            # The analytic contact kernel uses one fixed cylinder per articulation.
+            batch = newton.ModelBuilder(gravity=(0.0, 0.0, 0.0))
+            batch.inertia_absolute_tolerance = b.inertia_absolute_tolerance
+            batch.replicate(b, copy_count=self.worlds)
+            b = batch
+            objects = ()
         m = self.model = b.finalize()
         self.state_0, self.state_1 = m.state(), m.state()
         self.control = m.control()
@@ -98,12 +117,12 @@ class NewtonVFP(VFP):
             m.shape_material_kf.fill_(40.0)
         self.coeffs = wp.array(np.r_[self.model_data, self.settings], dtype=float)
         self.extra = wp.zeros(13, dtype=float)
-        self.held = wp.zeros((19, 6), dtype=float)
+        self.held = wp.zeros((19 * self.worlds, 6), dtype=float)
         lengths = np.cumsum(self.segment_lengths[1:19])
         self.profile = wp.array(np.r_[0.0, lengths / lengths[-1]], dtype=float)
-        self.ref = wp.empty(19, dtype=wp.quat)
-        self.history = wp.zeros((19, 7), dtype=wp.vec3)
-        self.load = wp.zeros(6, dtype=float)
+        self.ref = wp.empty(19 * self.worlds, dtype=wp.quat)
+        self.history = wp.zeros((19 * self.worlds, 7), dtype=wp.vec3)
+        self.load = wp.zeros(6 * self.worlds, dtype=float)
         self.increment = wp.zeros_like(self.load)
         self.graphs = {}
 
@@ -128,7 +147,7 @@ class NewtonVFP(VFP):
         s.clear_forces()
         wp.launch(
             prepare,
-            19,
+            19 * self.worlds,
             inputs=[
                 self.coeffs,
                 s.joint_q,
@@ -190,7 +209,7 @@ class NewtonVFP(VFP):
         self.fk()
         wp.launch(
             finish,
-            19,
+            19 * self.worlds,
             inputs=[self.coeffs, out.joint_q, dt, self.ref, self.history],
             device=self.device,
         )

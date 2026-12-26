@@ -633,9 +633,48 @@ the convex envelope of the printed link rings, flat cylinder ends and one
 contact per link. The numerical normal stiffness is 20 kN/m and the example
 surface friction coefficient is 0.4. Both need physical calibration.
 The local planner defaults to CPU. Set `SPIROB_PLANNER_DEVICE=cuda:0`
-to use a compatible local GPU. The remote worker on kole uses a single
-CUDA stream and serializes candidate evaluation. Branches restore joint
+to use a compatible local GPU. On kole one host thread captures CUDA graphs
+for up to 16 independent Newton articulations at a time. Discovery, friction
+checks, trajectory optimization and simulated MPC forecasts group candidates
+by starting state, material and cylinder. Each branch has separate joint
 positions, velocities, plastic references, friction and routing history.
+Shorter motions are trimmed before scoring. The original candidate order
+breaks ties. Sequential feedback updates still run in time order.
+
+Set `SPIROB_BATCH_SIZE=1` when launching the planner to use serial evaluation
+locally and on the SSH worker. The CPU path keeps the configured thread pool.
+No physical command or controller timing changes with batch width.
+
+To compare [batched and serial planning](benchmark_batch.py), run
+`python research/grab-cylinder/benchmark_batch.py` on a CUDA host with
+the provisioned fit. This warms the kernels, searches 96 approaches to
+a fixed horizontal cylinder (20 mm radius, 180 mm long), checks friction
+at ±1%, and compares ordered trajectory digests and complete plan data.
+Use `--shards 6` for 16 initial approaches, or `--optimize --shards 14`
+to run a reduced one-generation optimization. The benchmark measures one
+run per mode, excluding container startup, SSH and compilation. It exits
+with an error if the two results differ.
+
+On kole's RTX 3060, the following single-run comparisons used the same
+device for both modes within each row. Times include scoring and trace
+hashing. The full discovery comparison shared GPU 0 with the viewer.
+The smaller jobs ran on GPU 1. Load on the host can change these timings.
+
+| Search | Serial | Batch of up to 16 | Speedup | Identical traces | Identical plans |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 96 initial approaches | 367.6 s | 93.2 s | 3.94× | 136 | 20 |
+| 16 initial approaches | 40.6 s | 12.4 s | 3.29× | 28 | 6 |
+| Reduced optimization | 80.6 s | 29.7 s | 2.71× | 49 | 8 |
+
+The trace comparison covers all recorded link poses, modeled normal loads,
+contact geometry and winding angles. The plan comparison includes order,
+prediction fields, controls, preview frames and rejection counts. The
+optimization benchmark includes the shard's ranking scores.
+
+A separate cold SSH check used the UI's inclined R20 example and the
+first of 12 shards (12 approaches). Including transfer, container startup
+and compilation, serial evaluation took 44.7 s and batching took 30.4 s.
+Both responses returned the same plan and the same 11 marker rejections.
 
 The live case uses the December 20 final-transfer fit provisioned on Kole.
 Two optional sensitivity checks require separate private files locally.

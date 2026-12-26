@@ -2,11 +2,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from importlib.util import find_spec
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
+from goals import predict_map
 from opposite import case, PLANS
 from plant import Arm, COEFFICIENTS
-from policy import FPS, MAPPING, MOTOR, rollout
+from policy import FPS, MAPPING, MOTOR, inputs, rollout, schedule
 from rest import Move, assess, idle, pulse, rest_info, solve
 from rest_demo import WAIT, replay
 from show import ContactArm, progress
@@ -14,8 +16,48 @@ from task import encode
 from instrumentation import Plant
 
 
+class BatchDispatchTest(unittest.TestCase):
+    @patch.dict("os.environ", SPIROB_BATCH_SIZE="3")
+    def test_rejections_keep_their_index_and_failed_chunk_is_isolated(self):
+        arm = Mock(device="cuda:0", validate=Arm.validate)
+        arm.predict_many.side_effect = [
+            [(10, 1), (20, 2)], FloatingPointError(), [(70, 7)]
+        ]
+
+        def commands(i):
+            return np.full((4, 6), -1 if i == 1 else i)
+
+        def score(i, sim=None):
+            return sim if sim is not None else f"serial {i}"
+
+        with patch("goals.observe_trace", side_effect=lambda a, f, s, p, n: p):
+            results = list(predict_map(None, arm, range(7), commands, score))
+        self.assertEqual(results, [10, "serial 1", 20, "serial 3", "serial 4", "serial 5", 70])
+
+
 @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
 class RestTest(unittest.TestCase):
+    def test_batched_contact_matches_independent_forks(self):
+        arm = Arm(case(), device="cpu")
+        arm.advance(np.zeros((33, 6)))
+        start = tuple(field.copy() for field in arm.state)
+        branches = [
+            inputs(schedule(PLANS[sign], unwind=True)[0], MOTOR, 240)[:end]
+            for sign, end in ((1, 540), (-1, 504))
+        ]
+        expected = [arm.fork().advance(f, 4) for f in branches]
+        self.assertTrue(all(np.any(loads > 0) for _, loads in expected))
+        for order in ((0, 1), (1, 0)):
+            results = arm.predict_many([branches[i] for i in order], stride=4)
+            for index, (poses, loads) in zip(order, results, strict=True):
+                np.testing.assert_array_equal(poses, expected[index][0])
+                np.testing.assert_array_equal(loads, expected[index][1])
+        for field, initial in zip(arm.state, start, strict=True):
+            np.testing.assert_array_equal(field, initial)
+        self.assertEqual(arm.predict_many([]), [])
+        with self.assertRaises(ValueError):
+            arm.predict_many([branches[0], np.full((4, 6), np.nan)])
+
     def test_curved_fork_replays_across_graph_boundaries(self):
         arm = Arm(case())
         arm.reset_curved(np.full((19, 3), 0.001))

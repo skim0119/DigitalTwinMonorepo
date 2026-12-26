@@ -95,9 +95,12 @@ def rows(
     scale: wp.array(dtype=wp.vec3),
     dynamic: bool,
 ):
-    i = wp.tid() + 1
+    world = wp.tid() // 19
+    link = wp.tid() % 19 + 1
+    i = 20 * world + link
+    base = 57 * 57 * world
     p, n, gap = closest(
-        poses[i], 0.5 * lengths[i], radii[i], center, axis, radius, half, True
+        poses[i], 0.5 * lengths[link], radii[link], center, axis, radius, half, True
     )
     gaps[i] = gap
     if gap > 0.004:
@@ -113,29 +116,34 @@ def rows(
     u = wp.cross(n, t)
     # Newton ball coordinates are expressed in the parent frame.
     for j in range(19):
-        origin = wp.transform_point(poses[j], wp.vec3(0.0, 0.0, -0.5 * lengths[j]))
+        origin = wp.transform_point(
+            poses[20 * world + j], wp.vec3(0.0, 0.0, -0.5 * lengths[j])
+        )
         for k in range(3):
             e = wp.vec3(0.0)
             e[k] = 1.0
             frame = wp.where(dynamic, j, j + 1)
             v = wp.cross(
-                wp.quat_rotate(wp.transform_get_rotation(poses[frame]), e), p - origin
+                wp.quat_rotate(wp.transform_get_rotation(poses[20 * world + frame]), e),
+                p - origin,
             )
             J[i, 3 * j + k] = wp.where(
-                j < i, wp.vec3(wp.dot(n, v), wp.dot(t, v), wp.dot(u, v)), wp.vec3(0.0)
+                j < link,
+                wp.vec3(wp.dot(n, v), wp.dot(t, v), wp.dot(u, v)),
+                wp.vec3(0.0),
             )
     # Displacement response dt^2 (L L^T)^-1 J^T, three directions at once.
     for j in range(57):
         s = J[i, j] * (dt * dt)
         for k in range(j):
-            s -= R[i, k] * L[57 * j + k]
-        R[i, j] = s / L[58 * j]
+            s -= R[i, k] * L[base + 57 * j + k]
+        R[i, j] = s / L[base + 58 * j]
     diag = wp.vec3(0.0)
     for j in range(56, -1, -1):
         s = R[i, j]
         for k in range(j + 1, 57):
-            s -= R[i, k] * L[57 * k + j]
-        R[i, j] = s / L[58 * j]
+            s -= R[i, k] * L[base + 57 * k + j]
+        R[i, j] = s / L[base + 58 * j]
         diag += wp.cw_mul(J[i, j], R[i, j])
     scale[i] = diag
 
@@ -152,20 +160,22 @@ def project(
     forces: wp.array(dtype=wp.vec3),
     soft: float,
 ):
+    world = wp.tid()
     for j in range(20):
-        forces[j] = wp.vec3(0.0)
+        forces[20 * world + j] = wp.vec3(0.0)
     for it in range(48):
         change = float(0.0)
         for ix in range(1, 20):
-            i = wp.where(it % 2 == 0, ix, 20 - ix)
+            link = wp.where(it % 2 == 0, ix, 20 - ix)
+            i = world * 20 + link
             if gaps[i] > 0.004:
                 continue
             old = forces[i]
             diag = scale[i]
             d = wp.vec3(0.0)
             cross = wp.vec3(0.0)
-            for k in range(3 * i):
-                d += J[i, k] * (dt * qd[k])
+            for k in range(3 * link):
+                d += J[i, k] * (dt * qd[57 * world + k])
                 cross += J[i, k] * R[i, k][0]
             fn = wp.max(
                 0.0, old[0] - (gaps[i] + d[0] + soft * old[0]) / (diag[0] + soft)
@@ -179,7 +189,7 @@ def project(
             change = wp.max(change, wp.length(diff))
             if wp.length(diff) > 0.0:
                 for k in range(57):
-                    qd[k] += wp.dot(R[i, k], diff) / dt
+                    qd[57 * world + k] += wp.dot(R[i, k], diff) / dt
             forces[i] = f
         if change < 1.0e-5:
             break
@@ -202,7 +212,8 @@ def correct(
 
 
 class CylinderContact:
-    def __init__(self, asset, radii):
+    def __init__(self, asset, radii, worlds=1):
+        self.worlds = worlds
         self.params = [
             wp.vec3(*asset.position),
             wp.vec3(*asset.rotation.apply([0, 0, 1])),
@@ -213,17 +224,17 @@ class CylinderContact:
         self.stiffness = 20000.0
         self.radii = wp.array(radii, dtype=float)
         self.buffers = [
-            wp.zeros(20, dtype=float),
-            wp.empty((20, 57), dtype=wp.vec3),
-            wp.empty((20, 57), dtype=wp.vec3),
-            wp.empty(20, dtype=wp.vec3),
+            wp.zeros(20 * worlds, dtype=float),
+            wp.empty((20 * worlds, 57), dtype=wp.vec3),
+            wp.empty((20 * worlds, 57), dtype=wp.vec3),
+            wp.empty(20 * worlds, dtype=wp.vec3),
         ]
-        self.forces = wp.zeros(20, dtype=wp.vec3)
+        self.forces = wp.zeros(20 * worlds, dtype=wp.vec3)
 
     def solve(self, s, out, lengths, L, dt, dynamic):
         wp.launch(
             rows,
-            19,
+            19 * self.worlds,
             inputs=[
                 s.body_q,
                 lengths,
@@ -237,7 +248,7 @@ class CylinderContact:
         )
         wp.launch(
             project,
-            1,
+            self.worlds,
             inputs=[
                 *self.buffers,
                 self.mu,
@@ -248,7 +259,9 @@ class CylinderContact:
             ],
         )
         wp.launch(
-            correct, 19, inputs=[s.joint_q, out.joint_qd, dt, out.joint_q, dynamic]
+            correct,
+            19 * self.worlds,
+            inputs=[s.joint_q, out.joint_qd, dt, out.joint_q, dynamic],
         )
 
 

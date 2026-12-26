@@ -8,7 +8,7 @@ import numpy as np
 import cylinder_r20
 import rig
 from batch import outcome
-from goals import Goal, WARM, HZ, FPS, forces, inputs, ramp, trace
+from goals import Goal, WARM, HZ, FPS, forces, inputs, predict_map, ramp, trace
 from plant import Arm, LENGTHS, PROFILE, RADII, TRANSMISSION
 from policy import MOTOR
 from rig_plan import scene
@@ -186,13 +186,14 @@ def preload(target, fit="vfp"):
     return arm
 
 
-def friction_check(trial, model, cfg, geom):
+def friction_check(trial, model, cfg, geom, sim=None):
     """Replay the same commands, keeping a failed sensitivity check visible."""
     steps = ramp(np.array(trial["knots_60hz"]) / FPS, trial["bend_knots_N_deg"])
     target, arm = model
     p = trial["prediction"]
     try:
-        sim = trace(arm.fork(), forces(steps, WARM))
+        if sim is None:
+            sim = trace(arm.fork(), forces(steps, WARM))
         metrics = outcome(target, sim, trial, Goal(p["winding"], 0, 90))
     except (ValueError, RuntimeError, FloatingPointError):
         return ["simulation failed"]
@@ -231,13 +232,16 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
         tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
     rng = np.random.default_rng(18)
 
-    def simulate(route):
+    def commands(route):
+        return forces(ramp(route[0] / FPS, route[1]), WARM)
+
+    def simulate(route, sim=None):
         knots, vectors, k = route
         release = int(knots[k])
         trial = dict(start=0, hold=release - FPS, release=release, stop=int(knots[-1]))
         try:
-            steps = ramp(knots / FPS, vectors)
-            sim = trace(arm.fork(), forces(steps, WARM))
+            if sim is None:
+                sim = trace(arm.fork(), commands(route))
             via = None
             if tip_yaw is not None:
                 try:
@@ -296,7 +300,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
     choices = []
     reasons = Counter()
     with ThreadPoolExecutor(workers) as pool:
-        for result in pool.map(simulate, batch):
+        for result in predict_map(pool, arm, batch, commands, simulate):
             if isinstance(result, str):
                 reasons[result] += 1
             else:
@@ -317,11 +321,17 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
         for percent in (-1, 1):
             variant = replace(target, friction=target.friction * (1 + percent / 100))
             model = variant, preload(variant, fit)
-            checks = [pool.submit(friction_check, t, model, cfg, geom) for t in trials]
-            for trial, check in zip(trials, checks, strict=True):
+            def check(t, sim=None):
+                return friction_check(t, model, cfg, geom, sim)
+
+            def replay(t):
+                return commands((np.array(t["knots_60hz"]), t["bend_knots_N_deg"]))
+
+            checks = predict_map(pool, model[1], trials, replay, check)
+            for trial, issues in zip(trials, checks, strict=True):
                 trial["prediction"].setdefault("friction_check", {})[
                     f"{percent:+}%"
-                ] = check.result()
+                ] = issues
     return trials
 
 

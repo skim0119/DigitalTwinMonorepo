@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -123,7 +124,8 @@ def remote(host, request=None, progress=lambda message: None):
         json.dumps(files)
         + "\n"
         + json.dumps(
-            dict(shared=fingerprints(), fits=fits, request=request), allow_nan=False
+            dict(shared=fingerprints(), fits=fits, request=request,
+                 batch_size=os.environ.get("SPIROB_BATCH_SIZE")), allow_nan=False
         )
         + "\n"
     )
@@ -337,7 +339,9 @@ def worker():
         plant.parameters(fit)
     if job["request"] is None:
         return dict(fits=job["fits"])
-    # A worker owns a single CUDA stream. Capture and replay on one thread.
+    # One host thread captures the graph. Candidate articulations run together on GPU.
+    if job.get("batch_size") is not None:
+        os.environ["SPIROB_BATCH_SIZE"] = job["batch_size"]
     job["request"]["workers"] = 1
     return simulate(**job["request"], progress=lambda message: emit(progress=message))
 

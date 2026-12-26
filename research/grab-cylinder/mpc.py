@@ -8,7 +8,7 @@ import numpy as np
 
 import cylinder_r20
 from batch import K, SCALE, Servo, interpolate
-from goals import BASE, FPS, WARM, forces, limits, trace
+from goals import BASE, FPS, WARM, forces, limits, predict_map, trace
 from plant import Arm, LENGTHS, RADII
 from policy import MAPPING, MAX_TENDON_FORCE_N, checked_rates
 from preview import frames, preload
@@ -98,10 +98,11 @@ def refine(pool, estimate, timeline, nominal, start, free, reference, hold, cfg,
     target = reference["poses"][start:end, :, :3]
     use = hold[start:end]
 
-    def cost(segment):
+    def cost(segment, sim=None):
         try:
             checked_rates(np.vstack((history, segment, timeline[end:])))
-            sim = trace(estimate.fork(), forces(segment, history), K)
+            if sim is None:
+                sim = trace(estimate.fork(), forces(segment, history), K)
             if not limits(sim)["admissible"]:
                 return np.inf
             margins = {}
@@ -129,7 +130,9 @@ def refine(pool, estimate, timeline, nominal, start, free, reference, hold, cfg,
     candidates = list(
         alternatives(timeline, start, end, free, nominal, 0.2 if use.any() else 0.65)
     )
-    scores = list(pool.map(cost, candidates))
+    scores = list(
+        predict_map(pool, estimate, candidates, lambda s: forces(s, history), cost, K)
+    )
     best = int(np.argmin(scores))
     # In simulation continue the prior trajectory if every forecast failed.
     timeline[start:end] = candidates[best]

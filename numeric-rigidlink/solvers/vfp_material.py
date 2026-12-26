@@ -87,20 +87,23 @@ def prepare(
     profile: wp.array(dtype=float),
     dynamic: bool,
 ):
-    i = wp.tid()
-    r = rotation(q, i)
+    joint = wp.tid()
+    i = joint % 19
+    world = joint // 19
+    r = rotation(q, joint)
     # Gravity is included here for the friction return map. Model gravity is zero.
-    origin = wp.transform_point(poses[i], wp.vec3(0.0, 0.0, -0.5 * c[i]))
+    origin = wp.transform_point(poses[20 * world + i], wp.vec3(0.0, 0.0, -0.5 * c[i]))
     total = wp.vec3(0.0)
     for j in range(i + 1, 20):
-        total += wp.transform_get_translation(poses[j]) * c[20 + j]
+        total += wp.transform_get_translation(poses[20 * world + j]) * c[20 + j]
     lever = total - origin * c[40 + i]
     moment = wp.quat_rotate_inv(
-        wp.transform_get_rotation(poses[i + 1]), wp.vec3(-lever[1], lever[0], 0.0)
+        wp.transform_get_rotation(poses[20 * world + i + 1]),
+        wp.vec3(-lever[1], lever[0], 0.0),
     )
     peak = float(0.0)
     for t in range(6):
-        peak = wp.max(peak, f[t])
+        peak = wp.max(peak, f[6 * world + t])
     u = wp.clamp((peak - c[START]) / (c[END] - c[START]), 0.0, 1.0)
     blend = u * u * (3.0 - 2.0 * u)
     vfr = wp.clamp((peak - c[START] - extra[0]) / (c[END] - c[START]), 0.0, 1.0)
@@ -110,20 +113,28 @@ def prepare(
         offset = 18 * i + 3 * t
         child = vec(c, CHILD + offset)
         direction = wp.quat_rotate_inv(r, vec(c, PARENT + offset)) - child
-        excess = wp.max(0.0, f[t] - 0.980665)
+        excess = wp.max(0.0, f[6 * world + t] - 0.980665)
         width = extra[3] * excess
-        held[i, t] = wp.clamp(held[i, t], f[t] - width, f[t] + width)
+        held[joint, t] = wp.clamp(
+            held[joint, t], f[6 * world + t] - width, f[6 * world + t] + width
+        )
         gain_t = (1.0 - blend) * c[LOW + t] + blend * c[HIGH + t] * (
             1.0 + extra[5] + extra[7 + t]
         )
-        loss_t = gain_t * (1.0 - blend) * (f[t] - held[i, t] + extra[4] * excess)
-        pull = wp.normalize(direction) * (f[t] * gain_t - profile[i] * loss_t)
+        loss_t = (
+            gain_t
+            * (1.0 - blend)
+            * (f[6 * world + t] - held[joint, t] + extra[4] * excess)
+        )
+        pull = wp.normalize(direction) * (
+            f[6 * world + t] * gain_t - profile[i] * loss_t
+        )
         moment += wp.cross(child, pull)
         compression += pull[2]
     compression = wp.max(0.0, compression)
     # History columns: peak/closure/memory, strain, two Maxwell modes,
     # presliding friction, sliding direction and pre-integration elastic strain.
-    old = history[i, 0]
+    old = history[joint, 0]
     z = wp.quat_rotate_inv(r, wp.vec3(0.0, 0.0, 1.0))
     cl = wp.max(0.0, wp.atan2(bend(z), z[2]) - c[FOLD + i])
     mem = float(0.0)
@@ -134,9 +145,9 @@ def prepare(
             c[STOP + i] * wp.max(0.0, cl + c[FOLD_RATIO] * mem) / bend(z)
         )
     maximum = wp.max(old[0], bend(logq(r)) * c[ASPECT + i])
-    history[i, 0] = wp.vec3(maximum, cl, mem)
+    history[joint, 0] = wp.vec3(maximum, cl, mem)
     loss = c[SOFT] * (1.0 - wp.exp(-maximum))
-    strain = history[i, 1]
+    strain = history[joint, 1]
     rad = bend(strain)
     y = c[YIELD + 3 * i]
     flow = 1.0 - wp.exp(-dt * c[RATE + 3 * i])
@@ -155,19 +166,19 @@ def prepare(
         inc = wp.vec3(strain[0], strain[1], 0.0) * (
             step / wp.max(rad, 1.0e-15)
         ) + wp.vec3(0.0, 0.0, twist)
-        ref[i] = wp.normalize(
-            ref[i] * wp.quat_from_axis_angle(wp.normalize(inc), wp.length(inc))
+        ref[joint] = wp.normalize(
+            ref[joint] * wp.quat_from_axis_angle(wp.normalize(inc), wp.length(inc))
         )
-        e = logq(wp.quat_inverse(ref[i]) * r)
-    history[i, 6] = e
+        e = logq(wp.quat_inverse(ref[joint]) * r)
+    history[joint, 6] = e
     transient = wp.vec3(0.0)
     tangent = wp.vec3(0.0)
     for b in range(2):
         idx = INVTAU + 57 * b + 3 * i
         d = maxwell(c, dt, idx)
         g = gain(c, dt, idx, d)
-        h = wp.cw_mul(d, history[i, 2 + b]) + wp.cw_mul(g, e - strain)
-        history[i, 2 + b] = h
+        h = wp.cw_mul(d, history[joint, 2 + b]) + wp.cw_mul(g, e - strain)
+        history[joint, 2 + b] = h
         transient += h * c[RATIO + b]
         tangent += g * c[RATIO + b]
     k = vec(c, K + 3 * i)
@@ -183,31 +194,31 @@ def prepare(
     )
     a *= 1.0 + extra[1] * (1.0 - mu)
     bound *= 1.0 + extra[2] * (1.0 - mu)
-    trial = wp.cw_div(history[i, 4] + wp.cw_mul(a, net), wp.vec3(1.0) + a)
+    trial = wp.cw_div(history[joint, 4] + wp.cw_mul(a, net), wp.vec3(1.0) + a)
     trial *= wp.min(1.0, bound / wp.max(bend(trial), 1.0e-15))
     cap = c[LEVER + i] * compression * (1.0 + extra[6])
-    prev = history[i, 5]
+    prev = history[joint, 5]
     fx = cap * wp.where(prev[0] * net[0] > 0.0, c[SLIDE], 1.0)
     fy = cap * wp.where(prev[1] * net[1] > 0.0, c[SLIDE], 1.0)
     capped = wp.vec3(wp.clamp(net[0], -fx, fx), wp.clamp(net[1], -fy, fy), 0.0)
-    history[i, 5] = net - capped
-    history[i, 4] = trial * (1.0 - mu) + capped * mu
+    history[joint, 5] = net - capped
+    history[joint, 4] = trial * (1.0 - mu) + capped * mu
     # Newton BALL velocities use the parent frame. Use the diagonal of
     # R K R^T for the implicit mass and the full rotated velocity term.
-    vel = wp.quat_rotate_inv(r, vec(qd, 3 * i))
-    torque = wp.quat_rotate(r, net - history[i, 4] - wp.cw_mul(stiffness, vel) * dt)
+    vel = wp.quat_rotate_inv(r, vec(qd, 3 * joint))
+    torque = wp.quat_rotate(r, net - history[joint, 4] - wp.cw_mul(stiffness, vel) * dt)
     if not dynamic:
-        torque = wp.cw_div(net - history[i, 4], stiffness) / dt
+        torque = wp.cw_div(net - history[joint, 4], stiffness) / dt
     for j in range(3):
         axis = wp.vec3(0.0)
         axis[j] = 1.0
         v = wp.quat_rotate_inv(r, axis)
-        armature[3 * i + j] = (
+        armature[3 * joint + j] = (
             dt
             * dt
             * wp.where(dynamic, wp.dot(v, wp.cw_mul(stiffness, v)), stiffness[j])
         )
-        force[3 * i + j] = torque[j]
+        force[3 * joint + j] = torque[j]
 
 
 @wp.kernel
@@ -218,10 +229,11 @@ def finish(
     ref: wp.array(dtype=wp.quat),
     history: wp.array2d(dtype=wp.vec3),
 ):
-    i = wp.tid()
-    e = logq(wp.quat_inverse(ref[i]) * rotation(q, i))
-    history[i, 1] = e
+    joint = wp.tid()
+    i = joint % 19
+    e = logq(wp.quat_inverse(ref[joint]) * rotation(q, joint))
+    history[joint, 1] = e
     for b in range(2):
         idx = INVTAU + 57 * b + 3 * i
         g = gain(c, dt, idx, maxwell(c, dt, idx))
-        history[i, 2 + b] += wp.cw_mul(g, e - history[i, 6])
+        history[joint, 2 + b] += wp.cw_mul(g, e - history[joint, 6])

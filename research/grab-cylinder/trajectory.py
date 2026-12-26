@@ -9,7 +9,7 @@ import numpy as np
 import cylinder_r20
 import preview
 from batch import outcome
-from goals import BASE, FPS, HZ, WARM, Goal, forces, trace
+from goals import BASE, FPS, HZ, WARM, Goal, forces, predict_map, trace
 from opposite import PLANS
 from plant import LENGTHS, RADII
 from policy import DEMO, MAX_TENDON_FORCE_N, pulls, quantize
@@ -293,11 +293,11 @@ def search(
         original = selected_trial["prediction"]
         preference = requested or [original["winding"]]
 
-    def evaluate(motion, model=arm, hz=FPS):
+    def evaluate(motion, model=arm, hz=FPS, sim=None):
         trial = motion.bounds()
         try:
-            steps = motion.steps()
-            sim = trace(model.fork(), forces(steps, WARM), HZ // hz)
+            if sim is None:
+                sim = trace(model.fork(), forces(motion.steps(), WARM), HZ // hz)
             p = assess(model.target, sim, trial, requested, cfg, geom, hz)
             if not feasible(p):
                 return None
@@ -320,14 +320,19 @@ def search(
             return None
 
     def validate(candidate):
-        m = candidate.motion
-        nominal = evaluate(m, arm, HZ)
+        motion = candidate.motion
+        return combine(
+            evaluate(motion, arm, HZ),
+            lambda delta: evaluate(motion, variants[delta], HZ),
+        )
+
+    def combine(nominal, variant):
         if nominal is None or not nominal.report["winding"]:
             return None
         tests = {}
         scores = [nominal.score]
-        for delta, model in variants.items():
-            result = evaluate(m, model, HZ)
+        for delta in variants:
+            result = variant(delta)
             issues = []
             if result is None:
                 issues.append("clearance, limits or release failed")
@@ -351,8 +356,16 @@ def search(
 
     with ThreadPoolExecutor(workers) as pool:
 
+        def predict(motions, model, hz):
+            return list(
+                predict_map(
+                    pool, model, motions, lambda m: forces(m.steps(), WARM),
+                    lambda m, sim=None: evaluate(m, model, hz, sim), HZ // hz,
+                )
+            )
+
         def screen(motions):
-            return [x for x in pool.map(evaluate, motions) if x is not None]
+            return [x for x in predict(motions, arm, FPS) if x is not None]
 
         routes = [anchor] if anchor is not None else list(global_routes(cfg, geom, rng))
         if shard:
@@ -402,7 +415,14 @@ def search(
         for percent in (-1, 1):
             variant = replace(target, friction=target.friction * (1 + percent / 100))
             variants[f"{percent:+}%"] = preview.preload(variant, fit)
-        finalists = [v for v in pool.map(validate, shortlist) if v is not None]
+        nominal = predict([x.motion for x in shortlist], arm, HZ)
+        finalists = [x for x in nominal if x is not None and x.report["winding"]]
+        checks = {
+            delta: predict([x.motion for x in finalists], model, HZ)
+            for delta, model in variants.items()
+        }
+        for i, candidate in enumerate(finalists):
+            combine(candidate, lambda delta: checks[delta][i])
         selected = diverse(finalists, 1 if anchor is not None else 8, preference)
         if not selected and shard:
             return dict(
@@ -430,33 +450,43 @@ def search(
             except (ValueError, OSError, RuntimeError):
                 alternates[other] = None
 
-        def cross_check(item):
-            checks = {}
-            m = item.motion
+        def cross_check(items):
+            for item in items:
+                item.report["model_check"] = {}
             for name, alternate in alternates.items():
                 if alternate is None:
-                    checks[name] = dict(error="Fit unavailable")
+                    for item in items:
+                        item.report["model_check"][name] = dict(error="Fit unavailable")
                     continue
-                try:
-                    sim = trace(alternate.fork(), forces(m.steps(), WARM))
-                    p = assess(target, sim, m.bounds(), requested, cfg, geom)
-                    checks[name] = dict(
-                        turn=p["turn"],
-                        min_links=p["min_links"],
-                        winding=p["winding"],
-                        wrapped=p["wrapped"],
-                        clear=p["clearance_error"] is None,
-                        admissible=p["admissible"],
-                        ready=p["rest"]["ready"],
-                        guard_mm=p.get("guard_mm", {}),
-                        gap_max_mm=p["gap_max_mm"],
-                    )
-                except (RuntimeError, ValueError, FloatingPointError):
-                    checks[name] = dict(error="Simulation failed")
-            item.report["model_check"] = checks
-            return item
 
-        selected = list(pool.map(cross_check, selected))
+                def check(item, sim=None):
+                    m = item.motion
+                    try:
+                        if sim is None:
+                            sim = trace(alternate.fork(), forces(m.steps(), WARM))
+                        p = assess(target, sim, m.bounds(), requested, cfg, geom)
+                        return dict(
+                            turn=p["turn"],
+                            min_links=p["min_links"],
+                            winding=p["winding"],
+                            wrapped=p["wrapped"],
+                            clear=p["clearance_error"] is None,
+                            admissible=p["admissible"],
+                            ready=p["rest"]["ready"],
+                            guard_mm=p.get("guard_mm", {}),
+                            gap_max_mm=p["gap_max_mm"],
+                        )
+                    except (RuntimeError, ValueError, FloatingPointError):
+                        return dict(error="Simulation failed")
+
+                checks = predict_map(pool, alternate, items, candidate_forces, check)
+                for item, report in zip(items, checks, strict=True):
+                    item.report["model_check"][name] = report
+
+        def candidate_forces(item):
+            return forces(item.motion.steps(), WARM)
+
+        cross_check(selected)
         best = selected[0]
         checks = best.report["model_check"].values()
         if (
@@ -471,11 +501,7 @@ def search(
             pulses = list(openings(best.motion, cfg["speed"]))
             evaluations += len(pulses)
 
-            def repair(motion):
-                item = evaluate(motion, arm, HZ)
-                if item is None:
-                    return
-                cross_check(item)
+            def repair(item):
                 checks = item.report["model_check"].values()
                 if all(
                     c.get("wrapped") and c["clear"] and c["admissible"] and c["ready"]
@@ -489,7 +515,9 @@ def search(
                     rank = item.rank(preference[0]) if preference else (item.score,)
                     return (min(4, margin), rank), item
 
-            options = [o for o in pool.map(repair, pulses) if o]
+            repairs = [x for x in predict(pulses, arm, HZ) if x is not None]
+            cross_check(repairs)
+            options = [o for o in map(repair, repairs) if o]
             for _, item in sorted(options, key=lambda row: row[0], reverse=True):
                 verified = validate(item)
                 if verified and not any(verified.report["friction_check"].values()):
@@ -498,10 +526,16 @@ def search(
                     selected[0] = verified
                     break
 
+        def playback(item, sim=None):
+            if sim is None:
+                sim = trace(arm.fork(), candidate_forces(item))
+            return preview.frames(sim["poses"], item.motion.bounds())
+
+        frames = list(predict_map(pool, arm, selected, candidate_forces, playback))
+
     trials = []
-    for item in selected:
+    for item, preview_frames in zip(selected, frames, strict=True):
         m = item.motion
-        sim = trace(arm.fork(), forces(m.steps(), WARM))
         trial = m.bounds()
         if anchor is not None:
             trial["targets_changed"] = not np.array_equal(m.steps(), anchor.steps())
@@ -514,7 +548,7 @@ def search(
             family=m.family,
             knots_60hz=m.ticks.tolist(),
             tendon_knots_n=(BASE + m.effort).tolist(),
-            frames=preview.frames(sim["poses"], trial),
+            frames=preview_frames,
         )
         trials.append(trial)
     return dict(

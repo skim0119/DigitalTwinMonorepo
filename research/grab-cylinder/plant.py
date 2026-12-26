@@ -102,24 +102,38 @@ class Replay:
     size = 32
 
     def __init__(self, robot, dt):
-        self.inputs = wp.empty((self.size, 6), dtype=float)
-        self.poses = wp.empty((self.size, 20), dtype=wp.transform)
-        self.loads = wp.empty((self.size, 20), dtype=wp.vec3)
+        self.width = 6 * robot.worlds
+        self.links = 20 * robot.worlds
+        self.inputs = wp.empty((self.size, self.width), dtype=float)
+        self.poses = wp.empty((self.size, self.links), dtype=wp.transform)
+        self.loads = wp.empty((self.size, self.links), dtype=wp.vec3)
         # Warm lazy allocations, then restore the snapshot in Arm.advance.
         robot.step(dt)
         robot.step(dt)
         with wp.ScopedCapture(device=robot.device, force_module_load=False) as capture:
             for i in range(self.size):
-                wp.copy(robot.load, self.inputs, src_offset=i * 6, count=6)
+                wp.copy(
+                    robot.load, self.inputs, src_offset=i * self.width, count=self.width
+                )
                 robot.step(dt)
-                wp.copy(self.poses, robot.state_0.body_q, dest_offset=i * 20, count=20)
-                wp.copy(self.loads, robot.cylinder.forces, dest_offset=i * 20, count=20)
+                wp.copy(
+                    self.poses,
+                    robot.state_0.body_q,
+                    dest_offset=i * self.links,
+                    count=self.links,
+                )
+                wp.copy(
+                    self.loads,
+                    robot.cylinder.forces,
+                    dest_offset=i * self.links,
+                    count=self.links,
+                )
         self.graph = capture.graph
 
     def play(self, robot, f, dt):
         n = len(f)
-        p = np.empty((n, 20, 7))
-        loads = np.empty((n, 20))
+        p = np.empty((n, self.links, 7))
+        loads = np.empty((n, self.links))
         full = n - n % self.size
         for i in range(0, full, self.size):
             self.inputs.assign(f[i : i + self.size])
@@ -143,13 +157,15 @@ class Replay:
         return p, loads
 
 
-def engine(arm):
-    key = (arm.target, arm.fit, arm.dynamic, arm.stiffness, arm.device)
+def engine(arm, worlds=1):
+    key = (arm.target, arm.fit, arm.dynamic, arm.stiffness, arm.device, worlds)
     if getattr(_local, "key", None) != key:
         with _build_lock, wp.ScopedDevice(arm.device):
             cfg = load_config(CONFIGS / "newton-vfp.json")
             cfg["solver"]["device"] = arm.device
-            robot = build_simulation(cfg, scene_objects=colliders([arm.target]))
+            robot = build_simulation(
+                cfg, scene_objects=colliders([arm.target]), worlds=worlds
+            )
             m, p, x = parameters(arm.fit)
             robot.coeffs.assign(np.r_[m, p].astype(np.float32))
             robot.extra.assign(x.astype(np.float32))
@@ -205,7 +221,8 @@ class Arm:
     def fork(self):
         return copy(self)
 
-    def advance(self, forces, stride=1):
+    @staticmethod
+    def validate(forces, stride):
         f = np.asarray(forces, dtype=float)
         if (
             f.ndim != 2
@@ -218,33 +235,65 @@ class Arm:
             raise ValueError(
                 "Expected complete frames of six valid tendon tensions in N"
             )
+        return f
+
+    def advance(self, forces, stride=1):
+        f = self.validate(forces, stride)
+        return self._run(f[:, None, :], stride, True)[0]
+
+    def predict_many(self, commands, stride=1):
+        """Predict independent branches. Padding is discarded before observation."""
+        lengths = [len(self.validate(f, stride)) for f in commands]
+        if not lengths:
+            return []
+        if not self.dynamic:
+            return [self.fork().advance(f, stride) for f in commands]
+        batch = np.zeros((max(lengths), len(commands), 6))
+        for i, f in enumerate(commands):
+            batch[: lengths[i], i] = f
+        results = self._run(batch, stride, False)
+        return [
+            (p[: n // stride], loads[: n // stride])
+            for (p, loads), n in zip(results, lengths, strict=True)
+        ]
+
+    def _run(self, f, stride, commit):
+        worlds = f.shape[1]
         with _build_lock, wp.ScopedDevice(self.device):
-            robot = engine(self)
+            robot = engine(self, worlds)
             dt = 1 / self.hz
             key = (id(robot.state_0), dt)
             if key not in robot.graphs:
                 robot.graphs[key] = Replay(robot, dt)
             for dest, src in zip(fields(robot), self.state, strict=True):
-                dest.assign(src)
+                dest.assign(src if worlds == 1 else np.concatenate([src] * worlds))
             robot.fk()
             poses, loads = robot.graphs[key].play(
-                robot, np.ascontiguousarray(f[:, GUIDES], dtype=np.float32), dt
+                robot,
+                np.ascontiguousarray(
+                    f[:, :, GUIDES].reshape(len(f), -1), dtype=np.float32
+                ),
+                dt,
             )
-            p = poses[stride - 1 :: stride]
-            p[:, :, 3:] /= np.linalg.norm(p[:, :, 3:], axis=2, keepdims=True)
-            p[:, :, :3] = np.cumsum(rotate(p[:, :, 3:], 2 * robot.offset), axis=1)
-            normal = loads[stride - 1 :: stride]
+            p = poses[stride - 1 :: stride].reshape(-1, worlds, 20, 7)
+            p[..., 3:] /= np.linalg.norm(p[..., 3:], axis=-1, keepdims=True)
+            p[..., :3] = np.cumsum(rotate(p[..., 3:], 2 * robot.offset), axis=2)
+            normal = loads[stride - 1 :: stride].reshape(-1, worlds, 20)
             if not np.isfinite(p).all() or not np.isfinite(normal).all():
+                if not commit:
+                    raise FloatingPointError("Non-finite Newton VFP batch")
                 raise RuntimeError("Non-finite Newton VFP state")
-            self.state = tuple(x.numpy().copy() for x in fields(robot))
-            return p, normal
+            if commit:
+                self.state = tuple(x.numpy().copy() for x in fields(robot))
+            return [(p[:, i], normal[:, i]) for i in range(worlds)]
 
     def surface(self, poses):
         p = np.ascontiguousarray(poses, dtype=np.float32)
         if p.shape[1:] != (20, 7):
             raise ValueError("Expected world endpoint poses")
         with _build_lock, wp.ScopedDevice(self.device):
-            robot = engine(self)
+            # The surface query only needs geometry. Reuse the most recent batch.
+            robot = engine(self, getattr(getattr(_local, "robot", None), "worlds", 1))
             c = robot.cylinder
             result = wp.empty(p.shape, dtype=float)
             wp.launch(

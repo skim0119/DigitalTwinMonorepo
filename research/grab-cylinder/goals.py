@@ -6,6 +6,7 @@ allows the preceding release to account for the following goal.
 """
 
 from dataclasses import dataclass, replace
+import os
 
 import numpy as np
 from opposite import PLANS
@@ -86,6 +87,10 @@ def forces(steps, history):
 
 def trace(arm, f, stride=1):
     p, n = arm.advance(f, stride)
+    return observe_trace(arm, f, stride, p, n)
+
+
+def observe_trace(arm, f, stride, p, n):
     h = arm.surface(p)
     return dict(
         poses=p,
@@ -94,6 +99,37 @@ def trace(arm, f, stride=1):
         forces_n=f[stride - 1 :: stride],
         **observe(arm.target, p, n, h),
     )
+
+
+def predict_map(pool, arm, items, commands, score, stride=1):
+    """Evaluate independent branches in input order. One thread owns CUDA."""
+    width = int(os.environ.get("SPIROB_BATCH_SIZE", "16"))
+    if not str(arm.device).startswith("cuda") or width <= 1:
+        yield from pool.map(score, items)
+        return
+    items = list(items)
+    for start in range(0, len(items), width):
+        group = items[start:start + width]
+        valid = {}
+        for i, item in enumerate(group):
+            try:
+                valid[i] = arm.validate(commands(item), stride)
+            except (ValueError, RuntimeError, FloatingPointError):
+                # Preserve the serial evaluator's rejection reason.
+                continue
+        try:
+            predictions = iter(arm.predict_many(list(valid.values()), stride))
+        except FloatingPointError:
+            # Isolate divergent trajectories so one failure cannot reject its peers.
+            for item in group:
+                yield score(item)
+            continue
+        for i, item in enumerate(group):
+            if i not in valid:
+                yield score(item)
+            else:
+                sim = observe_trace(arm, valid[i], stride, *next(predictions))
+                yield score(item, sim)
 
 
 def window(sim, a, b):
