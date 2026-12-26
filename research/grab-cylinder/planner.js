@@ -152,7 +152,9 @@ function updateGoal(){
   draw()
 }
 
+let restart = false
 function seek(t){
+  restart=false
   if(!trial)return
   const length=(trial.stop-trial.start)/60
   t=Math.min(t,length)
@@ -172,7 +174,7 @@ $("play").onclick=()=>{
   playing=true
   $("glyph").setAttribute("d","M6 4h4v16H6zM14 4h4v16h-4z")
   $("play").ariaLabel="Pause motion"
-  const start=performance.now()-1000*(+$("time").value>=+$("time").max ? 0 : +$("time").value)
+  const start=performance.now()-1000*(restart || +$("time").value>=+$("time").max ? 0 : +$("time").value)
   function tick(now){
     if(!playing)return
     const t=(now-start)/1000
@@ -208,20 +210,27 @@ function line(values,heading=false){
   $("list").append(el)
   return el
 }
+function sensitivity(p){
+  return Object.entries(p.friction_check||{})
+    .filter(([,issues])=>issues.length)
+    .map(([delta,issues])=>"Friction "+delta+" · "+issues.join(", ")+".").join(" ")
+}
 function showPlans(data){
   tab(false)
   result=data
   $("list").replaceChildren()
-  $("plans").textContent=data.session?"Batch prediction":"Simulated alternatives"
-  line(["Plan","Position","Angle","Wrap","Result"],true)
+  $("list").classList.toggle("alternatives",!data.session)
+  line(["Plan",...(!data.session?["Side"]:[]),"Position","Angle","Wrap","Result"],true)
   data.trials.forEach((t,i)=>{
     const p=t.prediction
     const turn=p.turn??p.min_turn_deg*t.goal[0]
     const side=p.angle_deg==null?0:p.winding??Math.sign(turn)
     const label=p.angle_deg==null?"No span":p.success?"Matched":p.wrapped?"Wrap":"Partial"
     const row=line([(i+1)+" · "+(side<0?"CW":side>0?"CCW":"—"),
+      ...(!data.session?[p.side||"—"]:[]),
       p.axial_mm==null?"—":signed(p.axial_mm)+" mm",p.angle_deg==null?"—":Math.round(p.angle_deg)+"°",
-      Math.round(Math.abs(turn))+"°",label])
+      Math.round(Math.abs(turn))+"°",label+(sensitivity(p)?" ⚠":"")])
+    if(sensitivity(p))row.title=sensitivity(p)
     if(!p.wrapped)row.lastChild.className="miss"
     row.onclick=()=>select(i)
   })
@@ -255,17 +264,19 @@ function select(i){
   }
   else if(state.live){goals[editing]=currentGoal();renderQueue()}
   $("prediction").textContent=p.angle_deg==null?"No loaded span":`Plan ${i+1} · Predicted ${signed(p.axial_mm)} mm at ${Math.round(p.angle_deg)}°`
-  $("plans").textContent=result.session?"Batch prediction":"Simulated alternatives"
+  $("plans").textContent=result.session?"Batch prediction":result.trials.length+" simulated plans"
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===result.speed)?.value||"1"
   $("hint").textContent=trial.goal?"The green arrow shows the requested grasp.":"Adjust this suggestion to search for a specific grasp."
   let note="Plan "+(i+1)+" held at least "+p.min_links+" loaded links. "
+  if(p.side==="Far"||p.side==="Near")note+="The first loaded link from the base held the "+p.side.toLowerCase()+" side. "
   note+=p.wrapped?"Wrap exceeded 180°.":"A wrap needs over 180° and at least 3 loaded links."
   if(trial.goal)note+=" Requested "+(g[0]<0?"CW":"CCW")+", "+signed(g[1])+" mm at "+g[2]+"°."
   if(result.distances && i>0)note+=" Posture differs from plan 1 by "+result.distances[0][i].toFixed(1)+" mm RMS."
-  $("caption").textContent=note
+  $("caption").textContent=(sensitivity(p)+" "+note).trim()
   $("source").textContent=result.session?"Planned batch · Tracked rest":"Simulation · Nominal rest"+(state.assumed?" · Assumed 8 mm tip offset":"")
   seek((trial.hold-trial.start)/60+.5)
+  restart=true
 }
 let editing=0
 function renderQueue(){
@@ -385,7 +396,7 @@ async function plan(auto){
   pause()
   $("hardware").hidden=true
   clearPlans()
-  status("waiting",auto?"Searching for distinct grasps…":"Simulating motion…")
+  status("waiting",auto?"Searching both sides…":"Simulating motion…")
   const data=await api("plan",{auto,goals:auto?[]:state.live?goals:[currentGoal()],
     group:+$("group").value,roi:[...$("roi").querySelectorAll("input")].map(el=>el.value.trim()),
     rounds:state.live?+$("rounds").value:1,speed:+$("speed").value})

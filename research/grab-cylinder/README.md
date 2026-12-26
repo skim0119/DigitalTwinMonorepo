@@ -19,10 +19,24 @@ With an empty cylinder profile it recognizes the R20 marker triangle on
 each refresh and assumes an 8 mm tip offset. Supply a measured profile
 using `--profile` to override that estimate.
 
-**Refresh** searches 48 independent approach and release sequences from
-nominal preload, ranking up to three by contact and shape diversity.
+**Refresh** searches 96 independent sequences from nominal preload. Half
+use a direct bend. The others lift the tip, sweep over the cylinder, close
+back toward the base and actively open before unloading. Each candidate
+must sustain a consistent winding through the hold and release clear.
+Up to eight predictions balance winding, contact side and shape diversity.
+The side describes where the first loaded link from the base contacts
+the cylinder during the hold, relative to the base vertical. The sign of
+the loaded arc determines CW or CCW. A placement may yield just one side.
+Each suggestion is replayed with friction changed by −1% and +1%.
+A warning beside the result means at least one replay lost marker clearance,
+exceeded model limits, failed to release, lost the wrap or failed to solve.
+Select the row to see which check failed. This small perturbation only
+tests sensitivity to friction.
+The longer motion is a simulation candidate only. **Plan batch** independently
+optimizes the selected goal under the measured hardware profile.
 Select a prediction and drag to orbit, scroll to zoom or choose **From tip**.
-Scrub through approach, hold and release. On narrow screens choose **Adjust goal**.
+Play starts at the approach after selecting a plan. Scrub to resume from
+any point. On narrow screens choose **Adjust goal**.
 The green arrow represents a target. Position increases toward the single
 marker, angle is relative to the cylinder axis and 90° means perpendicular.
 Change the sliders and winding, then choose **Plan this goal**. The preview

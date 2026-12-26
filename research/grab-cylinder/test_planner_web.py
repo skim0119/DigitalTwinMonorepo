@@ -60,9 +60,17 @@ class PlannerTest(unittest.TestCase):
         data = dict(revision=snapshot["revision"], speed=1, rounds=1, goals=[])
         result = self.planner.dispatch("/plan", data)
         json.dumps(result, allow_nan=False)
-        self.assertTrue(result["trials"])
+        self.assertEqual(len(result["trials"]), 8)
+        contacts = {
+            (t["prediction"]["winding"], t["prediction"]["side"])
+            for t in result["trials"]
+        }
+        self.assertTrue({(-1, "Far"), (1, "Near")} <= contacts)
         for trial in result["trials"]:
+            self.assertGreater(trial["prediction"]["turn"], 0)
+            self.assertEqual(set(trial["prediction"]["friction_check"]), {"-1%", "+1%"})
             self.assertTrue(trial["prediction"]["rest"]["ready"])
+            self.assertEqual(trial["stop"], trial["knots_60hz"][-1])
             self.assertEqual(np.shape(trial["frames"])[1:], (20, 3))
         self.assertIsNone(self.planner.job)
         with self.assertRaises(ValueError):
