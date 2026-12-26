@@ -18,6 +18,7 @@
   <div id="stage">
     <div class="bar">
       <div><b id="name">Cylinder</b><p id="dimensions"></p></div>
+      <select id="material" aria-label="Material model" title="Material model" hidden></select>
       <select id="view" aria-label="View direction"><option>3D view</option><option>From tip</option><option>Side view</option><option>Top view</option></select>
       <button id="reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24"><path d="M3 9V4h5M16 4h5v5M3 15v5h5M16 20h5v-5"/></svg></button>
     </div>
@@ -35,6 +36,7 @@
       <b id="targetLabel"></b>
     </div>
     <div class="legend"><span>Arm</span><span>Cylinder</span><span id="ringKey">Goal</span><span id="avoid">Keep clear</span></div>
+    <small id="fitWarning" hidden>L2 profile · Large bend outside calibration</small>
     <div id="waiting" role="status">Reading mocap…</div>
   </div>
   <div id="timeline" hidden>
@@ -50,7 +52,35 @@
     <button id="adjust" aria-pressed="false">Adjust goal</button>
   </nav>
   <div class="results">
-    <div class="row"><h2 id="plans">Alternatives</h2><button id="save" disabled>Save plans</button></div>
+    <div class="row" id="planTools">
+      <h2 id="plans">Alternatives</h2>
+      <button id="optimize" disabled>Optimize</button>
+      <button id="save" disabled>Save plans</button>
+    </div>
+    <section id="feedback" aria-label="Simulated tracking test" hidden>
+      <div class="row">
+        <label for="sensors">Markers</label>
+        <select id="sensors">
+          <option value="all">L1–L3 + tip</option>
+          <option value="L1">L1 + tip</option>
+          <option value="L2">L2 + tip</option>
+          <option value="L3">L3 + tip</option>
+          <option value="tip">Tip only</option>
+        </select>
+        <label for="seed">Seed</label>
+        <input id="seed" type="number" value="19" min="0" max="999999" required>
+        <button id="testMpc">Test MPC</button>
+      </div>
+      <div id="tracking" hidden>
+        <div id="replays" role="group" aria-label="Replay motion">
+          <button data-run="nominal">Planned</button>
+          <button data-run="fixed">Fixed targets</button>
+          <button data-run="mpc">MPC</button>
+        </div>
+        <p id="metrics"></p><p id="trackingNote"></p>
+      </div>
+    </section>
+    <p id="transfer" hidden></p>
     <div id="list"></div>
     <p id="caption"></p>
     <p id="source"></p>
@@ -58,14 +88,17 @@
 </section>
 <aside>
   <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
-    <div class="row"><h2>Cylinder setup</h2><button id="restore">Reset</button></div>
+    <div class="row"><h2>Cylinder setup</h2><button id="example">R20 example</button><button id="restore">Reset</button></div>
     <div id="poseFields"></div>
     <details id="markerControls">
       <summary>Marker placement <small id="usable"></small></summary>
       <div id="markerFields"></div>
       <p>Moving the pair changes the keep-clear band. Roll changes the marker view only.</p>
     </details>
-    <button id="customSearch" class="primary">Find alternatives</button>
+    <div class="searchActions">
+      <button id="customSearch" class="primary">Find alternatives</button>
+      <button id="customOptimize">Optimize</button>
+    </div>
   </section>
   <div id="goalPanel">
   <div class="row"><h2>Grasp goal</h2><button id="auto">Find alternatives</button></div>
@@ -91,7 +124,10 @@
         <option value="0">All goals</option><option value="-1">Clockwise only</option>
         <option value="1">Counterclockwise only</option></select></div>
     </div>
-    <button class="primary" id="plan" disabled>Plan this goal</button>
+    <div class="searchActions">
+      <button class="primary" id="plan" disabled>Plan this goal</button>
+      <button id="goalOptimize" disabled>Optimize goal</button>
+    </div>
     <p id="hint"></p>
   </div>
   <div id="hardware" hidden>

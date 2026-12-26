@@ -43,24 +43,43 @@ SCALE = MOTOR["force_kgf_per_step"] * NEWTONS_PER_KGF
 K = HZ // FPS
 
 
-def track(steps, rng, noise=1.0, feedback=True):
-    """Virtual tension tracking at 60 Hz. Only past simulated tension readings enter feedback."""
-    steps = np.asarray(steps, dtype=float)
-    checked_rates(steps)
-    base = round(BASE / SCALE)
-    gain = noise * rng.uniform(-0.02, 0.02, 6)
-    phase = rng.uniform(0, 2 * np.pi, 6)
-    actual = np.zeros_like(steps, dtype=float)
-    sensed = np.zeros_like(actual)
-    issued = np.zeros_like(actual)
-    estimate = np.ones(6)
-    rate = PINS["max_step_rate"] // FPS
-    ceiling = min(PINS["max_tightening_steps"], int(MAX_TENDON_FORCE_N / SCALE))
-    for i, desired in enumerate(steps):
+def interpolate(samples, previous):
+    """Interpolate 60 Hz guide readings at the integration rate."""
+    prior = np.vstack((previous, samples[:-1]))
+    fraction = np.arange(1, K + 1)[None, :, None] / K
+    return (prior[:, None, :] + (samples - prior)[:, None, :] * fraction).reshape(-1, 6)
+
+
+class Servo:
+    """Causal virtual tension tracker. Advance only the committed control interval."""
+
+    def __init__(self, count, rng, noise=1.0, feedback=True):
+        self.rng, self.noise, self.feedback = rng, noise, feedback
+        self.gain = noise * rng.uniform(-0.02, 0.02, 6)
+        self.phase = rng.uniform(0, 2 * np.pi, 6)
+        self.actual = np.zeros((count, 6))
+        self.sensed = np.zeros_like(self.actual)
+        self.issued = np.zeros_like(self.actual)
+        self.estimate = np.ones(6)
+        self.tick = 0
+
+    def advance(self, steps):
+        start = self.tick
+        for desired in steps:
+            self._issue(desired)
+        previous = self.actual[start - 1] if start else np.zeros(6)
+        return interpolate(self.actual[start : self.tick], previous)
+
+    def _issue(self, desired):
+        i = self.tick
+        issued, sensed, estimate = self.issued, self.sensed, self.estimate
+        base = round(BASE / SCALE)
+        rate = PINS["max_step_rate"] // FPS
+        ceiling = min(PINS["max_tightening_steps"], int(MAX_TENDON_FORCE_N / SCALE))
         # Update the per-guide gain estimate from the previous sample aligned
         # with its actual command. Excitation below 2 N is too small to use.
         j = i - 1 - DELAY
-        if feedback and j >= 0:
+        if self.feedback and j >= 0:
             demand = issued[j, MAPPING] * SCALE - BASE
             use = demand > 2
             ratio = (sensed[i - 1, use] - BASE) / demand[use]
@@ -78,32 +97,38 @@ def track(steps, rng, noise=1.0, feedback=True):
                 * MOTOR["force_kgf_per_step"]
                 * NEWTONS_PER_KGF
             )
-            bias = gain + noise * 0.004 * np.sin(2 * np.pi * i / (FPS * 3) + phase)
-            actual[i] = np.minimum(
+            bias = self.gain + self.noise * 0.004 * np.sin(
+                2 * np.pi * i / (FPS * 3) + self.phase
+            )
+            self.actual[i] = np.minimum(
                 force + np.maximum(force - BASE, 0) * bias, MAX_TENDON_FORCE_N
             )
-        sensed[i] = actual[i] + rng.normal(0, noise * 0.01, 6)
-    checked_rates(issued)
-    prior = np.vstack((np.zeros((1, 6)), actual[:-1]))
-    fraction = np.arange(1, K + 1)[None, :, None] / K
-    applied = (prior[:, None, :] + (actual - prior)[:, None, :] * fraction).reshape(
-        -1, 6
-    )
+        sensed[i] = self.actual[i] + self.rng.normal(0, self.noise * 0.01, 6)
+        self.tick += 1
+
+
+def track(steps, rng, noise=1.0, feedback=True):
+    """Virtual tension tracking at 60 Hz. Only past simulated tension readings enter feedback."""
+    steps = np.asarray(steps, dtype=float)
+    checked_rates(steps)
+    servo = Servo(len(steps), rng, noise, feedback)
+    applied = servo.advance(steps)
+    checked_rates(servo.issued)
     return dict(
-        issued_steps=issued,
-        measured_n=sensed,
+        issued_steps=servo.issued,
+        measured_n=servo.sensed,
         applied_n=applied,
-        gain_error=gain,
-        drift_phase=phase,
+        gain_error=servo.gain,
+        drift_phase=servo.phase,
     )
 
 
-def outcome(target, sim, trial, goal):
-    a, b, c = (trial[k] * K for k in ("start", "release", "stop"))
-    hold = measure(target, window(sim, a, b), goal, HZ)
-    rest = rest_metrics(window(sim, b, c), HZ)
+def outcome(target, sim, trial, goal, hz=HZ):
+    a, b, c = (trial[k] * (hz // FPS) for k in ("start", "release", "stop"))
+    hold = measure(target, window(sim, a, b), goal, hz)
+    rest = rest_metrics(window(sim, b, c), hz)
     bounds = limits(window(sim, a, c))
-    clear = float(sim["gap_mm"][a : a + round(0.9 * HZ)].min())
+    clear = float(sim["gap_mm"][a : a + round(0.9 * hz)].min())
     return dict(
         **hold,
         rest=rest,

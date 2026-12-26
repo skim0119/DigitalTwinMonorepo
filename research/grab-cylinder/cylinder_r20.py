@@ -119,8 +119,8 @@ def exclusions(cfg):
     )
 
 
-def check_path(poses, geom, cfg, radii):
-    """Check the whole route. Return samples passing beyond the free tip."""
+def check_path(poses, geom, cfg, radii, *, margins=None):
+    """Check the whole route and optionally report guard margins in mm."""
     z = np.asarray(geom["axis"])
     end = poses[..., :3] * 1000 - geom["center_mm"]
     start = np.empty_like(end)
@@ -136,6 +136,11 @@ def check_path(poses, geom, cfg, radii):
     # The support continues indefinitely. The free end stops at the ball.
     guards = exclusions(cfg)
     for name, (radius, lo, hi) in zip(("mount", "tip marker"), guards, strict=True):
+        if margins is not None:
+            # Conservative separation of the existing link bounds from each
+            # expanded guard. A positive margin does not relax the crossing rule.
+            axial_gap = np.maximum(lo - axial, axial - hi)
+            margins[name] = float((np.maximum(radial - radius, axial_gap) - bound).min())
         if np.any(
             (axial + bound >= lo) & (axial - bound <= hi) & (radial <= radius + bound)
         ):

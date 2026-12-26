@@ -7,7 +7,7 @@ import numpy as np
 import cylinder_r20
 from batch import outcome
 from goals import Goal, WARM, HZ, FPS, forces, inputs, ramp, trace
-from plant import Arm, LENGTHS, RADII
+from plant import Arm, LENGTHS, PROFILE, RADII, TRANSMISSION
 from policy import MOTOR
 from rig_plan import scene
 
@@ -111,8 +111,18 @@ def frames(poses, trial):
     return (poses[start + 3 : end : 12, :, :3] * 1000).round(2).tolist()
 
 
-def preload(target):
-    arm = Arm(target)
+def fits():
+    """The two calibration studies require private files on this workstation."""
+    options = {"vfp": "Deployed VFP"}
+    if TRANSMISSION.is_file():
+        options["transmission"] = "Transmission"
+        if PROFILE.is_file():
+            options["profile"] = "L2 profile"
+    return options
+
+
+def preload(target, fit="vfp"):
+    arm = Arm(target, fit=fit)
     arm.advance(inputs(WARM, MOTOR, HZ))
     return arm
 
@@ -144,7 +154,8 @@ def friction_check(trial, model, cfg, geom):
 
 def discover(cfg, geom, requested, workers):
     target = scene(cfg, geom)
-    arm = preload(target)
+    fit = cfg.get("simulation_fit", "vfp")
+    arm = preload(target, fit)
     center = np.asarray(geom["center_mm"])
     axis = np.asarray(geom["axis"])
     normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
@@ -195,6 +206,7 @@ def discover(cfg, geom, requested, workers):
                 shape,
                 dict(
                     **trial,
+                    fit=fit,
                     goal=requested,
                     prediction=report,
                     vectors=vectors[1:k].tolist(),
@@ -258,7 +270,7 @@ def discover(cfg, geom, requested, workers):
     with ThreadPoolExecutor(workers) as pool:
         for percent in (-1, 1):
             variant = replace(target, friction=target.friction * (1 + percent / 100))
-            model = variant, preload(variant)
+            model = variant, preload(variant, fit)
             checks = [pool.submit(friction_check, t, model, cfg, geom) for t in trials]
             for trial, check in zip(trials, checks, strict=True):
                 trial["prediction"].setdefault("friction_check", {})[

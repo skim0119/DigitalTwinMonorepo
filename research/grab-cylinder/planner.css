@@ -40,7 +40,24 @@ header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #markerControls{border-top:1px solid var(--line);padding-top:9px}
 #markerControls summary{font-size:.94rem}
 #usable{color:var(--teal);float:right}
-#customSearch{width:100%;margin-top:12px}
+.searchActions{display:flex;gap:8px;margin-top:10px}
+.searchActions .primary{margin:0;flex:1}
+#example,#restore{padding-inline:7px}
+#example{margin-left:auto}
+#planTools,#feedback .row{flex-wrap:wrap;gap:7px}
+#plans{margin-right:auto}
+#feedback{margin:11px 0;padding-top:10px;border-top:1px solid var(--line);font-size:.92rem}
+#feedback .row{justify-content:flex-start}
+#seed{width:81px}
+#testMpc{margin-left:auto;color:var(--teal);border-color:var(--teal)}
+#replays{display:flex;gap:5px;margin:10px 0 7px}
+#replays button{flex:1;font-size:.88rem;line-height:1.35;padding:6px}
+#replays [aria-pressed=true]{background:#e1f5f0;border-color:var(--teal);color:#006459}
+#metrics{font-weight:600;color:var(--ink)}
+#transfer{margin:9px 0;font-size:.86rem}
+#material{max-width:34%;min-width:0}
+#fitWarning{position:absolute;bottom:33px;right:14px;background:#fff6e5;color:#884403;padding:2px 5px}
+#trackingNote{margin-top:3px}
 @media(min-width:891px){#cylinderPanel:not([hidden])+#goalPanel #auto{display:none}}
 main{display:grid;grid-template-columns:minmax(0,1fr) 356px;max-width:1650px;margin:auto}
 #inspect{min-width:0}
@@ -157,6 +174,16 @@ small{font-weight:400}
   #custom{padding-inline:2px}
 }
 @media(max-width:490px){
+  #material,#view{padding-inline:3px;font-size:.81rem}
+  .bar{gap:5px}
+  #material{max-width:28%}
+  .bar>div{font-size:.88rem}
+  #plans{font-size:.95rem}
+  #feedback .row{font-size:.85rem}
+  #seed{width:60px}
+  #feedback .row>*{padding-inline:3px;font-size:inherit}
+  #feedback .row{gap:4px}
+  #cylinderPanel h2{font-size:1rem}
   header{gap:6px} h1{font-size:1.1rem} header>svg{display:none}
   #mode{font-size:.8rem}
   .line{padding:8px 3px;font-size:.84rem}

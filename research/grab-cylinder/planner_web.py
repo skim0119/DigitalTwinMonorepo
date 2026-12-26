@@ -11,8 +11,10 @@ from uuid import uuid4
 import numpy as np
 
 import cylinder_r20 as r20
+import mpc
 import preview
 import rig
+import trajectory
 
 HERE = Path(__file__).parent
 THREE = rig.ROOT / "motion-board/node_modules/three"
@@ -37,8 +39,14 @@ class Planner:
         self.revision = None
         self.checked = False
         self.custom = False
+        self.simulation = None
+        self.progress = ""
+
+    def update_progress(self, message):
+        self.progress = message
 
     def refresh(self):
+        self.simulation = None
         self.custom = self.checked = False
         self.job = self.snap = self.revision = None
         if (
@@ -62,6 +70,7 @@ class Planner:
         result = dict(
             revision=self.revision,
             live=self.args.live,
+            fits=preview.fits(),
             geom=self.geom,
             cylinder=cfg["cylinder"],
             radius=rig.radius(cfg["cylinder"]),
@@ -94,6 +103,7 @@ class Planner:
 
     def custom_scene(self, values):
         """Build a synthetic preview. Never reuse a measured job or snapshot."""
+        self.simulation = None
         self.job = self.snap = self.revision = None
         self.custom, self.checked = True, False
         center = rig.vector(values["center"], 3)
@@ -133,6 +143,7 @@ class Planner:
         return dict(
             revision=self.revision,
             live=False,
+            fits=preview.fits(),
             custom=values,
             geom=self.geom,
             cylinder="Custom cylinder",
@@ -161,6 +172,7 @@ class Planner:
         )
 
     def plan(self, data):
+        self.simulation = None
         self.job = None
         self.checked = False
         cfg = deepcopy(self.cfg)
@@ -175,11 +187,25 @@ class Planner:
             raise ValueError("Choose 10–100% speed and a positive round count.")
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
-        if self.custom or not self.args.live or data.get("auto"):
-            rows = preview.discover(
-                cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers
-            )
-            return dict(trials=rows, speed=cfg["speed"])
+        if (
+            self.custom
+            or not self.args.live
+            or data.get("auto")
+            or data.get("optimize")
+        ):
+            cfg["simulation_fit"] = data.get("fit", "vfp")
+            if cfg["simulation_fit"] not in preview.fits():
+                raise ValueError(
+                    "This material fit is unavailable on this workstation."
+                )
+            args = cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers
+            if data.get("optimize"):
+                result = trajectory.search(*args, progress=self.update_progress)
+            else:
+                result = dict(trials=preview.discover(*args), speed=cfg["speed"])
+            result["plan_id"] = str(uuid4())
+            self.simulation = result
+            return result
         for cam, roi in zip(cfg["cameras"], data.get("roi", []), strict=True):
             if roi == "saved":
                 cam.pop("roi_px", None)
@@ -211,6 +237,32 @@ class Planner:
             speed=1 / job["ramp_scale"],
         )
 
+    def compare(self, data):
+        """Accept only the index of a current server-side simulated plan."""
+        if not self.simulation or data.get("plan_id") != self.simulation["plan_id"]:
+            raise ValueError("Plan changed. Search again before testing MPC.")
+        i = data.get("index")
+        rows = self.simulation["trials"]
+        if type(i) is not int or not 0 <= i < len(rows):
+            raise ValueError("Select a simulated plan.")
+        seed = data.get("seed", 19)
+        markers = data.get("markers", "all")
+        if (
+            type(seed) is not int
+            or not 0 <= seed <= 999999
+            or markers not in mpc.LAYOUTS
+        ):
+            raise ValueError("Check the marker selection and disturbance seed.")
+        return mpc.compare(
+            self.cfg,
+            self.geom,
+            rows[i],
+            self.args.workers,
+            seed=seed,
+            indices=mpc.LAYOUTS[markers],
+            progress=self.update_progress,
+        )
+
     def guide_path(self):
         return self.ui.DATA / "plans" / self.job["session"] / "markers.svg"
 
@@ -221,6 +273,8 @@ class Planner:
         return self.command
 
     def dispatch(self, path, data):
+        if path == "/progress":
+            return dict(message=self.progress)
         if path in ("/poll", "/stop", "/release"):
             if not self.phase or data.get("session") != self.running:
                 raise ValueError("No active session")
@@ -239,12 +293,14 @@ class Planner:
                 return self.custom_scene(data["values"])
             if not self.revision or data.get("revision") != self.revision:
                 raise ValueError("Setup changed. Refresh the snapshot.")
-            if self.custom and path != "/plan":
+            if self.custom and path not in ("/plan", "/mpc"):
                 raise ValueError("Custom geometry is simulation only.")
             if not self.custom and not self.snap:
                 raise ValueError("Refresh the snapshot.")
             if path == "/plan":
                 return self.plan(data)
+            if path == "/mpc":
+                return self.compare(data)
             if (
                 not self.args.live
                 or not self.job
@@ -281,6 +337,7 @@ class Planner:
                 session=job["session"],
             )
         finally:
+            self.progress = ""
             self.phase = ""
             self.lock.release()
 

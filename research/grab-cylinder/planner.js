@@ -165,7 +165,7 @@ function updateGoal(){
   draw()
 }
 
-let restart = false
+let restart = false, replay = "nominal"
 function seek(t){
   restart=false
   if(!trial)return
@@ -175,7 +175,8 @@ function seek(t){
   $("clock").textContent=t.toFixed(1)+" / "+length.toFixed(1)+" s"
   const active = t<(trial.hold-trial.start)/60 ? 0 : t<(trial.release-trial.start)/60 ? 1 : 2
   buttons("phases").forEach((b,i)=>b.classList.toggle("current",i===active))
-  setPose(trial.frames[Math.min(trial.frames.length-1,Math.floor(t*20))])
+  const frames=trial.comparison?.[replay]?.frames||trial.frames
+  setPose(frames[Math.min(frames.length-1,Math.floor(t*20))])
 }
 function pause(){
   playing=false
@@ -231,6 +232,19 @@ function sensitivity(p){
     .filter(([,issues])=>issues.length)
     .map(([delta,issues])=>"Friction "+delta+" · "+issues.join(", ")+".").join(" ")
 }
+function modelComparison(p){
+  return Object.entries(p.model_check||{}).map(([fit,x])=>{
+    const name=state.fits[fit]
+    if(x.error)return name+" · "+x.error
+    const status=[]
+    if(!x.clear)status.push("marker conflict")
+    if(!x.admissible)status.push("overlap")
+    if(!x.ready)status.push("release failed")
+    if(x.winding&&x.winding!==p.winding)status.push("reverse winding")
+    const gap=x.gap_max_mm==null?"":" · "+x.gap_max_mm.toFixed(1)+" mm gap"
+    return name+" "+Math.round(x.turn)+"° · "+(status.join(", ")||(x.wrapped?"wrap":"partial"))+gap
+  }).join("  /  ")
+}
 function showPlans(data){
   tab(false)
   result=data
@@ -268,7 +282,14 @@ function showPlans(data){
 function select(i){
   pause()
   trial=result.trials[i]
+  replay="nominal"
+  $("feedback").hidden=!result.plan_id||state.live
+  $("tracking").hidden=!trial.comparison
+  if(trial.comparison)showReplay("nominal")
   const p=trial.prediction
+  const transfer=modelComparison(p)
+  const gap=p.gap_max_mm==null?"":"Max gap "+p.gap_max_mm.toFixed(1)+" mm"
+  status("transfer",transfer?gap+" · Same targets with "+transfer:gap)
   buttons("list").forEach((b,k)=>b.setAttribute("aria-pressed",i===k))
   $("time").max=(trial.stop-trial.start)/60
   const bounds=[trial.start,trial.hold,trial.release,trial.stop]
@@ -285,20 +306,75 @@ function select(i){
   }
   else if(state.live){goals[editing]=currentGoal();renderQueue()}
   $("prediction").textContent=p.angle_deg==null?"No loaded span":`Plan ${i+1} · Predicted ${signed(p.axial_mm)} mm at ${Math.round(p.angle_deg)}°`
-  $("plans").textContent=result.session?"Batch prediction":result.trials.length+" simulated plans"
+  $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.search?" optimized plans":" simulated plans")
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===result.speed)?.value||"1"
   $("hint").textContent=trial.goal?"The green arrow shows the requested grasp.":"Adjust this suggestion to search for a specific grasp."
   let note=p.via_tip?"Approach past the single-marker tip. ":""
+  if(p.active_opening)note+="Active release checked across material fits. "
   note+="Plan "+(i+1)+" held at least "+p.min_links+" loaded links. "
   if(p.side==="Far"||p.side==="Near")note+="The first loaded link from the base held the "+p.side.toLowerCase()+" side. "
   note+=p.wrapped?"Wrap exceeded 180°.":"A wrap needs over 180° and at least 3 loaded links."
   if(trial.goal)note+=" Requested "+(g[0]<0?"CW":"CCW")+", "+signed(g[1])+" mm at "+g[2]+"°."
   if(result.distances && i>0)note+=" Posture differs from plan 1 by "+result.distances[0][i].toFixed(1)+" mm RMS."
+  if(p.gap_max_mm!=null)note+=" Max gap measures the largest space between arm and cylinder inside the loaded arc."
+  if(p.guard_mm)note+=" Smallest guard margin "+Math.min(...Object.values(p.guard_mm)).toFixed(1)+" mm."
   $("caption").textContent=(sensitivity(p)+" "+note).trim()
   $("source").textContent=result.session?"Planned batch · Tracked rest":(state.custom?"Custom simulation":"Simulation")+" · Nominal rest"+(state.assumed?" · Assumed 8 mm tip offset":"")
+  if(result.search)$("source").textContent+=" · "+result.search.global_count+" approaches · "+result.search.candidates+" candidates · "+result.search.elapsed_s.toFixed(1)+" s"
   seek((trial.hold-trial.start)/60+.5)
   restart=true
+}
+function showReplay(run){
+  const c=trial.comparison
+  replay=run
+  $("tracking").hidden=false
+  const {fixed,mpc}=c
+  const labels={nominal:"Planned",fixed:"Fixed targets",mpc:"MPC"}
+  const tested=c[run]
+  buttons("replays").forEach(button=>{
+    const key=button.dataset.run
+    const p=(c[key]||trial).prediction
+    const status=c[key]?.feasible===false?" · Failed":p.wrapped?" · Wrap":" · Partial"
+    button.textContent=labels[key]+" · "+Math.round(p.turn)+"°"+status
+    button.setAttribute("aria-pressed",key===run)
+  })
+  $("metrics").textContent="Tracking error · Fixed "+fixed.rms_mm.toFixed(2)+" mm → MPC "+mpc.rms_mm.toFixed(2)+" mm RMS"
+  const failed=mpc.decisions.filter(d=>d.no_feasible_forecast).length
+  const late=mpc.decisions.filter(d=>d.solve_ms>1000*c.interval_ticks/60).length
+  const changes=mpc.decisions.filter(d=>d.changed).length
+  const layout=[...$("sensors").options].find(o=>o.value===c.layout)?.textContent
+  const notes=["Seed "+c.seed,layout,changes+" of "+mpc.decisions.length+" MPC updates changed targets"]
+  if(failed)notes.push(failed+(failed===1?" forecast failed":" forecasts failed")+", prior targets retained")
+  if(late)notes.push(late+(late===1?" solve exceeded ":" solves exceeded ")+Math.round(1000*c.interval_ticks/60)+" ms")
+  if(tested){
+    const p=tested.prediction
+    notes.push(p.min_links+" loaded links")
+    if(p.clearance_error)notes.push(p.clearance_error)
+    if(!p.admissible)notes.push("Overlap limit exceeded")
+    if(!p.rest.ready)notes.push("Release or settling failed")
+    if(trial.goal&&!p.success)notes.push("Goal missed")
+  }
+  $("trackingNote").textContent=notes.join(" · ")
+  $("trackingNote").classList.toggle("miss",!!failed||tested?.feasible===false)
+}
+buttons("replays").forEach(b=>b.onclick=()=>{
+  pause()
+  showReplay(b.dataset.run)
+  seek(+$("time").value)
+})
+$("testMpc").onclick=()=>{
+  if(!$("seed").reportValidity())return
+  task("Starting tracking test…",async()=>{
+    pause()
+    const markers=$("sensors").value
+    trial.comparison=await withProgress("mpc",{plan_id:result.plan_id,index:result.trials.indexOf(trial),
+      seed:+$("seed").value,markers})
+    trial.comparison.layout=markers
+    showReplay("mpc")
+    seek(trial.hold/60+.5)
+    restart=true
+  })
 }
 let editing=0
 function renderQueue(){
@@ -324,6 +400,9 @@ function edit(){
   $("ringKey").textContent="New goal"
   $("hint").textContent="Goal changed. Replan to update the motion."
   $("hardware").hidden=true
+  $("feedback").hidden=true
+  replay="nominal"
+  if(trial)seek(+$("time").value)
   if(state.live){
     goals[editing]=currentGoal()
     renderQueue()
@@ -340,7 +419,9 @@ function clearPlans(){
   pause()
   trial=result=null
   $("timeline").hidden=$("hardware").hidden=true
+  $("feedback").hidden=true
   $("list").replaceChildren()
+  status("transfer","")
   $("caption").textContent=""
   $("source").textContent=""
   $("prediction").textContent=""
@@ -358,9 +439,16 @@ function lock(on){
   busy=on
   $("refresh").disabled=on||custom
   $("custom").disabled=on||updating
+  $("material").disabled=on||updating||!state
   $("cylinderPanel").inert=on
+  $("feedback").inert=on
+  $("save").disabled=on||!result
   $("editor").inert=$("list").inert=$("hardware").inert=on||!state
   $("auto").disabled=$("plan").disabled=$("customSearch").disabled=on||!state||updating
+  for(const id of ["customOptimize","optimize","goalOptimize"]){
+    $(id).disabled=on||!state||updating
+    $(id).hidden=!!state?.live
+  }
 }
 async function task(message,fn){
   if(busy)return
@@ -373,6 +461,11 @@ async function task(message,fn){
 }
 function describe(s,keepView=false){
   const previous=keepView?currentGoal():null
+  const fit=$("material").value
+  $("material").replaceChildren(...Object.entries(s.fits).map(([id,label])=>new Option(label,id)))
+  $("material").hidden=s.live||Object.keys(s.fits).length<2
+  if(!s.live && s.fits[fit])$("material").value=fit
+  $("fitWarning").hidden=$("material").value!=="profile"
   $("editor").hidden=$("setup").hidden=false
   document.body.classList.toggle("live",s.live)
   $("mode").textContent=s.live?"Physical rig":"Simulation"
@@ -401,7 +494,7 @@ function describe(s,keepView=false){
   $("groupRow").hidden=!s.clips
   $("group").value="0"
   $("plan").textContent=s.live?"Plan batch":"Plan this goal"
-  $("report").textContent=s.live?"Physical mode · Check the rig before starting.":"Nominal rest · "+(s.assumed?"Assumed 8 mm tip offset · ":"")+"Motors disabled"
+  $("report").textContent=s.live?"Physical mode · Check the rig before starting.":simulationNote()
   goals=s.goals.map(g=>[...g])
   editing=0
   build(keepView)
@@ -419,12 +512,23 @@ function describe(s,keepView=false){
     $("roi").append(label)
   }
 }
-async function plan(auto){
+async function withProgress(path,args){
+  let finished=false
+  const timer=setInterval(async()=>{
+    try{
+      const {message}=await api("progress")
+      if(message&&!finished)status("waiting",message)
+    }catch{} // The main request reports errors.
+  },650)
+  try{return await api(path,args)}
+  finally{finished=true;clearInterval(timer)}
+}
+async function plan(auto,optimize=false){
   pause()
   $("hardware").hidden=true
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
-  const data=await api("plan",{auto,goals:auto?[]:state.live?goals:[currentGoal()],
+  const data=await (optimize?withProgress:api)("plan",{auto,optimize,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
     group:+$("group").value,roi:[...$("roi").querySelectorAll("input")].map(el=>el.value.trim()),
     rounds:state.live?+$("rounds").value:1,speed:+$("speed").value})
   showPlans(data)
@@ -451,6 +555,22 @@ function refresh(){
   })
 }
 $("auto").onclick=$("customSearch").onclick=()=>task("Searching…",()=>plan(true))
+$("optimize").onclick=$("customOptimize").onclick=()=>task("Optimizing…",()=>plan(true,true))
+$("goalOptimize").onclick=()=>task("Optimizing…",()=>plan(false,true))
+function simulationNote(){
+  const warning=$("material").value==="profile"?"L2 fit · Large bends extrapolate beyond calibration. ":""
+  return warning+"Nominal rest · "+(state.assumed?"Assumed 8 mm tip offset · ":"")+"Motors disabled"
+}
+$("material").onchange=()=>{
+  clearPlans()
+  $("fitWarning").hidden=$("material").value!=="profile"
+  build(true)
+  updateGoal()
+  $("report").textContent=simulationNote()
+  $("hint").textContent="Material changed. Search again for this model."
+  status("error","")
+  status("waiting","")
+}
 $("plan").onclick=()=>task("Planning…",()=>plan(false))
 $("refresh").onclick=refresh
 $("save").onclick=()=>{
@@ -496,6 +616,7 @@ for(const id of ["stop","release"])$(id).onclick=async()=>{
 // Only the cylinder editor persists. Never restore a tracked snapshot or a job.
 const defaults={center:[37,-55,-137],yaw:-151.5,elevation:31.3,radius:20,length:180,pair:29.5,tip:8,roll:0}
 let custom=false, measured=null, useMeasured=false, updating=false, pending=null, version=0
+let beforeExample=null
 const storeKey="grasp-planner.custom.v1"
 let saved={}
 try{saved=JSON.parse(localStorage.getItem(storeKey))||{}}catch{}
@@ -555,9 +676,9 @@ function setControls(values){
     slider.value=Math.round(({...values,x,y,z})[key]*10)/10
     number.value=slider.value
   }
-  changeScene()
+  changeScene(!!beforeExample)
 }
-function changeScene(){
+function changeScene(temporary=false){
   const revision=++version
   pending=null
   clearPlans()
@@ -581,14 +702,14 @@ function changeScene(){
   }
   const {x,y,z,...values}=fields
   values.center=[x,y,z]
-  pending={values,revision}
+  pending={values,revision,temporary}
   if(!updating)updateScene()
 }
 async function updateScene(){
   updating=true
   lock(false)
   while(pending){
-    const {values,revision}=pending
+    const {values,revision,temporary}=pending
     pending=null
     try{
       const snapshot=await api("custom",{values})
@@ -600,7 +721,7 @@ async function updateScene(){
       $("usable").textContent=+(values.length-values.pair-30).toFixed(1)+" mm usable"
       $("hint").textContent="Custom placement · Find alternatives or plan this goal."
       $("ringKey").textContent="Goal"
-      remember(values)
+      if(!temporary)remember(values)
     }catch(err){
       if(revision===version){state=null;status("error",err.message)}
     }
@@ -610,6 +731,7 @@ async function updateScene(){
 }
 function switchSource(on){
   custom=on
+  beforeExample=null
   clearPlans()
   state=null
   model.visible=false
@@ -618,6 +740,7 @@ function switchSource(on){
   $("custom").setAttribute("aria-checked",on)
   $("cylinderPanel").hidden=$("cylinderTab").hidden=!on
   $("batch").hidden=$("diagram").hidden=$("setup").hidden=true
+  $("material").hidden=$("fitWarning").hidden=true
   $("editor").hidden=!on
   $("facts").replaceChildren()
   $("report").textContent=""
@@ -635,7 +758,17 @@ function switchSource(on){
     useMeasured=false
   }
 }
-$("restore").onclick=()=>setControls(measured||defaults)
+$("restore").onclick=()=>{
+  const original=beforeExample||measured||defaults
+  beforeExample=null
+  $("restore").textContent=measured?"Use last mocap":"Reset"
+  setControls(original)
+}
+$("example").onclick=()=>{
+  beforeExample??=state?.custom||saved.values||defaults
+  $("restore").textContent="Restore"
+  setControls({...defaults,center:[63.4,19.5,-72.2],yaw:152,elevation:14})
+}
 $("custom").onclick=()=>switchSource(!custom)
 if(new URLSearchParams(location.search).has("custom")){
   history.replaceState(null,"",location.pathname)

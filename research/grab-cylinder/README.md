@@ -80,6 +80,77 @@ predicted values in the table. **Save plans** downloads the preview JSON.
 The 20 Hz viewer samples predictions made at 240 Hz. These simulations do
 not estimate the physical arm's current plasticity or certify a grasp.
 
+### Six-tendon optimization and feedback
+
+For a reproducible example, choose **Custom**, **R20 example**, **Deployed VFP**
+and **Optimize** at 100% speed. Select a row, switch to **From tip** and
+press **Test MPC**. Switch between **Planned**, **Fixed targets** and **MPC**
+at the same time on the scrubber. **Optimize** explores the placement freely.
+**Adjust goal → Optimize goal** targets the selected winding, position and
+directed angle. Check the achieved values and any warnings. Partial attempts
+remain available. All three modes operate locally with motors disabled.
+
+The R20 example is synthetic. Its center is (63.4, 19.5, −72.2) mm, with
+azimuth 152°, elevation 14°, length 180 mm, radius 20 mm, side pair 29.5 mm
+from the mount and tip marker 8 mm past the face. **Restore** returns to
+the previous cylinder. The selector lists fits
+installed locally. Deployed VFP is the reference on Kole. The L2 profile
+was calibrated on small bends and extrapolates during a wrap. Changing the
+model discards the old plans. **Same targets** shows how the selected
+commands performed under the other available fits.
+
+1. [Global search and optimization](trajectory.py) start with the quick
+   families and 72 additional sweeps in both directions. At full speed on
+   a marked cylinder this gives 216 seeds plus eight generations of 72
+   variations. The solver branches a preloaded arm with its material
+   history intact. It keeps multiple parents by measured winding, contact
+   side, route and length-weighted final shape distance. This finite search
+   cannot establish that a missing approach is impossible.
+2. Six independent pull-only tensions vary at each approach, closure and
+   release knot. Opposing guides can be co-activated. Knot times are fixed
+   within a family. The hold stays flat and the last knots return to preload.
+   Travel, rate and tension checks apply after quantization. Scores favor
+   sustained arc and loaded links, penalize gaps, abrupt changes in tension
+   rate and small marker margins, and optionally reward a goal match.
+   Early screening samples at 60 Hz. The finalists are checked at the full
+   240 Hz integration rate, including release and ±1% friction replays.
+   If the leading plan wraps in all installed fits but fails to release,
+   the solver tests 30 opposing release pulses without changing the grasp.
+   A replacement must pass clearance, limits and release on every fit and
+   the selected model's friction checks.
+3. [Receding-horizon control](mpc.py) runs on an independent simulated arm.
+   Both tests share a seeded initial bend, +0.75% friction, actuator gain
+   error, drift, noise and the same [tension feedback](batch.py). **Fixed
+   targets** keeps the plan. **MPC** fits the initial shape from the chosen
+   delayed, noisy markers and maintains nine histories at three curvature
+   scales and three friction values. Measured tension propagates each
+   history. Recent marker residuals select the estimate. Every 200 ms,
+   the controller predicts up to 800 ms, compares a shifted plan with
+   bounded pulses on each motor, and commits only the next interval.
+   It tracks predicted link positions and penalizes loss of hold contacts.
+   The execution arm's hidden state and contact forces never enter feedback.
+   If every prediction fails, the simulation logs that event and continues
+   the previous targets to retain the failure case.
+
+Use the same seed to compare marker subsets. Scoring always measures the RMS
+3D tracking error over the whole motion at the four simulated marker sites,
+including the sites withheld from feedback. The estimates assume link-end
+markers with ideal registration. This test omits occlusion, clip interference,
+dropouts and unknown marker offsets. A lower RMS can still accompany fewer
+contacts. **Wrap** requires over 180° between the outermost loaded links and
+at least three loaded links throughout one second. Check the gap between
+loaded links too. The model allows unloaded sections inside that arc.
+Guard margin measures spare clearance from the conservative marker bounds.
+The release check requires a clear, settled arm at preload and allows
+residual curvature.
+
+**Save plans** includes the selected fit, 60 Hz knot ticks, absolute guide
+tensions in N for optimized plans and the latest paired test for each
+tested row. Replays include 20 Hz geometry, 60 Hz guide targets, measured
+tensions, issued motor steps, per-update residuals and solve times. The
+simulation clock pauses for solves. The browser performs no real-time
+scheduling. These previews cannot be used to start a physical batch.
+
 ## Physical collection · Work in progress
 
 Run the simulated rehearsal without connecting to any devices. For live use,
