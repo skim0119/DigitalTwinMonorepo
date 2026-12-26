@@ -16,10 +16,12 @@ ROOT = HERE.parents[1]
 SOURCES = """
 twin_compute.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
 rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py
-dynamics.cpp contact.hpp marker_clearance.hpp
 """.split()
-SHARED = """
-numeric-rigidlink/solvers/vfp.cpp numeric-rigidlink/solvers/vfp.py
+SOLVER = ["numeric-rigidlink/"+name for name in """
+simulation.py environment.py scene.py solvers/vfp.py solvers/newton_vfp.py
+solvers/vfp_material.py solvers/cylinder_contact.py spirob/config.py configs/newton-vfp.json
+""".split()]
+SHARED = SOLVER + """
 numeric-rigidlink/assets/taper_arm_geometry_joint.csv
 numeric-rigidlink/configs/vfp.json data/digital-twin/models/vfp.bin
 digital-twin/settings.json experiment-runner/experiment_runner/config.ini pins.json
@@ -67,11 +69,14 @@ def simulate(operation, cfg, geom, workers, progress, **options):
 # The installed image supplies Python, the numerical solver and deployed fit.
 # All request files, including optional fit overlays, exist only in tmpfs.
 BOOT = """
-import json, sys, runpy
+import json, sys, runpy, shutil, warp as wp
+wp.config.enable_backward=False
 from pathlib import Path
 root = Path('/tmp/study')
 root.mkdir()
-for name in ('numeric-rigidlink', 'digital-twin', 'experiment-runner', 'pins.json'):
+shutil.copytree('/repo/numeric-rigidlink',root/'numeric-rigidlink',
+    ignore=shutil.ignore_patterns('research','__pycache__','.venv','.git','output'), symlinks=True)
+for name in ('digital-twin', 'experiment-runner', 'pins.json'):
     (root/name).symlink_to(Path('/repo')/name)
 (root/'data').mkdir()
 (root/'data/digital-twin').symlink_to('/repo/data/digital-twin')
@@ -86,7 +91,7 @@ COMMAND = """
 image=$(docker inspect -f '{{.Image}}' digital-twin-twin-1) || exit 1
 exec docker run --rm -i --network none --read-only --cap-drop ALL \
   --user "$(id -u):$(id -g)" --tmpfs /tmp:exec,size=512m -e HOME=/tmp \
-  -e OPENBLAS_NUM_THREADS=1 --volumes-from digital-twin-twin-1:ro \
+  --gpus device=1 -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 --volumes-from digital-twin-twin-1:ro \
   --entrypoint python "$image" -Bu -c """ + shlex.quote(BOOT)
 
 
@@ -106,6 +111,7 @@ def remote(host, request=None, progress=lambda message: None):
         str((HERE / name).relative_to(ROOT)): (HERE / name).read_text()
         for name in SOURCES
     }
+    files.update({name:(ROOT/name).read_text() for name in SOLVER})
     # Validate the frozen calibration before including it in the worker.
     fits = preview.fits()
     for fit in fits:
@@ -329,9 +335,10 @@ def worker():
         raise ValueError("Material options differ")
     for fit in job["fits"]:
         plant.parameters(fit)
-    plant.native()
     if job["request"] is None:
         return dict(fits=job["fits"])
+    # A worker owns a single CUDA stream. Capture and replay on one thread.
+    job["request"]["workers"] = 1
     return simulate(**job["request"], progress=lambda message: emit(progress=message))
 
 

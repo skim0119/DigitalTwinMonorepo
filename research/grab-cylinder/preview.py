@@ -286,8 +286,9 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
                     frames=frames(sim["poses"], trial),
                 ),
             )
-        except (ValueError, RuntimeError, FloatingPointError):
-            return "simulation errors"
+        except (ValueError, RuntimeError, FloatingPointError) as exc:
+            detail = str(exc).partition("\n")[0][:120] or type(exc).__name__
+            return f"simulation errors ({detail})"
 
     batch = list(routes(yaw, cfg["speed"], rng, tip_yaw, vertical=upright(axis)))
     if shard:

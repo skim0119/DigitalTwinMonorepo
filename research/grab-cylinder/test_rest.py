@@ -16,6 +16,18 @@ from instrumentation import Plant
 
 @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
 class RestTest(unittest.TestCase):
+    def test_curved_fork_replays_across_graph_boundaries(self):
+        arm = Arm(case())
+        arm.reset_curved(np.full((19, 3), 0.001))
+        commands = np.linspace(0, 1, 99)[:, None] * np.arange(6)
+        expected = arm.fork().advance(commands)
+        arm.advance(commands[:33])
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(arm.fork().advance, commands[33:]) for _ in range(2)]
+            for future in futures:
+                for actual, full in zip(future.result(), expected, strict=True):
+                    np.testing.assert_allclose(actual, full[33:], atol=1e-7)
+
     def test_rest_requires_idle_motion_and_clearance(self):
         arm = Arm(case())
         sim = rollout(arm, idle(1))
@@ -45,13 +57,14 @@ class RestTest(unittest.TestCase):
         prior = rollout(arm, history)
         info = rest_info(prior, arm.hz)
         self.assertGreater(np.linalg.norm(info["markers_mm"][-1][:2]), 50)
-        before = arm.state.raw
+        before = tuple(x.copy() for x in arm.state)
         failed = rollout(arm.fork(), Move(1, PLANS[1]).commands())
         self.assertFalse(assess(target, failed, arm.hz, 1)["success"])
         with ThreadPoolExecutor(max_workers=4) as pool:
             self.assertIsNone(solve([arm], info, 1, pool, rounds=0))
             solution = solve([arm], info, 1, pool)
-        self.assertEqual(arm.state.raw, before)
+        for field, expected in zip(arm.state, before, strict=True):
+            np.testing.assert_array_equal(field, expected)
         self.assertIsNotNone(solution)
         second = Move(**solution["move"])
         self.assertIsNotNone(second.clear)

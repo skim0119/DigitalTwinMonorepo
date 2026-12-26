@@ -10,8 +10,32 @@ from scipy.spatial.transform import Rotation
 
 import marker_mount as mount
 import cylinder_r20
-from plant import RADII, native
+from plant import RADII
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
 import rig
+
+
+@lru_cache
+def native():
+    with TemporaryDirectory() as folder:
+        out = Path(folder) / "markers.so"
+        subprocess.run(
+            [
+                "c++",
+                "-std=c++17",
+                "-O3",
+                "-ffp-contract=off",
+                "-shared",
+                "-fPIC",
+                "-x", "c++", str(Path(__file__).with_name("marker_clearance.hpp")),
+                "-o",
+                str(out),
+            ],
+            check=True,
+        )
+        return ct.CDLL(str(out))
 
 
 def cover(i, kit):

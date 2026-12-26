@@ -13,45 +13,33 @@ from repertoire import Repertoire
 from task import ZONES, decode, evaluate
 from target import ROOT, read_target, sample
 from rest_demo import replay
-from plant import Arm
 from environment import scene_data
 from instrumentation import Plant
-from rotations import rotate
-from solvers.vfp import VFP
+from solvers.newton_vfp import NewtonVFP
+from solvers.vfp import GUIDES
+from environment import colliders
 from spirob.config import load_config
 from spirob.paths import CONFIGS
 
 WINDING = {1: "Counterclockwise", -1: "Clockwise"}
 
 
-class ContactArm(VFP):
-    """Feed the study integrator through the twin's virtual motor and mocap stack."""
+class ContactArm(NewtonVFP):
+    """Drive the shared twin with the virtual motor's already ramped loads."""
 
     def __init__(self, target):
-        self.engine = Arm(target)
-        super().__init__(load_config(CONFIGS / "vfp.json"))
+        super().__init__(load_config(CONFIGS / "newton-vfp.json"), colliders([target]))
 
     def reset(self):
         super().reset()
-        self.engine.reset()
-        self.previous = np.zeros(6)
         self.normal = np.zeros(20)
         self.frame = 0
 
     def advance_frame(self):
-        ramp = (
-            self.previous
-            + (self.applied_tensions - self.previous) * np.arange(1, 5)[:, None] / 4
-        )
-        poses, loads = self.engine.advance(ramp, stride=4)
-        self.ends[:] = poses[0]
-        self.normal = loads[0]
-        self.previous = self.applied_tensions.copy()
+        self.integrate(self.applied_tensions[GUIDES], self.frame_dt)
+        self.normal = self.cylinder.forces.numpy()[:, 0].copy()
         self.frame += 1
         self.sim_time = self.frame / FPS
-        q = self.state_0.body_q.numpy()
-        q[:] = self.ends
-        q[:, :3] -= rotate(self.ends[:, 3:], self.offset)
 
 
 def prepare(archive, motor):

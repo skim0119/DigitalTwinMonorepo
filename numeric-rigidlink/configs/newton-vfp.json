@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "solver": {"name": "newton_vfp", "substeps": 32, "device": "cpu"},
+  "solver": {"name": "newton_vfp", "substeps": 4, "device": "cpu"},
   "fit": {
     "status": "vfp_fit",
     "fitted_on": "2026-12-20",

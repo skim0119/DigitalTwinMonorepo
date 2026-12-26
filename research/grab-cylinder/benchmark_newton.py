@@ -9,23 +9,17 @@ import warp as wp
 import plant
 import policy
 from opposite import case, PLANS
-from target import sample
-from environment import colliders
-from simulation import build_simulation
-from spirob.config import load_config
-from spirob.paths import CONFIGS
+from target import ROOT, sample
 
 
-def compare(robot, target, sign, contact):
+def compare(archive, device, target, sign, contact):
     steps, _ = policy.schedule(PLANS[sign], unwind=True)
     commands = policy.inputs(steps, policy.MOTOR, 240)
-    ref = plant.Arm(target, stiffness=20000 if contact else 0)
-    baseline, _ = ref.advance(commands, stride=4)
-    robot.reset()
-    predicted = np.empty_like(baseline)
-    for pose, row in zip(predicted, commands[3::4], strict=True):
-        robot.integrate(row[plant.GUIDES], 1 / 60)
-        pose[:] = robot.ends
+    key = f"{target.radius_mm if contact else 0}_{sign}"
+    np.testing.assert_array_equal(commands, archive[key + "_commands"])
+    baseline = archive[key]
+    arm = plant.Arm(target, device=device, stiffness=20000 if contact else 0)
+    predicted, loads = arm.advance(commands, stride=4)
     error = np.linalg.norm(predicted[:, :, :3] - baseline[:, :, :3], axis=2) * 1000
     rms = float(np.sqrt(np.mean(error**2)))
     tip = float(np.percentile(error[:, -1], 95))
@@ -34,7 +28,10 @@ def compare(robot, target, sign, contact):
     if contact:
         frames = []
         for name, poses in (("cpp", baseline), ("newton", predicted)):
-            gap = ref.surface(poses)[:, :, 6].min(axis=1) * 1000
+            gaps = (
+                archive[key + "_gap"] if name == "cpp" else arm.surface(poses)[:, :, 6]
+            )
+            gap = gaps.min(axis=1) * 1000
             hits = np.flatnonzero(gap <= 0)
             interval = [int(hits[0]), int(hits[-1])] if hits.size else None
             result[name] = dict(contact_frames=interval, min_gap_mm=float(gap.min()))
@@ -55,16 +52,15 @@ def horizontal():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument(
+        "--reference", default=ROOT / "data/grab-cylinder/reference-17a748e.npz"
+    )
     args = parser.parse_args()
-    cfg = load_config(CONFIGS / "newton-vfp.json")
-    cfg["solver"]["device"] = args.device
+    archive = np.load(args.reference)
     passed = True
     for target, contact in ((case(), False), (case(), True), (horizontal(), True)):
-        robot = build_simulation(
-            cfg, scene_objects=colliders([target]) if contact else ()
-        )
         for sign in PLANS:
-            result = compare(robot, target, sign, contact)
+            result = compare(archive, args.device, target, sign, contact)
             print(json.dumps(result, allow_nan=False), flush=True)
             passed &= result["passed"]
     return 0 if passed else 1

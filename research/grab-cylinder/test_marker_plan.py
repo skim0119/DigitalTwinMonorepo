@@ -247,7 +247,7 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(next(instructions(self.geom, self.geom))[2], "Vertical")
 
     def test_pair_clearance_includes_ball_separation(self):
-        from plant import native
+        from marker_plan import native
 
         solve(self.poses, self.geom, self.cfg)
         a = np.array([[0.0, 0.0, 0.0, 1.5]])

@@ -155,7 +155,7 @@ def _geometry(kind, size, radius, height, payload, scale, proxy):
 
 
 def colliders(assets):
-    return tuple(SceneObject(a.name, a.install) for a in assets if a.contact)
+    return tuple(SceneObject(a.name, a.install, a) for a in assets if a.contact)
 
 
 def scene_data(assets):

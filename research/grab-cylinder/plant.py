@@ -1,17 +1,22 @@
 """One streaming study arm. No network or hardware interfaces."""
 
-import ctypes as ct
-from copy import copy
 from functools import lru_cache
+import threading
+import os
+import warp as wp
+from scipy.spatial.transform import Rotation
+from copy import copy
 from hashlib import sha256
 import json
-from pathlib import Path
-import subprocess
-from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from target import ROOT, axis
+from target import ROOT
+from environment import colliders
+from simulation import build_simulation
+from spirob.config import load_config
+from solvers.cylinder_contact import surfaces
+from rotations import rotate
 from solvers.vfp import COEFFICIENTS, GUIDES
 from spirob.geometry import read_link_geometry, MAX_TENDON_FORCE_N
 from spirob.paths import CONFIGS
@@ -86,73 +91,119 @@ def parameters(fit):
     return m, p, x
 
 
-@lru_cache
-def native():
-    with TemporaryDirectory() as folder:
-        out = Path(folder) / "dynamics.so"
-        subprocess.run(
-            [
-                "c++",
-                "-std=c++17",
-                "-O3",
-                "-ffp-contract=off",
-                "-shared",
-                "-fPIC",
-                str(Path(__file__).with_name("dynamics.cpp")),
-                "-o",
-                str(out),
-            ],
-            check=True,
-        )
-        lib = ct.CDLL(str(out))
-    lib.system_bytes.restype = ct.c_size_t
-    lib.start.argtypes = [ct.c_void_p] * 2
-    lib.rest_curvature.argtypes = [ct.c_void_p] * 2
-    lib.rest_curvature.restype = None
-    lib.step.argtypes = (
-        [ct.c_void_p] * 6
-        + [ct.c_int, ct.c_int, ct.c_double, ct.c_int]
-        + [ct.c_void_p] * 2
+# Solver scratch is thread-local. Branches share only immutable snapshots.
+_local = threading.local()
+_build_lock = threading.RLock()
+
+
+class Replay:
+    """Fixed buffers keep captured CPU and CUDA operations independent of trial length."""
+
+    size = 32
+
+    def __init__(self, robot, dt):
+        self.inputs = wp.empty((self.size, 6), dtype=float)
+        self.poses = wp.empty((self.size, 20), dtype=wp.transform)
+        self.loads = wp.empty((self.size, 20), dtype=wp.vec3)
+        # Warm lazy allocations, then restore the snapshot in Arm.advance.
+        robot.step(dt)
+        robot.step(dt)
+        with wp.ScopedCapture(device=robot.device, force_module_load=False) as capture:
+            for i in range(self.size):
+                wp.copy(robot.load, self.inputs, src_offset=i * 6, count=6)
+                robot.step(dt)
+                wp.copy(self.poses, robot.state_0.body_q, dest_offset=i * 20, count=20)
+                wp.copy(self.loads, robot.cylinder.forces, dest_offset=i * 20, count=20)
+        self.graph = capture.graph
+
+    def play(self, robot, f, dt):
+        n = len(f)
+        p = np.empty((n, 20, 7))
+        loads = np.empty((n, 20))
+        full = n - n % self.size
+        for i in range(0, full, self.size):
+            self.inputs.assign(f[i : i + self.size])
+            # CPU graph replay calls native code and does not record new
+            # launches. Other branches can replay on independent buffers.
+            if robot.device.is_cpu:
+                _build_lock.release()
+                try:
+                    wp.capture_launch(self.graph)
+                finally:
+                    _build_lock.acquire()
+            else:
+                wp.capture_launch(self.graph)
+            p[i : i + self.size] = self.poses.numpy()
+            loads[i : i + self.size] = self.loads.numpy()[:, :, 0]
+        for i in range(full, n):
+            robot.load.assign(f[i])
+            robot.step(dt)
+            p[i] = robot.state_0.body_q.numpy()
+            loads[i] = robot.cylinder.forces.numpy()[:, 0]
+        return p, loads
+
+
+def engine(arm):
+    key = (arm.target, arm.fit, arm.dynamic, arm.stiffness, arm.device)
+    if getattr(_local, "key", None) != key:
+        with _build_lock, wp.ScopedDevice(arm.device):
+            cfg = load_config(CONFIGS / "newton-vfp.json")
+            cfg["solver"]["device"] = arm.device
+            robot = build_simulation(cfg, scene_objects=colliders([arm.target]))
+            m, p, x = parameters(arm.fit)
+            robot.coeffs.assign(np.r_[m, p].astype(np.float32))
+            robot.extra.assign(x.astype(np.float32))
+            robot.dynamic = arm.dynamic
+            robot.cylinder.stiffness = arm.stiffness
+            _local.robot = robot
+            _local.key = key
+    return _local.robot
+
+
+def fields(robot):
+    return (
+        robot.state_0.joint_q,
+        robot.state_0.joint_qd,
+        robot.ref,
+        robot.history,
+        robot.held,
     )
-    lib.gaps.argtypes = [ct.c_void_p] * 3 + [ct.c_int, ct.c_void_p]
-    lib.gaps.restype = None
-    lib.start.restype = lib.step.restype = None
-    return lib
 
 
 class Arm:
-    def __init__(self, target, *, fit="vfp", hz=240, dynamic=True, stiffness=20000.0):
-        self.lib = native()
-        self.params = parameters(fit)
+    def __init__(
+        self, target, *, fit="vfp", hz=240, dynamic=True, stiffness=20000.0, device=None
+    ):
         self.target = target
-        self.cyl = np.r_[
-            target.position,
-            axis(target),
-            target.radius_mm / 1000,
-            target.height_mm / 2000,
-            target.friction,
-            stiffness,
-            RADII,
-        ]
-        self.hz, self.dynamic = hz, dynamic
-        self.state = ct.create_string_buffer(self.lib.system_bytes())
+        self.device = device or os.environ.get("SPIROB_PLANNER_DEVICE", "cpu")
+        self.fit = fit
+        self.hz = hz
+        self.dynamic = dynamic
+        self.stiffness = float(stiffness)
+        if not target.contact or hz <= 0 or not np.isfinite(stiffness) or stiffness < 0:
+            raise ValueError(
+                "Expected a contact cylinder, positive rate and nonnegative stiffness"
+            )
         self.reset()
 
     def reset(self):
-        self.lib.start(self.state, np.zeros(6).ctypes.data_as(ct.c_void_p))
+        self.reset_curved(np.zeros((19, 3)))
 
     def reset_curved(self, local_rotations):
-        a = np.ascontiguousarray(local_rotations, dtype="d")
-        if a.shape != (len(LENGTHS) - 1, 3) or not np.isfinite(a).all():
+        a = np.asarray(local_rotations, dtype=float)
+        if a.shape != (19, 3) or not np.isfinite(a).all():
             raise ValueError("Expected one local rotation vector per joint")
-        self.reset()
-        self.lib.rest_curvature(self.state, a.ctypes.data_as(ct.c_void_p))
+        q = Rotation.from_rotvec(a).as_quat().astype(np.float32)
+        self.state = (
+            q.ravel(),
+            np.zeros(57, np.float32),
+            q,
+            np.zeros((19, 7, 3), np.float32),
+            np.zeros((19, 6), np.float32),
+        )
 
     def fork(self):
-        """Branch a prediction without changing this arm. System owns no pointers."""
-        branch = copy(self)
-        branch.state = ct.create_string_buffer(self.state.raw, len(self.state))
-        return branch
+        return copy(self)
 
     def advance(self, forces, stride=1):
         f = np.asarray(forces, dtype=float)
@@ -167,36 +218,44 @@ class Arm:
             raise ValueError(
                 "Expected complete frames of six valid tendon tensions in N"
             )
-        guides = np.ascontiguousarray(f[:, GUIDES])
-        n = len(f) // stride
-        poses = np.empty((n, 20, 7))
-        normal = np.empty((n, 20))
-        self.lib.step(
-            *(p.ctypes.data for p in self.params),
-            self.state,
-            self.cyl.ctypes.data,
-            guides.ctypes.data,
-            n,
-            stride,
-            1 / self.hz,
-            self.dynamic,
-            poses.ctypes.data,
-            normal.ctypes.data,
-        )
-        if not np.isfinite(poses).all() or not np.isfinite(normal).all():
-            raise RuntimeError("Non-finite state")
-        return poses, normal
+        with _build_lock, wp.ScopedDevice(self.device):
+            robot = engine(self)
+            dt = 1 / self.hz
+            key = (id(robot.state_0), dt)
+            if key not in robot.graphs:
+                robot.graphs[key] = Replay(robot, dt)
+            for dest, src in zip(fields(robot), self.state, strict=True):
+                dest.assign(src)
+            robot.fk()
+            poses, loads = robot.graphs[key].play(
+                robot, np.ascontiguousarray(f[:, GUIDES], dtype=np.float32), dt
+            )
+            p = poses[stride - 1 :: stride]
+            p[:, :, 3:] /= np.linalg.norm(p[:, :, 3:], axis=2, keepdims=True)
+            p[:, :, :3] = np.cumsum(rotate(p[:, :, 3:], 2 * robot.offset), axis=1)
+            normal = loads[stride - 1 :: stride]
+            if not np.isfinite(p).all() or not np.isfinite(normal).all():
+                raise RuntimeError("Non-finite Newton VFP state")
+            self.state = tuple(x.numpy().copy() for x in fields(robot))
+            return p, normal
 
     def surface(self, poses):
-        p = np.ascontiguousarray(poses, dtype="d")
+        p = np.ascontiguousarray(poses, dtype=np.float32)
         if p.shape[1:] != (20, 7):
             raise ValueError("Expected world endpoint poses")
-        hits = np.empty_like(p)
-        self.lib.gaps(
-            self.params[0].ctypes.data,
-            self.cyl.ctypes.data,
-            p.ctypes.data,
-            len(p),
-            hits.ctypes.data,
-        )
-        return hits
+        with _build_lock, wp.ScopedDevice(self.device):
+            robot = engine(self)
+            c = robot.cylinder
+            result = wp.empty(p.shape, dtype=float)
+            wp.launch(
+                surfaces,
+                p.shape[:2],
+                inputs=[
+                    wp.array(p, dtype=wp.transform),
+                    c.radii,
+                    robot.coeffs,
+                    *c.params,
+                    result,
+                ],
+            )
+            return result.numpy().astype(float)

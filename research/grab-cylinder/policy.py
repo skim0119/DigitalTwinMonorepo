@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import numpy as np
-from plant import Arm, RADII, native
+from plant import Arm, RADII
 from target import ROOT
 from spirob.data import NEWTONS_PER_KGF
 from spirob.geometry import MAX_TENDON_FORCE_N
@@ -239,7 +239,6 @@ def passed(stats):
 def search(target, *, seed=9, workers=6, slow=False, fit="vfp", iterations=7):
     """Cross-entropy search over a wind-up, approach and closing vector."""
     rng = np.random.default_rng(seed)
-    native()
     az = np.degrees(np.arctan2(*target.position[1::-1]))
     mean = np.array([[16, az], [30, az], [40, az]])
     sd = np.array([[10, 32], [9, 24], [7, 32]])

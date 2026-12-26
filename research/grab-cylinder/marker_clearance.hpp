@@ -1,3 +1,33 @@
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+using namespace std;
+struct V {
+  double x, y, z;
+  V operator+(V a) const { return {x + a.x, y + a.y, z + a.z}; }
+  V operator-(V a) const { return {x - a.x, y - a.y, z - a.z}; }
+  V operator*(double s) const { return {x * s, y * s, z * s}; }
+  double dot(V a) const { return x * a.x + y * a.y + z * a.z; }
+  V cross(V a) const {
+    return {y * a.z - z * a.y, z * a.x - x * a.z, x * a.y - y * a.x};
+  }
+  double norm() const { return sqrt(dot(*this)); }
+  double bend() const { return sqrt(x * x + y * y); }
+};
+struct Q {
+  V v;
+  double w;
+  Q inv() const { return {v * (-1), w}; }
+  Q operator*(Q p) const {
+    return {p.v * w + v * p.w + v.cross(p.v), w * p.w - v.dot(p.v)};
+  }
+  V rot(V p) const {
+    V a = v.cross(p);
+    return p + (a * w + v.cross(a)) * 2;
+  }
+};
+constexpr int N = 19;
+struct Pose { V p; Q q; };
 // Offline accessory screening only. Pose translations come from the twin in m.
 // Clip sphere covers and obstacle dimensions below use mm.
 struct Ball {
@@ -62,7 +92,7 @@ extern "C" double mount_gap(const Pose *poses, int frames, int link,
         double r = target[8 + j], reach = 1.16 * r + best + b.r;
         if (d.dot(d) >= reach * reach)
           continue;
-        // Supporting planes of the four-ring hull in contact.hpp. The maximum
+        // Supporting planes of the four-ring hull in cylinder_contact.py. The maximum
         // plane distance is a lower bound on external Euclidean distance.
         double gap = clip_gap(d, up[j], r, .58 * r, best + b.r);
         if (gap >= best + b.r)

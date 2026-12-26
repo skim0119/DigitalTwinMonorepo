@@ -413,8 +413,9 @@ viewer. Standard deployment removes the study override.
 
 ## Collect one cylinder
 
-Use Python 3.11, the [numerical dependencies](../../numeric-rigidlink/requirements.txt),
-C++17 and the [provisioned VFP fit](../../digital-twin/README.md#switch-arm-models).
+Use Python 3.11, the [numerical dependencies](../../numeric-rigidlink/requirements.txt)
+and the [provisioned VFP fit](../../digital-twin/README.md#switch-arm-models).
+The optional marker clip screening tool still requires C++17.
 Run from the repository root. Only the Gymnasium interface needs the extra
 package in [requirements.txt](requirements.txt).
 
@@ -622,15 +623,19 @@ The spacing test is a proxy. The solver does not resolve self-collisions.
 The reported forces come from the contact solve, independently of tendon
 tensions. No contact force has been measured.
 
-[dynamics.cpp](dynamics.cpp) retains the VFP memory, plastic flow, tendon
-routing and joint friction update. [contact.hpp](contact.hpp) adds a
-linearized backward Euler inertia solve and projected unilateral contact with
+[Newton VFP](../../numeric-rigidlink/solvers/newton_vfp.py) supplies the
+same dynamics to the planner and the digital twin. The [Warp material
+update](../../numeric-rigidlink/solvers/vfp_material.py) tracks plastic flow,
+relaxation, tendon routing and joint friction. The [cylinder solver](../../numeric-rigidlink/solvers/cylinder_contact.py)
+uses Newton's mass factor to solve projected unilateral contact with
 Coulomb friction. It uses effective link weights and cylindrical inertia,
 the convex envelope of the printed link rings, flat cylinder ends and one
 contact per link. The numerical normal stiffness is 20 kN/m and the example
 surface friction coefficient is 0.4. Both need physical calibration.
-The stock free-space VFP preset is unchanged. The study tests agreement with
-it by disabling inertia and contact.
+The local planner defaults to CPU. Set `SPIROB_PLANNER_DEVICE=cuda:0`
+to use a compatible local GPU. The remote worker on kole uses a single
+CUDA stream and serializes candidate evaluation. Branches restore joint
+positions, velocities, plastic references, friction and routing history.
 
 The live case uses the December 20 final-transfer fit provisioned on Kole.
 Two optional sensitivity checks require separate private files locally.

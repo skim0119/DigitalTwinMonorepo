@@ -5,7 +5,9 @@ import newton
 import numpy as np
 import warp as wp
 
+from rotations import rotate
 from scene import register_objects
+from solvers.cylinder_contact import CylinderContact, correct, diagonal
 from solvers.implicit import resolve_static_contact_points
 from solvers.vfp import VFP, vector
 from solvers.vfp_material import prepare, finish
@@ -28,7 +30,9 @@ class NewtonVFP(VFP):
     def __init__(self, config, scene_objects=()):
         self.load_fit(config)
         self.device = wp.get_device(config["solver"]["device"])
-        self.substeps = config["solver"].get("substeps", 32)
+        self.dynamic = config["solver"]["name"] != "vfp"
+        self.supports_contact = self.dynamic
+        self.substeps = config["solver"].get("substeps", 4)
         with wp.ScopedDevice(self.device):
             self.build(tuple(scene_objects))
             self.reset()
@@ -69,6 +73,11 @@ class NewtonVFP(VFP):
             joints.append(joint)
         b.add_articulation(joints)
         self.scene_handles = register_objects(b, objects)
+        self.cylinder = None
+        if len(objects) == 1 and getattr(objects[0].asset, "kind", None) == "Cylinder":
+            self.cylinder = CylinderContact(objects[0].asset, self.radii)
+        elif objects:
+            self.substeps = max(32, self.substeps)
         m = self.model = b.finalize()
         self.state_0, self.state_1 = m.state(), m.state()
         self.control = m.control()
@@ -88,6 +97,10 @@ class NewtonVFP(VFP):
             m.shape_material_kd.fill_(0.2)
             m.shape_material_kf.fill_(40.0)
         self.coeffs = wp.array(np.r_[self.model_data, self.settings], dtype=float)
+        self.extra = wp.zeros(13, dtype=float)
+        self.held = wp.zeros((19, 6), dtype=float)
+        lengths = np.cumsum(self.segment_lengths[1:19])
+        self.profile = wp.array(np.r_[0.0, lengths / lengths[-1]], dtype=float)
         self.ref = wp.empty(19, dtype=wp.quat)
         self.history = wp.zeros((19, 7), dtype=wp.vec3)
         self.load = wp.zeros(6, dtype=float)
@@ -99,6 +112,9 @@ class NewtonVFP(VFP):
         self.previous = vector(forces, (6,)).copy()
         self.ref.assign(q.astype(np.float32))
         self.history.zero_()
+        self.held.zero_()
+        if self.cylinder:
+            self.cylinder.forces.zero_()
         self.state_0.joint_q.assign(q.ravel().astype(np.float32))
         self.state_0.joint_qd.zero_()
         self.fk()
@@ -124,10 +140,14 @@ class NewtonVFP(VFP):
                 self.history,
                 self.control.joint_f,
                 self.solver.joint_armature_effective,
+                self.extra,
+                self.held,
+                self.profile,
+                self.dynamic,
             ],
             device=self.device,
         )
-        if self.contacts is not None:
+        if self.contacts is not None and not self.cylinder:
             c = self.contacts
             self.collision_pipeline.collide(s, c)
             wp.launch(
@@ -147,7 +167,25 @@ class NewtonVFP(VFP):
                 ],
                 device=self.device,
             )
-        self.solver.step(s, out, self.control, self.contacts, dt)
+        if self.dynamic:
+            self.solver.step(
+                s, out, self.control, None if self.cylinder else self.contacts, dt
+            )
+        else:
+            wp.copy(out.joint_qd, self.control.joint_f)
+            if self.cylinder and self.cylinder.stiffness:
+                self.solver.L.zero_()
+                wp.launch(
+                    diagonal,
+                    57,
+                    inputs=[self.solver.joint_armature_effective, self.solver.L],
+                )
+        if self.cylinder and self.cylinder.stiffness:
+            self.cylinder.solve(s, out, self.coeffs, self.solver.L, dt, self.dynamic)
+        elif not self.dynamic:
+            wp.launch(
+                correct, 19, inputs=[s.joint_q, out.joint_qd, dt, out.joint_q, False]
+            )
         self.state_0, self.state_1 = out, s
         self.fk()
         wp.launch(
@@ -167,7 +205,9 @@ class NewtonVFP(VFP):
         forces = vector(forces, (6,))
         if not 0 <= delta <= 60:
             raise ValueError("Invalid VFP frame interval")
-        count = math.ceil(delta * 60 * self.substeps - 1.0e-10)
+        count = math.ceil(
+            delta * (60 * self.substeps) - (1.0e-10 if self.dynamic else 0.0)
+        )
         with wp.ScopedDevice(self.device):
             if (
                 self.device.is_cuda
@@ -198,8 +238,11 @@ class NewtonVFP(VFP):
                     )
                     self.step(delta / count)
             poses = self.state_0.body_q.numpy()[: self.n]
-            self.ends[:, :3] = self.link_endpoints(poses)
             self.ends[:, 3:] = poses[:, 3:]
+            self.ends[:, 3:] /= np.linalg.norm(self.ends[:, 3:], axis=1, keepdims=True)
+            self.ends[:, :3] = np.cumsum(
+                rotate(self.ends[:, 3:], 2 * self.offset), axis=0
+            )
         self.previous = forces.copy()
         if not np.isfinite(self.ends).all():
             raise RuntimeError("Non-finite Newton VFP pose")

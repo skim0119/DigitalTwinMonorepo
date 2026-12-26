@@ -2,7 +2,7 @@
 
 import warp as wp
 
-# Offsets in the checksum-verified Model + Settings record in vfp.cpp.
+# Offsets in the checksum-verified December Model + Settings record.
 PARENT, CHILD, K = 59, 401, 743
 LEVER, FOLD, STOP, ASPECT, MEMORY = 800, 819, 838, 857, 876
 YIELD, RATE, POWER, INVTAU = 895, 952, 1009, 1028
@@ -82,6 +82,10 @@ def prepare(
     history: wp.array2d(dtype=wp.vec3),
     force: wp.array(dtype=float),
     armature: wp.array(dtype=float),
+    extra: wp.array(dtype=float),
+    held: wp.array2d(dtype=float),
+    profile: wp.array(dtype=float),
+    dynamic: bool,
 ):
     i = wp.tid()
     r = rotation(q, i)
@@ -99,14 +103,21 @@ def prepare(
         peak = wp.max(peak, f[t])
     u = wp.clamp((peak - c[START]) / (c[END] - c[START]), 0.0, 1.0)
     blend = u * u * (3.0 - 2.0 * u)
+    vfr = wp.clamp((peak - c[START] - extra[0]) / (c[END] - c[START]), 0.0, 1.0)
+    mu = vfr * vfr * (3.0 - 2.0 * vfr)
     compression = float(0.0)
     for t in range(6):
         offset = 18 * i + 3 * t
         child = vec(c, CHILD + offset)
         direction = wp.quat_rotate_inv(r, vec(c, PARENT + offset)) - child
-        pull = wp.normalize(direction) * (
-            f[t] * ((1.0 - blend) * c[LOW + t] + blend * c[HIGH + t])
+        excess = wp.max(0.0, f[t] - 0.980665)
+        width = extra[3] * excess
+        held[i, t] = wp.clamp(held[i, t], f[t] - width, f[t] + width)
+        gain_t = (1.0 - blend) * c[LOW + t] + blend * c[HIGH + t] * (
+            1.0 + extra[5] + extra[7 + t]
         )
+        loss_t = gain_t * (1.0 - blend) * (f[t] - held[i, t] + extra[4] * excess)
+        pull = wp.normalize(direction) * (f[t] * gain_t - profile[i] * loss_t)
         moment += wp.cross(child, pull)
         compression += pull[2]
     compression = wp.max(0.0, compression)
@@ -170,24 +181,32 @@ def prepare(
     a = wp.vec3(
         c[SPRING + 2 * i] / stiffness[0], c[SPRING + 2 * i + 1] / stiffness[1], 0.0
     )
+    a *= 1.0 + extra[1] * (1.0 - mu)
+    bound *= 1.0 + extra[2] * (1.0 - mu)
     trial = wp.cw_div(history[i, 4] + wp.cw_mul(a, net), wp.vec3(1.0) + a)
     trial *= wp.min(1.0, bound / wp.max(bend(trial), 1.0e-15))
-    cap = c[LEVER + i] * compression
+    cap = c[LEVER + i] * compression * (1.0 + extra[6])
     prev = history[i, 5]
     fx = cap * wp.where(prev[0] * net[0] > 0.0, c[SLIDE], 1.0)
     fy = cap * wp.where(prev[1] * net[1] > 0.0, c[SLIDE], 1.0)
     capped = wp.vec3(wp.clamp(net[0], -fx, fx), wp.clamp(net[1], -fy, fy), 0.0)
     history[i, 5] = net - capped
-    history[i, 4] = trial * (1.0 - blend) + capped * blend
+    history[i, 4] = trial * (1.0 - mu) + capped * mu
     # Newton BALL velocities use the parent frame. Use the diagonal of
     # R K R^T for the implicit mass and the full rotated velocity term.
     vel = wp.quat_rotate_inv(r, vec(qd, 3 * i))
     torque = wp.quat_rotate(r, net - history[i, 4] - wp.cw_mul(stiffness, vel) * dt)
+    if not dynamic:
+        torque = wp.cw_div(net - history[i, 4], stiffness) / dt
     for j in range(3):
         axis = wp.vec3(0.0)
         axis[j] = 1.0
         v = wp.quat_rotate_inv(r, axis)
-        armature[3 * i + j] = dt * dt * wp.dot(v, wp.cw_mul(stiffness, v))
+        armature[3 * i + j] = (
+            dt
+            * dt
+            * wp.where(dynamic, wp.dot(v, wp.cw_mul(stiffness, v)), stiffness[j])
+        )
         force[3 * i + j] = torque[j]
 
 

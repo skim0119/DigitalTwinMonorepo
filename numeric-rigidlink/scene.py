@@ -8,6 +8,7 @@ from dataclasses import dataclass
 class SceneObject:
     name: str
     add_to_builder: Callable
+    asset: object = None
 
 
 def register_objects(builder, objects):

@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 import itertools
 import json
 import numpy as np
-from plant import native
 from policy import run, FPS, MAPPING, MOTOR
 from target import ROOT, axis, sample, read_target
 from task import encode, decode, evaluate, transitions, ZONES, INDICES, BOUNDARIES
@@ -90,7 +89,6 @@ def choose_examples(winners):
 def collect(target, *, seed=842, rounds=5, batch=384, workers=6):
     if min(rounds, batch, workers) < 1:
         raise ValueError("Choose a positive round count, batch size and worker count")
-    native()
     rng = np.random.default_rng(seed)
     out = (
         ROOT
