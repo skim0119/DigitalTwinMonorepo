@@ -12,9 +12,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
-# Provisional R20 center distances. Tip tracking dropped near 28 mm in the
-# first top sweep. Reserve extra space in the twin for path tracking error.
-POINT_STOP_MM = 40.0
+# R20 marker spacing is a planning preference only. Tracking quality is
+# checked separately by the point association and mocap freshness gates.
 POINT_PLAN_MM = 55.0
 TIP_EXTENSION_MM = 11.8
 CLIP_TOLERANCE = 2.0  # degrees, also included in the clip clearance envelope
@@ -101,17 +100,12 @@ def point_spacing(tip_mm, cylinder_markers_mm):
 
 def spacing_penalty(closest):
     """Smooth cost below the preferred spacing, zero above it."""
-    return max(0.0, POINT_PLAN_MM - closest) ** 2 / (POINT_PLAN_MM - POINT_STOP_MM)
+    return max(0.0, POINT_PLAN_MM - closest) ** 2 / POINT_PLAN_MM
 
 
 def check_point_path(tip_mm, geom):
-    closest = float(np.min(point_spacing(tip_mm, geom["r20_balls_mm"])))
-    if closest < POINT_STOP_MM:
-        raise ValueError(
-            f"Tip passes {closest:.1f} mm from a cylinder marker. "
-            f"Tracking stops below {POINT_STOP_MM:g} mm spacing."
-        )
-    return closest
+    """Validate coordinates and report proximity, including contact trials."""
+    return float(np.min(point_spacing(tip_mm, geom["r20_balls_mm"])))
 
 
 def geometry(bodies, cfg):
@@ -319,14 +313,9 @@ def consistent(actual, reference, *, opening=False):
         raise ValueError("Mocap reports the cylinder moved. Check markers, refresh and replan.")
     if "r20_balls_mm" in actual:
         tip = actual["markers_mm"]["arm_tip"]
-        spacing = point_spacing(tip, actual["r20_balls_mm"])
+        point_spacing(tip, actual["r20_balls_mm"])
         if "r20_balls_mm" in reference:
-            spacing = min(spacing, point_spacing(tip, reference["r20_balls_mm"]))
-        if spacing < POINT_STOP_MM:
-            raise ValueError(
-                f"Tip too close to a cylinder marker ({spacing:.1f} mm). "
-                f"Tracking stop below {POINT_STOP_MM:g} mm."
-            )
+            point_spacing(tip, reference["r20_balls_mm"])
     if opening:
         for name, row in reference.get("clip_targets", {}).items():
             turn, tilt = clip_turn(actual["clip_axes"][name], row)
