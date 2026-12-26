@@ -3,6 +3,7 @@
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -14,13 +15,15 @@ import cylinder_r20 as r20
 import mpc
 import preview
 import rig
-import trajectory
+import twin_compute
 
 HERE = Path(__file__).parent
+PHYSICAL_OPTIMIZE = False
 THREE = rig.ROOT / "motion-board/node_modules/three"
 ASSETS = {
     "/": (HERE / "planner.html", "text/html"),
     "/planner.js": (HERE / "planner.js", "text/javascript"),
+    "/actuation.js": (HERE / "actuation.js", "text/javascript"),
     "/planner.css": (HERE / "planner.css", "text/css"),
     "/three.module.js": (THREE / "build/three.module.js", "text/javascript"),
     "/three.core.js": (THREE / "build/three.core.js", "text/javascript"),
@@ -40,21 +43,26 @@ class Planner:
         self.checked = False
         self.custom = False
         self.simulation = None
+        self.verified = {}
         self.progress = ""
         self.point = args.live and getattr(args, "point_tip", False)
         self.video_ids = []
         self.elapsed = None
+        self.demo_job = None
         # The experiment and simulator have separate revisions, plans and
         # playback state. A simulation request cannot arm an experiment.
+        self.physical_preview = False
         if self.point:
             args_sim = deepcopy(args)
             args_sim.live = args_sim.point_tip = False
             self.preview = Planner(args_sim, ui)
+            self.preview.physical_preview = True
 
     def update_progress(self, message):
         self.progress = message
 
     def refresh(self):
+        self.verified.clear()
         self.simulation = None
         self.custom = self.checked = False
         self.job = self.snap = self.revision = None
@@ -65,7 +73,6 @@ class Planner:
             self.geom = rig.geometry(snap["bodies"], cfg)
             self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
             scene = self.describe(cfg, snap, True)
-            scene["guide"] = point_trial.placement(cfg, snap, self.geom)
             try:
                 scene["rest"] = point_trial.Search(cfg, snap).rest
             except ValueError as exc:
@@ -89,7 +96,10 @@ class Planner:
             raise ValueError("Missing or frozen: " + ", ".join(sorted(missing)))
         self.geom = rig.geometry(snap["bodies"], dict(cfg, marker_links={}))
         self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
-        return self.describe(cfg, snap, estimated)
+        scene = self.describe(cfg, snap, estimated)
+        if "markers" in scene:
+            self.geom["r20_balls_mm"] = scene["markers"]
+        return scene
 
     def describe(self, cfg, snap, estimated):
         result = dict(
@@ -127,26 +137,171 @@ class Planner:
             ).tolist()
         return result
 
-    def point_plan(self, data):
+    def optimize_physical(self, data, index, selected):
+        """Called under the preview lock. No executable session is armed here."""
         import point_trial
+
+        self.verified.pop(index, None)
+        speed = float(data.get("speed", self.simulation["speed"]))
+        if not 0.25 <= speed <= 1:
+            raise ValueError("Physical optimization requires 25–100% speed.")
+        self.update_progress("Measuring the arm, cylinder and tip…")
+        cfg, snap = point_trial.snapshot(self.ui)
+        if cfg["cylinder"] != self.cfg["cylinder"] or cfg["length_mm"] != self.cfg["length_mm"]:
+            raise ValueError("Cylinder changed. Refresh Compare plans.")
+        search = point_trial.Search(dict(cfg, speed=speed), snap)
+        rig.consistent(search.geom, self.geom)
+        plan_id = self.simulation["plan_id"]
+        job, poses = search.optimize(selected, plan_id, index, self.update_progress)
+        trial = job["trials"][0]
+        row = dict(trial, frames=preview.frames(poses, trial), verified=job["session"],
+                   speed=speed, fit="vfp", nominal=selected["prediction"])
+        self.verified[index] = (job, poses)
+        return dict(plan_id=plan_id, trial=row)
+
+    def direct_motion(self, selected, plan_id, index, speed):
+        """Check one retimed route at measured rest without searching alternatives."""
+        import point_trial
+        from trajectory import Motion
+
+        start = time.perf_counter()
+        cfg = dict(self.cfg, speed=speed)
+        search = point_trial.Search(cfg, self.snap)
+        p = selected["prediction"]
+        search.goal = selected.get("goal") or [p["winding"], p["axial_mm"], p["angle_deg"]]
+        rig.check_goal(cfg, search.goal)
+        table, tr = point_trial.retime(cfg, Motion.from_trial(selected))
+        tr.update(prepare_ticks=0, source=dict(plan_id=plan_id, index=index, direct=True))
+        self.update_progress("Checking selected motion and release at 240 Hz…")
+        table, tr, poses = search.verify(table, tr, None, 1, 1)
+        for friction in (0.99, 1.01):
+            search.verify(table, tr, None, 1, friction, safety_only=True)
+        for rate in (0.9, 1.1):
+            search.check_rate(table, tr, rate)
+        return search.pid_job(table, tr, poses, start)
+
+    def deploy(self, data):
         import point_replay
 
         self.job = None
         self.checked = False
-        side = data.get("side")
-        if side not in ("top", "bottom"):
-            raise ValueError("Select top or bottom.")
-        speed = float(data["speed"])
-        if not 0.25 <= speed <= 1:
-            raise ValueError("Choose 25–100% speed.")
-        search = point_trial.Search(dict(self.cfg, speed=speed), self.snap)
-        if data.get("goal") is not None:
-            rig.check_goal(self.cfg, data["goal"])
-            search.goal = data["goal"]
-        job, poses = search.plan(side, self.args.workers, self.update_progress)
+        workspace = self.preview
+        if not workspace.lock.acquire(False):
+            raise ValueError("Wait for the current simulation to finish.")
+        try:
+            result = workspace.simulation
+            index = data.get("index")
+            if (
+                workspace.custom or not workspace.snap or not result
+                or workspace.revision != data.get("preview_revision")
+                or result["plan_id"] != data.get("plan_id")
+                or type(index) is not int or not 0 <= index < len(result["trials"])
+                or workspace.cfg["cylinder"] != self.cfg["cylinder"]
+                or workspace.cfg["length_mm"] != self.cfg["length_mm"]
+            ):
+                raise ValueError("Select a current mocap plan in Compare plans.")
+            rig.consistent(self.geom, workspace.geom)
+            cached = workspace.verified.get(index)
+            speed = float(data["speed"])
+            if data.get("direct") is True:
+                if cached or data.get("verified") is not None:
+                    raise ValueError("Plan changed. Select the current plan again.")
+                if not 0.25 <= speed <= 1 or result["speed"] < 0.25:
+                    raise ValueError("Deploy requires a plan at 25–100% speed.")
+                original, poses = self.direct_motion(
+                    result["trials"][index], result["plan_id"], index, speed
+                )
+            elif cached and cached[0]["session"] == data.get("verified"):
+                original, poses = cached
+            else:
+                raise ValueError("Verified plan expired. Optimize again.")
+            if original["config"]["speed"] != speed:
+                raise ValueError("Speed changed. Optimize at the new speed.")
+            try:
+                rig.consistent(self.geom, original["geometry"], opening=True)
+                rig.check_point_path(preview.tip_ball(poses, original["config"]), self.geom)
+            except ValueError as exc:
+                workspace.verified.pop(index, None)
+                raise ValueError("Setup changed since Optimize. Check markers and optimize again.") from exc
+            job = deepcopy(original)
+            job["session"] = str(uuid4())
+            job["trials"][0]["uuid"] = str(uuid4())
+            rig.validate(job)
+        finally:
+            workspace.lock.release()
+        view = point_replay.view(job, poses)
         self.ui.save_plan(job, poses, "plans")
         self.job = job
-        return point_replay.view(job, poses)
+        return view
+
+    def adapt(self, data):
+        import point_replay
+        import point_trial
+
+        self.job = None
+        self.checked = False
+        for entry, folder in point_replay.recordings(self.ui.DATA):
+            if entry["id"] == data["parent"]:
+                break
+        else:
+            raise ValueError("Select an archived point trial.")
+        previous = json.loads((folder / "job.json").read_text())
+        rig.validate(previous)
+        self.update_progress("Checking the adapted approach from the measured rest…")
+        cfg = dict(self.cfg, speed=previous["config"]["speed"])
+        with (folder / "controls.jsonl").open() as stream:
+            controls = [json.loads(line) for line in stream]
+        job, poses = point_trial.Search(cfg, self.snap).adapt(previous, controls)
+        view = point_replay.view(job, poses)
+        old = previous["trials"][0]
+        start = old.get("prepare_ticks", 0)
+        extra = job["trials"][0]["hold"] - old["hold"]
+        view["profile"]["measured"] = [
+            [tick + extra * min(1, max(0, (tick-start)/(old["hold"]-start))), *row["measured_kgf"]]
+            for row in controls if row["trial"] == old["uuid"]
+            and (tick := row["sample"]) is not None and 0 <= tick < old["stop"]
+            and len(row["measured_kgf"]) == 6 and all(map(math.isfinite, row["measured_kgf"]))
+        ]
+        self.ui.save_plan(job, poses, "plans")
+        self.job = job
+        return view
+
+    def profile_demo(self, session):
+        """Open a local archive as an isolated simulation on a --gui server."""
+        import point_replay
+
+        session = rig.identity(session)
+        for entry, folder in point_replay.recordings(self.ui.DATA):
+            if entry["id"] == session:
+                break
+        else:
+            raise ValueError("Recording unavailable.")
+        job = json.loads((folder / "job.json").read_text())
+        rig.validate(job)
+        review = Planner(self.args, self.ui)
+        review.geom = job["geometry"]
+        with np.load(self.ui.DATA / "plans" / session / "prediction.npz") as archive:
+            view = point_replay.view(job, archive["poses"])
+        self.demo_job = job
+        return dict(view, scene=review.describe(job["config"], job["snapshot"], True))
+
+    def edit_profile(self, data, demo=False):
+        import point_profile
+        import point_replay
+
+        source = self.demo_job if demo else self.job
+        if not source or source["session"] != data.get("session"):
+            raise ValueError("This profile has changed. Reopen the plan.")
+        if not demo:
+            self.checked = False
+        job, poses = point_profile.simulate(source, data["values"])
+        view = point_replay.view(job, poses)
+        if demo:
+            self.demo_job = job
+        else:
+            self.ui.save_plan(job, poses, "plans")
+            self.job = job
+        return view
 
     def history(self):
         import point_replay
@@ -155,6 +310,7 @@ class Planner:
 
     def custom_scene(self, values):
         """Build a synthetic preview. Never reuse a measured job or snapshot."""
+        self.verified.clear()
         self.simulation = None
         self.job = self.snap = self.revision = None
         self.custom, self.checked = True, False
@@ -185,6 +341,9 @@ class Planner:
         mount = center + side * axis
         offset = (radius + 7) * radial
         self.geom = dict(center_mm=center.tolist(), axis=axis.tolist(), markers_mm={})
+        self.geom["r20_balls_mm"] = [
+            p.tolist() for p in (center + (length / 2 + tip) * axis, mount + offset, mount - offset)
+        ]
         self.cfg = dict(
             cylinder=f"arm_cyl_{radius}mm",
             length_mm=length,
@@ -213,17 +372,11 @@ class Planner:
             clips=False,
             radii=(preview.RADII * 1000).tolist(),
             lengths=(preview.LENGTHS * 1000).tolist(),
-            markers=[
-                p.tolist()
-                for p in (
-                    center + (length / 2 + tip) * axis,
-                    mount + offset,
-                    mount - offset,
-                )
-            ],
+            markers=self.geom["r20_balls_mm"],
         )
 
     def plan(self, data):
+        self.verified.clear()
         self.simulation = None
         self.job = None
         self.checked = False
@@ -250,11 +403,11 @@ class Planner:
                 raise ValueError(
                     "This material fit is unavailable on this workstation."
                 )
-            args = cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers
-            if data.get("optimize"):
-                result = trajectory.search(*args, progress=self.update_progress)
-            else:
-                result = dict(trials=preview.discover(*args), speed=cfg["speed"])
+            result = twin_compute.compute(
+                data.get("server"), "optimize" if data.get("optimize") else "discover",
+                cfg, self.geom, self.args.workers, self.update_progress,
+                goal=next(iter(cfg["goals"]), None),
+            )
             result["plan_id"] = str(uuid4())
             self.simulation = result
             return result
@@ -289,7 +442,7 @@ class Planner:
             speed=1 / job["ramp_scale"],
         )
 
-    def compare(self, data):
+    def compare(self, data, *, refine=False):
         """Accept only the index of a current server-side simulated plan."""
         if not self.simulation or data.get("plan_id") != self.simulation["plan_id"]:
             raise ValueError("Plan changed. Search again before testing MPC.")
@@ -297,23 +450,29 @@ class Planner:
         rows = self.simulation["trials"]
         if type(i) is not int or not 0 <= i < len(rows):
             raise ValueError("Select a simulated plan.")
-        seed = data.get("seed", 19)
-        markers = data.get("markers", "all")
-        if (
-            type(seed) is not int
-            or not 0 <= seed <= 999999
-            or markers not in mpc.LAYOUTS
-        ):
-            raise ValueError("Check the marker selection and disturbance seed.")
-        return mpc.compare(
-            self.cfg,
-            self.geom,
-            rows[i],
-            self.args.workers,
-            seed=seed,
-            indices=mpc.LAYOUTS[markers],
-            progress=self.update_progress,
+        if refine and self.physical_preview and not self.custom and self.simulation["speed"] >= 0.25:
+            if not PHYSICAL_OPTIMIZE:
+                raise ValueError("Physical optimization paused. Use Deploy for forward playback.")
+            return self.optimize_physical(data, i, rows[i])
+        options = {}
+        if not refine:
+            seed = data.get("seed", 19)
+            markers = data.get("markers", "all")
+            if type(seed) is not int or not 0 <= seed <= 999999 or markers not in mpc.LAYOUTS:
+                raise ValueError("Check the marker selection and disturbance seed.")
+            options = dict(seed=seed, markers=markers)
+        cfg = dict(self.cfg, speed=self.simulation["speed"], simulation_fit=rows[i]["fit"])
+        result = twin_compute.compute(
+            data.get("server"), "refine" if refine else "mpc", cfg, self.geom,
+            self.args.workers, self.update_progress, trial=rows[i], **options,
         )
+        if refine:
+            self.verified.clear()
+            # Keep the refined feedforward knots separate from simulation feedback.
+            rows[i] = result["trial"]
+            self.simulation.pop("distances", None)
+            self.simulation["plan_id"] = result["plan_id"] = str(uuid4())
+        return result
 
     def guide_path(self):
         return self.ui.DATA / "plans" / self.job["session"] / "markers.svg"
@@ -334,17 +493,39 @@ class Planner:
     def dispatch(self, path, data):
         if self.point and path.startswith("/simulation/"):
             route = path.removeprefix("/simulation")
-            if route not in ("/refresh", "/custom", "/plan", "/mpc", "/progress"):
+            if route not in ("/refresh", "/custom", "/plan", "/refine", "/mpc", "/progress"):
                 raise ValueError("Simulation only.")
+            if route == "/refine" or (route == "/mpc" and data.get("refine") is True):
+                if not self.lock.acquire(False):
+                    raise ValueError("Wait for the current rig operation to finish.")
+                try:
+                    return self.preview.dispatch(route, data)
+                finally:
+                    self.lock.release()
             return self.preview.dispatch(route, data)
         if path == "/info":
             return dict(
                 point=self.point,
+                point_protocol=rig.POINT_PID if self.point else None,
+                physical_optimize=self.point and PHYSICAL_OPTIMIZE,
+                profiles=True,
                 recordings=self.history() if self.point else [],
                 cameras=self.video_ids,
             )
+        if path == "/twin":
+            return twin_compute.remote(data["server"])
         if path == "/progress":
             return dict(message=self.progress)
+        if self.point and path == "/recording":
+            import point_replay
+
+            # Archived files and an independent scene need no live operations lock.
+            job, view = point_replay.replay(self.ui.DATA, data["id"])
+            review = Planner(self.args, self.ui)
+            review.geom = job["geometry"]
+            return dict(
+                view, scene=review.describe(job["config"], job["snapshot"], True)
+            )
         if path in ("/poll", "/stop", "/release"):
             if not self.phase or data.get("session") != self.running:
                 raise ValueError("No active session")
@@ -357,21 +538,15 @@ class Planner:
         if not self.lock.acquire(False):
             raise ValueError("Another operation is in progress.")
         try:
+            if not self.args.live and path == "/profile-demo":
+                return self.profile_demo(data["id"])
+            if not self.args.live and path == "/edit-demo":
+                return self.edit_profile(data, demo=True)
             if self.point and path == "/disarm":
                 if data.get("revision") == self.revision:
                     self.job = self.snap = self.revision = None
                     self.checked = False
                 return {}
-            if self.point and path == "/recording":
-                import point_replay
-
-                self.snap = self.job = self.revision = self.simulation = None
-                self.checked = self.custom = False
-                job, view = point_replay.replay(self.ui.DATA, data["id"])
-                self.geom = job["geometry"]
-                return dict(
-                    view, scene=self.describe(job["config"], job["snapshot"], True)
-                )
             if self.point and path == "/video":
                 import xrkinescope
 
@@ -386,16 +561,23 @@ class Planner:
                 return self.custom_scene(data["values"])
             if not self.revision or data.get("revision") != self.revision:
                 raise ValueError("Setup changed. Refresh the snapshot.")
-            if self.custom and path not in ("/plan", "/mpc"):
+            if self.custom and path not in ("/plan", "/refine", "/mpc"):
                 raise ValueError("Custom geometry is simulation only.")
             if not self.custom and not self.snap:
                 raise ValueError("Refresh the snapshot.")
-            if self.point and not self.custom and path == "/plan":
-                return self.point_plan(data)
+            if self.point and path == "/edit-profile":
+                return self.edit_profile(data)
+            if self.point and path == "/adapt":
+                return self.adapt(data)
+            if self.point and path == "/deploy":
+                return self.deploy(data)
+            if self.point and path in ("/plan", "/approach"):
+                raise ValueError("Select a motion in Compare plans and click Deploy.")
             if path == "/plan":
                 return self.plan(data)
-            if path == "/mpc":
-                return self.compare(data)
+            if path in ("/refine", "/mpc"):
+                # Older tabs sent Optimize to /mpc with an explicit refine flag.
+                return self.compare(data, refine=path == "/refine" or data.get("refine") is True)
             if (
                 not self.args.live
                 or not self.job
@@ -422,6 +604,8 @@ class Planner:
                 mode = "check"
             elif path == "/run" and self.checked and data.get("confirm") is True:
                 mode = "execute"
+                if self.point:
+                    self.preview.verified.clear()
                 self.job = self.snap = None
                 self.checked = False
             else:

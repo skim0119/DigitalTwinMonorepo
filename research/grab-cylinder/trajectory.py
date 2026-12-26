@@ -155,6 +155,7 @@ def assess(target, sim, trial, requested, cfg, geom, hz=HZ):
     sign = 1 if turns.min() > 0 else -1 if turns.max() < 0 else 0
     goal = Goal(*(requested or [sign or 1, 0, 90]))
     p = outcome(target, sim, trial, goal, hz)
+    p["marker_cost"] = preview.marker_cost(p, sim["poses"], cfg, geom)
     p.update(contact_metrics(sim, a, b))
     p["winding"] = sign
     p["turn"] = float((sign * turns).min())
@@ -190,8 +191,9 @@ def feasible(p):
 def quality(p, requested):
     """Higher is better. Reward actual sustained turn, not a fleeting contact."""
     if not p["winding"]:
-        return -200 - p["tip_gap_mm"]
+        return -200 - p["tip_gap_mm"] - p.get("marker_cost", 0)
     score = min(220, p["turn"]) + 7 * min(p["min_links"], 5)
+    score -= p.get("marker_cost", 0)
     score += 30 * p["wrapped"] + 20 * bool(p["success"])
     score -= 1.1 * p["gap_mean_mm"] + 0.45 * p["gap_max_mm"] + 0.3 * p["variation"]
     score -= 0.08 * p["peak_total_n"] + 30 * max(0, p["overlap_mm"] - 0.4)
@@ -199,9 +201,8 @@ def quality(p, requested):
     score -= 10 * max(0, 3 - p["approach_gap_mm"])
     score -= 5 * max(0, 4 - min(p.get("guard_mm", {}).values(), default=4))
     if requested:
-        d, z, a = requested
+        _, z, a = requested
         score -= 2 * abs(p["axial_mm"] - z) + 3 * abs(p["angle_deg"] - a)
-        score -= 500 * (d != p["winding"])
     return score
 
 
@@ -217,6 +218,17 @@ class Candidate:
             self.report["winding"],
             self.report["side"],
             self.report.get("via_tip", False),
+        )
+
+    def rank(self, winding, novelty=0):
+        """Do not trade the requested direction or sustained wrap for position."""
+        p = self.report
+        return (
+            p["winding"] == winding,
+            not any(p.get("friction_check", {}).values()),
+            p["wrapped"],
+            round(p["turn"]),
+            self.score + novelty,
         )
 
 
@@ -241,6 +253,8 @@ def diverse(choices, count, requested):
                     novelty += 150
                 elif all(item.key() != s.key() for s in selected):
                     novelty += 20
+            if requested:
+                return item.rank(requested[0], novelty)
             return item.score + novelty
 
         item = remaining.pop(max(range(len(remaining)), key=rank))
@@ -258,6 +272,8 @@ def search(
     generations=8,
     population=72,
     seed=18,
+    shard=None,
+    selected_trial=None,
     progress=lambda message: None,
 ):
     """Parallel shooting, then full-rate checks with independent friction variants."""
@@ -266,6 +282,12 @@ def search(
     fit = cfg.get("simulation_fit", "vfp")
     arm = preview.preload(target, fit)
     rng = np.random.default_rng(seed)
+    anchor = None
+    preference = requested
+    if selected_trial is not None:
+        anchor = Motion.from_trial(selected_trial)
+        original = selected_trial["prediction"]
+        preference = requested or [original["winding"]]
 
     def evaluate(motion, model=arm, hz=FPS):
         trial = motion.bounds()
@@ -274,6 +296,12 @@ def search(
             sim = trace(model.fork(), forces(steps, WARM), HZ // hz)
             p = assess(model.target, sim, trial, requested, cfg, geom, hz)
             if not feasible(p):
+                return None
+            if anchor is not None and hz == HZ and (
+                p["winding"] not in (original["winding"], preference[0])
+                or p["side"] != original["side"]
+                or p.get("via_tip", False) != original.get("via_tip", False)
+            ):
                 return None
             sl = slice(trial["hold"] * (hz // FPS), trial["release"] * (hz // FPS))
             shape = sim["poses"][sl, :, :3].mean(0)
@@ -322,10 +350,20 @@ def search(
         def screen(motions):
             return [x for x in pool.map(evaluate, motions) if x is not None]
 
-        routes = list(global_routes(cfg, geom, rng))
-        progress(f"Searching {len(routes)} approaches")
+        routes = [anchor] if anchor is not None else list(global_routes(cfg, geom, rng))
+        if shard:
+            index, count = shard
+            routes = routes[index::count]
+            # Partition only after generating the same routes everywhere.
+            # Independent mutations keep the islands from evolving in lockstep.
+            rng = np.random.default_rng([seed, index, count])
+        progress("Checking selected motion" if anchor is not None else f"Searching {len(routes)} approaches")
         initial = screen(routes)
-        if not initial:
+        if anchor is not None and not initial:
+            exact = evaluate(anchor, arm, HZ)
+            if exact is not None:
+                initial.append(exact)
+        if not initial and not shard:
             raise ValueError(
                 "No clear route to preload. Change the placement or speed."
             )
@@ -334,9 +372,13 @@ def search(
         # Keep separate parents from multiple final postures. Small updates
         # exploit contact, broad ones can change which links touch first.
         for generation in range(generations):
-            parents = diverse(archive, 5, requested)
+            if not archive:
+                break
+            parents = diverse(archive, 5, preference)
             progress(f"Optimizing six tendons · {generation + 1} of {generations}")
             n = max(16, round(population * cfg["speed"]))
+            if shard:
+                n = len(range(index, n, count))
             motions = []
             for i in range(n):
                 parent = parents[0 if i % 3 == 0 else rng.integers(len(parents))]
@@ -347,8 +389,8 @@ def search(
             archive.extend(screen(motions))
             evaluations += n
         # Do not let the coarse pass displace an otherwise valid seed.
-        shortlist = diverse(archive, 14, requested)
-        for entry in diverse(initial, 5, requested):
+        shortlist = diverse(archive, 14, preference)
+        for entry in diverse(initial, 5, preference):
             if all(entry is not other for other in shortlist):
                 shortlist.append(entry)
         progress("Checking hold and release at 240 Hz · friction ±1%")
@@ -357,7 +399,17 @@ def search(
             variant = replace(target, friction=target.friction * (1 + percent / 100))
             variants[f"{percent:+}%"] = preview.preload(variant, fit)
         finalists = [v for v in pool.map(validate, shortlist) if v is not None]
-        selected = diverse(finalists, 8, requested)
+        selected = diverse(finalists, 1 if anchor is not None else 8, preference)
+        if not selected and shard:
+            return dict(
+                trials=[],
+                search=dict(
+                    seed=seed,
+                    global_count=len(routes),
+                    candidates=evaluations,
+                    finalists=len(shortlist),
+                ),
+            )
         if not selected:
             raise ValueError(
                 "No sustained contact with a clear release. Try another placement or speed."
@@ -430,7 +482,8 @@ def search(
                         (d for p in guards for d in p.get("guard_mm", {}).values()),
                         default=4,
                     )
-                    return (min(4, margin), item.score), item
+                    rank = item.rank(preference[0]) if preference else (item.score,)
+                    return (min(4, margin), rank), item
 
             options = [o for o in pool.map(repair, pulses) if o]
             for _, item in sorted(options, key=lambda row: row[0], reverse=True):
@@ -446,6 +499,10 @@ def search(
         m = item.motion
         sim = trace(arm.fork(), forces(m.steps(), WARM))
         trial = m.bounds()
+        if anchor is not None:
+            trial["targets_changed"] = not np.array_equal(m.steps(), anchor.steps())
+        if shard:
+            trial["_rank"] = [float(item.score), item.shape.tolist()]
         trial.update(
             fit=fit,
             goal=requested,

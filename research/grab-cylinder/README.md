@@ -19,6 +19,33 @@ With an empty cylinder profile it recognizes the R20 marker triangle on
 each refresh and assumes an 8 mm tip offset. Supply a measured profile
 using `--profile` to override that estimate.
 
+### Choose where simulations run
+
+Open **Twin** in the header. The planner tests `kole` at startup and uses
+it if available. Otherwise **Local** turns on. To add a trusted host, select
+**+ Add machine**, enter its SSH alias, hostname or IPv4 address and press
+**Test**. A gray light means untested, amber means testing, green means
+ready and red means the last check failed. The browser remembers tested
+addresses. Tests send planner code and calibration fits over SSH.
+
+Turn on the switches beside the machines you want to search with. Each
+uses the configured `--workers` count. Up to eight machines can participate.
+**Optimize** and optional MPC simulation use the first enabled remote, or Local if none is enabled.
+Physical batch planning, hardware checks and motor control stay on their
+existing workstation/Pi path.
+
+Search interleaves the initial routes across machines. The laptop ranks
+distinct hold postures across their results. If a machine fails, a successful
+participant retries its share. The slowest machine can dominate elapsed time.
+
+[The worker](twin_compute.py) requires noninteractive SSH with a known host key,
+Docker access and the deployed `digital-twin-twin-1` container. Each check
+and request streams the simulation sources and optional material fits into
+a disposable, network-isolated container with read-only twin mounts.
+The worker verifies the solver, geometry, fit and configuration hashes.
+Simulation inputs include cylinder geometry and the requested goal or replay.
+No persistent planner service or changes to the shared viewer are needed.
+
 ### Custom cylinder · offline
 
 Turn on **Custom** beside **Refresh**, or open
@@ -38,8 +65,8 @@ custom parameters and switch position across reloads.
   The side balls are modeled opposite each other 7 mm beyond the surface.
   Roll changes their appearance. Clearance uses the entire mounting band,
   with a radial guard 25 mm beyond the surface. Camera visibility is not modeled.
-- Select **Find alternatives** to simulate. **Save plans** includes the
-  custom geometry. Editing the geometry clears those plans. Custom mode
+- Select **Find alternatives** to simulate. Editing the geometry clears
+  the candidates. Offline mode
   disables Refresh and physical actions, including on a live server.
   Turn it off and press **Refresh** for a new measured snapshot.
 
@@ -54,14 +81,16 @@ The two-marker mount stays blocked during approach and release. Vertical
 placements must have the single marker up. All previews start independently
 from nominal preload. Each candidate
 must sustain a consistent winding through the hold and release clear.
-Up to eight predictions balance winding, contact side and shape diversity.
+The list retains holds at least 4 mm apart in length-weighted RMS link
+position within each winding, contact side and free-tip route. The number
+of candidates depends on the placement and search.
 The side describes where the first loaded link from the base contacts
 the cylinder during the hold, relative to the base vertical. The sign of
 the loaded arc determines CW or CCW. A placement may yield just one side.
 Each suggestion is replayed with friction changed by −1% and +1%.
 A warning beside the result means at least one replay lost marker clearance,
 exceeded model limits, failed to release, lost the wrap or failed to solve.
-Select the row to see which check failed. This small perturbation only
+Hover over the warning for details. This small perturbation only
 tests sensitivity to friction.
 The longer motion is a simulation candidate only. **Plan batch** independently
 optimizes the selected goal under the measured hardware profile.
@@ -76,19 +105,22 @@ At 0° and 180° the target tangent is parallel to the axis. These are
 limiting directions and may be unreachable while holding a wrap.
 Change the sliders and winding, then choose **Plan this goal**. The preview
 ranks the candidates by closeness to that request. Compare the actual
-predicted values in the table. **Save plans** downloads the preview JSON.
+predicted values in the table.
 The 20 Hz viewer samples predictions made at 240 Hz. These simulations do
 not estimate the physical arm's current plasticity or certify a grasp.
 
 ### Six-tendon optimization and feedback
 
-For a reproducible example, choose **Custom**, **R20 example**, **Deployed VFP**
-and **Optimize** at 100% speed. Select a row, switch to **From tip** and
-press **Test MPC**. Switch between **Planned**, **Fixed targets** and **MPC**
-at the same time on the scrubber. **Optimize** explores the placement freely.
-**Adjust goal → Optimize goal** targets the selected winding, position and
-directed angle. Check the achieved values and any warnings. Partial attempts
-remain available. All three modes operate locally with motors disabled.
+Choose **Offline**, **R20 example**, **Deployed VFP** and **Find alternatives**.
+Select a row in **Compare plans** and press **Optimize**. This refines that
+row's six feedforward tendon commands. Physical playback uses force PID.
+The other rows stay available. **Kept targets** means the original motor
+commands won the comparison. **Tuned** means the commands changed.
+Open **MPC simulation only**, choose a marker layout and seed, then press
+**Simulate MPC**. Switch between **Planned**, **Fixed
+targets** and **MPC** at the same time on the scrubber. Deploy uses the
+refined nominal sequence. The simulated MPC corrections depend on the
+simulated disturbances and are never sent to the arm.
 
 The R20 example is synthetic. Its center is (63.4, 19.5, −72.2) mm, with
 azimuth 152°, elevation 14°, length 180 mm, radius 20 mm, side pair 29.5 mm
@@ -99,13 +131,15 @@ was calibrated on small bends and extrapolates during a wrap. Changing the
 model discards the old plans. **Same targets** shows how the selected
 commands performed under the other available fits.
 
-1. [Global search and optimization](trajectory.py) start with the quick
-   families and 72 additional sweeps in both directions. At full speed on
-   a marked cylinder this gives 216 seeds plus eight generations of 72
-   variations. The solver branches a preloaded arm with its material
-   history intact. It keeps multiple parents by measured winding, contact
-   side, route and length-weighted final shape distance. This finite search
-   cannot establish that a missing approach is impossible.
+1. [Refinement](trajectory.py) keeps the selected contact side and free-tip
+   route. It prefers the requested CW or CCW winding, then candidates that
+   pass the friction checks, then a full wrap and the largest sustained
+   wrap rounded to a degree. Position, angle and the other quality terms
+   break ties. Without an explicit goal it keeps the selected winding.
+   If no variation achieves the requested direction, the best available
+   attempt remains visible with its actual winding. It checks the original
+   alongside four generations of up to 32 variations each. The full-rate
+   validation ranks the finalists with friction perturbations.
 2. Six independent pull-only tensions vary at each approach, closure and
    release knot. Opposing guides can be co-activated. Knot times are fixed
    within a family. The hold stays flat and the last knots return to preload.
@@ -144,9 +178,7 @@ Guard margin measures spare clearance from the conservative marker bounds.
 The release check requires a clear, settled arm at preload and allows
 residual curvature.
 
-**Save plans** includes the selected fit, 60 Hz knot ticks, absolute guide
-tensions in N for optimized plans and the latest paired test for each
-tested row. Replays include 20 Hz geometry, 60 Hz guide targets, measured
+The replay includes 20 Hz geometry, 60 Hz guide targets, measured
 tensions, issued motor steps, per-update residuals and solve times. The
 simulation clock pauses for solves. The browser performs no real-time
 scheduling. These previews cannot be used to start a physical batch.

@@ -119,6 +119,28 @@ def exclusions(cfg):
     )
 
 
+def tip_clearance(start, end, axis, cfg, link_radius):
+    """Lower bound in mm between link capsules and the centered ball and post."""
+    # A sphere about the post midpoint encloses the face-to-ball segment
+    # dilated by TIP_MARGIN, including the case of a flush-mounted ball.
+    half_post = cfg["r20_tip_offset_mm"] / 2
+    center = axis * (cfg["length_mm"] / 2 + half_post)
+    direction = end - start
+    length2 = np.sum(direction**2, axis=2)
+    fraction = np.sum((center - start) * direction, axis=2) / np.maximum(length2, 1e-12)
+    nearest = start + np.clip(fraction, 0, 1)[..., None] * direction
+    gap = np.linalg.norm(nearest - center, axis=2) - link_radius - half_post - TIP_MARGIN
+    if len(gap) == 1:
+        return float(gap.min())
+    # Under linear interpolation each segment point moves at most half the
+    # larger endpoint displacement from the nearer sample.
+    travel = np.maximum(
+        np.linalg.norm(np.diff(start, axis=0), axis=2),
+        np.linalg.norm(np.diff(end, axis=0), axis=2),
+    )
+    return float((np.minimum(gap[:-1], gap[1:]) - travel / 2).min())
+
+
 def check_path(poses, geom, cfg, radii, *, margins=None):
     """Check the whole route and optionally report guard margins in mm."""
     z = np.asarray(geom["axis"])
@@ -127,15 +149,25 @@ def check_path(poses, geom, cfg, radii, *, margins=None):
     start[:, 1:] = end[:, :-1]
     start[:, 0] = -np.asarray(geom["center_mm"])
     mid = (start + end) / 2
-    bound = np.linalg.norm(end - start, axis=2) / 2 + 1000 * np.maximum(
-        radii, np.r_[radii[0], radii[:-1]]
-    )
+    link_radius = 1000 * np.maximum(radii, np.r_[radii[0], radii[:-1]])
+    bound = np.linalg.norm(end - start, axis=2) / 2 + link_radius
     axial = mid @ z
     offset = mid - axial[..., None] * z
     radial = np.linalg.norm(offset, axis=2)
     # The support continues indefinitely. The free end stops at the ball.
     guards = exclusions(cfg)
     for name, (radius, lo, hi) in zip(("mount", "tip marker"), guards, strict=True):
+        if name == "tip marker" and cfg.get("point_tip") and cfg["cylinder"] == NAME:
+            clearance = tip_clearance(start, end, z, cfg, link_radius)
+            if not np.isfinite(clearance) or clearance <= 0:
+                raise ValueError("Insufficient clearance to the R20 tip marker or post.")
+            if margins is not None:
+                margins[name] = clearance
+                axial_gap = np.maximum(lo - axial, axial - hi)
+                margins["tip band"] = float(
+                    (np.maximum(radial - radius, axial_gap) - bound).min()
+                )
+            continue
         if margins is not None:
             # Conservative separation of the existing link bounds from each
             # expanded guard. A positive margin does not relax the crossing rule.

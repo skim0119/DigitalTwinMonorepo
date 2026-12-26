@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 import planner_web
+import point_profile
 import point_trial
 import point_replay
 import rig
@@ -14,6 +15,202 @@ import xrkinescope
 
 
 class PointTrialTest(TestCase):
+    def test_profile_edits(self):
+        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1, target_limit_kgf=2.5)
+        table, tr = point_trial.tension(cfg, [-98, -40])
+        job = dict(config=cfg, trials=[tr], targets=table.tolist())
+        profile = point_profile.describe(job)
+        values = np.asarray(profile["values"])
+        np.testing.assert_allclose(point_profile.rebuild(job, values), table)
+        reduced = (values - rig.PRELOAD) * .95 + rig.PRELOAD
+        self.assertLess(point_profile.rebuild(job, reduced).max(), table.max())
+        for k, value in [(0, .5), (1, np.nan), (1, 3), (profile["release"], .55)]:
+            invalid = values.copy()
+            invalid[k, 0] = value
+            with self.assertRaises(ValueError):
+                point_profile.rebuild(job, invalid)
+
+    def test_prepare_preserves_selected_motion_and_slew(self):
+        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=0.75)
+        table, tr = point_trial.tension(cfg, [-98, -40])
+        direct, unchanged = point_trial.prepend_preparation(cfg, table, tr, 90, 0)
+        self.assertIs(direct, table)
+        self.assertEqual(unchanged["prepare_ticks"], 0)
+        full, shifted = point_trial.prepend_preparation(cfg, table, tr, 90, 1.05)
+        k = shifted["prepare_ticks"]
+        np.testing.assert_array_equal(full[k:], table)
+        np.testing.assert_allclose(full[k - rig.RATE // 2:k], rig.PRELOAD)
+        self.assertEqual(shifted["knots"][0], k)
+        self.assertEqual(shifted["start"], 0)
+        for field in ("hold", "release", "stop"):
+            self.assertEqual(shifted[field], tr[field] + k)
+        self.assertLessEqual(full.sum(axis=1).max(), 3.000001)
+        rate = np.abs(np.diff(full, axis=0)).max() * rig.RATE
+        self.assertLessEqual(rate, 0.375)
+
+    def test_preview_uses_tip_extension_and_all_frames(self):
+        import preview
+
+        poses = np.zeros((3, 20, 3))
+        poses[:, -2, 0] = -preview.LENGTHS[-1]
+        poses[1, :, 0] += 0.02
+        geom = dict(r20_balls_mm=[[80, 0, 0], [100, 80, 0], [100, -80, 0]])
+        report = {}
+        cost = preview.marker_cost(report, poses, {}, geom)
+        self.assertAlmostEqual(report["marker_spacing_mm"], 48.2)
+        self.assertAlmostEqual(cost, rig.spacing_penalty(48.2))
+        self.assertEqual(preview.marker_cost({}, poses, {}, {}), 0)
+
+    @patch("rig.validate")
+    @patch("point_replay.view")
+    @patch("point_trial.Search")
+    def test_direct_deploy_checks_only_selected_motion(self, search, view, validate):
+        preview = self.p.preview
+        preview.snap, preview.revision = self.p.snap, "preview"
+        preview.cfg = self.p.cfg = dict(cylinder="arm_cyl_r20", length_mm=180,
+            r20_side_z_mm=-60, total_target_kgf=3, slew_kgf_s=.5)
+        preview.geom = self.p.geom = dict(center_mm=[0, 0, -150], axis=[0, 1, 0],
+            markers_mm={"arm_tip": [0, 0, -240]},
+            r20_balls_mm=[[0, 0, -140], [10, 0, -150], [20, 0, -150]])
+        row = dict(prediction={}, goal=[-1, 5, 90], release=117,
+                   knots_60hz=[0, 42, 117, 171, 291],
+                   bend_knots_N_deg=[[0, 0], [45, 120], [45, 120], [0, 0], [0, 0]])
+        preview.simulation = dict(plan_id="current", speed=1, trials=[{}, row])
+        with self.assertRaisesRegex(ValueError, "forward playback"):
+            self.p.dispatch("/simulation/refine", dict(revision="preview", plan_id="current", index=1))
+        req = dict(self.req, index=1, preview_revision="preview", plan_id="current",
+                   speed=1, direct=True)
+        poses = np.zeros((4, 20, 3))
+        engine = search.return_value
+        engine.verify.side_effect = lambda table, tr, *_, **kw: (table, dict(tr, approach=None), poses)
+        engine.pid_job.side_effect = lambda table, tr, *_: (
+            dict(config=dict(speed=1), geometry=self.p.geom, trials=[tr], targets=table), poses)
+        self.p.dispatch("/deploy", req)
+        engine.optimize.assert_not_called()
+        self.assertEqual(engine.verify.call_count, 3)
+        self.assertIsNone(self.p.job["trials"][0]["approach"])
+        self.assertTrue(all(c.kwargs["safety_only"] for c in engine.verify.call_args_list[1:]))
+        self.assertEqual(engine.check_rate.call_count, 2)
+        self.assertEqual(self.p.job["trials"][0]["source"]["index"], 1)
+        self.assertFalse(self.p.checked)
+        engine.verify.side_effect = ValueError("Marker spacing")
+        with self.assertRaisesRegex(ValueError, "Marker spacing"):
+            self.p.dispatch("/deploy", req)
+        self.assertIsNone(self.p.job)
+        self.ui.collect.assert_not_called()
+
+    @patch("planner_web.PHYSICAL_OPTIMIZE", True)
+    @patch("rig.validate")
+    @patch("point_replay.view")
+    @patch("point_trial.snapshot")
+    @patch("point_trial.Search")
+    def test_deploy_uses_only_current_server_selection(self, search, snapshot, view, validate):
+        preview = self.p.preview
+        preview.snap = self.p.snap
+        preview.revision = "preview"
+        preview.cfg = self.p.cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
+        preview.geom = self.p.geom = dict(center_mm=[20, 0, -150], axis=[0, 1, 0])
+        selected = dict(id=2, prediction={"side":"Far"})
+        preview.simulation = dict(plan_id="current", speed=1, trials=[{"id": 1}, selected])
+        req = dict(self.req, index=1, preview_revision="preview", plan_id="current", speed=1)
+        with self.assertRaisesRegex(ValueError, "Optimize"):
+            self.p.dispatch("/deploy", req)
+        self.p.geom = dict(preview.geom, markers_mm={"arm_tip": [0, 0, -240]},
+                           r20_balls_mm=[[0, 0, -140], [10, 0, -150], [20, 0, -150]])
+        snapshot.return_value = self.p.cfg, self.p.snap
+        search.return_value.geom = self.p.geom
+        job = dict(session="verified", geometry=self.p.geom, config=dict(speed=1),
+                   tip_reference_mm=[[0, 0, -240]], targets=[[0.1]*6],
+                   trials=[dict(start=0, stop=1)])
+        poses = np.zeros((4, 20, 3))
+        search.return_value.optimize.return_value = job, poses
+        selection = dict(req, revision="preview")
+        result = self.p.dispatch("/simulation/refine", selection)
+        self.assertEqual(search.return_value.optimize.call_args.args[:3], (selected, "current", 1))
+        self.assertIsNone(self.p.job)
+        self.ui.save_plan.assert_not_called()
+        req["verified"] = result["trial"]["verified"]
+        for invalid in (dict(index=0), dict(speed=.75), dict(verified="old")):
+            with self.assertRaises(ValueError):
+                self.p.dispatch("/deploy", dict(req, **invalid))
+        self.p.checked = True
+        self.p.dispatch("/deploy", req)
+        self.assertEqual(self.p.job["targets"], job["targets"])
+        self.assertNotEqual(self.p.job["session"], job["session"])
+        self.assertIs(view.call_args.args[1], poses)
+        search.return_value.optimize.assert_called_once()
+        validate.assert_called_once()
+        self.assertFalse(self.p.checked)
+        for invalid in (dict(index=-1), dict(plan_id="old"), dict(preview_revision="old")):
+            with self.assertRaises(ValueError):
+                self.p.dispatch("/deploy", dict(req, **invalid))
+            self.assertIsNone(self.p.job)
+        preview.custom = True
+        with self.assertRaises(ValueError):
+            self.p.dispatch("/deploy", req)
+        preview.custom = False
+        preview.geom = dict(preview.geom, center_mm=[30, 0, -150])
+        with self.assertRaisesRegex(ValueError, "moved"):
+            self.p.dispatch("/deploy", req)
+        preview.geom = self.p.geom
+        self.p.geom = dict(self.p.geom, markers_mm={"arm_tip": [0, 0, -230]})
+        with self.assertRaisesRegex(ValueError, "Setup changed"):
+            self.p.dispatch("/deploy", req)
+        self.assertFalse(preview.verified)
+        self.assertIsNone(self.p.job)
+        self.p.dispatch("/simulation/refine", selection)
+        search.return_value.optimize.side_effect = ValueError("No verified motion")
+        with self.assertRaisesRegex(ValueError, "No verified motion"):
+            self.p.dispatch("/simulation/refine", selection)
+        self.assertFalse(preview.verified)
+        self.ui.collect.assert_not_called()
+
+    def test_direction_cannot_replace_selected_plan(self):
+        with self.assertRaisesRegex(ValueError, "Compare plans"):
+            self.p.dispatch("/approach", dict(self.req, side="bottom"))
+        self.ui.collect.assert_not_called()
+
+    def test_invalid_approach_never_searches(self):
+        with self.assertRaisesRegex(ValueError, "above or below"):
+            point_trial.Search.plan(None, "either", 1, Mock())
+
+    def test_adaptation_stretches_only_approach(self):
+        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
+        table, tr = point_trial.tension(cfg, [-98, -40])
+        table, tr = point_trial.prepend_preparation(cfg, table, tr, 90, 0.45)
+        tr["uuid"] = "trial"
+        job = dict(session="parent", targets=table.tolist(), trials=[tr])
+        k = tr["prepare_ticks"]
+        rows = [dict(trial="trial", sample=k+i, target_kgf=[0.6]*6,
+                     measured_kgf=[0.4]*6, target_rate_kgf_s=[0.2]*6) for i in range(60)]
+        updated, nxt = point_trial.adapt_table(job, rows)
+        self.assertGreater(nxt["hold"], tr["hold"])
+        self.assertEqual(nxt["adaptation"]["parent_session"], "parent")
+        np.testing.assert_array_equal(updated[:k], table[:k])
+        np.testing.assert_array_equal(updated[nxt["hold"]:], table[tr["hold"]:])
+        self.assertLessEqual(updated.max(), table.max())
+        with self.assertRaises(ValueError):
+            point_trial.adapt_table(job, rows[:10])
+        rows[2]["measured_kgf"][1] = np.nan
+        with self.assertRaises(ValueError):
+            point_trial.adapt_table(job, rows)
+
+    def test_reject_live_mpc(self):
+        with self.assertRaises(ValueError):
+            rig.validate(dict(schema="grab-cylinder/tip-mpc-1"))
+
+    def test_retime_preserves_guide_ratios_and_slew_headroom(self):
+        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=0.75)
+        pull = [10, 30, 0, 0, 0, 0]
+        zero = [0] * 6
+        motion = SimpleNamespace(ticks=np.array([0, 20, 95, 105, 225]),
+                                 release=2, effort=np.array([zero, pull, pull, zero, zero]))
+        table, tr = point_trial.retime(cfg, motion)
+        peak = table[tr["hold"], point_trial.MAPPING] - rig.PRELOAD
+        np.testing.assert_allclose(peak, [0.6, 1.8, 0, 0, 0, 0])
+        self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.375)
+        np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
+
     def test_tension_and_release(self):
         cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
         for speed in (1, 0.5, 0.25):
@@ -26,6 +223,21 @@ class PointTrialTest(TestCase):
             self.assertLessEqual(table.max(), 2.5 + 1e-9)
             np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
             self.assertEqual(row["release"] - row["hold"], rig.RATE)
+
+    def test_active_release_follows_hold_before_ramping_to_preload(self):
+        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
+        angles = (-153, -100, -120, -60, 70, 120)
+        unwind = (-60, -100, -155, 155, 120)
+        table, row = point_trial.tension(cfg, angles, unwind)
+        plain, _ = point_trial.tension(cfg, angles)
+        j = row["release"]
+        np.testing.assert_array_equal(table[: j + 1], plain[: j + 1])
+        self.assertEqual(row["knots"][len(angles) + 1], j)
+        first_unwind = row["knots"][len(angles) + 2]
+        self.assertGreater(np.abs(table[j] - table[first_unwind]).max(), 1)
+        self.assertLessEqual(table.sum(1).max(), 3 + 1e-9)
+        self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.5)
+        np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
 
     def test_independent_simulator_and_experiment(self):
         self.p.preview.simulation = {"plan_id": "simulated"}
@@ -40,14 +252,16 @@ class PointTrialTest(TestCase):
         self.assertEqual(self.p.preview.simulation["plan_id"], "simulated")
         self.ui.collect.assert_not_called()
 
-    def test_guide_has_correct_ball_offset_and_never_changes_measured_pose(self):
-        cfg = dict(rig.profile(), length_mm=180, r20_tip_offset_mm=8)
-        s = dict(bodies=dict(arm_base=[0, 0, 0, 0, 0, 0, 1]))
-        geom = dict(center_mm=[0, 0, -145], axis=[0, 1, 0])
-        guide = point_trial.placement(cfg, s, geom)
-        self.assertEqual(geom["center_mm"], [0, 0, -145])
-        for key in ("target", "measured"):
-            self.assertAlmostEqual(np.linalg.norm(np.diff(guide[key], axis=0)), 98)
+    @patch("point_trial.Search")
+    @patch("rig.geometry")
+    @patch("point_trial.snapshot")
+    def test_refresh_uses_only_measured_cylinder(self, snapshot, geometry, search):
+        snapshot.return_value = ({}, {"bodies": {}})
+        geometry.return_value = {"center_mm": [11, 21, -170], "axis": [1, 0, 0]}
+        self.p.describe = Mock(return_value={"geom": geometry.return_value})
+        scene = self.p.refresh()
+        self.assertEqual(scene["geom"], geometry.return_value)
+        self.assertNotIn("guide", scene)
 
     def test_no_replay_extrapolation_or_interpolation_across_dropouts(self):
         m = point_replay.interpolate(
@@ -110,11 +324,21 @@ class PointTrialTest(TestCase):
         api.assert_called_with("stop", "usb")
 
     @patch("point_replay.replay")
-    def test_review_disarms_prior_job_even_if_archive_unreadable(self, read):
+    def test_recording_tab_preserves_live_job(self, read):
         self.p.checked = True
+        job = self.p.job
+        self.p.geom = {"live": True}
+        read.return_value = (dict(geometry={}, config={}, snapshot={}), {})
+        self.p.phase = "approach"
+        with self.p.lock, patch.object(planner_web.Planner, "describe", return_value={}):
+            self.assertEqual(self.p.dispatch("/recording", dict(id="saved")), {"scene": {}})
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                self.p.dispatch("/refresh", {})
         read.side_effect = ValueError("bad archive")
         with self.assertRaisesRegex(ValueError, "bad archive"):
             self.p.dispatch("/recording", dict(id="../../untrusted"))
-        self.assertIsNone(self.p.job)
-        self.assertFalse(self.p.checked)
+        self.assertEqual(self.p.phase, "approach")
+        self.assertIs(self.p.job, job)
+        self.assertTrue(self.p.checked)
+        self.assertEqual(self.p.geom, {"live": True})
         self.ui.collect.assert_not_called()

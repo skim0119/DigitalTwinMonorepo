@@ -4,12 +4,34 @@
 <title>Grasp planner · SpiRob</title>
 <link rel="stylesheet" href="/planner.css">
 <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
-</head><body>
+</head><body class="adjust">
 <header>
   <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="16" cy="17" r="6" fill="#ec8530"/><path d="M6 2v15a10 10 0 0 0 20 0" fill="none" stroke="#214c83" stroke-width="4" stroke-linecap="round"/></svg>
   <h1>Grasp planner</h1><strong id="mode">Connecting</strong>
-  <button id="custom" role="switch" aria-checked="false" aria-controls="cylinderPanel"><span aria-hidden="true"></span>Custom</button>
-  <button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg>Refresh</button>
+  <button id="twin" popovertarget="twinPanel" aria-label="Digital twin" title="Digital twin · Checking…">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+  </button>
+  <section popover id="twinPanel" aria-label="Digital twin server">
+    <div class="row"><h2>Digital twin</h2><button popovertarget="twinPanel" aria-label="Close">×</button></div>
+    <div id="machineList">
+      <label class="machine"><input id="localTwin" type="checkbox" role="switch" checked>Local<span class="lamp" data-state="ready" role="img" aria-label="Ready" title="Ready"></span></label>
+      <div id="searchHosts"></div>
+      <button id="addTwin">+ Add machine</button>
+    </div>
+    <p id="searchSummary" role="status"></p>
+    <template id="machineRow">
+      <form class="machine">
+        <input type="checkbox" role="switch" disabled>
+        <input type="text" placeholder="IP or SSH alias" aria-label="IP or SSH alias" maxlength="253" spellcheck="false" autocapitalize="off" required>
+        <button title="Test a trusted host with the planner code and calibration fits">Test</button>
+        <span class="lamp" role="img"></span>
+        <button type="button" aria-label="Remove machine">×</button>
+        <small role="status" hidden></small>
+      </form>
+    </template>
+  </section>
+  <button id="custom" role="switch" aria-checked="false" aria-controls="cylinderPanel"><span aria-hidden="true"></span>Offline</button>
+  <button id="refresh" aria-label="Refresh" title="Refresh mocap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg></button>
 </header>
 <div id="error" role="alert" hidden></div>
 <div id="running" hidden><strong id="phase"></strong><button id="release">Release</button><button id="stop">Stop</button></div>
@@ -47,18 +69,20 @@
     <output id="clock"></output>
   </div>
   <nav id="tabs" aria-label="Planner workspace">
+    <button id="adjust" aria-pressed="true">Adjust goal</button>
+    <button id="compare" aria-pressed="false">Compare plans</button>
     <button id="cylinderTab" hidden aria-pressed="false">Cylinder</button>
-    <button id="compare" aria-pressed="true">Compare plans</button>
-    <button id="adjust" aria-pressed="false">Adjust goal</button>
     <button id="experiment" aria-pressed="false" hidden>Experiment</button>
   </nav>
   <div class="results">
     <div class="row" id="planTools">
       <h2 id="plans">Alternatives</h2>
       <button id="optimize" disabled>Optimize</button>
-      <button id="save" disabled>Save plans</button>
+      <button class="primary" id="deploy" hidden disabled>Deploy</button>
     </div>
-    <section id="feedback" aria-label="Simulated tracking test" hidden>
+    <div id="list"></div>
+    <section id="feedback" aria-label="Simulated tracking" hidden>
+      <details><summary>MPC simulation only</summary>
       <div class="row">
         <label for="sensors">Markers</label>
         <select id="sensors">
@@ -70,8 +94,9 @@
         </select>
         <label for="seed">Seed</label>
         <input id="seed" type="number" value="19" min="0" max="999999" required>
-        <button id="testMpc">Test MPC</button>
+        <button id="simulateMpc">Simulate MPC</button>
       </div>
+      </details>
       <div id="tracking" hidden>
         <div id="replays" role="group" aria-label="Replay motion">
           <button data-run="nominal">Planned</button>
@@ -82,9 +107,6 @@
       </div>
     </section>
     <p id="transfer" hidden></p>
-    <div id="list"></div>
-    <p id="caption"></p>
-    <p id="source"></p>
   </div>
 </section>
 <aside>
@@ -93,41 +115,42 @@
       <button id="videoSwitch" role="switch" aria-checked="false" aria-label="XRKineScope">XRKineScope <b id="videoState">Off</b></button>
     </div>
     <p id="devices"></p>
-    <label id="useGoalRow"><input type="checkbox" id="useGoal"> Prefer <span id="goalRequest"></span></label>
-    <details id="placement" hidden>
-      <summary>Top approach placement guide</summary>
-      <table><thead><tr><th>World XYZ · mm</th><th>Now</th><th>Guide</th></tr></thead>
-        <tbody><tr><th>Center</th><td id="centerNow"></td><td id="centerTarget"></td></tr>
-        <tr><th>Tip ball</th><td id="tipNow"></td><td id="tipTarget"></td></tr></tbody>
-      </table>
-      <p>Match the teal outline, then refresh to check the new pose.</p>
-    </details>
     <div id="routes" class="row">
-      <button id="topPlan" disabled>Plan from top</button>
-      <button id="bottomPlan" disabled>Plan from bottom</button>
+      <label for="pointSpeed">Ramp speed</label>
       <select id="pointSpeed" aria-label="Ramp speed">
-        <option value="1">100%</option><option value=".75">75%</option><option value=".5">50%</option><option value=".25">25%</option>
+        <option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option>
       </select>
     </div>
     <p id="routeNote" role="status"></p>
     <div class="row" id="operate">
-      <button id="testRig" disabled>Check equipment</button>
+      <button id="editForces" disabled>Adjust actuation profile</button>
       <button class="primary" id="startRig" disabled>Start motion</button>
     </div>
     <div id="confirmRig" hidden>
-      <strong>Clear the workspace. Keep the local stop within reach.</strong>
+      <strong>Start checks equipment, then runs the motion. Clear the workspace and keep the local stop within reach.</strong>
       <div class="row"><button id="cancelRig">Cancel</button><button id="acceptRig">Start physical motion</button></div>
     </div>
     <p id="rigStatus" role="status"></p>
     <div id="past">
       <div class="row"><h2>Recordings</h2><button id="returnLive" hidden>Back to live</button></div>
-      <div id="history"></div>
+      <ul id="history" aria-label="Recordings"></ul>
       <div id="comparison" hidden>
         <strong id="tipDelta"></strong>
         <p id="pointStats"></p>
         <details><summary>Run details</summary><p id="runDetails"></p></details>
       </div>
     </div>
+  </section>
+  <section id="forcePanel" hidden aria-label="Actuation profile">
+    <div class="row"><h2>Actuation profile</h2><button id="closeForces">Done</button></div>
+    <div class="row forceMeta"><span>Target tension · kgf</span><output id="forceTotal"></output></div>
+    <svg id="forceGraph" aria-label="Six tendon force curves"></svg>
+    <div class="row forceTools">
+      <button id="undoForce" disabled>Undo</button><button id="resetForce" disabled>Reset</button>
+      <button class="primary" id="applyForce" disabled>Re-simulate</button>
+    </div>
+    <p role="status" id="forceStatus"></p>
+    <p id="forceLimit"></p>
   </section>
   <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
     <div class="row"><h2>Cylinder setup</h2><button id="example">R20 example</button><button id="restore">Reset</button></div>
@@ -139,13 +162,11 @@
     </details>
     <div class="searchActions">
       <button id="customSearch" class="primary">Find alternatives</button>
-      <button id="customOptimize">Optimize</button>
     </div>
   </section>
   <div id="goalPanel">
   <div class="row"><h2>Grasp goal</h2><button id="auto">Find alternatives</button></div>
   <div id="editor">
-    <p id="prediction"></p>
     <div class="row"><label for="position">Position along axis</label><output id="pos"></output></div>
     <input id="position" type="range" step="1" min="-35" max="79">
     <div class="ends"><span>Mount</span><span>Tip</span></div>
@@ -168,9 +189,7 @@
     </div>
     <div class="searchActions">
       <button class="primary" id="plan" disabled>Plan this goal</button>
-      <button id="goalOptimize" disabled>Optimize goal</button>
     </div>
-    <p id="hint"></p>
   </div>
   <div id="hardware" hidden>
     <div id="clips" hidden><a href="/markers.svg" target="_blank">Clip placement</a> <button id="align">Check clips</button></div>

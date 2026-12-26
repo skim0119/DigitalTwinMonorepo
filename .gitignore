@@ -21,7 +21,13 @@ research/*
 !/research/smoothing-measured-data/README.md
 manuscript/
 research/
-/research/
+!/research/
+/research/*
+!/research/grab-cylinder/
+/research/grab-cylinder/*
+!/research/grab-cylinder/twin_compute.py
+!/research/grab-cylinder/actuation.js
+!/research/grab-cylinder/point_profile.py
 
 *.txt
 !/control_core/CMakeLists.txt
@@ -36,6 +42,8 @@ research/
 *.csv
 *.png
 *.pdf
+*.zip
+*.stl
 
 /target/
 

@@ -201,6 +201,27 @@ class TestRig(unittest.TestCase):
             self.runner.execute()
         self.assertEqual(self.ctrl.sent, 0)
 
+    def test_forward_path_reports_proximity_and_rejects_invalid_tracking(self):
+        geom = dict(r20_balls_mm=[[0, 0, 0], [100, 0, 0], [0, 100, 0]])
+        path = [[0, 0, 75], [0, 0, 24.6], [0, 0, 80]]
+        self.assertAlmostEqual(rig.check_point_path(path, geom), 24.6)
+        with self.assertRaisesRegex(ValueError, "Invalid tip"):
+            rig.check_point_path([[0, 0, np.nan]], geom)
+
+    def test_close_marker_alone_does_not_stop_forward_playback(self):
+        pose = deepcopy(self.job["geometry"])
+        tip = np.array(pose["markers_mm"]["arm_tip"])
+        pose["r20_balls_mm"] = (tip + [[60, 0, 0], [0, 90, 0], [0, 0, 90]]).tolist()
+
+        def read_pose():
+            if self.ctrl.sent == 2:
+                pose["markers_mm"]["arm_tip"] = (tip + [35.4, 0, 0]).tolist()
+            return pose
+
+        self.runner.read_pose = read_pose
+        self.assertEqual(self.runner.execute(), "complete")
+        self.assertGreater(self.ctrl.sent, 2)
+
     def test_force_trip(self):
         def action():
             if self.ctrl.sent == 15:
@@ -225,6 +246,18 @@ class TestRig(unittest.TestCase):
         with self.assertRaises(Halt):
             self.runner.execute()
         self.assertEqual(self.ctrl.sent, 15)
+
+    def test_feedback_latency_does_not_accumulate_as_ramp_delay(self):
+        def pose():
+            self.clock.sleep(0.0023)
+            return self.job["geometry"]
+
+        self.runner.read_pose = pose
+        self.assertEqual(self.runner.execute(), "complete")
+        log = [r for r in self.runner.log if r["sample"] is not None]
+        for row in log[:-1]:
+            seconds = (row["monotonic_ns"] - log[0]["monotonic_ns"]) / 1e9
+            self.assertAlmostEqual(row["sample"] / rig.RATE, seconds, places=6)
 
     def test_stream_delay(self):
         def action():

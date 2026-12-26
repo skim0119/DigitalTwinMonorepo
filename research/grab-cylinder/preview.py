@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 
 import cylinder_r20
+import rig
 from batch import outcome
 from goals import Goal, WARM, HZ, FPS, forces, inputs, ramp, trace
 from plant import Arm, LENGTHS, PROFILE, RADII, TRANSMISSION
@@ -105,6 +106,20 @@ def contact_side(sim, start, end, center, normal):
     return "Mixed"
 
 
+def tip_ball(poses, cfg):
+    last = poses[:, -1, :3]
+    tangent = (last - poses[:, -2, :3]) / LENGTHS[-1]
+    return last * 1000 + cfg.get("tip_extension_mm", rig.TIP_EXTENSION_MM) * tangent
+
+
+def marker_cost(report, poses, cfg, geom):
+    if "r20_balls_mm" not in geom:
+        return 0.0
+    closest = float(rig.point_spacing(tip_ball(poses, cfg), geom["r20_balls_mm"]).min())
+    report["marker_spacing_mm"] = closest
+    return rig.spacing_penalty(closest)
+
+
 def frames(poses, trial):
     """Downsample link endpoints to 20 Hz."""
     start, end = trial["start"] * 4, trial["stop"] * 4
@@ -152,7 +167,7 @@ def friction_check(trial, model, cfg, geom):
     return issues
 
 
-def discover(cfg, geom, requested, workers):
+def discover(cfg, geom, requested, workers, *, shard=None):
     target = scene(cfg, geom)
     fit = cfg.get("simulation_fit", "vfp")
     arm = preload(target, fit)
@@ -193,6 +208,7 @@ def discover(cfg, geom, requested, workers):
             )
             report["turn"] = float((sign * turns).min())
             score = report["turn"] + 5 * min(report["min_links"], 3)
+            score -= marker_cost(report, sim["poses"], cfg, geom)
             if requested:
                 score -= 2 * abs(report["axial_mm"] - goal[1])
                 score -= 3 * abs(report["angle_deg"] - goal[2])
@@ -218,39 +234,48 @@ def discover(cfg, geom, requested, workers):
         except (ValueError, RuntimeError, FloatingPointError):
             return
 
+    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw))
+    if shard:
+        batch = batch[shard[0] :: shard[1]]
     with ThreadPoolExecutor(workers) as pool:
-        choices = [
-            r
-            for r in pool.map(simulate, routes(yaw, cfg["speed"], rng, tip_yaw))
-            if r is not None
-        ]
+        choices = [r for r in pool.map(simulate, batch) if r is not None]
+    if shard:
+        # Keep the exact hold shape for a second diversity pass across workers.
+        for score, shape, trial in choices:
+            trial["_rank"] = [score, shape.tolist()]
+        if not choices:
+            return []
     if not choices:
         raise ValueError(
             "No sustained contact with a clear release. Try another placement or speed."
         )
 
+    trials = select(choices, requested)
+    with ThreadPoolExecutor(workers) as pool:
+        for percent in (-1, 1):
+            variant = replace(target, friction=target.friction * (1 + percent / 100))
+            model = variant, preload(variant, fit)
+            checks = [pool.submit(friction_check, t, model, cfg, geom) for t in trials]
+            for trial, check in zip(trials, checks, strict=True):
+                trial["prediction"].setdefault("friction_check", {})[
+                    f"{percent:+}%"
+                ] = check.result()
+    return trials
+
+
+def select(choices, requested):
+    """Keep perceptibly different hold shapes within each approach family."""
     def key(candidate):
         p = candidate[2]["prediction"]
-        return p["winding"], p["side"]
+        return p["winding"], p["side"], p.get("via_tip", False)
 
     selected = []
-    for _ in range(min(8, len(choices))):
+    nearest = {id(row): np.inf for row in choices}
+    while choices:
 
         def rank(row):
-            distance = min(
-                (
-                    1000
-                    * np.sqrt(
-                        np.average(((row[1] - s[1]) ** 2).sum(1), weights=LENGTHS)
-                    )
-                    for s in selected
-                ),
-                default=0,
-            )
-
-            sign, side = key(row)
-            # Alternate measured windings. If one side is unavailable,
-            # fill the remaining slots from the other family.
+            distance = nearest[id(row)]
+            sign, side, _ = key(row)
             priority = (
                 (sign == requested[0])
                 if requested
@@ -263,17 +288,15 @@ def discover(cfg, geom, requested, workers):
                 row[0] + min(distance, 40) * (0.4 if requested else 1.5),
             )
 
-        selected.append(
-            choices.pop(max(range(len(choices)), key=lambda i: rank(choices[i])))
-        )
-    trials = [row[2] for row in selected]
-    with ThreadPoolExecutor(workers) as pool:
-        for percent in (-1, 1):
-            variant = replace(target, friction=target.friction * (1 + percent / 100))
-            model = variant, preload(variant, fit)
-            checks = [pool.submit(friction_check, t, model, cfg, geom) for t in trials]
-            for trial, check in zip(trials, checks, strict=True):
-                trial["prediction"].setdefault("friction_check", {})[
-                    f"{percent:+}%"
-                ] = check.result()
-    return trials
+        best = max(choices, key=rank)
+        selected.append(best)
+        remaining = []
+        for row in choices:
+            distance = 1000 * np.sqrt(
+                np.average(((row[1] - best[1]) ** 2).sum(1), weights=LENGTHS)
+            )
+            nearest[id(row)] = min(nearest[id(row)], distance)
+            if key(row) != key(best) or distance >= 4.0:
+                remaining.append(row)
+        choices = remaining
+    return [row[2] for row in selected]

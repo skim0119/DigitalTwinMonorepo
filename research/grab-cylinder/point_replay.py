@@ -32,6 +32,7 @@ def recordings(data):
                     id=session,
                     side=job["trials"][0]["approach"],
                     status=summary["status"],
+                    commands=summary.get("commands", 0),
                     wall_ms=summary["wall_ns"] // 1_000_000,
                 ),
                 folder,
@@ -61,7 +62,9 @@ def view(job, poses, folder=None):
         duration=len(job["targets"]) / rig.RATE,
     )
     if folder is None:
-        return dict(data, session=job["session"])
+        import point_profile
+
+        return dict(data, session=job["session"], profile=point_profile.describe(job))
 
     def read(name):
         with (folder / (name + ".jsonl")).open() as f:
@@ -84,19 +87,32 @@ def view(job, poses, folder=None):
         frames=info["mocap_frames"],
         error=info.get("error"),
         cameras=job.get("xrkinescope", []),
+        commands=len(ctrl),
     )
+    if ctrl:
+        data["recording"].update(
+            command_seconds=(ctrl[-1]["monotonic_ns"] - ctrl[0]["monotonic_ns"]) * 1e-9,
+            plan_seconds=(ctrl[-1]["sample"] - tr["start"]) / rig.RATE,
+        )
     if len(ctrl) < 2 or len(rows) < 2:
         return data
-    xyz = np.array(
-        [rig.geometry(z["bodies"], cfg)["markers_mm"]["arm_tip"] for z in rows]
-    )
+    poses_mm = [rig.geometry(z["bodies"], cfg) for z in rows]
+    xyz = np.array([g["markers_mm"]["arm_tip"] for g in poses_mm])
     sample = np.array([c["sample"] for c in ctrl])
-    measured = interpolate(
-        np.array([z["monotonic_ns"] for z in ctrl]),
-        np.array([z["monotonic_ns"] for z in rows]),
-        xyz,
-        50_000_000,
-    )
+    timeline = np.array([z["monotonic_ns"] for z in ctrl])
+    times = np.array([z["monotonic_ns"] for z in rows])
+    if "r20_balls_mm" in poses_mm[0]:
+        # Only reported pairs during actual commands. Never bridge a dropout.
+        active = (times >= timeline[0]) & (times <= timeline[-1])
+        if active.any():
+            centers = np.array([g["r20_balls_mm"] for g in poses_mm])
+            gaps = np.linalg.norm(xyz[:, None] - centers, axis=2).min(axis=1)
+            closest = int(np.argmin(np.where(active, gaps, np.inf)))
+            data["recording"].update(
+                marker_spacing_mm=float(gaps[closest]),
+                closest_sample=float(np.interp(times[closest], timeline, sample)),
+            )
+    measured = interpolate(timeline, times, xyz, 50_000_000)
     predicted = interpolate(sample, np.arange(len(points)) / 4, points, 1)
     errors = np.linalg.norm(predicted - measured, axis=1)
     good = np.isfinite(errors)
@@ -108,7 +124,6 @@ def view(job, poses, folder=None):
             rms_mm=float(np.sqrt(np.mean(errors[good] ** 2))),
             hold_mm=float(errors[held].mean()) if held.any() else None,
             matched=int(good.sum()),
-            commands=len(ctrl),
         )
         track = interpolate(np.arange(len(frames)) * 3 + 0.75, sample, measured, 4)
         data["trials"][0]["measured"] = [

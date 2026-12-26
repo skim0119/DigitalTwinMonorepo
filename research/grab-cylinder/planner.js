@@ -167,6 +167,22 @@ function updateGoal(){
 }
 
 let restart = false, replay = "nominal"
+function setPhases(){
+  const prep=trial.prepare_ticks||0
+  const bounds=[trial.start,trial.hold,trial.release,trial.stop]
+  const labels=["Approach","Hold","Release"]
+  if(prep){
+    bounds.splice(1,0,trial.start+prep)
+    labels.unshift("Prepare")
+  }
+  $("phases").replaceChildren(...labels.map((label,j)=>{
+    const b=document.createElement("button")
+    b.textContent=label
+    b.style.width=(bounds[j+1]-bounds[j])/(trial.stop-trial.start)*100+"%"
+    b.onclick=()=>{pause();seek((bounds[j]-trial.start)/60)}
+    return b
+  }))
+}
 function seek(t){
   restart=false
   if(!trial)return
@@ -175,10 +191,12 @@ function seek(t){
   $("time").value=t
   $("clock").textContent=t.toFixed(1)+" / "+length.toFixed(1)+" s"
   const active = t<(trial.hold-trial.start)/60 ? 0 : t<(trial.release-trial.start)/60 ? 1 : 2
-  buttons("phases").forEach((b,i)=>b.classList.toggle("current",i===active))
+  const phase=trial.prepare_ticks&&t>=trial.prepare_ticks/60?active+1:active
+  buttons("phases").forEach((b,i)=>b.classList.toggle("current",i===phase))
   const frames=trial.comparison?.[replay]?.frames||trial.frames
   const i=Math.min(frames.length-1,Math.floor(t*20))
   trial.showTip?.(i)
+  forces?.sync(t)
   setPose(frames[i])
 }
 function pause(){
@@ -191,12 +209,13 @@ $("play").onclick=()=>{
   playing=true
   $("glyph").setAttribute("d","M6 4h4v16H6zM14 4h4v16h-4z")
   $("play").ariaLabel="Pause motion"
-  const start=performance.now()-1000*(restart || +$("time").value>=+$("time").max ? 0 : +$("time").value)
+  const end=trial.playUntil??+$("time").max
+  const start=performance.now()-1000*(restart || +$("time").value>=end ? 0 : +$("time").value)
   function tick(now){
     if(!playing)return
     const t=(now-start)/1000
-    seek(t)
-    if(t>=+$("time").max)pause()
+    seek(Math.min(t,end))
+    if(t>=end)pause()
     else requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
@@ -248,7 +267,7 @@ function modelComparison(p){
     return name+" "+Math.round(x.turn)+"° · "+(status.join(", ")||(x.wrapped?"wrap":"partial"))+gap
   }).join("  /  ")
 }
-function showPlans(data){
+function showPlans(data,index=0){
   tab(false)
   result=data
   $("list").replaceChildren()
@@ -258,14 +277,15 @@ function showPlans(data){
     const p=t.prediction
     const turn=p.turn??p.min_turn_deg*t.goal[0]
     const side=p.angle_deg==null?0:p.winding??Math.sign(turn)
-    const label=p.angle_deg==null?"No span":p.success?"Matched":p.wrapped?"Wrap":"Partial"
+    const label=p.angle_deg==null?(p.min_links===1?"1 link":"No span"):p.success?"Matched":p.wrapped?"Wrap":"Partial"
     const row=line([(i+1)+" · "+(side<0?"CW":side>0?"CCW":"—"),
       ...(!data.session?[p.side||"—"]:[]),
       p.axial_mm==null?"—":signed(p.axial_mm)+" mm",p.angle_deg==null?"—":Math.round(p.angle_deg)+"°",
       Math.round(Math.abs(turn))+"°",label+(sensitivity(p)?" ⚠":"")])
-    if(p.via_tip){
+    if(t.verified||p.via_tip||t.targets_changed!=null){
       const route=document.createElement("small")
-      route.textContent="Via tip"
+      const tuning=t.targets_changed?"Tuned":"Kept targets"
+      route.textContent=[p.via_tip?"Via tip":"",t.verified?"Verified":t.targets_changed!=null?tuning:""].filter(Boolean).join(" · ")
       row.firstChild.append(document.createElement("br"),route)
     }
     if(sensitivity(p))row.title=sensitivity(p)
@@ -275,31 +295,34 @@ function showPlans(data){
   $("timeline").hidden=false
   $("hardware").hidden=!data.session
   $("run").disabled=true
-  $("save").disabled=false
   if(data.session){
     $("summary").textContent=data.duration.toFixed(1)+" s plus settling · "+data.peak.toFixed(2)+" kgf peak · "+Math.round(data.speed*100)+"% speed"
     $("clips").hidden=!state.clips
   }
-  select(0)
+  select(index)
 }
 function select(i){
   pause()
   trial=result.trials[i]
   replay="nominal"
-  $("feedback").hidden=!result.plan_id||state.live
+  $("feedback").hidden=!result.plan_id||state.live||!!trial.verified
+  $("deploy").hidden=!hasLab||custom||!result.plan_id
+  $("deploy").disabled=busy||!!state.moved||!!trial.nominal&&!trial.verified
   $("tracking").hidden=!trial.comparison
   if(trial.comparison)showReplay("nominal")
   const p=trial.prediction
   const transfer=modelComparison(p)
   const gap=p.gap_max_mm==null?"":"Max gap "+p.gap_max_mm.toFixed(1)+" mm"
-  status("transfer",transfer?gap+" · Same targets with "+transfer:gap)
+  const spacing=p.marker_spacing_mm==null?"":"Closest markers "+p.marker_spacing_mm.toFixed(1)+" mm"
+  const change=trial.nominal?.side&&trial.nominal.side!==p.side&&p.side
+    ?trial.nominal.side+" → "+p.side:""
+  const readiness=hasLab&&!custom?(trial.verified
+    ?"VFP motion verified · "+Math.round(trial.speed*100)+"% speed"+(!p.min_links?" · No sustained hold":!p.winding?" · No sustained winding":"")
+    :result.speed<.25?"Simulation only · Choose at least 25% speed":trial.nominal?"Verification expired · Optimize again":"Deploy checks this motion at the current rest"):""
+  status("transfer",[readiness,change,gap,spacing,transfer&&"Same targets with "+transfer].filter(Boolean).join(" · "))
   buttons("list").forEach((b,k)=>b.setAttribute("aria-pressed",i===k))
   $("time").max=(trial.stop-trial.start)/60
-  const bounds=[trial.start,trial.hold,trial.release,trial.stop]
-  buttons("phases").forEach((b,j)=>{
-    b.style.width=(bounds[j+1]-bounds[j])/(trial.stop-trial.start)*100+"%"
-    b.onclick=()=>{pause();seek((bounds[j]-trial.start)/60)}
-  })
+  setPhases()
   const g=trial.goal||[p.winding,p.axial_mm??0,p.angle_deg??90]
   setGoal(g)
   dirty=false
@@ -308,28 +331,20 @@ function select(i){
     editing=indices[i%indices.length];renderQueue()
   }
   else if(state.live){goals[editing]=currentGoal();renderQueue()}
-  $("prediction").textContent=p.angle_deg==null?"No loaded span":`Plan ${i+1} · Predicted ${signed(p.axial_mm)} mm at ${Math.round(p.angle_deg)}°`
-  $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.search?" optimized plans":" simulated plans")
+  $("optimize").disabled=busy||!result.plan_id
+  $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
-  if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===result.speed)?.value||"1"
-  $("hint").textContent=trial.goal?"The green arrow shows the requested grasp.":"Adjust this suggestion to search for a specific grasp."
-  let note=p.via_tip?"Approach past the single-marker tip. ":""
-  if(p.active_opening)note+="Active release checked across material fits. "
-  note+="Plan "+(i+1)+" held at least "+p.min_links+" loaded links. "
-  if(p.side==="Far"||p.side==="Near")note+="The first loaded link from the base held the "+p.side.toLowerCase()+" side. "
-  note+=p.wrapped?"Wrap exceeded 180°.":"A wrap needs over 180° and at least 3 loaded links."
-  if(trial.goal)note+=" Requested "+(g[0]<0?"CW":"CCW")+", "+signed(g[1])+" mm at "+g[2]+"°."
-  if(result.distances && i>0)note+=" Posture differs from plan 1 by "+result.distances[0][i].toFixed(1)+" mm RMS."
-  if(p.gap_max_mm!=null)note+=" Max gap measures the largest space between arm and cylinder inside the loaded arc."
-  if(p.guard_mm)note+=" Smallest guard margin "+Math.min(...Object.values(p.guard_mm)).toFixed(1)+" mm."
-  $("caption").textContent=(sensitivity(p)+" "+note).trim()
-  $("source").textContent=result.session?"Planned batch · Tracked rest":(state.custom?"Custom simulation":"Simulation")+" · Nominal rest"+(state.assumed?" · Assumed 8 mm tip offset":"")
-  if(result.search)$("source").textContent+=" · "+result.search.global_count+" approaches · "+result.search.candidates+" candidates · "+result.search.elapsed_s.toFixed(1)+" s"
+  if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===(trial.speed??result.speed))?.value||"1"
   seek((trial.hold-trial.start)/60+.5)
   restart=true
 }
 function showReplay(run){
-  const c=trial.comparison
+  const c=trial?.comparison
+  if(!c?.fixed||!c?.mpc){
+    replay="nominal"
+    $("tracking").hidden=true
+    return
+  }
   replay=run
   $("tracking").hidden=false
   const {fixed,mpc}=c
@@ -345,14 +360,11 @@ function showReplay(run){
   $("metrics").textContent="Tracking error · Fixed "+fixed.rms_mm.toFixed(2)+" mm → MPC "+mpc.rms_mm.toFixed(2)+" mm RMS"
   const failed=mpc.decisions.filter(d=>d.no_feasible_forecast).length
   const late=mpc.decisions.filter(d=>d.solve_ms>1000*c.interval_ticks/60).length
-  const changes=mpc.decisions.filter(d=>d.changed).length
-  const layout=[...$("sensors").options].find(o=>o.value===c.layout)?.textContent
-  const notes=["Seed "+c.seed,layout,changes+" of "+mpc.decisions.length+" MPC updates changed targets"]
+  const notes=[]
   if(failed)notes.push(failed+(failed===1?" forecast failed":" forecasts failed")+", prior targets retained")
   if(late)notes.push(late+(late===1?" solve exceeded ":" solves exceeded ")+Math.round(1000*c.interval_ticks/60)+" ms")
   if(tested){
     const p=tested.prediction
-    notes.push(p.min_links+" loaded links")
     if(p.clearance_error)notes.push(p.clearance_error)
     if(!p.admissible)notes.push("Overlap limit exceeded")
     if(!p.rest.ready)notes.push("Release or settling failed")
@@ -366,14 +378,39 @@ buttons("replays").forEach(b=>b.onclick=()=>{
   showReplay(b.dataset.run)
   seek(+$("time").value)
 })
-$("testMpc").onclick=()=>{
-  if(!$("seed").reportValidity())return
-  task("Starting tracking test…",async()=>{
+async function refineRow(data,index,revision,speed){
+  const row=data.trials[index]
+  const physical=hasLab&&!custom&&data.speed>=.25
+  if(physical&&!consoleMode.physical_optimize)throw Error("Restart the planner to verify physical plans.")
+  try{
+    const path=experimentOpen?"simulation/refine":"refine"
+    const updated=await withProgress(path,{plan_id:data.plan_id,index,revision,speed})
+    if(physical&&!updated.trial.verified)throw Error("Physical verification unavailable.")
+    data.plan_id=updated.plan_id
+    data.trials[index]=updated.trial
+    delete data.distances
+  }catch(err){
+    delete row.verified
+    throw err
+  }
+}
+$("optimize").onclick=()=>{
+  if(!result?.plan_id||dirty)return
+  const index=result.trials.indexOf(trial)
+  task("Optimizing plan "+(index+1)+"…",async()=>{
     pause()
-    const markers=$("sensors").value
+    try{await refineRow(result,index,state.revision,+$("speed").value)}
+    finally{showPlans(result,index)}
+    restart=true
+    buttons("list")[index].scrollIntoView({block:"nearest"})
+  })
+}
+$("simulateMpc").onclick=()=>{
+  if(!result?.plan_id||dirty||!$("seed").reportValidity())return
+  task("Simulating MPC…",async()=>{
+    pause()
     trial.comparison=await withProgress("mpc",{plan_id:result.plan_id,index:result.trials.indexOf(trial),
-      seed:+$("seed").value,markers})
-    trial.comparison.layout=markers
+      seed:+$("seed").value,markers:$("sensors").value})
     showReplay("mpc")
     seek(trial.hold/60+.5)
     restart=true
@@ -398,10 +435,11 @@ function renderQueue(){
 }
 function edit(){
   if(!state)return
+  $("deploy").disabled=true
   dirty=true
   updateGoal()
   $("ringKey").textContent="New goal"
-  $("hint").textContent="Goal changed. Replan to update the motion."
+  $("optimize").disabled=true
   $("hardware").hidden=true
   $("feedback").hidden=true
   replay="nominal"
@@ -419,42 +457,139 @@ $("add").onclick=()=>{goals.push(currentGoal());editing=goals.length-1;edit()}
 for (const id of ["position","angle","rounds","speed","group"])$(id).oninput=edit
 buttons("directions").forEach(b=>b.onclick=()=>{sign=+b.dataset.sign;edit()})
 function clearPlans(){
+  $("deploy").hidden=true
   pause()
   trial=result=null
   $("timeline").hidden=$("hardware").hidden=true
   $("feedback").hidden=true
   $("list").replaceChildren()
   status("transfer","")
-  $("caption").textContent=""
-  $("source").textContent=""
-  $("prediction").textContent=""
-  $("save").disabled=true
+  $("optimize").disabled=true
   $("plans").textContent=state?.live?"Batch prediction":"Simulated alternatives"
 }
 async function api(path,fields={}){
-  const simulate=hasLab&&!experimentOpen&&["plan","refresh","custom","mpc","progress"].includes(path)
+  const simulate=hasLab&&!experimentOpen&&["plan","refresh","custom","refine","mpc","progress"].includes(path)
   const response=await fetch((simulate?"/simulation/":"/")+path,{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({revision:state?.revision,session:result?.session,...fields})})
+    body:JSON.stringify({revision:state?.revision,session:result?.session,
+      server:path==="plan"?searchServers():["refine","mpc"].includes(path)?twinServer:undefined,...fields})})
   const body=await response.json()
   if(!response.ok)throw Error(body.error)
   return body
 }
+let twinServer=null, probing=false
+const machines=[]
+const local=$("localTwin")
+function searchServers(){
+  const selected=machines.filter(m=>m.toggle.checked).map(m=>m.host)
+  if(local.checked)selected.push(null)
+  return selected.length>1?selected:twinServer
+}
+function updateSearchPool(){
+  const active=machines.filter(m=>m.toggle.checked)
+  if(!active.length)local.checked=true
+  twinServer=active[0]?.host||null
+  const count=active.length+Number(local.checked), name=twinServer||"Local"
+  local.disabled=!active.length||(!local.checked&&count>=8)
+  for(const m of machines)m.toggle.disabled=!m.host||(!m.toggle.checked&&count>=8)
+  $("twin").title="Digital twin · "+name+(count>1?" + "+(count-1):"")
+  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+" · MPC on "+name
+}
+function saveHosts(){
+  try{
+    localStorage.setItem("grasp.hosts",JSON.stringify(machines.map(m=>m.saved).filter(Boolean)))
+  }catch{}
+}
+function addMachine(value=""){
+  const row=$("machineRow").content.firstElementChild.cloneNode(true)
+  const [toggle,address]=row.querySelectorAll("input")
+  const lamp=row.querySelector(".lamp"), note=row.querySelector("small")
+  const m={toggle,address,host:null,saved:value}
+  machines.push(m)
+  function light(state,label,error=""){
+    lamp.dataset.state=state
+    lamp.title=label
+    lamp.setAttribute("aria-label",label)
+    toggle.setAttribute("aria-label","Use "+(address.value||"machine"))
+    note.textContent=error
+    note.hidden=!error
+  }
+  address.value=value
+  light("idle","Untested")
+  toggle.onchange=updateSearchPool
+  address.oninput=()=>{
+    m.host=null
+    toggle.checked=false
+    light("idle","Untested")
+    updateSearchPool()
+  }
+  row.querySelector("button[type=button]").onclick=()=>{
+    machines.splice(machines.indexOf(m),1)
+    row.remove()
+    saveHosts()
+    updateSearchPool()
+  }
+  m.test=async(initial=false)=>{
+    if(probing||busy||updating)return
+    const host=address.value.trim().toLowerCase()
+    if(machines.some(other=>other!==m&&other.address.value.trim().toLowerCase()===host)){
+      light("failed","Duplicate","This machine already has a row.")
+      return
+    }
+    probing=true
+    lock(true)
+    $("machineList").inert=true
+    light("testing","Testing")
+    const button=row.querySelector("button")
+    button.textContent="Testing…"
+    try{
+      await api("twin",{server:host})
+      m.host=m.saved=host
+      saveHosts()
+      light("ready","Ready")
+      if(initial){toggle.checked=true;local.checked=false}
+    }catch(err){
+      m.host=null
+      toggle.checked=false
+      light("failed","Test failed",err.message)
+    }finally{
+      button.textContent="Test"
+      probing=false
+      $("machineList").inert=false
+      updateSearchPool()
+      lock(false)
+    }
+  }
+  row.onsubmit=e=>{e.preventDefault();m.test()}
+  $("searchHosts").append(row)
+  return m
+}
+local.onchange=updateSearchPool
+$("addTwin").onclick=()=>addMachine().address.focus()
+async function connectTwin(){
+  const kole=addMachine("kole")
+  try{
+    for(const host of new Set(JSON.parse(localStorage.getItem("grasp.hosts")||"[]"))){
+      if(typeof host==="string"&&host.toLowerCase()!=="kole")addMachine(host)
+    }
+  }catch{}
+  await kole.test(true)
+}
 function lock(on){
   busy=on
-  $("pointPanel").inert=on
+  $("deploy").disabled=on||dirty||!result?.plan_id||!trial||(!!trial.nominal&&!trial.verified)||!!state?.moved||experimentOpen
+  $("pointPanel").inert=$("forcePanel").inert=on
+  $("twin").disabled=(on&&!probing)||updating
+  if(on&&!probing)$("twinPanel").hidePopover()
   $("refresh").disabled=on||custom
   $("custom").disabled=on||updating||experimentOpen
   $("tabs").inert=on||updating
   $("material").disabled=on||updating||!state
   $("cylinderPanel").inert=on
   $("feedback").inert=on
-  $("save").disabled=on||!result
   $("editor").inert=$("list").inert=$("hardware").inert=on||!state
   $("auto").disabled=$("plan").disabled=$("customSearch").disabled=on||!state||updating
-  for(const id of ["customOptimize","optimize","goalOptimize"]){
-    $(id).disabled=on||!state||updating
-    $(id).hidden=!!state?.live
-  }
+  $("optimize").disabled=on||dirty||!result?.plan_id||updating
+  $("optimize").hidden=!!state?.live||(hasLab&&!custom&&!consoleMode.physical_optimize)
 }
 async function task(message,fn){
   if(busy)return
@@ -500,7 +635,7 @@ function describe(s,keepView=false){
   $("groupRow").hidden=!s.clips
   $("group").value="0"
   $("plan").textContent=s.live?"Plan batch":"Plan this goal"
-  $("report").textContent=s.live?"Physical mode · Check the rig before starting.":simulationNote()
+  $("report").textContent=s.live?"Physical mode · Check the rig before starting.":""
   goals=s.goals.map(g=>[...g])
   editing=0
   build(keepView)
@@ -522,19 +657,19 @@ async function withProgress(path,args){
   let finished=false
   const timer=setInterval(async()=>{
     try{
-      const {message}=await api("progress")
+      const {message}=await api(path==="simulation/refine"?"simulation/progress":"progress")
       if(message&&!finished)status("waiting",message)
     }catch{} // The main request reports errors.
   },650)
   try{return await api(path,args)}
   finally{finished=true;clearInterval(timer)}
 }
-async function plan(auto,optimize=false){
+async function plan(auto){
   pause()
   $("hardware").hidden=true
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
-  const data=await (optimize?withProgress:api)("plan",{auto,optimize,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
+  const data=await withProgress("plan",{auto,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
     group:+$("group").value,roi:[...$("roi").querySelectorAll("input")].map(el=>el.value.trim()),
     rounds:state.live?+$("rounds").value:1,speed:+$("speed").value})
   showPlans(data)
@@ -556,35 +691,24 @@ function refresh(){
     useMeasured=true
     model.visible=true
     describe(state)
-    if(!state.live)await plan(true)
-    else status("hint",state.missing.length?"Missing tracking · "+state.missing.join(", "):"Plan the configured batch or find alternatives.")
+    if(!state.live){
+      tab(true)
+      await plan(true)
+      tab(!hasLab)
+    }else tab(false)
   })
 }
 $("auto").onclick=$("customSearch").onclick=()=>task("Searching…",()=>plan(true))
-$("optimize").onclick=$("customOptimize").onclick=()=>task("Optimizing…",()=>plan(true,true))
-$("goalOptimize").onclick=()=>task("Optimizing…",()=>plan(false,true))
-function simulationNote(){
-  const warning=$("material").value==="profile"?"L2 fit · Large bends extrapolate beyond calibration. ":""
-  return warning+"Nominal rest · "+(state.assumed?"Assumed 8 mm tip offset · ":"")+"Motors disabled"
-}
 $("material").onchange=()=>{
   clearPlans()
   $("fitWarning").hidden=$("material").value!=="profile"
   build(true)
   updateGoal()
-  $("report").textContent=simulationNote()
-  $("hint").textContent="Material changed. Search again for this model."
   status("error","")
   status("waiting","")
 }
 $("plan").onclick=()=>task("Planning…",()=>plan(false))
 $("refresh").onclick=refresh
-$("save").onclick=()=>{
-  const url=URL.createObjectURL(new Blob([JSON.stringify({snapshot:state,plans:result})],{type:"application/json"}))
-  const a=document.createElement("a")
-  a.href=url;a.download=state.cylinder+"-"+state.revision+".json";a.click()
-  setTimeout(()=>URL.revokeObjectURL(url),1000)
-}
 async function control(action){
   if(dirty||!result?.session||busy)return
   if(action==="run"&&!confirm("Start physical motion? Confirm the workspace is clear and the local stop is available."))return
@@ -607,7 +731,7 @@ async function control(action){
       if(action==="run"){
         $("hardware").hidden=true
         state=null
-        $("hint").textContent="Check the arm and refresh before planning again."
+        $("report").textContent+=" · Check the arm and refresh before planning again."
       }
     }
   })
@@ -615,7 +739,9 @@ async function control(action){
 $("align").onclick=()=>control("clips")
 $("check").onclick=()=>control("check")
 $("run").onclick=()=>control("run")
+let stopPending=false
 for(const id of ["stop","release"])$(id).onclick=async()=>{
+  if(id==="stop")stopPending=true
   try{await api(id);$("phase").textContent=id+" requested"}
   catch{status("error","Request not confirmed. Use the local stop.")}
 }
@@ -725,7 +851,6 @@ async function updateScene(){
       model.visible=true
       describe(state,keepView)
       $("usable").textContent=+(values.length-values.pair-30).toFixed(1)+" mm usable"
-      $("hint").textContent="Custom placement · Find alternatives or plan this goal."
       $("ringKey").textContent="Goal"
       if(!temporary)remember(values)
     }catch(err){
@@ -781,7 +906,7 @@ hasLab=!!consoleMode.point
 document.body.classList.toggle("lab",hasLab)
 $("experiment").hidden=!hasLab
 let videoIds=consoleMode.cameras
-const sideName=s=>s==="top"?"Top":"Bottom"
+const sideName=s=>s==="top"?"Top":s==="bottom"?"Bottom":"Attempt"
 function showWorkspace(adjust){
   if(busy)return
   if(!experimentOpen)return tab(adjust)
@@ -815,19 +940,23 @@ function showWorkspace(adjust){
     previewSession=null
   })
 }
-$("experiment").onclick=()=>{
+$("experiment").onclick=()=>enterExperiment(false)
+$("deploy").onclick=()=>enterExperiment(true)
+function enterExperiment(deploy){
   if(busy||custom||experimentOpen||!hasLab)return
+  if(deploy&&(!trial||dirty||state.moved||(trial.nominal&&!trial.verified)))return
+  if(deploy&&+$("speed").value<.25){
+    status("error","10% is simulation only. Choose 25% or higher and replan before deploying.")
+    return
+  }
   previewSession={scene:state,data:result,index:result?.trials.indexOf(trial),goal:currentGoal(),
                   time:+$("time").value,speed:$("speed").value,dirty,restart,replay}
   tab(false)
   $("compare").setAttribute("aria-pressed",false)
   pointPanel(true)
-  const [d,z,a]=previewSession.goal
-  $("goalRequest").textContent=signed(z)+" mm · "+a+"° · "+(d<0?"CW":"CCW")
-  $("useGoalRow").hidden=!state
-  $("useGoal").checked=!!state&&(dirty||!!trial?.goal)
   $("pointSpeed").value=String(Math.max(.25,+previewSession.speed))
-  liveRefresh()
+  if(deploy)deploySelected()
+  else liveRefresh()
 }
 function pointPanel(on){
   experimentOpen=on
@@ -860,60 +989,61 @@ $("videoSwitch").onclick=()=>task("Updating video…",async()=>{
   status("rigStatus","")
   try{videoIds=(await api("video",{enabled:!videoIds.length})).cameras}
   catch(err){videoIds=[];throw err}
-  finally{updateVideo()}
+  finally{updateVideo();$("startRig").disabled=!result?.session}
 })
 function listRuns(entries,current=""){
   consoleMode.recordings=entries
   $("past").hidden=!entries.length
   $("returnLive").hidden=!current
   $("history").replaceChildren(...entries.map(row=>{
-    const b=document.createElement("button"),time=document.createElement("time")
-    b.textContent=sideName(row.side)+(row.status==="complete"?"":" · "+row.status)
-    time.textContent=new Date(row.wall_ms).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})
+    const li=document.createElement("li"),b=document.createElement("a"),time=document.createElement("time")
+    b.href="/?recording="+encodeURIComponent(row.id)
+    b.target="_blank"
+    b.rel="noopener"
+    b.textContent=sideName(row.side)+" · "+row.status
+    const date=new Date(row.wall_ms)
+    time.dateTime=date.toISOString()
+    time.textContent=date.toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})
     b.append(time)
-    b.title=new Date(row.wall_ms).toLocaleString()+" · "+row.id
-    b.setAttribute("aria-pressed",row.id===current)
-    b.onclick=()=>task("Loading recording…",()=>openRun(row.id))
-    return b
+    b.title="Open recording in a new tab · "+row.id
+    if(row.id===current)b.setAttribute("aria-current","true")
+    li.append(b)
+    if(row.commands>=30){
+      const repeat=document.createElement("button")
+      repeat.textContent="Adapt & repeat"
+      repeat.onclick=()=>adaptRound(row.id)
+      li.append(repeat)
+    }
+    return li
   }))
 }
+function pidReady(){
+  if(consoleMode.point_protocol==="grab-cylinder/point-pid-1")return true
+  status("error","Restart the planner with the force PID update before deploying.")
+  return false
+}
+function adaptRound(parent){
+  if(!pidReady())return
+  return task("Reading the current rest for the next round…",async()=>{
+    await readLive()
+    const view=await withProgress("adapt",{parent})
+    showTrial(view)
+    $("routes").hidden=true
+    $("name").textContent="Round "+trial.repetition+" · Force PID"
+    $("editForces").disabled=$("startRig").disabled=false
+    openForces()
+    $("startRig").textContent="Start round "+trial.repetition
+  })
+}
 function resetRig(){
+  if(!params.has("recording"))$("routes").hidden=false
   clearPlans()
   document.body.classList.remove("review")
-  $("placement").hidden=true
   $("startRig").textContent="Start motion"
-  $("testRig").disabled=$("startRig").disabled=true
+  $("editForces").disabled=$("startRig").disabled=true
   $("comparison").hidden=$("confirmRig").hidden=true
-  $("topPlan").disabled=$("bottomPlan").disabled=true
-  for(const b of buttons("routes"))b.removeAttribute("aria-pressed")
   status("rigStatus","")
   status("routeNote","")
-}
-let placementGuide
-$("placement").ontoggle=()=>{
-  if(placementGuide)placementGuide.visible=$("placement").open
-  draw()
-}
-function placeGuide(s){
-  const guide=s.guide
-  $("placement").hidden=false
-  placementGuide=new T.Group()
-  model.add(placementGuide)
-  placementGuide.position.set(...guide.center)
-  placementGuide.quaternion.setFromUnitVectors(up,V(...guide.axis))
-  const geometry=new T.CylinderGeometry(s.radius,s.radius,s.length,40)
-  placementGuide.add(new T.LineSegments(new T.EdgesGeometry(geometry,45),
-    new T.LineBasicMaterial({color:0x007668})))
-  geometry.dispose()
-  const shell=rod(s.radius,s.radius,s.length,0x007668,placementGuide)
-  Object.assign(shell.material,{transparent:true,opacity:.18,depthWrite:false})
-  mesh(new T.SphereGeometry(6),0x007668,placementGuide,true).position.y=s.length/2+s.tip
-  placementGuide.visible=$("placement").open
-  for(const [i,name] of ["center","tip"].entries()){
-    $(name+"Now").textContent=guide.measured[i].map(Math.round).join(", ")
-    $(name+"Target").textContent=guide.target[i].map(Math.round).join(", ")
-  }
-  draw()
 }
 function measuredScene(s){
   state=s
@@ -945,12 +1075,8 @@ async function readLive(){
     previous.moved=center.distanceTo(V(...old.center_mm))>3||
       axis.angleTo(V(...old.axis))>3*Math.PI/180
   }
-  placeGuide(state)
   if(state.fit_error)throw Error(state.fit_error)
-  $("topPlan").disabled=$("bottomPlan").disabled=false
-  const xyz=state.geom.center_mm.map(x=>Math.round(x)).join(", ")
-  status("routeNote","Center XYZ "+xyz+" mm · Rest estimated from one tip ball"+
-    (previous?.moved?" · Placement differs from preview":""))
+  if(previous?.moved)status("routeNote","Placement changed. Refresh before using a previous plan.")
 }
 function liveRefresh(){return task("Reading base, R20 and tip…",readLive)}
 $("returnLive").onclick=liveRefresh
@@ -969,29 +1095,46 @@ function showTrial(data){
   build(true)
   const planTip=addTrack(trial.planned,0x214c83)
   const actual=trial.measured&&addTrack(trial.measured,0xba2367)
+  const stopped=data.recording&&data.recording.status!=="complete"
+  const last=trial.measured?.findLastIndex(Boolean)??-1
+  // Keep the whole prediction scrubbable, but stop playback at the last paired frame.
+  if(stopped&&last>=0)trial.playUntil=last/20
   $("ringKey").hidden=!actual
   trial.showTip=i=>{
     planTip(i)
     actual?.(i)
     if(actual)$("tipDelta").textContent=trial.measured[i]
       ?"Tip error "+V(...trial.measured[i]).distanceTo(V(...trial.planned[i])).toFixed(1)+" mm"
-      :"No measured sample"
+      :i>last?"Prediction only · No further measurements":"Tracking gap"
   }
   const p=trial.prediction,side=sideName(trial.approach)
-  $("name").textContent=side+(data.recording?" · Recorded":" · Prediction")
+  $("name").textContent=side+(stopped?" · Interrupted":data.recording?" · Recorded":" · Prediction")
   $("timeline").hidden=false
   $("time").max=(trial.stop-trial.start)/60
-  const bounds=[trial.start,trial.hold,trial.release,trial.stop]
-  buttons("phases").forEach((b,j)=>{
-    b.style.width=(bounds[j+1]-bounds[j])/(trial.stop-trial.start)*100+"%"
-    b.onclick=()=>{pause();seek((bounds[j]-trial.start)/60)}
-  })
-  seek((trial.hold-trial.start)/60+.5)
+  setPhases()
+  // Raw mocap can end between display frames. Open on a paired tip, never in the gap.
+  let frame=Math.max(0,last)
+  if(stopped&&last>=0&&data.recording.closest_sample!=null){
+    const sample=data.recording.closest_sample
+    trial.measured.forEach((point,i)=>{
+      if(point&&Math.abs(i*3+.75-sample)<Math.abs(frame*3+.75-sample))frame=i
+    })
+  }
+  seek(stopped?frame/20:(trial.hold-trial.start)/60+.5)
   restart=true
+  if(!data.recording){
+    status("routeNote","")
+    return
+  }
   const height=p.first_contact_height_mm
   const fit=p.contact_station_mm==null?"":" · Position "+signed(p.contact_station_mm)+" mm · Entry "+Math.round(p.first_tangent_deg)+"°"
-  status("routeNote","Local VFP · "+(height==null?"No loaded contact":("First contact "+Math.abs(height).toFixed(1)+" mm "+(height>0?"above":"below")+" axis"))+
-    fit+(p.wrapped?" · Wrap":" · Partial attempt")+" · "+data.peak.toFixed(2)+" kgf target")
+  const gap=p.marker_spacing_mm==null?"":" · Closest markers "+p.marker_spacing_mm.toFixed(1)+" mm"
+  const outcome=p.wrapped?"Wrap":p.min_links===0?"No sustained hold":"Partial attempt"
+  status("routeNote","VFP prediction · "+(height==null?"No loaded contact":("First contact "+Math.abs(height).toFixed(1)+" mm "+(height>0?"above":"below")+" axis"))+
+    fit+" · "+outcome+" · "+data.peak.toFixed(2)+" kgf target"+gap)
+  if(p.guard_mm?.["tip band"]<=0){
+    $("routeNote").textContent+=" · Near free end · "+p.guard_mm["tip marker"].toFixed(1)+" mm predicted clearance to padded marker mount"
+  }
 }
 async function openRun(id){
   resetRig()
@@ -1005,40 +1148,89 @@ async function openRun(id){
   $("mode").textContent="Replay"
   $("pointStats").textContent=a.rms_mm==null?"No paired samples":
     "Hold mean "+(a.hold_mm==null?"unavailable":a.hold_mm.toFixed(1)+" mm")+" · Motion RMS "+a.rms_mm.toFixed(1)+" mm · Peak "+a.peak.toFixed(2)+" kgf"
+  if(a.marker_spacing_mm!=null)$("pointStats").textContent+=" · Closest markers "+a.marker_spacing_mm.toFixed(1)+" mm"
   if(!trial.measured)$("tipDelta").textContent=a.status
-  $("runDetails").textContent=[a.status,a.error,a.valid+" / "+a.frames+" mocap frames",a.cameras.join(", ")||"No video",a.path].filter(Boolean).join("\n")
+  const timing=a.command_seconds==null?"":a.command_seconds.toFixed(2)+" s elapsed · "+a.plan_seconds.toFixed(2)+" s into plan"
+  const counts=a.matched==null?"":a.matched+" / "+a.commands+" commands paired with mocap"
+  $("runDetails").textContent=[a.status,timing,counts,a.error&&"Controller log · "+a.error,
+    a.valid+" / "+a.frames+" mocap frames",a.cameras.join(", ")||"No video",a.path].filter(Boolean).join("\n")
 }
-for(const side of ["top","bottom"]){
-  $(side+"Plan").onclick=()=>task("Fitting the measured rest…",async()=>{
-    resetRig()
-    measuredScene(state)
-    $("topPlan").disabled=$("bottomPlan").disabled=false
-    $(side+"Plan").setAttribute("aria-pressed",true)
+function deploySelected(retune=false){
+  if(!pidReady())return
+  return task("Reading the arm and checking the selected motion…",async()=>{
+    const {data,index,scene}=previewSession
+    const speed=+$("pointSpeed").value
+    if(retune&&data.trials[index].verified){
+      resetRig()
+      status("waiting","Rechecking the selected plan at the new speed…")
+      await refineRow(data,index,scene.revision,speed)
+      previewSession.speed=String(speed)
+    }
+    let view
     try{
-      showTrial(await withProgress("plan",{side,speed:+$("pointSpeed").value,
-        goal:$("useGoal").checked?previewSession.goal:null}))
+      await readLive()
+      view=await withProgress("deploy",{plan_id:data.plan_id,index,preview_revision:scene.revision,
+        direct:!data.trials[index].verified,verified:data.trials[index].verified,speed})
+      previewSession.speed=String(speed)
     }catch(err){
-      placeGuide(state)
-      if(side==="top")$("placement").open=true
+      delete data.trials[index].verified
       throw err
     }
-    $("testRig").disabled=false
-    $("startRig").textContent="Start "+side+" motion"
+    showTrial(view)
+    $("name").textContent="Plan "+(index+1)+" · Forward · Force PID"
+    $("editForces").disabled=$("startRig").disabled=false
+    $("startRig").textContent="Start plan "+(index+1)
   })
 }
-$("useGoal").onchange=$("pointSpeed").onchange=()=>{if(result?.session)$(trial.approach+"Plan").click()}
-async function operate(action){
-  if(!result?.session||busy)return
-  const moving=action==="run"
+$("pointSpeed").onchange=()=>{if(result?.session)deploySelected(true)}
+const params=new URLSearchParams(location.search)
+const profileEditor=(consoleMode.profiles||params.has("profile"))?(await import("/actuation.js")).profileEditor:null
+const forces=profileEditor?.({pause,seek,apply:values=>task("Checking revised forces in the twin…",async()=>{
+  pause()
+  const time=+$("time").value
+  const view=await api(params.has("profile")?"edit-demo":"edit-profile",{values})
+  view.profile.measured=result.profile.measured
+  showTrial(view)
+  forces.open(view.profile)
+  seek(time)
+  $("forceStatus").textContent="Simulation updated · "+view.duration.toFixed(1)+" s"
+})})
+function openForces(){
+  if(!forces||!result?.profile){
+    status("error","Restart the planner to enable profile editing.")
+    return
+  }
+  pause()
+  $("confirmRig").hidden=true
+  $("startRig").disabled=true
+  document.body.classList.add("profiling")
+  $("mode").textContent=params.has("profile")?"Simulation only":"Twin preview"
+  $("closeForces").hidden=params.has("profile")
+  forces.open(result.profile)
+  resize()
+}
+$("editForces").onclick=openForces
+$("closeForces").onclick=()=>{
+  pause()
+  document.body.classList.remove("profiling")
+  $("mode").textContent="Physical rig"
+  $("forcePanel").hidden=true
+  $("startRig").disabled=false
+  status("error","")
+  resize()
+}
+async function operate(){
+  if(!result?.session||busy||!$("forcePanel").hidden||params.has("profile"))return
   await task("",async()=>{
     pause()
+    stopPending=false
     $("startRig").disabled=true
     $("confirmRig").hidden=true
     $("running").hidden=false
-    $("release").hidden=!moving
+    $("release").hidden=true
     $("timeline").inert=true
-    $("phase").textContent=moving?"Preflight":"Checking equipment"
-    if(moving){seek(0);$("name").textContent="Twin · Predicted motion"}
+    $("phase").textContent="Checking equipment"
+    let moving=false
     const timer=setInterval(async()=>{
       try{
         const progress=await api("poll")
@@ -1049,35 +1241,71 @@ async function operate(action){
     },350)
     let report
     try{
-      report=await api(action,{confirm:moving,cameras:videoIds})
+      const check=await api("check",{cameras:videoIds})
+      if(stopPending||check.status!=="checked"){
+        listRuns(check.recordings)
+        throw Error(stopPending?"Stopped before motion.":check.error||"Equipment check failed.")
+      }
+      moving=true
+      $("release").hidden=false
+      $("phase").textContent="Preflight"
+      seek(0)
+      $("name").textContent="Twin · Predicted motion"
+      report=await api("run",{confirm:true,cameras:videoIds})
     }finally{
       clearInterval(timer)
       $("running").hidden=true
       $("release").hidden=false
       $("timeline").inert=false
       if(moving){
-        $("testRig").disabled=$("topPlan").disabled=$("bottomPlan").disabled=true
+        for(const row of previewSession?.data?.trials||[])delete row.verified
+        $("editForces").disabled=true
         result=null
-        listRuns(consoleMode.recordings)
-      }
+      }else $("startRig").disabled=false
     }
-    if(moving){
-      listRuns(report.recordings)
-      if(report.recordings.some(r=>r.id===report.session))await openRun(report.session)
-    }else $("startRig").disabled=report.status!=="checked"
-    status("rigStatus",[report.status==="checked"?"Equipment checked":report.status,report.error,report.video,
-      report.needs_trim?"Start will settle preload and recheck all six tendons.":"",
+    listRuns(report.recordings)
+    if(report.recordings.some(r=>r.id===report.session))await openRun(report.session)
+    status("rigStatus",[report.status,report.error,report.video,
       report.loads?"kgf "+report.loads.map(row=>row[0].toFixed(2)).join(", "):""].filter(Boolean).join(" · "))
   })
 }
-$("testRig").onclick=()=>operate("check")
 $("startRig").onclick=()=>{$("confirmRig").hidden=false;$("cancelRig").focus()}
 $("cancelRig").onclick=()=>{$("confirmRig").hidden=true}
-$("acceptRig").onclick=()=>operate("run")
+$("acceptRig").onclick=()=>operate()
 $("custom").onclick=()=>switchSource(!custom)
-if(new URLSearchParams(location.search).has("custom")){
-  history.replaceState(null,"",location.pathname)
-  switchSource(true)
+if(params.has("profile")){
+  pointPanel(true)
+  await task("Opening simulated actuation profile…",async()=>{
+    const data=await api("profile-demo",{id:params.get("profile")})
+    measuredScene(data.scene)
+    showTrial(data)
+    openForces()
+  })
+}else if(params.has("recording")){
+  const id=params.get("recording")
+  pointPanel(true)
+  for(const key of ["tabs","custom","refresh","twin","routes","operate","videoSwitch","devices","history"])$(key).hidden=true
+  document.querySelector("h1").textContent="Recording"
+  $("mode").textContent="Replay"
+  $("pointPanel").setAttribute("aria-label","Recording data")
+  $("pointPanel").querySelector("h2").textContent="Twin prediction"
+  $("past").querySelector("h2").textContent="Measured data"
+  await task("Loading recording…",async()=>{
+    const row=consoleMode.recordings.find(r=>r.id===id)
+    if(!row)throw Error("Recording unavailable.")
+    document.title=sideName(row.side)+" · "+new Date(row.wall_ms).toLocaleString()+" · SpiRob"
+    await openRun(id)
+    $("returnLive").hidden=true
+    $("comparison").querySelector("details").open=true
+  })
+}else{
+  status("waiting","Checking kole…")
+  $("custom").disabled=$("refresh").disabled=true
+  await connectTwin()
+  if(params.has("custom")){
+    history.replaceState(null,"",location.pathname)
+    switchSource(true)
+  }
+  else if(saved.on&&!hasLab)switchSource(true)
+  else refresh()
 }
-else if(saved.on&&!hasLab)switchSource(true)
-else refresh()

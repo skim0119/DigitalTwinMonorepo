@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 import json
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -60,7 +61,7 @@ class PlannerTest(unittest.TestCase):
         data = dict(revision=snapshot["revision"], speed=1, rounds=1, goals=[])
         result = self.planner.dispatch("/plan", data)
         json.dumps(result, allow_nan=False)
-        self.assertEqual(len(result["trials"]), 8)
+        self.assertGreater(len(result["trials"]), 1)
         contacts = {
             (t["prediction"]["winding"], t["prediction"]["side"])
             for t in result["trials"]
@@ -175,6 +176,145 @@ class PlannerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.dispatch("/run", data)
         self.assertEqual(self.ui.collect.call_count, 2)
+
+    @patch("twin_compute.remote")
+    def test_remote_simulation_and_local_replay(self, remote):
+        p = self.planner
+        scene = p.refresh()
+        data = dict(revision=scene["revision"], speed=1, rounds=1, goals=[])
+        remote.return_value = {"fits": scene["fits"]}
+        self.assertEqual(p.dispatch("/twin", {"server": "kole"}), remote.return_value)
+        remote.assert_called_once_with("kole")
+        for optimize in (False, True):
+            remote.return_value = {"trials": [{"fit": "vfp"}], "speed": 1}
+            result = p.dispatch("/plan", dict(data, server="kole", optimize=optimize))
+            self.assertEqual(result["compute"], "kole")
+            host, request, _ = remote.call_args.args
+            self.assertEqual(host, "kole")
+            self.assertEqual(
+                request["operation"], "optimize" if optimize else "discover"
+            )
+            self.assertNotIn("cameras", request["cfg"])
+            self.assertEqual(set(request["geom"]), {"center_mm", "axis"})
+            self.assertIsNone(p.job)
+        replay = dict(data, plan_id=result["plan_id"], index=0, markers="tip")
+        remote.return_value = {"seed": 19}
+        p.dispatch("/mpc", dict(replay, server="192.0.2.1"))
+        self.assertEqual(remote.call_args.args[1]["operation"], "mpc")
+        with patch("mpc.compare", return_value={"seed": 19}) as compare:
+            self.assertEqual(p.dispatch("/mpc", replay)["compute"], "Local")
+            compare.assert_called_once()
+        self.ui.collect.assert_not_called()
+
+    def test_distinct_holds_have_no_fixed_row_count(self):
+        def row(x, via=False):
+            return (100, np.full((20, 3), x), dict(
+                prediction=dict(winding=1, side="Near", via_tip=via)
+            ))
+
+        rows = [row(i / 100) for i in range(12)]
+        rows.extend([row(0.001), row(0, True)])
+        self.assertEqual(len(planner_web.preview.select(rows, [1, 0, 90])), 13)
+        self.assertEqual(len(planner_web.preview.select([row(0), row(0.001)], None)), 1)
+
+    @patch("twin_compute.compute")
+    def test_refine_only_selected_row_and_invalidate_old_selection(self, compute):
+        p = self.planner
+        s = p.refresh()
+        first, second = dict(fit="vfp"), dict(fit="vfp", goal=[1, 5, 89])
+        p.simulation = dict(plan_id="old", trials=[first, second], speed=0.75)
+        request = dict(revision=s["revision"], plan_id="old", index=1)
+        compute.side_effect = ValueError("Search failed")
+        with self.assertRaisesRegex(ValueError, "Search failed"):
+            p.dispatch("/refine", request)
+        self.assertIs(p.simulation["trials"][1], second)
+        compute.side_effect = None
+        refined = dict(fit="vfp", tendon_knots_n=[])
+        compute.return_value = dict(trial=refined)
+        result = p.dispatch("/refine", request)
+        self.assertNotIn("comparison", result)
+        self.assertNotIn("markers", compute.call_args.kwargs)
+        self.assertIs(compute.call_args.kwargs["trial"], second)
+        self.assertEqual(compute.call_args.args[1], "refine")
+        self.assertEqual(compute.call_args.args[2]["speed"], 0.75)
+        self.assertEqual(p.simulation["trials"], [first, refined])
+        self.assertNotEqual(result["plan_id"], "old")
+        legacy = dict(request, plan_id=result["plan_id"], refine=True, markers="tip", seed=19)
+        compute.return_value = dict(trial=refined)
+        response = p.dispatch("/mpc", legacy)
+        self.assertEqual(compute.call_args.args[1], "refine")
+        self.assertNotIn("markers", compute.call_args.kwargs)
+        self.assertNotIn("comparison", response)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            p.dispatch("/refine", request)
+        self.ui.collect.assert_not_called()
+
+    @patch("twin_compute.subprocess.Popen")
+    def test_invalid_ssh_destination(self, popen):
+        for server in ["-oProxyCommand=foo", "kole; echo", "", None, "alias\n"]:
+            with self.assertRaisesRegex(ValueError, "SSH alias"):
+                self.planner.dispatch("/twin", dict(server=server))
+        popen.assert_not_called()
+
+    @patch("twin_compute.remote")
+    def test_parallel_search_and_retry(self, remote):
+        p = self.planner
+        snap = p.refresh()
+        barrier = threading.Barrier(2, timeout=5)
+        data = dict(
+            revision=snap["revision"],
+            goals=[],
+            speed=1,
+            rounds=1,
+            server=["alpha", "beta"],
+        )
+
+        def simulate(host, request, progress):
+            i, count = request["shard"]
+            self.assertEqual(count, 2)
+            if host == "beta":
+                barrier.wait()
+                raise RuntimeError("Lost connection")
+            if i == 0:
+                barrier.wait()
+            return dict(
+                trials=[
+                    dict(
+                        prediction=dict(winding=1 if i else -1, side="Far"),
+                        _rank=[100 + i, np.full((20, 3), i * 0.01).tolist()],
+                    )
+                ]
+            )
+
+        remote.side_effect = simulate
+        result = p.dispatch("/plan", data)
+        self.assertEqual(remote.call_count, 3)
+        self.assertEqual(result["compute"], "alpha")
+        self.assertEqual(result["shards"][1]["error"], "Lost connection")
+        self.assertEqual(
+            [t["prediction"]["winding"] for t in result["trials"]], [1, -1]
+        )
+        self.assertTrue(all("_rank" not in t for t in result["trials"]))
+        self.assertIsNone(p.job)
+        json.dumps(result, allow_nan=False)
+
+    @patch("twin_compute.remote")
+    def test_check_entire_pool_before_dispatch(self, remote):
+        p = self.planner
+        snap = p.refresh()
+        for hosts in ([], ["kole", "Kole"], [None, None], ["kole", "-bad"]):
+            with self.assertRaises(ValueError):
+                p.dispatch(
+                    "/plan",
+                    dict(
+                        revision=snap["revision"],
+                        goals=[],
+                        speed=1,
+                        rounds=1,
+                        server=hosts,
+                    ),
+                )
+        remote.assert_not_called()
 
     def test_loss_of_browser_and_stop_latch(self):
         p = self.planner

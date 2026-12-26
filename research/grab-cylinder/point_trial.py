@@ -11,6 +11,7 @@ from uuid import uuid4
 import numpy as np
 
 import cylinder_r20 as r20
+from preview import contact_side, tip_ball as ball
 import rig
 import rig_plan as rp
 from batch import outcome
@@ -27,7 +28,7 @@ def snapshot(ui):
         point_tip=True,
         trim_preload=True,
         rounds=1,
-        tip_extension_mm=11.8,
+        tip_extension_mm=rig.TIP_EXTENSION_MM,
         target_limit_kgf=2.5,
         trip_kgf=3.0,
         slew_kgf_s=0.5,
@@ -52,48 +53,24 @@ def snapshot(ui):
     return cfg, snap
 
 
-def ball(poses, cfg):
-    p = poses[:, -1, :3]
-    return p * 1000 + cfg["tip_extension_mm"] * (p - poses[:, -2, :3]) / LENGTHS[-1]
-
-
-def placement(cfg, snap, geom):
-    """One illustrative VFP upper-approach placement, never an execution pose."""
-    origin, base = rig.pose(snap["bodies"]["arm_base"])
-    angle = np.deg2rad(cfg["model_to_base_yaw_deg"])
-    c, s = np.cos(angle), np.sin(angle)
-    frame = base @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-    origin += base @ np.asarray(cfg["model_origin_in_base_mm"])
-    center = np.array([74.0, -92.0, -145.0])
-    axis = np.array([-np.sqrt(3) / 4, -0.75, 0.5])
-    span = cfg["length_mm"] / 2 + cfg["r20_tip_offset_mm"]
-
-    def world(x, u):
-        return np.stack([x, x + span * np.asarray(u)]) @ frame.T + origin
-
-    return dict(
-        center=center.tolist(),
-        axis=axis.tolist(),
-        target=world(center, axis).tolist(),
-        measured=world(geom["center_mm"], geom["axis"]).tolist(),
-    )
-
-
-def tension(cfg, angles):
-    """Pull between adjacent guides at the allowed sum, hold, ramp out and settle."""
+def tension(cfg, angles, unwind=()):
+    """Hold the last approach knot, steer free, then ramp out and settle."""
     budget = cfg["total_target_kgf"] - 6 * rig.PRELOAD
-    effort = pulls([(budget * NEWTONS_PER_KGF, a) for a in angles])
+    n = len(angles)
+    effort = pulls([(budget * NEWTONS_PER_KGF, a) for a in (*angles, *unwind)])
     effort = budget * effort / effort.sum(axis=1, keepdims=True)
-    values = np.vstack((np.zeros(6), effort, effort[-1], np.zeros((2, 6))))
+    values = np.vstack(
+        (np.zeros(6), effort[:n], effort[n - 1], effort[n:], np.zeros((2, 6)))
+    )
     ramp = 0.86 * cfg["slew_kgf_s"] * cfg["speed"]
     dt = np.ceil(abs(np.diff(values, axis=0)).max(1) * rig.RATE / ramp).clip(38)
-    dt[-3], dt[-1] = 75, 120
+    dt[n], dt[-1] = 75, 120
     ticks = np.r_[0, dt.cumsum()].astype(int)
     table = np.empty((ticks[-1] + 1, 6))
     table[:, MAPPING] = np.array(
         [np.interp(np.arange(len(table)), ticks, x + rig.PRELOAD) for x in values.T]
     ).T
-    release = int(ticks[-3])
+    release = int(ticks[n + 1])
     return table, dict(
         start=0,
         hold=release - 60,
@@ -101,7 +78,101 @@ def tension(cfg, angles):
         stop=len(table),
         knots=ticks.tolist(),
         guide_deg=list(angles),
+        unwind_deg=list(unwind),
     )
+
+
+def retime(cfg, motion, scale=1.0):
+    """Scale each six-guide vector uniformly, preserving knot order and releases."""
+    effort = motion.effort / NEWTONS_PER_KGF
+    budget = cfg["total_target_kgf"] - 6 * rig.PRELOAD
+    if (not np.isfinite(effort).all() or effort.min() < -1e-7
+            or np.any(np.diff(motion.ticks) <= 0) or motion.ticks[0] != 0
+            or motion.ticks[-1] > 60 * rig.RATE or not 1 < motion.release < len(effort) - 2):
+        raise ValueError("Invalid simulated tendon sequence.")
+    effort = effort.clip(0)
+    effort /= np.maximum(1, effort.sum(1, keepdims=True) / budget)
+    effort *= scale
+    slew = cfg["slew_kgf_s"] * cfg["speed"] * 0.86
+    needed = np.ceil(abs(np.diff(effort, axis=0)).max(1) * rig.RATE / slew)
+    dt = np.maximum(np.diff(motion.ticks), needed)
+    dt[-1] = max(dt[-1], 2 * rig.RATE)
+    ticks = np.r_[0, dt.cumsum()].astype(int)
+    release = int(ticks[motion.release])
+    table = np.empty((ticks[-1] + 1, 6))
+    table[:, MAPPING] = np.column_stack(
+        [np.interp(np.arange(len(table)), ticks, column + rig.PRELOAD) for column in effort.T]
+    )
+    return table, dict(start=0, hold=release - rig.RATE, release=release,
+                       stop=len(table), knots=ticks.tolist())
+
+
+def prepend_preparation(cfg, table, tr, heading, effort):
+    """A bounded counterbend and return to preload, in motor order."""
+    if effort == 0:
+        return table, dict(tr, prepare_ticks=0)
+    vector = pulls([(effort, heading)])[0]
+    vector *= effort / vector.sum()
+    ramp = 0.86 * cfg["slew_kgf_s"] * cfg["speed"]
+    n = int(np.ceil(vector.max() * rig.RATE / ramp))
+    # Leave half a second at preload. The solver retains plastic history.
+    ticks = [0, n, 2 * n, 2 * n + rig.RATE // 2]
+    weight = np.interp(np.arange(ticks[-1]), ticks, [0, 1, 0, 0])
+    prefix = np.full((len(weight), 6), rig.PRELOAD)
+    prefix[:, MAPPING] += weight[:, None] * vector
+    offset = len(prefix)
+    shifted = dict(tr, prepare_ticks=offset, prepare_heading_deg=heading,
+                   prepare_effort_kgf=effort, knots=[k + offset for k in tr["knots"]])
+    for key in ("hold", "release", "stop"):
+        shifted[key] += offset
+    return np.vstack((prefix, table)), shifted
+
+
+def adapt_table(previous, controls):
+    """Stretch the approach for sustained force lag. Never raise target forces."""
+    old = previous["trials"][0]
+    start, hold = old.get("prepare_ticks", 0), old["hold"]
+    rows = [r for r in controls if r["trial"] == old["uuid"]
+            and r["sample"] is not None and start <= r["sample"] < hold]
+    if len(rows) < 30:
+        raise ValueError("Need at least 30 approach commands to adapt.")
+    samples = np.array([r["sample"] for r in rows])
+    target = np.array([r["target_kgf"] for r in rows])
+    measured = np.array([r["measured_kgf"] for r in rows])
+    rates = np.array([r["target_rate_kgf_s"] for r in rows])
+    if (any(x.shape != (len(rows), 6) or not np.isfinite(x).all()
+            for x in (target, measured, rates)) or np.any(np.diff(samples) <= 0)):
+        raise ValueError("Invalid recorded force history.")
+    rising = rates > 0.03
+    if rising.any(axis=1).sum() < 30:
+        raise ValueError("Too few rising force samples to adapt.")
+    lag = float(np.median((target - measured)[rising]))
+    n = hold - start
+    base = old.get("adaptation", {}).get("base_ticks", n)
+    extra = max(0, min(int(base * 1.5) - n, int(n * np.clip(lag - 0.03, 0, 0.25))))
+    table = np.asarray(previous["targets"], float)
+    t = np.linspace(start, hold, n + extra, endpoint=False)
+    ramp = np.column_stack([np.interp(t, np.arange(len(table)), col) for col in table.T])
+    updated = np.vstack((table[:start], ramp, table[hold:]))
+    tr = deepcopy(old)
+    for field in ("hold", "release", "stop"):
+        tr[field] += extra
+    tr["knots"] = [k + round(extra * np.clip((k-start)/n, 0, 1)) for k in old["knots"]]
+    tr.pop("source", None)
+    tr["adaptation"] = dict(parent_session=previous["session"], parent_trial=old["uuid"],
+                            base_ticks=base, extra_ticks=extra, lag_kgf=lag, samples=len(rows))
+    return updated, tr
+
+
+def attempt_rank(tr, goal, score):
+    """Preserve winding first. Allow a clear miss after trying every closure."""
+    p = tr["prediction"]
+    if p["winding"] and p["winding"] != goal[0]:
+        raise ValueError("The hold reverses the requested winding.")
+    if p["angle_deg"] is not None:
+        score += abs(p["axial_mm"] - goal[1]) + abs(p["angle_deg"] - goal[2])
+    return (p["winding"] != goal[0], p["min_links"] == 0, tr["approach"] is None,
+            score - p["turn"] - 5 * min(3, p["min_links"]))
 
 
 def up_axis(axis):
@@ -162,12 +233,16 @@ class Search:
             self.rest = (initial["poses"][-1, :, :3] * 1000).round(2).tolist()
         return arm
 
-    def simulate(self, angles, side, *, stride=1, friction=1):
-        table, tr = tension(self.cfg, angles)
+    def simulate(self, angles, side, *, stride=1, friction=1, unwind=()):
+        table, tr = tension(self.cfg, angles, unwind)
+        return self.verify(table, tr, side, stride, friction)
+
+    def verify(self, table, tr, side, stride, friction, *, safety_only=False):
         arm = self.base.fork() if friction == 1 else self.initialize(friction)
         sim = trace(arm, forces(table / MOTOR["force_kgf_per_step"], WARM), stride)
         poses = sim["poses"]
         tip = ball(poses, self.cfg)
+        spacing = rig.check_point_path(tip, self.geom)
         offset = tip - self.center
         x = offset @ self.axis
         radial = np.linalg.norm(offset - x[:, None] * self.axis, axis=1)
@@ -175,39 +250,61 @@ class Search:
             np.maximum(0, radial - rig.radius(self.cfg["cylinder"])),
             np.maximum(0, abs(x) - self.cfg["length_mm"] / 2),
         ).min()
-        if clearance < 6:
-            raise ValueError("Insufficient tip ball clearance")
         extended = poses.copy()
         extended[:, -1, :3] = tip / 1000
         margins = {}
         via = r20.check_path(extended, self.geom, self.cfg, RADII, margins=margins)
-        r20.check_path(poses, self.geom, self.cfg, RADII)
+        arm_margins = {}
+        r20.check_path(poses, self.geom, self.cfg, RADII, margins=arm_margins)
+        for key, gap in arm_margins.items():
+            margins[key] = min(margins[key], gap)
         k = 4 // stride
+        prep = tr.get("prepare_ticks", 0) * k
+        if prep and sim["gap_mm"][:prep].min() < 1:
+            raise ValueError("Preparation would contact the cylinder.")
         h, j = tr["hold"] * k, tr["release"] * k
         if (
             not limits(sim)["admissible"]
             or not rest_metrics(window(sim, j, len(poses)), 60 * k)["ready"]
         ):
             raise ValueError("Overlap or incomplete release")
+        if safety_only:
+            return
         active = sim["active"][:j]
         when = np.flatnonzero(active.any(1))
         if not len(when):
-            raise ValueError("No predicted contact")
+            # Only a specified goal can be attempted without any contact.
+            if not self.goal:
+                raise ValueError("No predicted contact")
+            if stride != 1:
+                return 0
+            p = outcome(arm.target, sim, tr, Goal(*self.goal))
+            p.update(winding=0, turn=0, side=None, via_tip=bool(via[:h].any()),
+                     contact_station_mm=None, first_tangent_deg=None,
+                     first_contact_height_mm=None, hold_height_mm=None,
+                     marker_spacing_mm=spacing, ball_clearance_mm=float(clearance),
+                     guard_mm=margins)
+            tr.update(uuid=str(uuid4()), goal_id=str(uuid4()), repetition=1,
+                      approach=None, prediction=p, goal=self.goal)
+            return table, tr, poses
         xyz = sim["contact"][:j, :, :3] * 1000 - self.center
         i = when[0]
         first = float((xyz[i, active[i]] @ self.up).mean())
+        if side is None:
+            side = "top" if first > 0 else "bottom"
         sign = 1 if side == "top" else -1
         if first * sign <= 0:
             raise ValueError("Wrong side")
         held = xyz[h:][active[h:]]
         height = float(np.median(held @ self.up)) if held.size else None
-        if height is not None and height * sign < 0:
+        if not self.goal and height is not None and height * sign < 0:
             raise ValueError("Wrong hold side")
         count = int(active[h:].sum(1).min())
         station = float(
             np.median((held if held.size else xyz[i, active[i]]) @ self.axis)
         )
-        winding = 1 if sim["turn_deg"][h:j].mean() > 0 else -1
+        turns = sim["turn_deg"][h:j]
+        winding = 1 if turns.min() > 0 else -1 if turns.max() < 0 else 0
         # Even a single contact gives a local tangent. It cannot verify wrap.
         endpoints = poses[i, :, :3]
         tangents = np.diff(endpoints, axis=0, prepend=np.zeros((1, 3)))
@@ -218,6 +315,7 @@ class Search:
             + first * sign
             + min(6, min(margins.values()))
             + abs(sim["turn_deg"][h:j]).min() / 8
+            - rig.spacing_penalty(spacing)
         )
         if self.goal:
             d, z, a = self.goal
@@ -226,10 +324,14 @@ class Search:
                 score -= 20
         if stride != 1:
             return score
-        goal = self.goal or [winding, station, angle]
+        goal = self.goal or [winding or 1, station, angle]
         rig.check_goal(self.cfg, goal)
         p = outcome(arm.target, sim, tr, Goal(*goal))
         p.update(
+            winding=winding,
+            turn=float((winding * turns).min()),
+            side=contact_side(sim, h, j, self.center,
+                              r20.approach_normal(self.geom, self.cfg["length_mm"])),
             contact_station_mm=station,
             first_tangent_deg=angle,
             guard_mm=margins,
@@ -237,6 +339,7 @@ class Search:
             first_contact_height_mm=first,
             hold_height_mm=height,
             ball_clearance_mm=float(clearance),
+            marker_spacing_mm=spacing,
         )
         tr.update(
             uuid=str(uuid4()),
@@ -248,7 +351,176 @@ class Search:
         )
         return table, tr, poses
 
+    def optimize(self, selected, plan_id, index, progress):
+        """Fit the selected route to measured rest and verify the physical table."""
+        from trajectory import Motion
+
+        start = perf_counter()
+        motion = Motion.from_trial(selected)
+        nominal = selected["prediction"]
+        self.goal = selected.get("goal") or [
+            nominal["winding"], nominal["axial_mm"], nominal["angle_deg"]
+        ]
+        rig.check_goal(self.cfg, self.goal)
+        frames = np.asarray(selected["frames"], float)
+        if (frames.shape != ((int(motion.ticks[-1]) + 2) // 3, len(LENGTHS), 3)
+                or not np.isfinite(frames).all()):
+            raise ValueError("Invalid preview frames. Replan before deploying.")
+        progress("Checking preparation and grasp together from the measured rest…")
+        target_tip = ball(frames[:1] / 1000, self.cfg)[0]
+        delta = target_tip - self.geom["markers_mm"]["arm_tip"]
+        heading = float(np.degrees(np.arctan2(delta[1], delta[0])))
+        preparations = [(heading, 0.0)]
+        if np.linalg.norm(delta) > 2:
+            preparations.extend(
+                (heading + offset, effort)
+                for offset in (0, -45, 45)
+                for effort in (0.45, 1.05)
+            )
+
+        def fit(candidate):
+            variant, scale, direction, effort = candidate
+            table, tr = retime(self.cfg, variant, scale)
+            table, tr = prepend_preparation(self.cfg, table, tr, direction, effort)
+            try:
+                self.verify(table, tr, None, 4, 1)
+                return distance(table, tr, variant, scale)
+            except ValueError as error:
+                return str(error)
+
+        # Compare at corresponding points of the original sequence. A long
+        # slew-limited ramp must not dominate the score for the grasp itself.
+        def distance(table, tr, variant, scale):
+            table, tr, poses = self.verify(table, tr, None, 1, 1)
+            ticks = np.interp(np.arange(len(frames)) * 3 + 1, motion.ticks, tr["knots"])
+            actual = poses[(ticks * 4).astype(int), :, :3] * 1000
+            squared = np.sum((actual - frames) ** 2, axis=2)
+            held = (ticks >= tr["hold"]) & (ticks < tr["release"])
+            if not held.any():
+                raise ValueError("No matching hold in the selected motion.")
+            rms = float(np.sqrt(squared.mean()))
+            hold = float(np.sqrt(squared[held].mean()))
+            before = float(np.linalg.norm(delta))
+            end = tr["prepare_ticks"] * 4
+            after = before
+            if end:
+                prepared = ball(poses[end - 1:end], self.cfg)[0]
+                after = float(np.linalg.norm(prepared - target_tip))
+                if after >= before:
+                    raise ValueError("Preparation did not improve the starting pose.")
+            tr["source"] = dict(
+                plan_id=plan_id, index=index, fit=selected.get("fit", "vfp"),
+                ticks=variant.ticks.tolist(), effort_n=variant.effort.tolist(),
+                start_error_mm=before, prepared_error_mm=after,
+                scale=scale, rms_mm=rms, hold_rms_mm=hold,
+            )
+            p = tr["prediction"]
+            penalty = rig.spacing_penalty(p["marker_spacing_mm"])
+            penalty += max(0, -p["guard_mm"].get("tip band", 0))
+            score = rms + 2 * hold + 0.5 * after + penalty + end / (4 * rig.RATE)
+            rank = attempt_rank(tr, self.goal, score)
+            return rank, table, tr, poses
+
+        # Steer the initial sweep by sharing tension with adjacent guides.
+        # Leave closure, release and the knot sequence intact.
+        options = [(motion, scale, *prep) for prep in preparations for scale in (1.0, 0.92, 0.8)]
+        for shift in (-1, 1):
+            for fraction in (0.2, 0.35, 0.5):
+                effort = motion.effort.copy()
+                sweep = effort[1:min(3, motion.release - 1)]
+                sweep += fraction * (np.roll(sweep, shift, axis=1) - sweep)
+                options.append((replace(motion, effort=effort), 1.0, *preparations[0]))
+        if "bend_knots_N_deg" in selected and motion.release >= 5:
+            for sign in (-1, 1):
+                for shifts in ((20, 20, 0), (20, 35, -15), (15, 30, -10)):
+                    vectors = np.array(selected["bend_knots_N_deg"], float)
+                    vectors[1:4, 1] += sign * np.array(shifts)
+                    variant = replace(motion, effort=pulls(vectors))
+                    options.append((variant, 1.0, *preparations[0]))
+                    if shifts == (20, 35, -15) and len(preparations) > 1:
+                        # Recheck the combined path. A counterbend can clear
+                        # entry but still bring the tip too close on release.
+                        for offset in (-30, 0, 30, 45):
+                            options.append((variant, 1.0, round(heading / 15) * 15 + offset, 1.9))
+        reason = None
+        rng = np.random.default_rng(18)
+        finer = [(motion, scale, *prep) for prep in preparations for scale in (0.96, 0.88, 0.84)]
+        if len(preparations) > 1:
+            finer.extend((motion, 1.0, round(heading / 15) * 15 + offset, 1.9)
+                         for offset in (-30, -15, 0, 15, 30))
+        finer.extend((motion.vary(rng, 2.0), 1.0, *prep) for prep in preparations for _ in range(2))
+        fallback = []
+        for label, batch in (("Checking preparation and grasp", options),
+                             ("Fine-tuning selected plan", finer)):
+            ranked = []
+            with ThreadPoolExecutor(4) as pool:
+                for i, candidate in enumerate(pool.map(fit, batch), 1):
+                    progress(f"{label} · {i} / {len(batch)}")
+                    if isinstance(candidate, str):
+                        reason = reason or candidate
+                    elif candidate[0][0]:
+                        fallback.append(candidate)
+                    else:
+                        ranked.append(candidate)
+            if batch is finer:
+                ranked.extend(fallback)
+            for _, table, tr, poses in sorted(ranked, key=lambda row: row[0]):
+                progress("Checking marker clearance, hold and release at 240 Hz…")
+                try:
+                    for friction in (0.99, 1.01):
+                        self.verify(table, tr, None, 1, friction, safety_only=True)
+                    for speed in (0.9, 1.1):
+                        self.check_rate(table, tr, speed)
+                    return self.pid_job(table, tr, poses, start)
+                except ValueError as exc:
+                    reason = str(exc)
+                    continue
+        raise ValueError(f"No verified motion for plan {index + 1}. {reason}")
+
+    def pid_job(self, table, tr, poses, start):
+        job, poses = self.package(table, tr, poses, start)
+        job["schema"] = rig.POINT_PID
+        job["tip_reference_mm"] = ball(poses[3::4], self.cfg).round(4).tolist()
+        rig.validate(job)
+        return job, poses
+
+    def adapt(self, previous, controls):
+        start = perf_counter()
+        old = previous["trials"][0]
+        if (previous["mapping"] != rig.motor_order()
+                or previous["config"]["cylinder"] != self.cfg["cylinder"]
+                or previous["config"]["length_mm"] != self.cfg["length_mm"]):
+            raise ValueError("Setup changed. Select a new plan.")
+        rig.consistent(self.geom, previous["geometry"])
+        table, tr = adapt_table(previous, controls)
+        self.goal = old["goal"]
+        table, tr, poses = self.verify(table, tr, old["approach"], 1, 1)
+        for friction in (0.99, 1.01):
+            self.verify(table, tr.copy(), old["approach"], 1, friction)
+        for speed in (0.9, 1.1):
+            self.check_rate(table, tr, speed)
+        tr.update(goal_id=old["goal_id"], repetition=old["repetition"] + 1)
+        job, poses = self.pid_job(table, tr, poses, start)
+        job["setup"] = previous["setup"]
+        rig.validate(job)
+        return job, poses
+
+    def check_rate(self, table, tr, speed):
+        """Check both extremes of the allowed approach timing in the twin."""
+        h = tr["hold"]
+        samples = np.arange(0, h, speed)
+        ramp = np.column_stack(
+            [np.interp(samples, np.arange(len(table)), col) for col in table.T]
+        )
+        shifted = dict(tr, hold=len(ramp), release=tr["release"] + len(ramp) - h,
+                       prepare_ticks=int(np.ceil(tr.get("prepare_ticks", 0) / speed)),
+                       stop=len(table) + len(ramp) - h)
+        self.verify(np.vstack((ramp, table[h:])), shifted, tr["approach"], 1, 1,
+                    safety_only=self.goal is not None)
+
     def plan(self, side, workers, progress):
+        if side not in ("top", "bottom"):
+            raise ValueError("Choose an approach from above or below.")
         start = perf_counter()
         bearing = np.rad2deg(np.arctan2(self.center[1], self.center[0]))
         candidates = [
@@ -282,48 +554,84 @@ class Search:
             for b in (-55, -35, -20, 0, 20, 40)
         ]
 
-        def score(angles):
+        # Try a small R20 family first. These are bend directions, never
+        # pre-approved commands. Refit and verify from this snapshot each time.
+        routes = [((a, b), (), 0, 0) for a, b in (
+            (-50, -90), (-54, -85), (-45, -85), (-40, -90), (-55, -80), (-40, -70)
+        )]
+        if side == "top":
+            # First lift beyond the free end, then rotate over the barrel.
+            # Passive unloading here can leave a curved arm on the cylinder.
+            # A shallower initial bend gives more room at the tip post for
+            # the nearly horizontal placement. Keep the wider sweeps as backups.
+            routes = [
+                ((-145, -75, -120, -60, 70, 90), (-60, -100, -155, 155, 120), 0, 0)
+            ] + [
+                ((-153, sweep, -120, -60, 70, close), (-60, -100, -155, 155, 120), 0, 0)
+                for sweep in (-70, -60, -80, -90, -100)
+                for close in (90, 80, 100, 110, 120)
+            ]
+        else:
+            # A previous overhand sweep can leave the tip high. Test a
+            # counterbend and return to preload before the underside pull.
+            routes.extend(
+                (pair, (), 120, effort)
+                for effort in (2.4, 2.1)
+                for pair in ((-40, -80), (-50, -90), (-54, -85))
+            )
+        routes.extend((angles, (), 0, 0) for angles in candidates)
+
+        def evaluate(route, stride):
+            angles, unwind, heading, effort = route
+            table, tr = tension(self.cfg, angles, unwind)
+            table, tr = prepend_preparation(self.cfg, table, tr, heading, effort)
+            return self.verify(table, tr, side, stride, 1)
+
+        def score(route):
             try:
-                return self.simulate(angles, side, stride=4), angles
+                return evaluate(route, 4), route
             except ValueError:
                 return None
 
-        ranked = []
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for i, row in enumerate(pool.map(score, candidates), 1):
-                progress(f"Checking {side} routes · {i} / {len(candidates)}")
-                if row is not None:
-                    ranked.append(row)
-        for _, angles in sorted(ranked, reverse=True):
-            progress("Verifying approach and release at 240 Hz…")
-            try:
-                table, tr, poses = self.simulate(angles, side)
-                for delta in (0.99, 1.01):
-                    self.simulate(angles, side, friction=delta)
-            except ValueError:
-                continue
-            cfg = dict(self.cfg, goals=[tr["goal"]])
-            job = dict(
-                schema="grab-cylinder/1",
-                session=str(uuid4()),
-                setup=str(uuid4()),
-                units="kgf_motor_order",
-                rate=rig.RATE,
-                config=cfg,
-                snapshot=self.snap,
-                mapping=list(MAPPING),
-                geometry=self.geom,
-                model="VFP 2026-12-20",
-                planning_s=perf_counter() - start,
-                rest_fit_mm=self.program.error,
-                rest_bias_mm=self.bias,
-                ramp_scale=1 / cfg["speed"],
-                posture_distance_mm=[[0.0]],
-                trials=[tr],
-                targets=table.tolist(),
-            )
-            rig.validate(job)
-            return job, poses
+            for i in range(0, len(routes), workers):
+                progress(f"Checking {side} routes · {i+1} / {len(routes)}")
+                ranked = filter(None, pool.map(score, routes[i:i+workers]))
+                for _, route in sorted(ranked, reverse=True):
+                    progress("Verifying approach and release at 240 Hz…")
+                    try:
+                        table, tr, poses = evaluate(route, 1)
+                        for speed in (0.9, 1.1):
+                            self.check_rate(table, tr, speed)
+                        for friction in (0.99, 1.01):
+                            self.verify(table, tr.copy(), side, 1, friction)
+                        return self.pid_job(table, tr, poses, start)
+                    except ValueError:
+                        continue
         raise ValueError(
-            f"No verified {side} approach in {len(candidates)} routes. Move the cylinder and refresh."
+            f"No verified {side} approach in {len(routes)} routes for the measured pose."
         )
+
+    def package(self, table, tr, poses, start):
+        cfg = dict(self.cfg, goals=[tr["goal"]])
+        job = dict(
+            schema="grab-cylinder/1",
+            session=str(uuid4()),
+            setup=str(uuid4()),
+            units="kgf_motor_order",
+            rate=rig.RATE,
+            config=cfg,
+            snapshot=self.snap,
+            mapping=list(MAPPING),
+            geometry=self.geom,
+            model="VFP 2026-12-20",
+            planning_s=perf_counter() - start,
+            rest_fit_mm=self.program.error,
+            rest_bias_mm=self.bias,
+            ramp_scale=1 / cfg["speed"],
+            posture_distance_mm=[[0.0]],
+            trials=[tr],
+            targets=table.tolist(),
+        )
+        rig.validate(job)
+        return job, poses

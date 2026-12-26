@@ -97,6 +97,25 @@ class TrajectoryTest(unittest.TestCase):
         self.assertIs(selected[0], same)
         self.assertIs(selected[1], other)
 
+    def test_winding_precedes_position_for_both_directions(self):
+        for direction in (-1, 1):
+            goal = [direction, 0, 90]
+
+            def hold(sign, turn, offset):
+                report = dict(winding=sign, turn=turn, side="Near",
+                              wrapped=turn > 180, axial_mm=offset)
+                return tr.Candidate(None, report, np.zeros((20, 3)), -2 * abs(offset))
+
+            opposite = hold(-direction, 240, 0)
+            centered = hold(direction, 100, 0)
+            deep = hold(direction, 175, 60)
+            choices = [opposite, centered, deep]
+            self.assertIs(tr.diverse(choices, 1, goal)[0], deep)
+            same_turn = hold(direction, 175, 5)
+            self.assertIs(tr.diverse([deep, same_turn], 1, goal)[0], same_turn)
+            deep.report["friction_check"] = {"-1%": ["wrap lost"]}
+            self.assertIs(tr.diverse(choices, 1, goal)[0], centered)
+
     def test_reject_stale_and_nonpreview_mpc(self):
         planner, body = fixture()
         with self.assertRaisesRegex(ValueError, "material fit"):
