@@ -11,6 +11,7 @@ import numpy as np
 
 import planner_web
 import rig
+import twin_compute
 from rig_plan import fixture
 
 
@@ -301,6 +302,10 @@ class PlannerTest(unittest.TestCase):
         )
 
         def simulate(host, request, progress):
+            if request["operation"] == "friction":
+                self.assertEqual(host, "alpha")
+                key = f"{request['percent']:+}%"
+                return dict(reports=[{key: []} for t in request["trials"]])
             i, count = request["shard"]
             self.assertEqual(count, 2)
             if host == "beta":
@@ -312,22 +317,116 @@ class PlannerTest(unittest.TestCase):
                 trials=[
                     dict(
                         prediction=dict(winding=1 if i else -1, side="Far"),
+                        _route=i,
                         _rank=[100 + i, np.full((20, 3), i * 0.01).tolist()],
                     )
                 ]
             )
 
         remote.side_effect = simulate
-        result = p.dispatch("/plan", data)
-        self.assertEqual(remote.call_count, 3)
+        with patch("preview.route_batch", return_value=range(64)):
+            result = p.dispatch("/plan", data)
+        self.assertEqual(remote.call_count, 5)
         self.assertEqual(result["compute"], "alpha")
         self.assertEqual(result["shards"][1]["error"], "Lost connection")
         self.assertEqual(
             [t["prediction"]["winding"] for t in result["trials"]], [1, -1]
         )
         self.assertTrue(all("_rank" not in t for t in result["trials"]))
+        for trial in result["trials"]:
+            self.assertEqual(trial["prediction"]["friction_check"], {"-1%": [], "+1%": []})
         self.assertIsNone(p.job)
         json.dumps(result, allow_nan=False)
+
+    @patch("twin_compute.remote")
+    def test_idle_machine_claims_next_routes_and_global_order_breaks_ties(self, remote):
+        # Hold the first job until the other host has taken all spare work.
+        release = threading.Event()
+        jobs = []
+
+        def run(host, request, progress):
+            if request["operation"] == "friction":
+                self.assertTrue(all("frames" not in t for t in request["trials"]))
+                key = f"{request['percent']:+}%"
+                return dict(reports=[{key: []} for _ in request["trials"]])
+            i, count = request["shard"]
+            self.assertEqual(count, 4)
+            self.assertTrue(request["screen_only"])
+            jobs.append((host, i))
+            if i == 0:
+                self.assertTrue(release.wait(4))
+            if i == 3:
+                release.set()
+            # The best tied rows come from different shards in reverse order.
+            index = [4, 1, 6, 7][i]
+            row = dict(_route=index, _rank=[1, np.zeros((20, 3)).tolist()],
+                       frames=[index], prediction=dict(winding=1, side="Far"))
+            return dict(trials=[row], rejected={"missed": 31})
+
+        remote.side_effect = run
+        with patch("preview.route_batch", return_value=range(128)):
+            result = twin_compute.compute(
+                ["slow", "fast"], "discover", dict(speed=1), {}, 1, Mock(), goal=None
+            )
+        self.assertCountEqual(jobs, [("slow", 0), ("fast", 1), ("fast", 2), ("fast", 3)])
+        self.assertEqual(result["rejected"], {"missed": 124})
+        self.assertEqual([t["frames"] for t in result["trials"]], [[1]])
+        self.assertNotIn("_route", result["trials"][0])
+
+    @patch("twin_compute.remote")
+    def test_refine_uses_every_host_and_preserves_requested_winding(self, remote):
+        p = self.planner
+        s = p.refresh()
+        barrier = threading.Barrier(2, timeout=4)
+        selected = dict(fit="vfp", goal=[-1, 5, 89], frames=[1], comparison={})
+        p.simulation = dict(plan_id="old", trials=[{}, selected], speed=1)
+
+        def run(host, request, progress):
+            self.assertEqual(request["operation"], "refine")
+            self.assertEqual(request["trial"], dict(fit="vfp", goal=[-1, 5, 89]))
+            barrier.wait()
+            seed = request["seed"]
+            return dict(trial=dict(fit="vfp", seed=seed), search=dict(seed=seed),
+                        rank=[seed == 19, True, True, 190, 200 if seed == 18 else 90])
+
+        remote.side_effect = run
+        result = p.dispatch("/refine", dict(revision=s["revision"], plan_id="old", index=1,
+                                            server=["alpha", "beta"]))
+        self.assertEqual(result["compute"], "beta")
+        self.assertEqual([s["seed"] for s in result["shards"]], [18, 19])
+        self.assertEqual(p.simulation["trials"], [{}, dict(fit="vfp", seed=19)])
+        self.ui.collect.assert_not_called()
+
+    @patch("trajectory.search")
+    def test_seed_with_no_solution_does_not_hide_another_hosts_grasp(self, search):
+        import trajectory
+
+        def optimize(*args, seed, **kwargs):
+            if seed == 19:
+                raise trajectory.NoSolution("No hold")
+            return dict(trials=[{"seed": seed}], search=dict(seed=seed), rank=(True, 190))
+
+        def simulate(host, request, progress):
+            return twin_compute.simulate(**request, progress=progress)
+
+        search.side_effect = optimize
+        with patch("twin_compute.remote", side_effect=simulate):
+            result = twin_compute.compute(["alpha", "beta"], "refine", {}, {}, 1,
+                                          Mock(), trial={"goal": None})
+            self.assertEqual(result["trial"], {"seed": 18})
+            self.assertEqual(result["shards"][1]["reason"], "No hold")
+            self.assertEqual(search.call_count, 2)
+            search.side_effect = trajectory.NoSolution("No hold")
+            with self.assertRaisesRegex(trajectory.NoSolution, "No hold"):
+                twin_compute.compute(["alpha", "beta"], "refine", {}, {}, 1,
+                                     Mock(), trial={"goal": None})
+
+    def test_failed_pool_reports_error_without_unselected_fallback(self):
+        with patch("twin_compute.remote", side_effect=OSError("disconnected")), \
+             patch("twin_compute.simulate") as local:
+            with self.assertRaisesRegex(RuntimeError, "disconnected"):
+                twin_compute.compute(["alpha", "beta"], "refine", {}, {}, 1, Mock(), trial={})
+            local.assert_not_called()
 
     @patch("twin_compute.remote")
     def test_check_entire_pool_before_dispatch(self, remote):

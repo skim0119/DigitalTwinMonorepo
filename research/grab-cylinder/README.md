@@ -33,23 +33,38 @@ using `--profile` to override that estimate.
 
 ### Choose where simulations run
 
-Open **Twin** in the header. The planner tests `kole` at startup and uses
-it if available. Otherwise **Local** turns on. To add a trusted host, select
+Open **Twin** in the header. After a successful startup snapshot the planner
+tests `kole`. In Offline mode you can test hosts directly. To add a trusted host, select
 **+ Add machine**, enter its SSH alias, hostname or IPv4 address and press
 **Test**. A gray light means untested, amber means testing, green means
 ready and red means the last check failed. The browser remembers tested
 addresses. Tests send planner code and calibration fits over SSH.
 
-Turn on the switches beside the machines you want to search with. Up to
-eight machines can participate. Local CPU searches use `--workers`. Each
-remote GPU runs batched candidates on a single host thread.
-**Optimize** and optional MPC simulation use the first enabled remote, or Local if none is enabled.
-Physical batch planning, hardware checks and motor control stay on their
-existing workstation/Pi path.
+Turn on both remote switches and turn off **Local** for a four-GPU search.
+Check for **2 machines · 4 GPUs**. The number indicates configured remote
+devices. Small jobs and serial steps can leave some GPUs idle. Up to eight
+machines can participate. Local CPU searches use `--workers`.
 
-Search interleaves the initial routes across machines. The laptop ranks
-distinct hold postures across their results. If a machine fails, a successful
-participant retries its share. The slowest machine can dominate elapsed time.
+- **Plan this goal** and **Find alternatives** interleave routes across a
+  shared queue. Each host runs one group at a time and takes another as soon
+  as it finishes. The laptop restores route order, compares all surviving
+  holds once and distributes the two friction checks for the selected plans.
+- **Optimize** runs a full search from the selected motion on each machine.
+  The first search uses the original seed 18. The next uses 19, then 20,
+  and so on. At full speed two machines explore 256 mutations in four
+  generations, plus the starting motion on each. The usual winding, friction
+  and wrap priorities choose one result for the selected row. This increases
+  coverage and can change the winning motion. A missed grasp on one seed
+  leaves the other valid results available.
+- **Simulate MPC** keeps sequential feedback on the first enabled remote or
+  Local. Physical planning, hardware checks and motor control stay on the
+  existing workstation/Pi path.
+
+If a machine disconnects, its unfinished work returns to the queue for
+another enabled machine. The last running group can still limit total speed.
+For a new host, start the same [digital twin](../../digital-twin/README.md)
+with matching solver files, model, geometry and calibration inputs. Test each
+physical machine once under a single SSH alias.
 
 [The launcher](twin_compute.py) requires noninteractive SSH with a known
 host key, `flock`, Docker GPU access and `nvidia-smi`. It discovers one running
@@ -750,6 +765,14 @@ Run `.venv/bin/python research/grab-cylinder/benchmark_worker.py --compare-gpus`
 for a warm comparison on the same container. It checks that the helper ran
 in two-GPU mode and matches both responses to the same reference. A worker
 restart during the measurements invalidates the comparison.
+
+After adding a second dual-GPU host, run
+`.venv/bin/python research/grab-cylinder/benchmark_worker.py --host kole --compare-hosts SECOND_HOST`
+with its SSH alias. This warms the pool and times the same goal on kole and
+on both machines. It verifies the ordered plans, commands, preview frames,
+friction checks and rejection counts, excluding the plan UUID and machine
+attribution. A failed route group invalidates the timing. Different GPUs or
+driver versions can produce numerical differences. The check is exact.
 
 On kole's RTX 3060 (GPU 1), the inclined R20 fixture used 144 initial
 routes, the deployed VFP fit, full speed and a clockwise 90° goal at the

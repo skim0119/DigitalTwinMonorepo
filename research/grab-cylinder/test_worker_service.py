@@ -147,12 +147,17 @@ class WorkerServiceTest(unittest.TestCase):
             patch("twin_compute.simulate", side_effect=lambda **kw: goals.batch_helper.get()),
         ):
             self.assertIs(twin_compute.worker(job, None).pool, pool.return_value)
+            self.assertEqual(twin_compute.worker(dict(job, request=None), None)["gpus"], 2)
+            self.assertEqual(
+                twin_compute.worker(dict(job, request=None, gpu_count="1"), None)["gpus"], 1
+            )
             self.assertIsNone(goals.batch_helper.get())
             self.assertIsNone(twin_compute.worker(dict(job, gpu_count="1"), None))
             with self.assertRaisesRegex(ValueError, "SPIROB_PLANNER_GPUS"):
                 twin_compute.worker(dict(job, gpu_count="0"), None)
             del os.environ["SPIROB_HELPER_GPU"]
             self.assertIsNone(twin_compute.worker(job, None))
+            self.assertEqual(twin_compute.worker(dict(job, request=None), None)["gpus"], 1)
             pool.assert_called_once()
 
     def test_twin_discovery_and_gpu_selection(self):

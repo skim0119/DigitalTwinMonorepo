@@ -474,7 +474,7 @@ async function api(path,fields={}){
   const simulate=hasLab&&!experimentOpen&&["plan","refresh","custom","refine","mpc","progress"].includes(path)
   const response=await fetch((simulate?"/simulation/":"/")+path,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({revision:state?.revision,session:result?.session,
-      server:path==="plan"?searchServers():["refine","mpc"].includes(path)?twinServer:undefined,...fields})})
+      server:["plan","refine","simulation/refine"].includes(path)?searchServers():path==="mpc"?twinServer:undefined,...fields})})
   const body=await response.json()
   if(!response.ok)throw Error(body.error)
   return body
@@ -497,7 +497,9 @@ function updateSearchPool(){
   $("twin").title="Digital twin · "+name+(count>1?" + "+(count-1):"")
   $("twinName").textContent=name+(count>1?" + "+(count-1):"")
   $("twin").setAttribute("aria-label",$("twin").title)
-  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+" · MPC on "+name
+  const gpus=active.reduce((total,m)=>total+m.gpus,0)
+  const devices=gpus?" · "+gpus+(gpus===1?" GPU":" GPUs"):""
+  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+devices+" · MPC on "+name
 }
 function saveHosts(){
   try{
@@ -508,7 +510,7 @@ function addMachine(value=""){
   const row=$("machineRow").content.firstElementChild.cloneNode(true) as HTMLFormElement
   const [toggle,address]=row.querySelectorAll("input")
   const lamp=row.querySelector<HTMLElement>(".lamp"), note=row.querySelector("small")
-  const m={toggle,address,host:null,saved:value,test:null as (initial?:boolean)=>Promise<void>}
+  const m={toggle,address,host:null,gpus:0,saved:value,test:null as (initial?:boolean)=>Promise<void>}
   machines.push(m)
   function light(state,label,error=""){
     lamp.dataset.state=state
@@ -547,10 +549,11 @@ function addMachine(value=""){
     const button=row.querySelector("button")
     button.textContent="Testing…"
     try{
-      await withProgress("twin",{server:host})
+      const probe=await withProgress("twin",{server:host})
+      m.gpus=probe.gpus??0
       m.host=m.saved=host
       saveHosts()
-      light("ready","Ready")
+      light("ready",m.gpus?"Ready · "+m.gpus+(m.gpus===1?" GPU":" GPUs"):"Ready")
       if(initial){toggle.checked=true;local.checked=false}
     }catch(err){
       m.host=null

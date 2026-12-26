@@ -1,6 +1,7 @@
 """Run only simulation requests locally or on a persistent SSH twin worker."""
 
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from functools import lru_cache
 from hashlib import sha256
 import json
@@ -52,19 +53,33 @@ def simulate(operation, cfg, geom, workers, progress, **options):
         )
     if operation == "refine":
         trial = options["trial"]
-        result = trajectory.search(
-            cfg, geom, trial["goal"], workers, selected_trial=trial,
-            generations=4, population=32, progress=progress,
-        )
+        seed = options.get("seed", trajectory.SEARCH_SEED)
+        try:
+            result = trajectory.search(
+                cfg, geom, trial["goal"], workers, selected_trial=trial,
+                generations=4, population=32, progress=progress, seed=seed,
+            )
+        except trajectory.NoSolution as exc:
+            if "seed" not in options:
+                raise
+            # Repeating a deterministic miss would just waste another host.
+            return dict(trial=None, search=dict(seed=seed, reason=str(exc)))
         refined = result["trials"][0]
+        if "seed" in options:
+            return dict(trial=refined, rank=result["rank"], search=result["search"])
         return dict(trial=refined)
+    if operation == "friction":
+        return dict(reports=preview.friction_reports(
+            cfg, geom, options["trials"], workers, [options["percent"]], progress
+        ))
     args = cfg, geom, options["goal"], workers
     shard = options.get("shard")
     if operation == "optimize":
         return trajectory.search(*args, shard=shard, progress=progress)
     if operation == "discover":
         rejected = {}
-        trials = preview.discover(*args, shard=shard, rejected=rejected, progress=progress)
+        trials = preview.discover(*args, shard=shard, rejected=rejected, progress=progress,
+                                  screen_only=options.get("screen_only", False))
         progress(f"Returning {len(trials)} plans…")
         return dict(trials=trials, speed=cfg["speed"], rejected=rejected)
     raise ValueError("Unknown simulation request")
@@ -239,79 +254,132 @@ def remote(host, request=None, progress=lambda message: None):
         return result["result"]
 
 
-def distributed(hosts, operation, cfg, geom, workers, progress, goal):
-    """Split the initial routes, refine independently and rank across islands."""
+def _schedule(hosts, jobs, run, progress):
+    """Keep one request per host in flight. Return results in job order."""
+    ready = deque(hosts)
+    queued = deque(range(len(jobs)))
+    running = {}
+    results = [None] * len(jobs)
+    assigned, errors = {}, {}
+    with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+        while queued or running:
+            while ready and queued:
+                host, index = ready.popleft(), queued.popleft()
+                assigned.setdefault(index, host or "Local")
+                if index in errors:
+                    progress(f"Retrying {assigned[index]}'s search on {host or 'Local'}…")
+                running[pool.submit(run, host, jobs[index])] = (host, index)
+            if not running:
+                raise RuntimeError("Search failed. " + " · ".join(errors.values()))
+            for future in wait(running, return_when=FIRST_COMPLETED).done:
+                host, index = running.pop(future)
+                try:
+                    result = future.result()
+                except (OSError, ValueError, RuntimeError) as exc:
+                    # Exclude this host from subsequent phases of the same search.
+                    hosts.remove(host)
+                    errors[index] = str(exc)
+                    queued.appendleft(index)
+                    continue
+                ready.append(host)
+                results[index] = dict(result, assigned=assigned[index], error=errors.get(index))
+    return results
+
+
+def distributed(hosts, operation, cfg, geom, workers, progress, **options):
+    """Distribute independent simulations. Keep selection independent of completion order."""
     import numpy as np
     import preview
     import trajectory
 
     start = perf_counter()
     count = len(hosts)
+    hosts = list(hosts)
     labels = [host or "Local" for host in hosts]
     progress("Searching on " + " + ".join(labels))
 
-    def run(i, host):
-        def update(message):
-            name = "Local · " if host is None else ""
-            progress(f"{count} machines · {name}{message}")
+    def dispatch(task, jobs):
+        def run(host, job):
+            def update(message):
+                name = "Local · " if host is None else ""
+                progress(f"{len(hosts)} machines · {name}{message}")
 
-        return compute(
-            host, operation, cfg, geom, workers, update, goal=goal, shard=(i, count)
+            return compute(host, task, cfg, geom, workers, update, **job)
+
+        return _schedule(hosts, jobs, run, progress)
+
+    if operation == "refine":
+        # Preserve the ordinary optimization as the first contender. Other
+        # machines explore new mutations of the same selected trajectory.
+        anchor = {k: v for k, v in options["trial"].items() if k not in ("frames", "comparison")}
+        parts = dispatch(operation, [
+            dict(trial=anchor, seed=trajectory.SEARCH_SEED + i) for i in range(count)
+        ])
+        valid = [p for p in parts if p["trial"] is not None]
+        if not valid:
+            raise trajectory.NoSolution(parts[0]["search"]["reason"])
+        winner = max(valid, key=lambda p: tuple(p["rank"]))
+        return dict(
+            trial=winner["trial"], compute=winner["compute"], seed=winner["search"]["seed"],
+            shards=[dict(server=p["compute"], assigned=p["assigned"], error=p["error"],
+                         **p["search"]) for p in parts],
         )
 
-    completed, failed = {}, {}
-    with ThreadPoolExecutor(max_workers=count) as pool:
-        jobs = [pool.submit(run, i, h) for i, h in enumerate(hosts)]
-        # Merge in dispatch order so network timing never breaks ranking ties.
-        for i, job in enumerate(jobs):
-            try:
-                completed[i] = job.result()
-            except (OSError, ValueError, RuntimeError) as exc:
-                failed[i] = str(exc)
-    if not completed:
-        raise RuntimeError("Search failed. " + " · ".join(failed.values()))
-    # Never silently omit a route family or retry on an unselected host.
-    backup = next(iter(completed))
-    owners = labels.copy()
-    for i in failed:
-        owners[i] = labels[backup]
-        progress(f"Retrying {labels[i]}'s routes on {owners[i]}…")
-        completed[i] = run(i, hosts[backup])
-
-    progress(f"Combining results from {count} machines…")
+    goal = options["goal"]
+    blocks = count
+    screening = operation == "discover"
+    if screening:
+        # Give faster machines more work without splitting a GPU batch into
+        # tiny SSH requests. Keep roughly one two-GPU generation per job.
+        routes = len(preview.route_batch(cfg, geom, goal))
+        blocks *= max(1, round(routes / (32 * count)))
+    completed = dispatch(operation, [
+        dict(goal=goal, shard=(i, blocks), screen_only=screening) for i in range(blocks)
+    ])
+    progress("Comparing candidate holds…")
     choices = []
     shards = []
-    for i in range(count):
-        part = completed[i]
+    reasons = Counter()
+    for part in completed:
+        reasons.update(part.get("rejected", {}))
         shards.append(
             dict(
-                server=owners[i],
-                assigned=labels[i],
-                error=failed.get(i),
+                server=part["compute"],
+                assigned=part["assigned"],
+                error=part["error"],
                 plans=len(part["trials"]),
                 **part.get("search", {}),
             )
         )
         for trial in part["trials"]:
             score, shape = trial.pop("_rank")
-            trial["compute"] = owners[i]
+            trial["compute"] = part["compute"]
             choices.append((score, np.asarray(shape), trial))
     if not choices:
-        if operation == "discover":
-            from collections import Counter
-            reasons = Counter()
-            for part in completed.values():
-                reasons.update(part.get("rejected", {}))
-            if reasons:
-                raise ValueError(preview.search_failure(reasons))
+        if reasons:
+            raise ValueError(preview.search_failure(reasons))
         raise ValueError(
             "No sustained contact with a clear release. Try another placement or speed."
         )
+    owners = [s["server"] for s in shards]
     result = dict(
         speed=cfg["speed"], shards=shards, compute=" + ".join(dict.fromkeys(owners))
     )
-    if operation == "discover":
-        result["trials"] = preview.select(choices, goal)
+    if screening:
+        choices.sort(key=lambda row: row[2]["_route"])
+        for _, _, trial in choices:
+            del trial["_route"]
+        selected = preview.select(choices, goal)
+        result.update(trials=selected, rejected=dict(reasons))
+        # Run both checks after global selection. Never send preview frames
+        # back over SSH just to replay the tendon commands.
+        groups = min(len(selected), (len(hosts) + 1) // 2)
+        compact = [{k: v for k, v in t.items() if k != "frames"} for t in selected]
+        checks = [dict(percent=p, trials=compact[i::groups])
+                  for i in range(groups) for p in (-1, 1)]
+        for j, part in enumerate(dispatch("friction", checks)):
+            for trial, report in zip(selected[j // 2::groups], part["reports"], strict=True):
+                trial["prediction"].setdefault("friction_check", {}).update(report)
     else:
         candidates = [
             trajectory.Candidate(
@@ -344,9 +412,9 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
                 check_host(item)
         if len({item.lower() if item else None for item in host}) != len(host):
             raise ValueError("Select each machine only once.")
-        if len(host) > 1 and operation in ("discover", "optimize"):
+        if len(host) > 1 and operation in ("discover", "optimize", "refine"):
             return distributed(
-                host, operation, cfg, geom, workers, progress, options["goal"]
+                host, operation, cfg, geom, workers, progress, **options
             )
         host = host[0]
     if host is None:
@@ -413,19 +481,20 @@ def worker(job, progress):
         raise ValueError("Material options differ")
     for fit in job["fits"]:
         plant.parameters(fit)
-    if job["request"] is None:
-        return dict(fits=job["fits"])
-    import goals
-
     count = job.get("gpu_count", "2")
     if count not in ("1", "2"):
         raise ValueError("Set SPIROB_PLANNER_GPUS to 1 or 2.")
+    dual = count == "2" and bool(os.getenv("SPIROB_HELPER_GPU"))
+    if job["request"] is None:
+        return dict(fits=job["fits"], gpus=2 if dual else 1)
+    import goals
+
     if job.get("batch_size") is None:
         os.environ.pop("SPIROB_BATCH_SIZE", None)
     else:
         os.environ["SPIROB_BATCH_SIZE"] = job["batch_size"]
     helper = None
-    if count == "2" and os.getenv("SPIROB_HELPER_GPU"):
+    if dual:
         helper = goals.BatchHelper(_helper_pool())
     token = goals.batch_helper.set(helper)
     try:

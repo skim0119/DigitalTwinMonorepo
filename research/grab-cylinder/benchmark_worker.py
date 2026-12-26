@@ -42,9 +42,15 @@ def main():
         action="store_true",
         help="Warm both devices, then time the same goal on one and two GPUs",
     )
+    parser.add_argument(
+        "--compare-hosts", nargs="+", metavar="HOST",
+        help="Compare the primary --host with a pool including these additional machines",
+    )
     args = parser.parse_args()
-    if args.compare_gpus and (args.save or args.interleave):
+    if args.compare_gpus and (args.save or args.interleave or args.compare_hosts):
         parser.error("--compare-gpus runs a separate comparison")
+    if args.compare_hosts and (args.save or args.interleave):
+        parser.error("--compare-hosts runs a separate comparison")
     if args.save and args.reference is None:
         args.reference = ROOT / "data/grab-cylinder/worker-reference.json"
     if args.save and args.reference.exists():
@@ -60,6 +66,15 @@ def main():
     def plan():
         result = planner.dispatch("/plan", body)
         result.pop("plan_id")
+        if "shards" in result:
+            parts = result.pop("shards")
+            print("Route groups:", [p["server"] for p in parts], flush=True)
+            if any(p["error"] for p in parts) or {p["server"] for p in parts} != set(body["server"]):
+                raise RuntimeError("Not all requested hosts completed their work")
+            # Keep every simulated quantity. Strip only machine attribution.
+            result["compute"] = args.host
+            for trial in result["trials"]:
+                trial.pop("compute")
         if not result["trials"] or any(
             "simulation errors" in k for k in result["rejected"]
         ):
@@ -75,6 +90,23 @@ def main():
         return encoded
 
     timed("Test", lambda: planner.dispatch("/twin", dict(server=args.host)))
+    if args.compare_hosts:
+        hosts = [args.host, *args.compare_hosts]
+        for host in args.compare_hosts:
+            twin_compute.check_host(host)
+            print(host, planner.dispatch("/twin", dict(server=host)))
+        body["server"] = hosts
+        warm = timed("Pool warm-up", plan)
+        body["server"] = [args.host]
+        single = timed("Primary only", plan)
+        if sha256(single.encode()).hexdigest() != expected:
+            raise RuntimeError("Primary result differs from reference")
+        body["server"] = hosts
+        pooled = timed("All machines", plan)
+        if pooled != single or warm != single:
+            raise RuntimeError("Pooled results differ from the primary")
+        print("Identical responses excluding plan UUID and machine attribution")
+        return
     if args.compare_gpus:
         def measure(count, label):
             events = []

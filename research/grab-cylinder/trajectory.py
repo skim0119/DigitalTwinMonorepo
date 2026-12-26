@@ -15,6 +15,12 @@ from plant import LENGTHS, RADII
 from policy import DEMO, MAX_TENDON_FORCE_N, pulls
 from rig_plan import scene
 
+SEARCH_SEED = 18
+
+
+class NoSolution(ValueError):
+    """This seed produced no admissible trajectory on a healthy worker."""
+
 
 @dataclass
 class Motion:
@@ -276,7 +282,7 @@ def search(
     *,
     generations=8,
     population=72,
-    seed=18,
+    seed=SEARCH_SEED,
     shard=None,
     selected_trial=None,
     progress=lambda message: None,
@@ -389,7 +395,7 @@ def search(
             if exact is not None:
                 initial.append(exact)
         if not initial and not shard:
-            raise ValueError(
+            raise NoSolution(
                 "No clear route to preload. Change the placement or speed."
             )
         archive = initial.copy()
@@ -451,7 +457,7 @@ def search(
                 ),
             )
         if not selected:
-            raise ValueError(
+            raise NoSolution(
                 "No sustained contact with a clear release. Try another placement or speed."
             )
 
@@ -567,7 +573,7 @@ def search(
             frames=preview_frames,
         )
         trials.append(trial)
-    return dict(
+    result = dict(
         trials=trials,
         speed=cfg["speed"],
         distances=[[distance(i, j) for j in selected] for i in selected],
@@ -579,3 +585,6 @@ def search(
             elapsed_s=perf_counter() - start,
         ),
     )
+    if anchor is not None:
+        result["rank"] = selected[0].rank(preference[0])
+    return result

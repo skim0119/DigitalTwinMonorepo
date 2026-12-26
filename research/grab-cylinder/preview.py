@@ -266,11 +266,8 @@ def search_failure(rejections):
     return f"No plan retained from {sum(counts.values())} paths. {details}."
 
 
-def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progress=lambda message: None):
-    progress("Preparing cylinder and arm preload…")
-    target = scene(cfg, geom)
-    fit = cfg.get("simulation_fit", "vfp")
-    arm = preload(target, fit)
+def route_batch(cfg, geom, requested):
+    """Generate the same ordered routes on the coordinator and every worker."""
     center = np.asarray(geom["center_mm"])
     axis = np.asarray(geom["axis"])
     normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
@@ -279,7 +276,20 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
     if cfg["cylinder"] == cylinder_r20.NAME or "r20_side_z_mm" in cfg:
         tip = center + (cfg["length_mm"] / 2 + cfg["r20_tip_offset_mm"]) * axis
         tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
-    rng = np.random.default_rng(18)
+    return list(routes(yaw, cfg["speed"], np.random.default_rng(18), tip_yaw,
+                       vertical=upright(axis), winding=requested[0] if requested else None))
+
+
+def discover(cfg, geom, requested, workers, *, shard=None, rejected=None,
+             screen_only=False, progress=lambda message: None):
+    progress("Preparing cylinder and arm preload…")
+    target = scene(cfg, geom)
+    fit = cfg.get("simulation_fit", "vfp")
+    arm = preload(target, fit)
+    center = np.asarray(geom["center_mm"])
+    axis = np.asarray(geom["axis"])
+    normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
+    marked = cfg["cylinder"] == cylinder_r20.NAME or "r20_side_z_mm" in cfg
 
     def commands(route):
         interpolate = tendon_ramp if route[1].shape[1] == 6 else ramp
@@ -293,7 +303,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
             if sim is None:
                 sim = trace(arm.fork(), commands(route))
             via = None
-            if tip_yaw is not None:
+            if marked:
                 try:
                     via = cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
                 except ValueError as exc:
@@ -347,8 +357,7 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
             detail = str(exc).partition("\n")[0][:120] or type(exc).__name__
             return f"simulation errors ({detail})"
 
-    batch = list(routes(yaw, cfg["speed"], rng, tip_yaw, vertical=upright(axis),
-                        winding=requested[0] if requested else None))
+    batch = route_batch(cfg, geom, requested)
     if shard:
         batch = batch[shard[0] :: shard[1]]
     choices = []
@@ -360,6 +369,8 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
             if isinstance(result, str):
                 reasons[result] += 1
             else:
+                if screen_only:
+                    result[2]["_route"] = shard[0] + (done - 1) * shard[1]
                 choices.append(result)
             progress(f"Simulating routes · {done} of {len(batch)}")
     if rejected is not None:
@@ -368,6 +379,9 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
         # Keep the exact hold shape for a second diversity pass across workers.
         for score, shape, trial in choices:
             trial["_rank"] = [score, shape.tolist()]
+        if screen_only:
+            # Local pruning can discard a globally distinct alternative.
+            return [trial for _, _, trial in choices]
         if not choices:
             return []
     if not choices:
@@ -375,11 +389,22 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
 
     progress(f"Comparing {len(choices)} candidate holds…")
     trials = select(choices, requested)
-    total = 2 * len(trials)
+    reports = friction_reports(cfg, geom, trials, workers, (-1, 1), progress)
+    for trial, report in zip(trials, reports, strict=True):
+        trial["prediction"]["friction_check"] = report
+    return trials
+
+
+def friction_reports(cfg, geom, trials, workers, percents, progress):
+    """Validate only the globally selected holds, using the same commands."""
+    target = scene(cfg, geom)
+    fit = cfg.get("simulation_fit", "vfp")
+    reports = [{} for _ in trials]
+    total = len(percents) * len(trials)
     done = 0
     progress(f"Checking friction ±1% · 0 of {total}")
     with ThreadPoolExecutor(workers) as pool:
-        for percent in (-1, 1):
+        for percent in percents:
             variant = replace(target, friction=target.friction * (1 + percent / 100))
             model = variant, preload(variant, fit)
             def check(t, sim=None):
@@ -389,13 +414,11 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progre
                 return forces(replay_steps(t), WARM)
 
             checks = predict_map(pool, model[1], trials, replay, check)
-            for trial, issues in zip(trials, checks, strict=True):
-                trial["prediction"].setdefault("friction_check", {})[
-                    f"{percent:+}%"
-                ] = issues
+            for report, issues in zip(reports, checks, strict=True):
+                report[f"{percent:+}%"] = issues
                 done += 1
                 progress(f"Checking friction ±1% · {done} of {total}")
-    return trials
+    return reports
 
 
 def select(choices, requested):
