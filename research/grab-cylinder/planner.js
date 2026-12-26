@@ -48,7 +48,7 @@ function rod(r1,r2,h,color,parent=model){
   return mesh(new T.CylinderGeometry(r2,r1,h,48),color,parent)
 }
 const up=V(0,1,0)
-function build(){
+function build(keepView=false){
   model.traverse(o=>{o.geometry?.dispose(); o.material?.dispose()})
   model.clear()
   center = V(...state.geom.center_mm)
@@ -84,7 +84,8 @@ function build(){
   goal = new T.Group()
   cylinder.add(goal)
   setPose(state.lengths.map((_,i)=>[0,0,-state.lengths.slice(0,i+1).reduce((a,b)=>a+b)]))
-  reset()
+  if(!keepView || [1,2].includes($("view").selectedIndex))reset()
+  else resize()
 }
 function setPose(frame){
   let prev=V()
@@ -101,7 +102,7 @@ function reset(){
   if(!state)return
   const direction=[V(-1,.22,.43),axis,V(axis.y,-axis.x,.001),V(0,-.001,1)][$("view").selectedIndex]
   orbit.target.copy(center).multiplyScalar(.5)
-  orbit.target.z=-128
+  orbit.target.z=state.custom?(center.z-129)/2:-128
   camera.position.copy(orbit.target).addScaledVector(direction.normalize(),900)
   camera.zoom=1
   orbit.update()
@@ -109,7 +110,12 @@ function reset(){
 }
 function resize(){
   const {clientWidth:w,clientHeight:h}=$("scene")
-  const half=Math.max(172,155*h/w)
+  let half=Math.max(172,155*h/w)
+  if(state?.custom){
+    const extent=Math.max(orbit.target.length(),orbit.target.distanceTo(V(0,0,-258)),
+      orbit.target.distanceTo(center)+Math.hypot(state.length/2+state.tip,state.radius+7))
+    half=Math.max(half,(extent+26)*Math.max(1,h/w))
+  }
   Object.assign(camera,{top:half,bottom:-half,left:-half*w/h,right:half*w/h})
   camera.updateProjectionMatrix()
   renderer.setSize(w,h,false)
@@ -131,7 +137,8 @@ function updateGoal(){
   const dx=cos*scale,dy=d*sin*scale
   $("tangent").setAttribute("d",`M${x-dx} ${42+dy}L${x+dx} ${42-dy}`)
   const side=80+142*(state.side+20)/state.length
-  $("ends").setAttribute("d",state.side==null?"":`M9 26H${side}V58H9ZM143 26H151V58H143Z`)
+  const tipEdge=151-1420/state.length
+  $("ends").setAttribute("d",state.side==null?"":`M9 26H${side}V58H9ZM${tipEdge} 26H151V58H${tipEdge}Z`)
   $("pos").textContent=signed(z)+" mm"
   $("deg").textContent=angle+"°"
   buttons("directions").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.sign===d))
@@ -192,11 +199,14 @@ $("play").onclick=()=>{
 }
 $("time").oninput=e=>{pause();seek(+e.target.value)}
 function currentGoal(){return [sign,+$("position").value,+$("angle").value]}
-function tab(adjust){
+function tab(adjust,cylinder=false){
   document.body.classList.toggle("adjust",adjust)
+  document.body.classList.toggle("cylinderEdit",cylinder)
+  $("cylinderTab").setAttribute("aria-pressed",cylinder)
   $("adjust").setAttribute("aria-pressed",adjust)
-  $("compare").setAttribute("aria-pressed",!adjust)
+  $("compare").setAttribute("aria-pressed",!adjust&&!cylinder)
 }
+$("cylinderTab").onclick=()=>{pause();tab(false,true)}
 $("adjust").onclick=()=>tab(true)
 $("compare").onclick=()=>tab(false)
 function setGoal([d,z,a]){
@@ -286,7 +296,7 @@ function select(i){
   if(trial.goal)note+=" Requested "+(g[0]<0?"CW":"CCW")+", "+signed(g[1])+" mm at "+g[2]+"°."
   if(result.distances && i>0)note+=" Posture differs from plan 1 by "+result.distances[0][i].toFixed(1)+" mm RMS."
   $("caption").textContent=(sensitivity(p)+" "+note).trim()
-  $("source").textContent=result.session?"Planned batch · Tracked rest":"Simulation · Nominal rest"+(state.assumed?" · Assumed 8 mm tip offset":"")
+  $("source").textContent=result.session?"Planned batch · Tracked rest":(state.custom?"Custom simulation":"Simulation")+" · Nominal rest"+(state.assumed?" · Assumed 8 mm tip offset":"")
   seek((trial.hold-trial.start)/60+.5)
   restart=true
 }
@@ -346,9 +356,11 @@ async function api(path,fields={}){
 }
 function lock(on){
   busy=on
-  $("refresh").disabled=on
+  $("refresh").disabled=on||custom
+  $("custom").disabled=on||updating
+  $("cylinderPanel").inert=on
   $("editor").inert=$("list").inert=$("hardware").inert=on||!state
-  $("auto").disabled=$("plan").disabled=on||!state
+  $("auto").disabled=$("plan").disabled=$("customSearch").disabled=on||!state||updating
 }
 async function task(message,fn){
   if(busy)return
@@ -359,15 +371,17 @@ async function task(message,fn){
   catch(err){status("error",err.message)}
   finally{lock(false);status("waiting","")}
 }
-function describe(s){
+function describe(s,keepView=false){
+  const previous=keepView?currentGoal():null
+  $("editor").hidden=$("setup").hidden=false
   document.body.classList.toggle("live",s.live)
   $("mode").textContent=s.live?"Physical rig":"Simulation"
   $("name").textContent=s.cylinder
   $("dimensions").textContent="Ø"+s.radius*2+" × "+s.length+" mm"
   $("facts").replaceChildren()
   const facts=[
-    "Snapshot at "+new Date().toLocaleTimeString(),
-    "Tracking · "+s.tracked.join(", "),
+    ...(s.custom?["Custom placement · No mocap"]:["Snapshot at "+new Date().toLocaleTimeString(),
+    "Tracking · "+s.tracked.join(", ")]),
     "Center XYZ · "+s.geom.center_mm.map(v=>v.toFixed(1)).join(", ")+" mm",
     s.live?"Measured start required":"Nominal rest · 0.1 kgf preload",
     s.tip!=null?(s.assumed?"Assumed":"Configured")+" tip offset · "+s.tip+" mm":"",
@@ -379,7 +393,7 @@ function describe(s){
     const p=document.createElement("p");p.textContent=fact;$("facts").append(p)
   }
   $("position").min=s.side==null?Math.floor(-s.length/2)+1:Math.floor(s.side+20)+1
-  $("position").max=s.side==null?Math.ceil(s.length/2)-1:79
+  $("position").max=Math.ceil(s.length/2-(s.side==null?0:10))-1
   $("rounds").value=s.rounds
   if(![...$("speed").options].some(o=>+o.value===s.speed))$("speed").add(new Option(Math.round(s.speed*100)+"%",s.speed))
   $("speed").value=[...$("speed").options].find(o=>+o.value===s.speed).value
@@ -390,8 +404,8 @@ function describe(s){
   $("report").textContent=s.live?"Physical mode · Check the rig before starting.":"Nominal rest · "+(s.assumed?"Assumed 8 mm tip offset · ":"")+"Motors disabled"
   goals=s.goals.map(g=>[...g])
   editing=0
-  build()
-  setGoal(s.live?goals[0]:[1,0,90])
+  build(keepView)
+  setGoal(previous || (s.live?goals[0]:[1,0,90]))
   if(s.live)renderQueue()
   $("roi").replaceChildren()
   $("setup").inert=false
@@ -428,13 +442,15 @@ function refresh(){
     $("facts").replaceChildren()
     $("report").textContent=""
     state=await api("refresh")
+    measured=fromSnapshot(state)
+    useMeasured=true
     model.visible=true
     describe(state)
     if(!state.live)await plan(true)
     else status("hint",state.missing.length?"Missing tracking · "+state.missing.join(", "):"Plan the configured batch or find alternatives.")
   })
 }
-$("auto").onclick=()=>task("Searching…",()=>plan(true))
+$("auto").onclick=$("customSearch").onclick=()=>task("Searching…",()=>plan(true))
 $("plan").onclick=()=>task("Planning…",()=>plan(false))
 $("refresh").onclick=refresh
 $("save").onclick=()=>{
@@ -477,4 +493,153 @@ for(const id of ["stop","release"])$(id).onclick=async()=>{
   try{await api(id);$("phase").textContent=id+" requested"}
   catch{status("error","Request not confirmed. Use the local stop.")}
 }
-refresh()
+// Only the cylinder editor persists. Never restore a tracked snapshot or a job.
+const defaults={center:[37,-55,-137],yaw:-151.5,elevation:31.3,radius:20,length:180,pair:29.5,tip:8,roll:0}
+let custom=false, measured=null, useMeasured=false, updating=false, pending=null, version=0
+const storeKey="grasp-planner.custom.v1"
+let saved={}
+try{saved=JSON.parse(localStorage.getItem(storeKey))||{}}catch{}
+function remember(values=saved.values){
+  saved={on:custom,values}
+  try{localStorage.setItem(storeKey,JSON.stringify(saved))}catch{}
+}
+function fromSnapshot(s){
+  const [x,y,z]=s.geom.axis, yaw=Math.atan2(y,x)
+  const tangent=V(-Math.sin(yaw),Math.cos(yaw),0)
+  const radial=s.markers?V(...s.markers[1]).sub(V(...s.markers[2])):tangent
+  const roll=Math.atan2(radial.dot(V(x,y,z).cross(tangent)),radial.dot(tangent))
+  return {center:s.geom.center_mm,yaw:yaw*180/Math.PI,
+    elevation:Math.atan2(z,Math.hypot(x,y))*180/Math.PI,roll:roll*180/Math.PI,
+    length:s.length,radius:s.radius,pair:s.side==null?30:s.side+s.length/2,tip:s.tip??8}
+}
+const controls={}
+function addFields(container,fields){
+  const group=document.createElement("div")
+  group.className="fields"
+  for(const [key,name,min,max] of fields){
+    const label=document.createElement("label")
+    const number=document.createElement("input"),slider=document.createElement("input")
+    number.type="number"
+    slider.type="range"
+    number.id="custom-"+key
+    label.htmlFor=number.id
+    label.textContent=name
+    slider.setAttribute("aria-label",name+" slider")
+    for(const el of [number,slider]){
+      Object.assign(el,{min,max,step:"0.1"})
+      el.oninput=()=>{
+        if(el===slider)number.value=slider.value
+        else if(number.value && number.validity.valid)slider.value=number.value
+        changeScene()
+      }
+    }
+    number.required=true
+    const field=document.createElement("div")
+    label.append(number)
+    field.append(label,slider)
+    group.append(field)
+    controls[key]={number,slider}
+  }
+  $(container).append(group)
+}
+addFields("poseFields",[["x","X · mm",-500,500],["y","Y · mm",-500,500],["z","Z · mm",-500,500]])
+addFields("poseFields",[["yaw","Azimuth · °",-180,180],["elevation","Elevation · °",-79,90]])
+addFields("poseFields",[["radius","Radius · mm",5,80],["length","Length · mm",60,500]])
+addFields("markerFields",[["pair","Pair from mount · mm",0,468],["tip","Tip offset · mm",0,25]])
+addFields("markerFields",[["roll","Marker roll · °",-180,180]])
+
+function setControls(values){
+  const [x,y,z]=values.center
+  for(const [key,{slider,number}] of Object.entries(controls)){
+    if(key==="pair")slider.max=number.max=468
+    slider.value=Math.round(({...values,x,y,z})[key]*10)/10
+    number.value=slider.value
+  }
+  changeScene()
+}
+function changeScene(){
+  const revision=++version
+  pending=null
+  clearPlans()
+  status("error","")
+  const {length,pair}=controls
+  if(length.number.validity.valid){
+    const max=+(length.number.value-32).toFixed(1)
+    if(max<+pair.number.max && +pair.number.value>max)pair.number.value=max
+    pair.slider.max=pair.number.max=max
+  }
+  const fields={}
+  for(const [key,{number}] of Object.entries(controls)){
+    if(!number.validity.valid){
+      state=null
+      $("usable").textContent=""
+      status("error",number.labels[0].textContent+" · Enter "+number.min+" to "+number.max+".")
+      lock(false)
+      return
+    }
+    fields[key]=+number.value
+  }
+  const {x,y,z,...values}=fields
+  values.center=[x,y,z]
+  pending={values,revision}
+  if(!updating)updateScene()
+}
+async function updateScene(){
+  updating=true
+  lock(false)
+  while(pending){
+    const {values,revision}=pending
+    pending=null
+    try{
+      const snapshot=await api("custom",{values})
+      if(revision!==version)continue
+      const keepView=!!state?.custom
+      state=snapshot
+      model.visible=true
+      describe(state,keepView)
+      $("usable").textContent=+(values.length-values.pair-30).toFixed(1)+" mm usable"
+      $("hint").textContent="Custom placement · Find alternatives or plan this goal."
+      $("ringKey").textContent="Goal"
+      remember(values)
+    }catch(err){
+      if(revision===version){state=null;status("error",err.message)}
+    }
+  }
+  updating=false
+  lock(false)
+}
+function switchSource(on){
+  custom=on
+  clearPlans()
+  state=null
+  model.visible=false
+  draw()
+  document.body.classList.remove("live")
+  $("custom").setAttribute("aria-checked",on)
+  $("cylinderPanel").hidden=$("cylinderTab").hidden=!on
+  $("batch").hidden=$("diagram").hidden=$("setup").hidden=true
+  $("editor").hidden=!on
+  $("facts").replaceChildren()
+  $("report").textContent=""
+  $("dimensions").textContent=""
+  $("name").textContent=on?"Custom cylinder":"Motion capture"
+  $("mode").textContent=on?"Simulation":"Mocap"
+  $("restore").textContent=measured?"Use last mocap":"Reset"
+  tab(false,on)
+  status("error","")
+  status("waiting",on?"":"Refresh to read the cylinder from mocap.")
+  lock(false)
+  remember()
+  if(on){
+    setControls(useMeasured?measured:saved.values||defaults)
+    useMeasured=false
+  }
+}
+$("restore").onclick=()=>setControls(measured||defaults)
+$("custom").onclick=()=>switchSource(!custom)
+if(new URLSearchParams(location.search).has("custom")){
+  history.replaceState(null,"",location.pathname)
+  switchSource(true)
+}
+else if(saved.on)switchSource(true)
+else refresh()

@@ -122,8 +122,9 @@ def check_goal(cfg, goal):
         raise ValueError("Invalid winding or position beyond cylinder ends.")
     if not 0 <= angle <= 180:
         raise ValueError("Choose a grab angle from 0° to 180°.")
-    if cfg["cylinder"] == "arm_cyl_r20" and not cfg["r20_side_z_mm"] + 20 < z < 80:
-        raise ValueError("Move the goal outside the R20 marker exclusion zones.")
+    if cfg["cylinder"] == "arm_cyl_r20" or "r20_side_z_mm" in cfg:
+        if not cfg["r20_side_z_mm"] + 20 < z < cfg["length_mm"] / 2 - 10:
+            raise ValueError("Move the goal outside the marker exclusion zones.")
 
 
 def required(cfg):

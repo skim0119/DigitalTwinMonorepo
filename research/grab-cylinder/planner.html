@@ -8,6 +8,7 @@
 <header>
   <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="16" cy="17" r="6" fill="#ec8530"/><path d="M6 2v15a10 10 0 0 0 20 0" fill="none" stroke="#214c83" stroke-width="4" stroke-linecap="round"/></svg>
   <h1>Grasp planner</h1><strong id="mode">Connecting</strong>
+  <button id="custom" role="switch" aria-checked="false" aria-controls="cylinderPanel"><span aria-hidden="true"></span>Custom</button>
   <button id="refresh"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg>Refresh</button>
 </header>
 <div id="error" role="alert" hidden></div>
@@ -44,6 +45,7 @@
     <output id="clock"></output>
   </div>
   <nav id="tabs" aria-label="Planner workspace">
+    <button id="cylinderTab" hidden aria-pressed="false">Cylinder</button>
     <button id="compare" aria-pressed="true">Compare plans</button>
     <button id="adjust" aria-pressed="false">Adjust goal</button>
   </nav>
@@ -55,6 +57,17 @@
   </div>
 </section>
 <aside>
+  <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
+    <div class="row"><h2>Cylinder setup</h2><button id="restore">Reset</button></div>
+    <div id="poseFields"></div>
+    <details id="markerControls">
+      <summary>Marker placement <small id="usable"></small></summary>
+      <div id="markerFields"></div>
+      <p>Moving the pair changes the keep-clear band. Roll changes the marker view only.</p>
+    </details>
+    <button id="customSearch" class="primary">Find alternatives</button>
+  </section>
+  <div id="goalPanel">
   <div class="row"><h2>Grasp goal</h2><button id="auto">Find alternatives</button></div>
   <div id="editor">
     <p id="prediction"></p>
@@ -88,6 +101,7 @@
   </div>
   <p id="report" role="status"></p>
   <details id="setup"><summary>Setup &amp; tracking</summary><div id="facts"></div><div id="roi"></div></details>
+  </div>
 </aside>
 </main>
 <script type="module" src="/planner.js"></script>

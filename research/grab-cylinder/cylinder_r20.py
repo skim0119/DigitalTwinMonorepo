@@ -111,9 +111,11 @@ def approach_normal(geom, length=LENGTH):
 
 def exclusions(cfg):
     """Radius and axial limits in mm for arm links and attached clips."""
+    radius = rig.radius(cfg["cylinder"])
+    half = cfg["length_mm"] / 2
     return (
-        (45, -np.inf, cfg["r20_side_z_mm"] + 20),
-        (20, LENGTH / 2 - 10, LENGTH / 2 + cfg["r20_tip_offset_mm"] + TIP_MARGIN),
+        (radius + 25, -np.inf, cfg["r20_side_z_mm"] + 20),
+        (radius, half - 10, half + cfg["r20_tip_offset_mm"] + TIP_MARGIN),
     )
 
 
@@ -142,18 +144,19 @@ def check_path(poses, geom, cfg, radii):
     # A wide detour can miss the support and still go around the wrong end.
     # Cut the near/far dividing plane beyond the two-marker face. Include
     # crossings between samples, in either direction, on every link.
-    normal = approach_normal(geom)
+    length = cfg["length_mm"]
+    normal = approach_normal(geom, length)
     normal -= z * (normal @ z)
     norm = np.linalg.norm(normal)
     if norm < 1e-6:
         # On-axis placement has no preferred azimuth. No unambiguous
         # mount-side bypass is available.
-        if np.any(axial - bound <= -LENGTH / 2):
+        if np.any(axial - bound <= -length / 2):
             raise ValueError("No clear approach past the R20 mount.")
         return np.zeros(len(poses), bool)
     normal /= norm
     side = offset @ normal
-    behind = axial - bound <= -LENGTH / 2
+    behind = axial - bound <= -length / 2
     across = np.abs(side) <= bound
     swept = (side[:-1] * side[1:] <= 0) & (behind[:-1] | behind[1:])
     if np.any(behind & across) or np.any(swept):

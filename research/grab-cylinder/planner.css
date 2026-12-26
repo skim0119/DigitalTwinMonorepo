@@ -23,7 +23,25 @@ button:disabled{opacity:.52;cursor:default}
 header,.row,.bar,#running,.legend,.ends,#phases{display:flex;align-items:center;gap:10px}
 header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #mode{color:var(--muted);font-size:.87rem;font-weight:550}
-#refresh{margin-left:auto}
+#custom{margin-left:auto;border:0;gap:7px}
+#custom span{background:#798a9b;border-radius:12px;padding:3px;width:33px}
+#custom span:before{content:"";display:block;width:13px;height:13px;border-radius:50%;background:white}
+#custom[aria-checked=true] span{background:var(--teal)}
+#custom[aria-checked=true] span:before{margin-left:auto}
+#custom[aria-checked=true]{color:var(--teal)}
+#cylinderPanel{padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:16px}
+#cylinderPanel .fields{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:14px;margin:10px 0}
+#cylinderPanel .fields>div{min-width:0}
+#cylinderPanel label{display:grid;min-width:0;gap:3px;font-size:.9rem}
+#cylinderPanel input[type=number]{min-width:0;width:100%;padding:4px 7px;min-height:30px;font-weight:500}
+#cylinderPanel input[type=range]{height:18px}
+#cylinderPanel input:invalid{border-color:#b14117}
+#cylinderPanel p{font-size:.85rem}
+#markerControls{border-top:1px solid var(--line);padding-top:9px}
+#markerControls summary{font-size:.94rem}
+#usable{color:var(--teal);float:right}
+#customSearch{width:100%;margin-top:12px}
+@media(min-width:891px){#cylinderPanel:not([hidden])+#goalPanel #auto{display:none}}
 main{display:grid;grid-template-columns:minmax(0,1fr) 356px;max-width:1650px;margin:auto}
 #inspect{min-width:0}
 aside{border-left:1px solid var(--line);padding:20px 21px;min-height:calc(100vh - 62px)}
@@ -106,6 +124,13 @@ small{font-weight:400}
   body.live aside{display:block}
   .adjust.live .results{display:block}
   .adjust.live #tabs,body.live #tabs{display:none}
+  body.cylinderEdit aside{display:block}
+  .cylinderEdit #goalPanel,.cylinderEdit .results,body:not(.cylinderEdit) #cylinderPanel{display:none}
+  #cylinderPanel{margin:0;border:0;padding:0}
+  #cylinderPanel .fields{margin:6px 0}
+  .cylinderEdit #stage{height:clamp(220px,34vh,420px)}
+  .cylinderEdit #timeline{display:none}
+  #cylinderPanel .row button{min-height:28px;padding:3px 9px}
   #editor{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px}
   #editor>*{grid-column:1/-1}
   #editor>.row:nth-child(2),#position,#editor>.ends:nth-child(4){grid-column:1}
@@ -127,6 +152,10 @@ small{font-weight:400}
   .bar{left:15px;top:10px;right:15px}
   .legend{left:15px;bottom:8px;gap:12px}
 }
+@media(max-width:540px){
+  #mode{display:none}
+  #custom{padding-inline:2px}
+}
 @media(max-width:490px){
   header{gap:6px} h1{font-size:1.1rem} header>svg{display:none}
   #mode{font-size:.8rem}
@@ -136,4 +165,10 @@ small{font-weight:400}
   #directions button{font-size:.84rem}
   .legend{font-size:.79rem}
   button,select{padding:7px}
+}
+@media(max-width:385px){
+  #refresh svg{display:none}
+  #tabs button{font-size:.83rem}
+  header{padding-inline:9px}
+  h1{font-size:1rem}
 }

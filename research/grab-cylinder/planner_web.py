@@ -36,8 +36,10 @@ class Planner:
         self.last = 0
         self.revision = None
         self.checked = False
+        self.custom = False
 
     def refresh(self):
+        self.custom = self.checked = False
         self.job = self.snap = self.revision = None
         if (
             not self.args.live
@@ -90,6 +92,74 @@ class Planner:
             ).tolist()
         return result
 
+    def custom_scene(self, values):
+        """Build a synthetic preview. Never reuse a measured job or snapshot."""
+        self.job = self.snap = self.revision = None
+        self.custom, self.checked = True, False
+        center = rig.vector(values["center"], 3)
+        yaw, elevation, roll, radius, length, pair, tip = rig.vector(
+            [
+                values[k]
+                for k in ("yaw", "elevation", "roll", "radius", "length", "pair", "tip")
+            ],
+            7,
+        ).tolist()
+        if not (
+            np.max(np.abs(center)) <= 500
+            and -180 <= yaw <= 180
+            and -79 <= elevation <= 90
+            and -180 <= roll <= 180
+            and 5 <= radius <= 80
+            and 60 <= length <= 500
+            and 0 <= pair <= length - 32
+            and 0 <= tip <= 25
+        ):
+            raise ValueError("Check the cylinder dimensions, pose and marker offsets.")
+        a, b, c = np.radians([yaw, elevation, roll])
+        axis = np.array([np.cos(a) * np.cos(b), np.sin(a) * np.cos(b), np.sin(b)])
+        tangent = np.array([-np.sin(a), np.cos(a), 0])
+        radial = np.cos(c) * tangent + np.sin(c) * np.cross(axis, tangent)
+        side = pair - length / 2
+        mount = center + side * axis
+        offset = (radius + 7) * radial
+        self.geom = dict(center_mm=center.tolist(), axis=axis.tolist(), markers_mm={})
+        self.cfg = dict(
+            cylinder=f"arm_cyl_{radius}mm",
+            length_mm=length,
+            r20_side_z_mm=side,
+            r20_tip_offset_mm=tip,
+        )
+        self.revision = str(uuid4())
+        return dict(
+            revision=self.revision,
+            live=False,
+            custom=values,
+            geom=self.geom,
+            cylinder="Custom cylinder",
+            radius=radius,
+            length=length,
+            side=side,
+            tip=tip,
+            assumed=False,
+            goals=[],
+            rounds=1,
+            speed=1,
+            cameras=[],
+            tracked=[],
+            missing=[],
+            clips=False,
+            radii=(preview.RADII * 1000).tolist(),
+            lengths=(preview.LENGTHS * 1000).tolist(),
+            markers=[
+                p.tolist()
+                for p in (
+                    center + (length / 2 + tip) * axis,
+                    mount + offset,
+                    mount - offset,
+                )
+            ],
+        )
+
     def plan(self, data):
         self.job = None
         self.checked = False
@@ -105,7 +175,7 @@ class Planner:
             raise ValueError("Choose 10–100% speed and a positive round count.")
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
-        if not self.args.live or data.get("auto"):
+        if self.custom or not self.args.live or data.get("auto"):
             rows = preview.discover(
                 cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers
             )
@@ -165,8 +235,14 @@ class Planner:
         try:
             if path == "/refresh":
                 return self.refresh()
-            if not self.snap or data["revision"] != self.revision:
+            if path == "/custom":
+                return self.custom_scene(data["values"])
+            if not self.revision or data.get("revision") != self.revision:
                 raise ValueError("Setup changed. Refresh the snapshot.")
+            if self.custom and path != "/plan":
+                raise ValueError("Custom geometry is simulation only.")
+            if not self.custom and not self.snap:
+                raise ValueError("Refresh the snapshot.")
             if path == "/plan":
                 return self.plan(data)
             if (
@@ -237,9 +313,10 @@ def serve(args, ui):
             ):
                 file = planner.guide_path()
                 return self.reply(file.read_bytes(), "image/svg+xml")
-            if self.path not in ASSETS:
+            path = self.path.partition("?")[0]
+            if path not in ASSETS:
                 return self.send_error(404)
-            file, kind = ASSETS[self.path]
+            file, kind = ASSETS[path]
             self.reply(file.read_bytes(), kind)
 
         def do_POST(self):

@@ -19,6 +19,32 @@ With an empty cylinder profile it recognizes the R20 marker triangle on
 each refresh and assumes an 8 mm tip offset. Supply a measured profile
 using `--profile` to override that estimate.
 
+### Custom cylinder · offline
+
+Turn on **Custom** beside **Refresh**, or open
+[the offline editor](http://127.0.0.1:17682/?custom) after starting the
+local server. This link skips the initial mocap request. The first edit
+after a refresh starts from the measured cylinder. **Use last mocap** restores
+that placement while the page stays open. The browser remembers the last
+custom parameters and switch position across reloads.
+
+- Set the center in mm relative to the arm base in the twin frame. Z is up.
+  Azimuth runs from +X toward +Y. Elevation is measured from horizontal,
+  with +90° placing the single marker on top. Enter radius and length in mm.
+- Open **Marker placement** to move the side pair inward from the mounting
+  face and set the single ball's outward offset from the tip face. The
+  available goal interval ends 10 mm before the tip face and begins 20 mm
+  beyond the pair. The displayed usable length is geometric, not a reach test.
+  The side balls are modeled opposite each other 7 mm beyond the surface.
+  Roll changes their appearance. Clearance uses the entire mounting band,
+  with a radial guard 25 mm beyond the surface. Camera visibility is not modeled.
+- Select **Find alternatives** to simulate. **Save plans** includes the
+  custom geometry. Editing the geometry clears those plans. Custom mode
+  disables Refresh and physical actions, including on a live server.
+  Turn it off and press **Refresh** for a new measured snapshot.
+
+### Comparing approaches
+
 **Refresh** searches 48 direct bends and 48 motions that lift the arm,
 sweep over the barrel, close toward the base and actively open before
 unloading. For the R20 it also searches 48 sweeps toward the single-marker

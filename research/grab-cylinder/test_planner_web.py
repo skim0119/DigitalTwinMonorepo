@@ -89,6 +89,76 @@ class PlannerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             self.planner.dispatch("/plan", data)
 
+    def test_custom_is_offline_and_cannot_authorize_motion(self):
+        p = self.planner
+        p.args.live = True
+        p.job = dict(session="old", geometry={})
+        p.checked = True
+        values = dict(
+            center=[37, -55, -137],
+            yaw=-151.5,
+            elevation=31.3,
+            roll=0,
+            radius=20,
+            length=180,
+            pair=29.5,
+            tip=8,
+        )
+        scene = p.dispatch("/custom", dict(values=values))
+        self.assertFalse(scene["live"])
+        self.assertIsNone(p.job)
+        self.assertFalse(p.checked)
+        args = dict(revision=scene["revision"], goals=[], speed=1, rounds=1)
+        result = p.dispatch("/plan", args)
+        json.dumps([scene, result], allow_nan=False)
+        self.assertTrue(result["trials"])
+        self.assertNotIn("session", result)
+        for path in ("/run", "/check", "/clips"):
+            with self.assertRaisesRegex(ValueError, "simulation only"):
+                p.dispatch(path, dict(args, session="old", confirm=True))
+        self.assertEqual(self.ui.mock_calls, [])
+        changed = p.dispatch(
+            "/custom",
+            dict(
+                values=dict(
+                    values,
+                    center=[0, 0, -150],
+                    radius=30,
+                    length=200,
+                    yaw=0,
+                    elevation=90,
+                    pair=20,
+                )
+            ),
+        )
+        np.testing.assert_allclose(changed["geom"]["axis"], [0, 0, 1], atol=1e-12)
+        np.testing.assert_allclose(
+            changed["markers"], [[0, 0, -42], [0, 37, -230], [0, -37, -230]], atol=1e-10
+        )
+        self.assertEqual(rig.radius(p.cfg["cylinder"]), 30)
+        self.assertEqual(
+            planner_web.r20.exclusions(p.cfg), ((55, -np.inf, -60), (30, 90, 118))
+        )
+        rig.check_goal(p.cfg, [1, 89, 90])
+        with self.assertRaisesRegex(ValueError, "exclusion"):
+            rig.check_goal(p.cfg, [1, -60, 90])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            p.dispatch("/plan", args)
+        for field, bad in (
+            ("radius", -5),
+            ("length", 40),
+            ("pair", 160),
+            ("elevation", -90),
+            ("roll", float("nan")),
+        ):
+            with self.assertRaises(ValueError):
+                p.dispatch("/custom", dict(values=dict(values, **{field: bad})))
+        live = p.dispatch("/refresh", {})
+        self.assertTrue(live["live"])
+        self.assertFalse(p.custom)
+        self.ui.snapshot.assert_called_once()
+        self.ui.collect.assert_not_called()
+
     def test_check_required_and_single_use(self):
         p = self.planner
         p.args.live = True

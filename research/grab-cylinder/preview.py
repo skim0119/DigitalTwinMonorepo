@@ -128,7 +128,7 @@ def friction_check(trial, model, cfg, geom):
     except (ValueError, RuntimeError, FloatingPointError):
         return ["simulation failed"]
     issues = []
-    if cfg["cylinder"] == cylinder_r20.NAME:
+    if cfg["cylinder"] == cylinder_r20.NAME or "r20_side_z_mm" in cfg:
         try:
             cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
         except ValueError:
@@ -150,7 +150,7 @@ def discover(cfg, geom, requested, workers):
     normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
     yaw = np.degrees(np.arctan2(normal[1], normal[0]))
     tip_yaw = None
-    if cfg["cylinder"] == cylinder_r20.NAME:
+    if cfg["cylinder"] == cylinder_r20.NAME or "r20_side_z_mm" in cfg:
         tip = center + (cfg["length_mm"] / 2 + cfg["r20_tip_offset_mm"]) * axis
         tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
     rng = np.random.default_rng(18)
@@ -163,7 +163,7 @@ def discover(cfg, geom, requested, workers):
             steps = ramp(knots / FPS, vectors)
             sim = trace(arm.fork(), forces(steps, WARM))
             via = None
-            if cfg["cylinder"] == cylinder_r20.NAME:
+            if tip_yaw is not None:
                 via = cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
             turns = sim["turn_deg"][trial["hold"] * 4 : trial["release"] * 4]
             sign = 1 if turns.min() > 0 else -1 if turns.max() < 0 else 0
@@ -214,7 +214,7 @@ def discover(cfg, geom, requested, workers):
         ]
     if not choices:
         raise ValueError(
-            "No sustained contact and clear release found. Move the cylinder and refresh."
+            "No sustained contact with a clear release. Try another placement or speed."
         )
 
     def key(candidate):
