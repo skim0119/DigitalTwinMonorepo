@@ -11,6 +11,67 @@ map, hardware lock convention and auxiliary recorder.
 An unconfigured checkout cannot issue a grasp. The rehearsal's limits are
 synthetic. Physical tracking, contact and camera timing require a connected check.
 
+## Single tip ball and R20 in the browser
+
+On the laptop, run
+`.venv/bin/python research/grab-cylinder/collect_rig.py --live --point-tip`
+from the repo root. Open the [grasp planner](http://127.0.0.1:17682/).
+Use this mode only with one ball centered on the arm end, the R20 triangle
+described [below](#register-arm_cyl_r20), and the auxiliary sensor connected.
+This test profile assumes the ball center extends 11.8 mm along the final
+link and the cylinder ball extends 8 mm beyond the tip face. It supersedes
+the usual setup profile. Check the estimates against the mounted geometry.
+
+1. **Compare plans** and **Adjust goal** keep the original simulated
+   alternatives, playback and position, angle and winding controls.
+   **Experiment** takes a new measurement. Select **Prefer** to rank
+   physical candidates by the edited goal. Position and angle preferences
+   are soft. One predicted contact supplies a local tangent, not a span.
+   Live planning runs locally under the R20 limits and never streams a
+   preview to the motors. Leaving the tab disarms the job and restores the
+   simulated preview.
+2. In Experiment, **Refresh** measures the base, cylinder and free ball on spirob. The
+   ball must be the unique free point between 90 and 290 mm from the base
+   after excluding the R20 markers. Check the pink dot. The blue arm is a
+   smooth rest estimate. Its curvature and material history are uncertain.
+   The optional teal guide shows one candidate placement for an upper
+   approach. Its coordinates are in mocap world millimeters. Only the
+   measured orange cylinder enters physical planning.
+3. Leave **XRKineScope** off for mocap, motor steps, target and measured
+   forces, and auxiliary labels only. Off makes no camera requests.
+   On checks the laptop's XRScope recording API on loopback port 8731
+   (override with `XRK_PORT`), uses all linked cameras, waits for recording
+   confirmation, requests deferred baking and stops the takes after the Pi
+   finishes. Check the camera names before starting. The job records take IDs
+   when available. Video remains in XRScope's own storage. Verify saving and
+   frame timing there. This switch controls participation in future trials.
+   It does not shut down an independent XRScope process.
+4. Select **Plan from top** or **Plan from bottom** and inspect the timeline.
+   The planner classifies the first loaded contact by the projection of
+   up perpendicular to the cylinder. It checks the approach, marker
+   exclusions, tip ball clearance, release and return at nominal and ±1%
+   friction. A partial attempt can lose contact before the hold. Ramp speed
+   changes require replanning. Custom placements remain simulation only.
+5. **Check equipment** reads the controller and tracking with no motor
+   commands. If it reports light preload, starting motion first trims loads
+   within the 0.01–0.22 kgf adjustment range. The motion preflight still
+   requires 0.10 ± 0.03 kgf per tendon and stationary markers. The test uses
+   a 2.5 kgf target cap, 3 kgf total target cap, 3 kgf per-tendon trip and
+   0.5 kgf/s slew ceiling. The native force controller follows the planned
+   table. Mocap checks tracking and registration. The auxiliary stream is
+   only for later labeling.
+6. Clear the area, keep the local stop available and confirm **Start
+   physical motion**. Keep the page open. The live timeline shows estimated
+   plan progress. **Release** requests a ramp to preload. **Stop** stops
+   command renewal. The Pi also stops on loss of the operator heartbeat.
+   Check the final readings and controller status before touching the arm.
+7. **Recordings** pairs each archived run with its prediction. Scrub to see
+   the measured pink ball and blue predicted ball. Hold error is mean 3D
+   distance, motion error is RMS at aligned command samples. The replay
+   omits missing spans and never reconstructs a measured arm or claims a
+   wrap from one ball. **Back to live** measures a new start. Each trial
+   uses a fresh plan and session.
+
 ## Four one-sided R2 marker clips
 
 The optional clip planner uses the [digital twin](../../digital-twin/README.md)

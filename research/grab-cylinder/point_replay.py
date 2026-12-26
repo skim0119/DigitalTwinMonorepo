@@ -1,0 +1,126 @@
+"""Match the measured tip to the predicted ball at the commanded sample."""
+
+import json
+import numpy as np
+
+import preview
+import rig
+from point_trial import ball
+
+
+def recordings(data):
+    for path in sorted(
+        (data.parent / "archives").glob("grab-*/grab-*/summary.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ):
+        folder = path.parent
+        summary = json.loads(path.read_text())
+        if summary.get("mode") != "execute" or summary.get("simulation", True):
+            continue
+        session = rig.identity(summary["session"])
+        if not (data / "plans" / session / "prediction.npz").is_file():
+            continue
+        job = json.loads((folder / "job.json").read_text())
+        if (
+            job["session"] == session
+            and job["config"].get("point_tip")
+            and len(job["trials"]) == 1
+        ):
+            yield (
+                dict(
+                    id=session,
+                    side=job["trials"][0]["approach"],
+                    status=summary["status"],
+                    wall_ms=summary["wall_ns"] // 1_000_000,
+                ),
+                folder,
+            )
+
+
+def interpolate(query, t, xyz, gap):
+    """Never fill long dropouts or extrapolate after an early stop."""
+    valid = (query >= t[0]) & (query <= t[-1])
+    right = np.searchsorted(t, query).clip(1, len(t) - 1)
+    valid &= (
+        (t[right] - t[right - 1] <= gap) | (query == t[right]) | (query == t[right - 1])
+    )
+    result = np.column_stack([np.interp(query, t, value) for value in xyz.T])
+    result[~valid] = np.nan
+    return result
+
+
+def view(job, poses, folder=None):
+    tr = job["trials"][0]
+    cfg = job["config"]
+    points = ball(poses, cfg)
+    frames = preview.frames(poses, tr)
+    data = dict(
+        trials=[dict(tr, frames=frames, planned=points[3::12].round(2).tolist())],
+        peak=float(np.max(job["targets"])),
+        duration=len(job["targets"]) / rig.RATE,
+    )
+    if folder is None:
+        return dict(data, session=job["session"])
+
+    def read(name):
+        with (folder / (name + ".jsonl")).open() as f:
+            for line in f:
+                yield json.loads(line)
+
+    ctrl = [
+        c
+        for c in read("controls")
+        if c["trial"] == tr["uuid"] and c["sample"] is not None
+    ]
+    names = rig.required(cfg)
+    rows = [z for z in read("mocap") if names <= z["bodies"].keys()]
+    info = json.loads((folder / "summary.json").read_text())
+    data["recording"] = dict(
+        session=job["session"],
+        status=info["status"],
+        path=str(folder),
+        valid=len(rows),
+        frames=info["mocap_frames"],
+        error=info.get("error"),
+        cameras=job.get("xrkinescope", []),
+    )
+    if len(ctrl) < 2 or len(rows) < 2:
+        return data
+    xyz = np.array(
+        [rig.geometry(z["bodies"], cfg)["markers_mm"]["arm_tip"] for z in rows]
+    )
+    sample = np.array([c["sample"] for c in ctrl])
+    measured = interpolate(
+        np.array([z["monotonic_ns"] for z in ctrl]),
+        np.array([z["monotonic_ns"] for z in rows]),
+        xyz,
+        50_000_000,
+    )
+    predicted = interpolate(sample, np.arange(len(points)) / 4, points, 1)
+    errors = np.linalg.norm(predicted - measured, axis=1)
+    good = np.isfinite(errors)
+    held = good & (sample >= tr["hold"]) & (sample < tr["release"])
+    if good.any():
+        load = np.array([z["measured_kgf"] for z in ctrl])
+        data["recording"].update(
+            peak=float(load.max()),
+            rms_mm=float(np.sqrt(np.mean(errors[good] ** 2))),
+            hold_mm=float(errors[held].mean()) if held.any() else None,
+            matched=int(good.sum()),
+            commands=len(ctrl),
+        )
+        track = interpolate(np.arange(len(frames)) * 3 + 0.75, sample, measured, 4)
+        data["trials"][0]["measured"] = [
+            p.round(2).tolist() if np.isfinite(p).all() else None for p in track
+        ]
+    return data
+
+
+def replay(data, session):
+    for entry, folder in recordings(data):
+        if entry["id"] == session:
+            job = json.loads((folder / "job.json").read_text())
+            with np.load(data / "plans" / session / "prediction.npz") as plan:
+                return job, view(job, plan["poses"], folder)
+    raise ValueError("No verified recording with this session ID.")

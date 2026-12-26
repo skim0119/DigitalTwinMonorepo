@@ -15,6 +15,7 @@ from uuid import uuid4
 import numpy as np
 
 import rig
+import xrkinescope
 from index_session import index
 from playback import Playback, table
 from pi_run import dump, records
@@ -334,6 +335,8 @@ for line in sys.stdin: print(time.monotonic_ns())'""",
 
 def collect(mode, job, dest, mac=False, operator=None):
     key = "grab-" + job["session"]
+    if job.get("xrkinescope") and (mac or job["config"]["cameras"]):
+        raise ValueError("Choose only one recording service")
     recording = None
     if mac:
         if job["config"]["cameras"]:
@@ -348,7 +351,12 @@ def collect(mode, job, dest, mac=False, operator=None):
     print("Pi staging session", key, flush=True)
     try:
         try:
-            summary = exchange(mode, job, operator) if operator else exchange(mode, job)
+            with xrkinescope.record(job if mode == "execute" else {}) as issues:
+                summary = (
+                    exchange(mode, job, operator) if operator else exchange(mode, job)
+                )
+            if issues:
+                summary["video_interruption"] = " · ".join(issues)
         finally:
             if recording:
                 try:
@@ -442,7 +450,9 @@ def check_clips(job):
         raise ValueError("Missing or frozen bodies " + ", ".join(sorted(missing)))
     measured = rig.geometry(state["bodies"], job["config"])
     if not guide(job, DATA / "plans" / job["session"], measured):
-        raise ValueError("Adjust the clips with drives off, then check alignment again.")
+        raise ValueError(
+            "Adjust the clips with drives off, then check alignment again."
+        )
     rig.consistent(measured, job["geometry"], opening=True)
     print("All four clips aligned.")
 
@@ -478,6 +488,11 @@ def main():
         "--mac-cameras", action="store_true", help="Use the laptop camera service"
     )
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument(
+        "--point-tip",
+        action="store_true",
+        help="Live R20 trials with one centered tip ball and optional local XRKineScope",
+    )
     p.add_argument("--port", type=int, default=17682)
     p.add_argument(
         "--clip-demo",
@@ -486,6 +501,8 @@ def main():
         help="Rehearse two grabs with four R2 clips, by winding",
     )
     args = p.parse_args()
+    if args.point_tip and (not args.live or args.mac_cameras):
+        p.error("Use --live --point-tip without the legacy laptop service")
     if args.clip_demo is not None and not args.rehearse:
         p.error("--clip-demo requires --rehearse")
     if args.video_dir and not args.video_dir.is_dir():

@@ -41,6 +41,15 @@ class Planner:
         self.custom = False
         self.simulation = None
         self.progress = ""
+        self.point = args.live and getattr(args, "point_tip", False)
+        self.video_ids = []
+        self.elapsed = None
+        # The experiment and simulator have separate revisions, plans and
+        # playback state. A simulation request cannot arm an experiment.
+        if self.point:
+            args_sim = deepcopy(args)
+            args_sim.live = args_sim.point_tip = False
+            self.preview = Planner(args_sim, ui)
 
     def update_progress(self, message):
         self.progress = message
@@ -49,6 +58,19 @@ class Planner:
         self.simulation = None
         self.custom = self.checked = False
         self.job = self.snap = self.revision = None
+        if self.point:
+            import point_trial
+
+            cfg, snap = point_trial.snapshot(self.ui)
+            self.geom = rig.geometry(snap["bodies"], cfg)
+            self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
+            scene = self.describe(cfg, snap, True)
+            scene["guide"] = point_trial.placement(cfg, snap, self.geom)
+            try:
+                scene["rest"] = point_trial.Search(cfg, snap).rest
+            except ValueError as exc:
+                scene["fit_error"] = str(exc)
+            return scene
         if (
             not self.args.live
             and self.args.profile == self.ui.DEFAULT
@@ -67,9 +89,13 @@ class Planner:
             raise ValueError("Missing or frozen: " + ", ".join(sorted(missing)))
         self.geom = rig.geometry(snap["bodies"], dict(cfg, marker_links={}))
         self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
+        return self.describe(cfg, snap, estimated)
+
+    def describe(self, cfg, snap, estimated):
         result = dict(
             revision=self.revision,
             live=self.args.live,
+            point=self.point,
             fits=preview.fits(),
             geom=self.geom,
             cylinder=cfg["cylinder"],
@@ -100,6 +126,32 @@ class Planner:
                 @ transform
             ).tolist()
         return result
+
+    def point_plan(self, data):
+        import point_trial
+        import point_replay
+
+        self.job = None
+        self.checked = False
+        side = data.get("side")
+        if side not in ("top", "bottom"):
+            raise ValueError("Select top or bottom.")
+        speed = float(data["speed"])
+        if not 0.25 <= speed <= 1:
+            raise ValueError("Choose 25–100% speed.")
+        search = point_trial.Search(dict(self.cfg, speed=speed), self.snap)
+        if data.get("goal") is not None:
+            rig.check_goal(self.cfg, data["goal"])
+            search.goal = data["goal"]
+        job, poses = search.plan(side, self.args.workers, self.update_progress)
+        self.ui.save_plan(job, poses, "plans")
+        self.job = job
+        return point_replay.view(job, poses)
+
+    def history(self):
+        import point_replay
+
+        return [entry for entry, _ in point_replay.recordings(self.ui.DATA)]
 
     def custom_scene(self, values):
         """Build a synthetic preview. Never reuse a measured job or snapshot."""
@@ -268,11 +320,29 @@ class Planner:
 
     def heartbeat(self, phase, seconds):
         self.phase = f"{phase} · {seconds:.0f} s remaining"
+        if self.point and phase.split()[-1] in (
+            "approach",
+            "hold",
+            "release",
+            "settle",
+        ):
+            self.elapsed = max(0, self.duration - seconds)
         if time.monotonic() - self.last > 2:
             self.command = b"x"
         return self.command
 
     def dispatch(self, path, data):
+        if self.point and path.startswith("/simulation/"):
+            route = path.removeprefix("/simulation")
+            if route not in ("/refresh", "/custom", "/plan", "/mpc", "/progress"):
+                raise ValueError("Simulation only.")
+            return self.preview.dispatch(route, data)
+        if path == "/info":
+            return dict(
+                point=self.point,
+                recordings=self.history() if self.point else [],
+                cameras=self.video_ids,
+            )
         if path == "/progress":
             return dict(message=self.progress)
         if path in ("/poll", "/stop", "/release"):
@@ -283,10 +353,33 @@ class Planner:
             elif path == "/release" and self.command == b".":
                 self.command = b"r"
             self.last = time.monotonic()
-            return dict(phase=self.phase)
+            return dict(phase=self.phase, elapsed=self.elapsed)
         if not self.lock.acquire(False):
             raise ValueError("Another operation is in progress.")
         try:
+            if self.point and path == "/disarm":
+                if data.get("revision") == self.revision:
+                    self.job = self.snap = self.revision = None
+                    self.checked = False
+                return {}
+            if self.point and path == "/recording":
+                import point_replay
+
+                self.snap = self.job = self.revision = self.simulation = None
+                self.checked = self.custom = False
+                job, view = point_replay.replay(self.ui.DATA, data["id"])
+                self.geom = job["geometry"]
+                return dict(
+                    view, scene=self.describe(job["config"], job["snapshot"], True)
+                )
+            if self.point and path == "/video":
+                import xrkinescope
+
+                self.checked = False
+                self.video_ids = []
+                if data.get("enabled") is True:
+                    self.video_ids = xrkinescope.available()
+                return dict(cameras=self.video_ids)
             if path == "/refresh":
                 return self.refresh()
             if path == "/custom":
@@ -297,6 +390,8 @@ class Planner:
                 raise ValueError("Custom geometry is simulation only.")
             if not self.custom and not self.snap:
                 raise ValueError("Refresh the snapshot.")
+            if self.point and not self.custom and path == "/plan":
+                return self.point_plan(data)
             if path == "/plan":
                 return self.plan(data)
             if path == "/mpc":
@@ -308,6 +403,15 @@ class Planner:
             ):
                 raise ValueError("No current physical plan.")
             job = deepcopy(self.job)
+            if self.point:
+                import xrkinescope
+
+                if data.get("cameras") != self.video_ids:
+                    raise ValueError("Video setting changed. Check equipment again.")
+                if self.video_ids and self.video_ids != xrkinescope.available():
+                    self.checked = False
+                    raise ValueError("XRKineScope cameras changed. Reconnect video.")
+                job["xrkinescope"] = list(self.video_ids)
             if "clip_targets" in job["geometry"]:
                 self.ui.check_clips(job)
             if path == "/clips":
@@ -319,9 +423,12 @@ class Planner:
             elif path == "/run" and self.checked and data.get("confirm") is True:
                 mode = "execute"
                 self.job = self.snap = None
+                self.checked = False
             else:
                 raise ValueError("Check the equipment before starting.")
             self.running = data["session"]
+            self.elapsed = None
+            self.duration = len(job.get("targets", [])) / rig.RATE
             self.command = b"."
             self.last = time.monotonic()
             self.phase = "Connecting"
@@ -331,6 +438,8 @@ class Planner:
             self.checked = mode == "check" and summary["status"] == "checked"
             return dict(
                 status=summary["status"],
+                needs_trim=summary.get("needs_trim", False),
+                recordings=self.history() if self.point else [],
                 error=summary.get("error"),
                 loads=summary.get("final_status"),
                 video=summary.get("video_interruption"),

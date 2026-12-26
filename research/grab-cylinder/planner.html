@@ -50,6 +50,7 @@
     <button id="cylinderTab" hidden aria-pressed="false">Cylinder</button>
     <button id="compare" aria-pressed="true">Compare plans</button>
     <button id="adjust" aria-pressed="false">Adjust goal</button>
+    <button id="experiment" aria-pressed="false" hidden>Experiment</button>
   </nav>
   <div class="results">
     <div class="row" id="planTools">
@@ -87,6 +88,47 @@
   </div>
 </section>
 <aside>
+  <section id="pointPanel" aria-label="Physical experiment" hidden>
+    <div class="row"><h2>Physical experiment</h2>
+      <button id="videoSwitch" role="switch" aria-checked="false" aria-label="XRKineScope">XRKineScope <b id="videoState">Off</b></button>
+    </div>
+    <p id="devices"></p>
+    <label id="useGoalRow"><input type="checkbox" id="useGoal"> Prefer <span id="goalRequest"></span></label>
+    <details id="placement" hidden>
+      <summary>Top approach placement guide</summary>
+      <table><thead><tr><th>World XYZ · mm</th><th>Now</th><th>Guide</th></tr></thead>
+        <tbody><tr><th>Center</th><td id="centerNow"></td><td id="centerTarget"></td></tr>
+        <tr><th>Tip ball</th><td id="tipNow"></td><td id="tipTarget"></td></tr></tbody>
+      </table>
+      <p>Match the teal outline, then refresh to check the new pose.</p>
+    </details>
+    <div id="routes" class="row">
+      <button id="topPlan" disabled>Plan from top</button>
+      <button id="bottomPlan" disabled>Plan from bottom</button>
+      <select id="pointSpeed" aria-label="Ramp speed">
+        <option value="1">100%</option><option value=".75">75%</option><option value=".5">50%</option><option value=".25">25%</option>
+      </select>
+    </div>
+    <p id="routeNote" role="status"></p>
+    <div class="row" id="operate">
+      <button id="testRig" disabled>Check equipment</button>
+      <button class="primary" id="startRig" disabled>Start motion</button>
+    </div>
+    <div id="confirmRig" hidden>
+      <strong>Clear the workspace. Keep the local stop within reach.</strong>
+      <div class="row"><button id="cancelRig">Cancel</button><button id="acceptRig">Start physical motion</button></div>
+    </div>
+    <p id="rigStatus" role="status"></p>
+    <div id="past">
+      <div class="row"><h2>Recordings</h2><button id="returnLive" hidden>Back to live</button></div>
+      <div id="history"></div>
+      <div id="comparison" hidden>
+        <strong id="tipDelta"></strong>
+        <p id="pointStats"></p>
+        <details><summary>Run details</summary><p id="runDetails"></p></details>
+      </div>
+    </div>
+  </section>
   <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
     <div class="row"><h2>Cylinder setup</h2><button id="example">R20 example</button><button id="restore">Reset</button></div>
     <div id="poseFields"></div>
