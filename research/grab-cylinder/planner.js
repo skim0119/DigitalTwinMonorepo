@@ -236,6 +236,11 @@ function showPlans(data){
       ...(!data.session?[p.side||"—"]:[]),
       p.axial_mm==null?"—":signed(p.axial_mm)+" mm",p.angle_deg==null?"—":Math.round(p.angle_deg)+"°",
       Math.round(Math.abs(turn))+"°",label+(sensitivity(p)?" ⚠":"")])
+    if(p.via_tip){
+      const route=document.createElement("small")
+      route.textContent="Via tip"
+      row.firstChild.append(document.createElement("br"),route)
+    }
     if(sensitivity(p))row.title=sensitivity(p)
     if(!p.wrapped)row.lastChild.className="miss"
     row.onclick=()=>select(i)
@@ -274,7 +279,8 @@ function select(i){
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===result.speed)?.value||"1"
   $("hint").textContent=trial.goal?"The green arrow shows the requested grasp.":"Adjust this suggestion to search for a specific grasp."
-  let note="Plan "+(i+1)+" held at least "+p.min_links+" loaded links. "
+  let note=p.via_tip?"Approach past the single-marker tip. ":""
+  note+="Plan "+(i+1)+" held at least "+p.min_links+" loaded links. "
   if(p.side==="Far"||p.side==="Near")note+="The first loaded link from the base held the "+p.side.toLowerCase()+" side. "
   note+=p.wrapped?"Wrap exceeded 180°.":"A wrap needs over 180° and at least 3 loaded links."
   if(trial.goal)note+=" Requested "+(g[0]<0?"CW":"CCW")+", "+signed(g[1])+" mm at "+g[2]+"°."
@@ -368,6 +374,7 @@ function describe(s){
     "XRKineScope · Not connected to planner"
   ]
   if(s.missing.length)facts.push("Missing for physical planning · "+s.missing.join(", "))
+  if(s.side!=null)facts.push("End passes · Single-marker tip only. The two-marker mount is blocked.")
   for(const fact of facts.filter(Boolean)){
     const p=document.createElement("p");p.textContent=fact;$("facts").append(p)
   }

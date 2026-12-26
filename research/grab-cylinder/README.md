@@ -19,9 +19,14 @@ With an empty cylinder profile it recognizes the R20 marker triangle on
 each refresh and assumes an 8 mm tip offset. Supply a measured profile
 using `--profile` to override that estimate.
 
-**Refresh** searches 96 independent sequences from nominal preload. Half
-use a direct bend. The others lift the tip, sweep over the cylinder, close
-back toward the base and actively open before unloading. Each candidate
+**Refresh** searches 48 direct bends and 48 motions that lift the arm,
+sweep over the barrel, close toward the base and actively open before
+unloading. For the R20 it also searches 48 sweeps toward the single-marker
+tip. **Via tip** means the simulated arm crossed the near/far plane beyond
+the free tip during approach. This is independent of which side it holds.
+The two-marker mount stays blocked during approach and release. Vertical
+placements must have the single marker up. All previews start independently
+from nominal preload. Each candidate
 must sustain a consistent winding through the hold and release clear.
 Up to eight predictions balance winding, contact side and shape diversity.
 The side describes where the first loaded link from the base contacts

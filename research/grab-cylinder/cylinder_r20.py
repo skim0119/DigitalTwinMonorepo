@@ -13,6 +13,7 @@ import rig
 
 NAME = "arm_cyl_r20"
 LENGTH = 180
+TIP_MARGIN = 10  # mm beyond the single ball center, provisional
 
 
 def identify(points):
@@ -98,23 +99,68 @@ def registration(points, offset):
     )
 
 
+def approach_normal(geom, length=LENGTH):
+    """Horizontal direction from the hanging arm to the finite cylinder."""
+    center = np.asarray(geom["center_mm"])
+    axis = np.asarray(geom["axis"])
+    xy = axis[:2]
+    station = np.clip(-center[:2] @ xy / max(xy @ xy, 1e-9), -length / 2, length / 2)
+    normal = np.r_[center[:2] + station * xy, 0.0]
+    return normal / max(np.linalg.norm(normal), 1e-9)
+
+
+def exclusions(cfg):
+    """Radius and axial limits in mm for arm links and attached clips."""
+    return (
+        (45, -np.inf, cfg["r20_side_z_mm"] + 20),
+        (20, LENGTH / 2 - 10, LENGTH / 2 + cfg["r20_tip_offset_mm"] + TIP_MARGIN),
+    )
+
+
 def check_path(poses, geom, cfg, radii):
-    """Conservative swept-link bounds at each sample, all dimensions in mm."""
+    """Check the whole route. Return samples passing beyond the free tip."""
     z = np.asarray(geom["axis"])
     end = poses[..., :3] * 1000 - geom["center_mm"]
-    start = np.roll(end, 1, axis=1)
+    start = np.empty_like(end)
+    start[:, 1:] = end[:, :-1]
     start[:, 0] = -np.asarray(geom["center_mm"])
     mid = (start + end) / 2
     bound = np.linalg.norm(end - start, axis=2) / 2 + 1000 * np.maximum(
         radii, np.r_[radii[0], radii[:-1]]
     )
     axial = mid @ z
-    radial = np.linalg.norm(mid - axial[..., None] * z, axis=2)
-    # Reserve the entire mounting end out to 45 mm radius, plus the tip ball.
-    mount = (axial - bound <= cfg["r20_side_z_mm"] + 20) & (radial <= 45 + bound)
-    tip = (axial + bound >= LENGTH / 2 - 10) & (radial <= 20 + bound)
-    if np.any(mount | tip):
-        raise ValueError("Predicted arm path enters R20 marker exclusion zone")
+    offset = mid - axial[..., None] * z
+    radial = np.linalg.norm(offset, axis=2)
+    # The support continues indefinitely. The free end stops at the ball.
+    guards = exclusions(cfg)
+    for name, (radius, lo, hi) in zip(("mount", "tip marker"), guards, strict=True):
+        if np.any(
+            (axial + bound >= lo) & (axial - bound <= hi) & (radial <= radius + bound)
+        ):
+            raise ValueError(f"Predicted arm path enters the R20 {name} exclusion zone.")
+
+    # A wide detour can miss the support and still go around the wrong end.
+    # Cut the near/far dividing plane beyond the two-marker face. Include
+    # crossings between samples, in either direction, on every link.
+    normal = approach_normal(geom)
+    normal -= z * (normal @ z)
+    norm = np.linalg.norm(normal)
+    if norm < 1e-6:
+        # On-axis placement has no preferred azimuth. No unambiguous
+        # mount-side bypass is available.
+        if np.any(axial - bound <= -LENGTH / 2):
+            raise ValueError("No clear approach past the R20 mount.")
+        return np.zeros(len(poses), bool)
+    normal /= norm
+    side = offset @ normal
+    behind = axial - bound <= -LENGTH / 2
+    across = np.abs(side) <= bound
+    swept = (side[:-1] * side[1:] <= 0) & (behind[:-1] | behind[1:])
+    if np.any(behind & across) or np.any(swept):
+        raise ValueError("Route around the single-marker tip, never around the mount.")
+    # Label actual centerline crossings, not just a nearby bounding sphere.
+    crosses = (start @ normal) * (end @ normal) <= 0
+    return ((axial - bound > guards[1][2]) & crosses).any(axis=1)
 
 
 def read_spirob():

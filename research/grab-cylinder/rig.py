@@ -91,6 +91,10 @@ def geometry(bodies, cfg):
     direction = inv @ obj @ vector(cfg["axis_in_body"], 3)
     if abs(np.linalg.norm(direction) - 1) > 1e-3:
         raise ValueError("Supply cylinder axis as a unit vector in its tracked frame")
+    if cfg["cylinder"] == "arm_cyl_r20" and direction[2] <= -math.cos(math.radians(10)):
+        raise ValueError(
+            "Vertical R20 has its single marker down. Check the setup and refresh."
+        )
     markers = {}
     axes = {}
     for k in cfg["marker_links"]:

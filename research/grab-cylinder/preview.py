@@ -34,12 +34,35 @@ OVER = np.array(
 )
 
 
-def routes(yaw, speed, rng):
+# Sweeps beyond the single marker, then down toward the barrel. The first
+# two headings follow the tip bearing, the rest follow the approach normal.
+TIP = np.array(
+    [
+        [[29.08, -26.86], [32.82, 32.60], [40.67, 8.48], [49, 17.52], [48.4, -12.62]],
+        [[26.84, 18.33], [29.78, -25.9], [34.29, 0.2], [45.52, 19.85], [46.44, -12.88]],
+        [
+            [30.86, 14.47],
+            [39.69, -44.68],
+            [40.67, 12.5],
+            [48.27, 21.12],
+            [47.27, -14.7],
+        ],
+    ]
+)
+
+
+def routes(yaw, speed, rng, tip_yaw=None):
     """Return the complete motor timeline including the route-specific exit."""
-    for seeds, duration, jitter, offset in [
+    families = [
         (SEEDS, [54, 39, 36], [[6, 38], [12, 25], [4, 9]], yaw + 62),
         (OVER, [42] * 5, [[2, 6], [4, 5], [4, 5], [1, 8], [3, 5]], yaw),
-    ]:
+    ]
+    if tip_yaw is not None:
+        offsets = np.array([tip_yaw, tip_yaw, yaw, yaw, yaw])
+        families.append(
+            (TIP, [42] * 5, [[5, 14], [5, 12], [4, 8], [4, 7], [3, 6]], offsets)
+        )
+    for seeds, duration, jitter, offset in families:
         rows = np.tile(seeds, (48 // len(seeds), 1, 1))
         rows[len(seeds) :] += rng.normal(size=rows[len(seeds) :].shape) * jitter
         rows[:, :, 0] = rows[:, :, 0].clip(0, 49)
@@ -124,9 +147,12 @@ def discover(cfg, geom, requested, workers):
     arm = preload(target)
     center = np.asarray(geom["center_mm"])
     axis = np.asarray(geom["axis"])
-    foot = center - axis * (center[:2] @ axis[:2]) / max(axis[:2] @ axis[:2], 1e-9)
-    normal = np.r_[foot[:2], 0.0]
-    yaw = np.degrees(np.arctan2(foot[1], foot[0]))
+    normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
+    yaw = np.degrees(np.arctan2(normal[1], normal[0]))
+    tip_yaw = None
+    if cfg["cylinder"] == cylinder_r20.NAME:
+        tip = center + (cfg["length_mm"] / 2 + cfg["r20_tip_offset_mm"]) * axis
+        tip_yaw = np.degrees(np.arctan2(tip[1], tip[0]))
     rng = np.random.default_rng(18)
 
     def simulate(route):
@@ -136,8 +162,9 @@ def discover(cfg, geom, requested, workers):
         try:
             steps = ramp(knots / FPS, vectors)
             sim = trace(arm.fork(), forces(steps, WARM))
+            via = None
             if cfg["cylinder"] == cylinder_r20.NAME:
-                cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
+                via = cylinder_r20.check_path(sim["poses"], geom, cfg, RADII)
             turns = sim["turn_deg"][trial["hold"] * 4 : trial["release"] * 4]
             sign = 1 if turns.min() > 0 else -1 if turns.max() < 0 else 0
             if not sign:
@@ -148,6 +175,8 @@ def discover(cfg, geom, requested, workers):
                 return
             # Score actual winding even when a requested winding was missed.
             report["winding"] = sign
+            if via is not None:
+                report["via_tip"] = bool(via[: trial["hold"] * 4].any())
             report["side"] = contact_side(
                 sim, trial["hold"] * 4, release * 4, center, normal
             )
@@ -180,7 +209,7 @@ def discover(cfg, geom, requested, workers):
     with ThreadPoolExecutor(workers) as pool:
         choices = [
             r
-            for r in pool.map(simulate, routes(yaw, cfg["speed"], rng))
+            for r in pool.map(simulate, routes(yaw, cfg["speed"], rng, tip_yaw))
             if r is not None
         ]
     if not choices:

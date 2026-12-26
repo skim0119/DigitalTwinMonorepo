@@ -247,6 +247,8 @@ def search(pool, models, history, previous, goal, seed, rounds=5, program=None):
             steps = build(previous, row, goal is None)
             f = forces(steps, history)
             sim = trace(arm.fork(), f, HZ // FPS)
+            if program is not None:
+                program.check_route(sim)
             return cost(sim, FPS, arm.target, goal, grab)
         except (ValueError, RuntimeError):
             return np.inf, False
@@ -276,6 +278,11 @@ def search(pool, models, history, previous, goal, seed, rounds=5, program=None):
         scores = []
         for model in models:
             sim = trace(model.fork(), f)
+            if program is not None:
+                try:
+                    program.check_route(sim)
+                except ValueError:
+                    return np.inf
             loss, allowed = cost(sim, HZ, model.target, goal, grab)
             if not allowed:
                 return np.inf

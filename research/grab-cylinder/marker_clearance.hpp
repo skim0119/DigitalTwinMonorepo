@@ -21,7 +21,7 @@ inline double clip_gap(V d, V axis, double radius, double half, double limit) {
 // Target: center, axis, radius, half length, then the 20 link radii.
 extern "C" double mount_gap(const Pose *poses, int frames, int link,
                             const Ball *balls, int count, const double *target,
-                            double threshold) {
+                            double threshold, const double *guards) {
   const V center{target[0], target[1], target[2]},
       axis{target[3], target[4], target[5]};
   double best = 8.;
@@ -38,6 +38,18 @@ extern "C" double mount_gap(const Pose *poses, int frames, int link,
     for (int i = 0; i < count; ++i) {
       const Ball &b = balls[i];
       V a = x + p.q.rot(b.p);
+      if (guards) {
+        // R20 mount and free-tip marker envelopes: radius, axial min, max.
+        V d = a - center;
+        double h = d.dot(axis), radial = sqrt(max(0., d.dot(d) - h * h));
+        for (int k : {0, 3}) {
+          double gap = max(radial - guards[k],
+                           max(guards[k + 1] - h, h - guards[k + 2]));
+          best = min(best, gap - b.r);
+        }
+        if (best < threshold)
+          return best;
+      }
       best = min(best,
                  clip_gap(a - center, axis, target[6], target[7], best + b.r) -
                      b.r);

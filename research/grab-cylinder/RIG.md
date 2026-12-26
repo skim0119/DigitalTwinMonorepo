@@ -218,10 +218,19 @@ Save the JSON separately under data/grab-cylinder and use the collector's
 The positive axis points toward the single ball. The object is 180 mm long
 with a 20 mm radius. Check registration against the fixture before live use.
 
-The planner checks the predicted links at every sampled time against the
-mounting end (45 mm radial envelope extending 20 mm toward the tip from the
-side pair) and the last 10 mm at the tip (20 mm radial envelope). These are
-provisional margins. Verify the actual mounts and tripod separately.
+Only the single-marker end is open for a pass around the cylinder. For a
+vertical cylinder put the single marker up. A measured axis within 10° of
+straight down triggers a setup error. The planner never swaps marker roles.
+
+The R20 checks use cylinder coordinates throughout approach, hold and
+release. The 45 mm radial guard extends from 20 mm tipward of the side
+pair indefinitely toward the support. Links cannot cross the near/far
+dividing plane beyond the mounting face even outside this guard. The
+20 mm radial tip guard starts 10 mm before the tip face and ends 10 mm
+beyond the single ball center. A pass beyond that guard is allowed.
+The checks apply to sampled predicted links, and both guards also apply
+to the optional clip geometry in the final clip search. These margins are
+provisional. Verify marker dimensions, actual mounts and tripod separately.
 
 ## Laptop USB cameras
 

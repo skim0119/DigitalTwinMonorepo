@@ -43,3 +43,51 @@ class TestR20(unittest.TestCase):
         cfg["goals"] = [[1, -60, 90]]
         with self.assertRaisesRegex(ValueError, "exclusion"):
             rig.check_config(cfg)
+
+    def test_vertical_tip_up(self):
+        cfg = dict(rig.profile(), marker_links={})
+        cfg.update(r20.registration(self.points, 8))
+        bodies = dict(
+            arm_base=[0, 0, 0, 0, 0, 0, 1], arm_cyl_r20=[0.1, 0, -0.2, 0, 0, 0, 1]
+        )
+        self.assertEqual(rig.geometry(bodies, cfg)["axis"], [0, 0, 1])
+        bodies[r20.NAME][3:] = [1, 0, 0, 0]
+        with self.assertRaisesRegex(ValueError, "single marker down"):
+            rig.geometry(bodies, cfg)
+
+    def test_end_passes_follow_the_markers(self):
+        cfg = r20.registration(self.points, 8)
+        radii = np.full(24, 0.005)
+        points = np.zeros((1, 24, 3))
+        points[0, 10:, 0] = np.arange(1, 15) * 0.01
+        for axis in ([0, 0, 1], [0, 1, 0], [0, 0.6, 0.8]):
+
+            def path(height, lateral=0):
+                center = [75, 0, 0] - height * np.array(axis)
+                geom = dict(center_mm=center, axis=axis)
+                offset = lateral * np.cross(axis, [1, 0, 0]) * 0.001
+                route = points + np.minimum(1, np.arange(1, 25) / 10)[:, None] * offset
+                return r20.check_path(route, geom, cfg, radii)
+
+            self.assertTrue(path(130)[0])
+            self.assertFalse(path(0, 75)[0])
+            with self.assertRaisesRegex(ValueError, "tip marker"):
+                path(98)
+            with self.assertRaisesRegex(ValueError, "mount exclusion"):
+                path(-140)
+            # Even a path missing the support by 75 mm cannot switch sides here.
+            with self.assertRaisesRegex(ValueError, "around the mount"):
+                path(-140, 75)
+
+    def test_transit_between_samples(self):
+        cfg = r20.registration(self.points, 8)
+        geom = dict(center_mm=[100, 0, 0], axis=[0, 0, 1])
+        poses = np.zeros((2, 24, 3))
+        for frame, x in enumerate((0.08, 0.12)):
+            poses[frame, :12] = np.linspace([0, 0, 0], [x, 0.08, 0], 12)
+            poses[frame, 12:] = np.linspace([x, 0.08, -0.01], [x, 0.08, -0.12], 12)
+        radii = np.full(24, 0.003)
+        for pose in poses:
+            r20.check_path(pose[None], geom, cfg, radii)
+        with self.assertRaisesRegex(ValueError, "around the mount"):
+            r20.check_path(poses, geom, cfg, radii)

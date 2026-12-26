@@ -9,6 +9,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 import rig
+import cylinder_r20
 from batch import outcome, compare
 from goals import Goal, HZ, WARM, plan, trace, forces
 from plant import Arm, LENGTHS, RADII
@@ -71,6 +72,7 @@ class Program:
     """Convert each candidate to feasible tension ramps BEFORE simulation."""
 
     def __init__(self, cfg, geom):
+        self.cfg, self.geom = cfg, geom
         self.bends, self.error = rest_fit(cfg, geom)
         x, y, _ = geom["center_mm"]
         self.azimuth = np.degrees(np.arctan2(y, x) - np.arctan2(55, 50))
@@ -92,7 +94,13 @@ class Program:
 
     def initialize(self, arm):
         arm.reset_curved(self.bends)
-        return trace(arm, inputs(WARM, MOTOR, HZ))
+        sim = trace(arm, inputs(WARM, MOTOR, HZ))
+        self.check_route(sim)
+        return sim
+
+    def check_route(self, sim):
+        if self.cfg["cylinder"] == cylinder_r20.NAME:
+            return cylinder_r20.check_path(sim["poses"], self.geom, self.cfg, RADII)
 
     def ramp(self, vectors, frames):
         knots = np.cumsum([0, *frames])
@@ -148,15 +156,14 @@ def prepare(cfg, snapshot, workers=6, seed=8):
         timeline, trials = plan(target, goals, pool, seed, program)
     steps = timeline[len(WARM) :]
     sim = trace(nominal, forces(steps, WARM))
-    if cfg["cylinder"] == "arm_cyl_r20":
-        from cylinder_r20 import check_path
-
-        check_path(sim["poses"], geom, cfg, RADII)
+    via = program.check_route(sim)
     ids = {g: str(uuid4()) for g in goals}
     for i, (t, g) in enumerate(zip(trials, goals, strict=True)):
         for key in ("start", "hold", "release", "stop"):
             t[key] -= len(WARM)
         report = outcome(target, sim, t, g)
+        if via is not None:
+            report["via_tip"] = bool(via[t["start"] * 4 : t["hold"] * 4].any())
         if not report["rest"]["ready"] or not report["admissible"]:
             raise ValueError("Predicted release or clearance failed final check")
         t.update(

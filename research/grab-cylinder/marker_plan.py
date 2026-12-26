@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 import marker_mount as mount
+import cylinder_r20
 from plant import RADII, native
 import rig
 
@@ -133,7 +134,10 @@ def solve(poses, geometry, cfg):
         raise ValueError("Expected a unit cylinder axis")
     lib = native()
     ptr, num = ct.c_void_p, ct.c_int
-    lib.mount_gap.argtypes = [ptr, num, num, ptr, num, ptr, ct.c_double]
+    guards = None
+    if cfg["cylinder"] == cylinder_r20.NAME:
+        guards = np.array(cylinder_r20.exclusions(cfg), dtype="d")
+    lib.mount_gap.argtypes = [ptr, num, num, ptr, num, ptr, ct.c_double, ptr]
     lib.mount_gap.restype = ct.c_double
     lib.mount_pair.argtypes = [ptr, num, num, ptr, num, num, ptr, num, ct.c_double]
     lib.mount_pair.restype = ct.c_bool
@@ -159,6 +163,7 @@ def solve(poses, geometry, cfg):
                 len(cloud),
                 target.ctypes.data,
                 margin,
+                guards.ctypes.data if guards is not None else None,
             )
             if gap >= margin:
                 choices[angle] = gap

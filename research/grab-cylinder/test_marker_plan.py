@@ -139,6 +139,16 @@ class MarkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             solve(self.poses[:0], self.geom, self.cfg)
 
+    def test_clip_guard_beyond_the_r20_faces(self):
+        self.cfg.update(
+            cylinder="arm_cyl_r20", length_mm=180, r20_side_z_mm=-61, r20_tip_offset_mm=8
+        )
+        self.geom.update(axis=[0, 0, 1], center_mm=[0, 0, -400])
+        self.assertIn("mounts", solve(self.poses, self.geom, self.cfg))
+        # Identical axial clearance behind the mounting end is forbidden.
+        self.geom.update(center_mm=[0, 0, 140])
+        self.assertIn("blocked", solve(self.poses, self.geom, self.cfg))
+
     def test_unordered_balls_in_arbitrary_body_frames(self):
         rot = Rotation.from_euler("xyz", [64, 55, 22], degrees=True)
         shift = np.array([18.0, -30.0, 6.0])
