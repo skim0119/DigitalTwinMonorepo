@@ -47,7 +47,7 @@ def profile():
         slew_kgf_s=None,
         cameras=[],
         require_aux=True,
-        goals=[[-1, 42, 51], [1, 28, 58]],
+        goals=[[-1, 42, 72], [1, 28, 75]],
         rounds=2,
         speed=1.0,
     )
@@ -110,6 +110,16 @@ def geometry(bodies, cfg):
         markers_mm=markers,
         **({"clip_axes": axes} if axes else {}),
     )
+
+
+def check_goal(cfg, goal):
+    d, z, angle = vector(goal, 3)
+    if d not in (-1, 1) or abs(z) >= cfg["length_mm"] / 2:
+        raise ValueError("Invalid winding or position beyond cylinder ends.")
+    if not 0 <= angle <= 180:
+        raise ValueError("Choose a grab angle from 0° to 180°.")
+    if cfg["cylinder"] == "arm_cyl_r20" and not cfg["r20_side_z_mm"] + 20 < z < 80:
+        raise ValueError("Move the goal outside the R20 marker exclusion zones.")
 
 
 def required(cfg):
@@ -176,11 +186,7 @@ def check_config(cfg):
     if not isinstance(cfg["goals"], list):
         raise ValueError("Goals must be a list of [winding, axial mm, angle deg]")
     for goal in cfg["goals"]:
-        d, z, angle = vector(goal, 3)
-        if cfg["cylinder"] == "arm_cyl_r20" and not cfg["r20_side_z_mm"] + 20 < z < 80:
-            raise ValueError("Goal is inside an R20 marker exclusion zone")
-        if d not in (-1, 1) or abs(z) >= length / 2 or not 0 <= angle <= 90:
-            raise ValueError("Invalid goal or position beyond cylinder ends")
+        check_goal(cfg, goal)
     links = cfg["marker_links"]
     if "arm_tip" not in links or len(set(links.values())) != len(links):
         raise ValueError("Specify arm_tip and distinct tracked link indices")

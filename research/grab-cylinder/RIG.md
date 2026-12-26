@@ -284,7 +284,7 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    | `target_limit_kgf`, `trip_kgf`, `slew_kgf_s` | Verified per-tendon target ceiling, measured force trip and maximum rate of change of the target. Require 0.1 < target < trip ≤ the native force ceiling. The global ceiling alone gives no operating range for a grasp. |
    | `cameras` | Use the [Pi calibration page](../../camera-rig/README.md) before recording. Enter only the name, device and fps for each webcam. The Pi stores the calibration and loads it at preflight. Stop the calibration server before starting the collector. An empty list collects without video. |
    | `require_aux` | With true, require a fresh auxiliary reading before starting. The recorder writes the stream separately. It never enters the controller or determines grasp success. |
-   | `goals`, `rounds`, `speed` | Each goal is [winding ±1, axial mm from center, angle to the cylinder axis in degrees]. 90° is perpendicular. Speed from above zero through 1 scales the ramps. The slew limit can slow them further. |
+   | `goals`, `rounds`, `speed` | Each goal is [winding ±1, axial mm from center, directed grab angle in degrees]. Following the arm from base to tip, 0° points toward the cylinder tip, 90° is perpendicular and 180° points toward the mount. Review older acute-angle goals before reuse. Speed from above zero through 1 scales the ramps. The slew limit can slow them further. |
 
 4. Start at the normal relaxed preload with all six channels near 0.1 kgf.
    There is no automatic homing or initial straightening. Use one check on

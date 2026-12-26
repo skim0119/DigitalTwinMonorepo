@@ -66,6 +66,9 @@ class PlannerTest(unittest.TestCase):
             for t in result["trials"]
         }
         self.assertTrue({(-1, "Far"), (1, "Near")} <= contacts)
+        self.assertTrue(
+            any(t["prediction"]["angle_deg"] > 90 for t in result["trials"])
+        )
         for trial in result["trials"]:
             self.assertGreater(trial["prediction"]["turn"], 0)
             self.assertEqual(set(trial["prediction"]["friction_check"]), {"-1%", "+1%"})
@@ -73,6 +76,11 @@ class PlannerTest(unittest.TestCase):
             self.assertEqual(trial["stop"], trial["knots_60hz"][-1])
             self.assertEqual(np.shape(trial["frames"])[1:], (20, 3))
         self.assertIsNone(self.planner.job)
+        with patch("preview.discover", return_value=[]) as discover:
+            self.planner.dispatch("/plan", dict(data, goals=[[-1, 0, 180]]))
+            self.assertEqual(discover.call_args.args[2], [-1, 0, 180])
+            with self.assertRaisesRegex(ValueError, "180"):
+                self.planner.dispatch("/plan", dict(data, goals=[[-1, 0, 181]]))
         with self.assertRaises(ValueError):
             self.planner.dispatch("/run", data)
         self.ui.collect.assert_not_called()

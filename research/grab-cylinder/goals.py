@@ -39,16 +39,16 @@ class Goal:
     def __post_init__(self):
         if (
             self.winding not in (-1, 1)
-            or not (0 <= self.angle_deg <= 90)
+            or not (0 <= self.angle_deg <= 180)
             or not np.isfinite(self.axial_mm)
         ):
             raise ValueError(
-                "Specify a winding of ±1, finite axial position and angle from 0 to 90 degrees"
+                "Specify a winding of ±1, finite axial position and angle from 0 to 180 degrees"
             )
 
 
 # Two distinct terminal shapes for opposite.case(), in cylinder coordinates.
-DEFAULTS = (Goal(-1, 42, 51), Goal(1, 28, 58))
+DEFAULTS = (Goal(-1, 42, 72), Goal(1, 28, 75))
 
 
 def ramp(times, vectors):
@@ -111,8 +111,10 @@ def measure(target, sim, goal, hz):
     weights = section * LENGTHS
     weights /= np.maximum(weights.sum(1, keepdims=True), 1e-12)
     links = np.diff(sim["poses"][-hz:, :, :3], prepend=0, axis=1)
-    along = np.abs(links @ axis(target)) / LENGTHS
-    angles = np.degrees(np.arccos(np.minimum(1, along)))
+    # Arm tangents run from base to tip. Keep the sign of the projection
+    # onto the mount-to-tip cylinder axis, independent of winding.
+    along = (links @ axis(target)) / LENGTHS
+    angles = np.degrees(np.arccos(np.clip(along, -1, 1)))
     z = (weights * sim["axial_mm"][-hz:]).sum(1)
     angle = (weights * angles).sum(1)
     valid = count >= 2
@@ -128,6 +130,7 @@ def measure(target, sim, goal, hz):
         min_links=int(count.min()),
         axial_mm=loc,
         angle_deg=tilt,
+        angle_convention="directed_0_180",
         wrapped=wrapped,
         matched=matched,
         variation=float(z[valid].std() + angle[valid].std()) if valid.any() else None,

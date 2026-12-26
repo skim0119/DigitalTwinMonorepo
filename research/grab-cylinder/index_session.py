@@ -93,6 +93,7 @@ def index(folder, root=rig.ROOT / "data/grab-cylinder/index"):
                 "command_rows",
                 "tension_rmse_kgf",
                 "archive",
+                "angle_convention",
             ]
         )
         for row in read(folder / "trials.jsonl"):
@@ -120,6 +121,7 @@ def index(folder, root=rig.ROOT / "data/grab-cylinder/index"):
                     len(errors),
                     np.sqrt(np.mean(np.square(errors))) if errors else "",
                     folder,
+                    pred.get("angle_convention", "acute_0_90"),
                 ]
             )
     return result

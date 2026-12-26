@@ -104,15 +104,7 @@ class Planner:
         ):
             raise ValueError("Choose 10–100% speed and a positive round count.")
         for row in cfg["goals"]:
-            d, z, tilt = rig.vector(row, 3)
-            if (
-                d not in (-1, 1)
-                or abs(z) >= cfg["length_mm"] / 2
-                or not 0 <= tilt <= 90
-            ):
-                raise ValueError("Invalid winding, position or angle.")
-            if cfg["cylinder"] == r20.NAME and not cfg["r20_side_z_mm"] + 20 < z < 80:
-                raise ValueError("Move the goal away from the marker zones.")
+            rig.check_goal(cfg, row)
         if not self.args.live or data.get("auto"):
             rows = preview.discover(
                 cfg, self.geom, next(iter(cfg["goals"]), None), self.args.workers

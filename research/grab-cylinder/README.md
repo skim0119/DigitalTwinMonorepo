@@ -37,8 +37,12 @@ optimizes the selected goal under the measured hardware profile.
 Select a prediction and drag to orbit, scroll to zoom or choose **From tip**.
 Play starts at the approach after selecting a plan. Scrub to resume from
 any point. On narrow screens choose **Adjust goal**.
-The green arrow represents a target. Position increases toward the single
-marker, angle is relative to the cylinder axis and 90° means perpendicular.
+The green arrow follows the arm from its base toward its tip. Position
+increases toward the single cylinder marker. **Grab angle** runs from 0°
+(toward the cylinder tip), through 90° (perpendicular), to 180° (toward
+the mount). Winding controls the direction around the axis independently.
+At 0° and 180° the target tangent is parallel to the axis. These are
+limiting directions and may be unreachable while holding a wrap.
 Change the sliders and winding, then choose **Plan this goal**. The preview
 ranks the candidates by closeness to that request. Compare the actual
 predicted values in the table. **Save plans** downloads the preview JSON.
@@ -73,15 +77,20 @@ the motor timeline are complete before the separate execution begins.
 
 | Goal | Winding from positive cylinder axis | Axial position | Angle to axis |
 |---|---|---:|---:|
-| A | Clockwise (−1) | +42 mm | 51° |
-| B | Counterclockwise (+1) | +28 mm | 58° |
+| A | Clockwise (−1) | +42 mm | 72° |
+| B | Counterclockwise (+1) | +28 mm | 75° |
 
 For each frame of the one-second hold, take the section of the arm from
 the first to the last loaded side contact. Average link midpoint heights
-in the cylinder frame and acute link tangent angles to its axis, weighting
+in the cylinder frame and directed link tangent angles to its axis, weighting
 by link length. Then average these over time. Zero height is at the center.
 The angle approaches 90° for a perpendicular grasp. The separate wrap
 angle measures how far the arm goes around the cylinder.
+
+New predictions and trial indexes record `angle_convention=directed_0_180`.
+Older predictions used acute link angles (`acute_0_90`). To compare them,
+recompute from the original link geometry. A single acute average loses
+direction information. Review saved profile goals before reusing them.
 
 Each goal gets a new search from the predicted material history. Between
 holds the optimizer jointly chooses the release counterbend and the next

@@ -16,7 +16,7 @@ from goals import (
     trace,
 )
 from opposite import PLANS, case
-from plant import Arm, COEFFICIENTS
+from plant import Arm, COEFFICIENTS, LENGTHS
 from policy import MOTOR, inputs
 
 
@@ -49,8 +49,28 @@ class BatchTest(unittest.TestCase):
         self.assertLess(
             np.linalg.norm(run(True) - target), np.linalg.norm(run(False) - target)
         )
-        with self.assertRaises(ValueError):
-            Goal(1, 0, 95)
+
+    def test_directed_angle(self):
+        target = case()
+        for deg in (0, 45, 90, 135, 180):
+            with self.subTest(deg=deg):
+                a = np.radians(deg)
+                tangent = target.rotation.apply([np.sin(a), 0, np.cos(a)])
+                points = np.cumsum(LENGTHS)[:, None] * tangent
+                sim = dict(
+                    poses=points[None, ...],
+                    active=np.ones((1, len(points)), bool),
+                    axial_mm=np.zeros((1, len(points))),
+                    turn_deg=np.array([200]),
+                )
+                report = measure(target, sim, Goal(1, 0, deg), 1)
+                self.assertAlmostEqual(report["angle_deg"], deg, places=4)
+                self.assertTrue(report["matched"])
+                backwards = measure(target, sim, Goal(1, 0, 180 - deg), 1)
+                self.assertEqual(backwards["matched"], deg == 90)
+        for bad in (-1, 181):
+            with self.assertRaises(ValueError):
+                Goal(1, 0, bad)
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_nominal_and_noisy_execution(self):
@@ -64,8 +84,8 @@ class BatchTest(unittest.TestCase):
         self.assertTrue(reports[0]["rest"]["ready"])
         self.assertFalse(np.array_equal(sim["poses"], ref["poses"]))
         self.assertEqual(ctrl["measured_n"].shape, steps.shape)
-        self.assertFalse(outcome(actual, sim, trials[0], Goal(-1, -40, 51))["matched"])
-        self.assertFalse(outcome(actual, sim, trials[0], Goal(1, 42, 51))["wrapped"])
+        self.assertFalse(outcome(actual, sim, trials[0], Goal(-1, -40, 72))["matched"])
+        self.assertFalse(outcome(actual, sim, trials[0], Goal(1, 42, 72))["wrapped"])
         no_contact = measure(actual, sim, DEFAULTS[0], HZ)
         self.assertIsNone(no_contact["angle_deg"])
         self.assertFalse(no_contact["matched"])

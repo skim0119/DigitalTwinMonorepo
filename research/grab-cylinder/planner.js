@@ -126,7 +126,9 @@ function updateGoal(){
   const x=80+142*z/state.length
   $("point").setAttribute("cx",x)
   $("targetLabel").textContent=signed(z)+" mm · "+angle+"°"
-  const dx=Math.cos(angle*Math.PI/180)*22,dy=d*Math.sin(angle*Math.PI/180)*22
+  const tilt=angle*Math.PI/180, cos=Math.cos(tilt), sin=Math.sin(tilt)
+  const scale=Math.min(22,x-3,157-x)
+  const dx=cos*scale,dy=d*sin*scale
   $("tangent").setAttribute("d",`M${x-dx} ${42+dy}L${x+dx} ${42-dy}`)
   const side=80+142*(state.side+20)/state.length
   $("ends").setAttribute("d",state.side==null?"":`M9 26H${side}V58H9ZM143 26H151V58H143Z`)
@@ -136,11 +138,15 @@ function updateGoal(){
   goal.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
   goal.clear()
   goal.position.y=z
-  const radius=state.radius+3, tilt=angle*Math.PI/180
-  const span=Math.min(2.7,35*Math.tan(tilt)/radius)
+  const radius=state.radius+3
+  // Limit both axial distance and sweep without reversing the winding at 90°.
+  const reach=Math.min(35,state.length/2-Math.abs(z))
+  const halfLength=1/Math.max(Math.abs(cos)/reach,sin/(2.7*radius))
+  const span=halfLength*sin/radius
+  const along=halfLength*cos
   const points=Array.from({length:65},(_,i)=>{
     const t=i/32-1, a=span*t*d
-    return V(Math.sin(a)*radius,t*Math.min(35,2.7*radius/Math.max(.001,Math.tan(tilt))),Math.cos(a)*radius)
+    return V(Math.sin(a)*radius,t*along,Math.cos(a)*radius)
   })
   const curve = new T.CatmullRomCurve3(points)
   mesh(new T.TubeGeometry(curve,70,1.8,10,false),0x008778,goal,true)
