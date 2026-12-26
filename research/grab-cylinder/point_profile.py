@@ -27,8 +27,8 @@ def describe(job):
     if prep:
         locked.update((2, 3))
     return dict(ticks=knots, values=table[knots].tolist(), locked=sorted(locked),
-                release=release, floor=rig.PRELOAD, peak=cfg["target_limit_kgf"],
-                total=cfg["total_target_kgf"], slew=cfg["slew_kgf_s"] * cfg["speed"])
+                release=release, floor=0, peak=cfg["target_limit_kgf"],
+                slew=cfg["slew_kgf_s"] * cfg["speed"])
 
 
 def rebuild(job, values):
@@ -45,10 +45,9 @@ def rebuild(job, values):
     table = np.array(job["targets"], dtype=float)
     for i in range(6):
         table[:, i] += np.interp(np.arange(len(table)), profile["ticks"], delta[:, i])
-    if table.min() < rig.PRELOAD-1e-8 or table.max() > profile["peak"]+1e-8:
+    if edited.min() < 0 or table.min() < -1e-8 or table.max() > profile["peak"]+1e-8:
         raise ValueError("Tendon target outside force limits.")
-    if table.sum(1).max() > profile["total"]+1e-8:
-        raise ValueError("Combined tension exceeds the profile limit.")
+    table = table.clip(0, profile["peak"])
     if abs(np.diff(table, axis=0)).max()*rig.RATE > profile["slew"]+1e-6:
         raise ValueError("Ramp too steep. Reduce the force change.")
     return table

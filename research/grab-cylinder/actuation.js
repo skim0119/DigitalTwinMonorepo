@@ -74,19 +74,15 @@ export function profileEditor({pause,seek,apply}){
     cursor.setAttribute("x1",X(tick));cursor.setAttribute("x2",X(tick))
     const k=Math.max(1,p.ticks.findIndex(v=>v>=tick))
     const w=(tick-p.ticks[k-1])/(p.ticks[k]-p.ticks[k-1])
-    let sum=0
     labels.forEach((el,i)=>{
       const v=values[k-1][i]*(1-w)+values[k][i]*w
       el.textContent=v.toFixed(2)
-      sum+=v
     })
-    $("forceTotal").textContent="Total "+sum.toFixed(2)+" / "+p.total.toFixed(2)
   }
   function update(){
     const dirty=values.some((row,k)=>row.some((v,i)=>v!==p.values[k][i]))
     let warning=""
     values.forEach((row,k)=>{
-      if(row.reduce((s,v)=>s+v,0)>p.total+1e-8)warning="Combined tension exceeds "+p.total+" kgf."
       if(k&&row.some((v,i)=>Math.abs(v-values[k-1][i])*60/(p.ticks[k]-p.ticks[k-1])>p.slew+1e-6))
         warning="Ramp exceeds "+p.slew+" kgf/s."
     })

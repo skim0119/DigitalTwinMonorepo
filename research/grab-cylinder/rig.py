@@ -12,6 +12,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
+POINT_TRIP = 3.0
+POINT_TARGET = POINT_TRIP - 0.01  # Native controller requires target < trip.
+POINT_SLEW = 1.0
 # R20 marker spacing is a planning preference only. Tracking quality is
 # checked separately by the point association and mocap freshness gates.
 POINT_PLAN_MM = 55.0
@@ -378,17 +381,12 @@ def validate(job):
     a = np.asarray(job["targets"], float)
     if a.ndim != 2 or a.shape[1] != 6 or len(a) < 2 or not np.isfinite(a).all():
         raise ValueError("Expected finite N by 6 kgf targets")
-    if a.min() < PRELOAD - 1e-8 or a.max() > cfg["target_limit_kgf"] + 1e-8:
+    floor = 0 if cfg.get("point_tip") else PRELOAD - 1e-8
+    if a.min() < floor or a.max() > cfg["target_limit_kgf"] + 1e-8:
         raise ValueError("Target outside verified tension range")
     if cfg.get("point_tip"):
-        total = float(cfg.get("total_target_kgf", 0))
-        if not 0 < total <= 3 or a.sum(axis=1).max() > total + 1e-8:
-            raise ValueError("Point trial exceeds total tension limit")
-        if (
-            cfg["trip_kgf"] > 3
-            or cfg["slew_kgf_s"] > 0.5
-            or cfg["target_limit_kgf"] > 2.5
-        ):
+        if (cfg["trip_kgf"] > POINT_TRIP or cfg["slew_kgf_s"] > POINT_SLEW
+                or cfg["target_limit_kgf"] > POINT_TARGET):
             raise ValueError("Outside point trial force or slew limits")
     if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] + 1e-6:
         raise ValueError("Target exceeds verified slew")

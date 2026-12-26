@@ -29,10 +29,9 @@ def snapshot(ui):
         trim_preload=True,
         rounds=1,
         tip_extension_mm=rig.TIP_EXTENSION_MM,
-        target_limit_kgf=2.5,
-        trip_kgf=3.0,
-        slew_kgf_s=0.5,
-        total_target_kgf=3.0,
+        target_limit_kgf=rig.POINT_TARGET,
+        trip_kgf=rig.POINT_TRIP,
+        slew_kgf_s=rig.POINT_SLEW,
     )
     rig.check_config(cfg)
     res = subprocess.run(
@@ -55,20 +54,20 @@ def snapshot(ui):
 
 def tension(cfg, angles, unwind=()):
     """Hold the last approach knot, steer free, then ramp out and settle."""
-    budget = cfg["total_target_kgf"] - 6 * rig.PRELOAD
+    peak = cfg["target_limit_kgf"]
     n = len(angles)
-    effort = pulls([(budget * NEWTONS_PER_KGF, a) for a in (*angles, *unwind)])
-    effort = budget * effort / effort.sum(axis=1, keepdims=True)
+    effort = pulls([(peak, a) for a in (*angles, *unwind)])
     values = np.vstack(
         (np.zeros(6), effort[:n], effort[n - 1], effort[n:], np.zeros((2, 6)))
     )
     ramp = 0.86 * cfg["slew_kgf_s"] * cfg["speed"]
+    values[0] = values[-2:] = rig.PRELOAD
     dt = np.ceil(abs(np.diff(values, axis=0)).max(1) * rig.RATE / ramp).clip(38)
     dt[n], dt[-1] = 75, 120
     ticks = np.r_[0, dt.cumsum()].astype(int)
     table = np.empty((ticks[-1] + 1, 6))
     table[:, MAPPING] = np.array(
-        [np.interp(np.arange(len(table)), ticks, x + rig.PRELOAD) for x in values.T]
+        [np.interp(np.arange(len(table)), ticks, x) for x in values.T]
     ).T
     release = int(ticks[n + 1])
     return table, dict(
@@ -85,14 +84,15 @@ def tension(cfg, angles, unwind=()):
 def retime(cfg, motion, scale=1.0):
     """Scale each six-guide vector uniformly, preserving knot order and releases."""
     effort = motion.effort / NEWTONS_PER_KGF
-    budget = cfg["total_target_kgf"] - 6 * rig.PRELOAD
+    peak = cfg["target_limit_kgf"]
     if (not np.isfinite(effort).all() or effort.min() < -1e-7
             or np.any(np.diff(motion.ticks) <= 0) or motion.ticks[0] != 0
             or motion.ticks[-1] > 60 * rig.RATE or not 1 < motion.release < len(effort) - 2):
         raise ValueError("Invalid simulated tendon sequence.")
     effort = effort.clip(0)
-    effort /= np.maximum(1, effort.sum(1, keepdims=True) / budget)
+    effort /= np.maximum(1, effort.max(1, keepdims=True) / peak)
     effort *= scale
+    effort[0] = effort[-2:] = rig.PRELOAD
     slew = cfg["slew_kgf_s"] * cfg["speed"] * 0.86
     needed = np.ceil(abs(np.diff(effort, axis=0)).max(1) * rig.RATE / slew)
     dt = np.maximum(np.diff(motion.ticks), needed)
@@ -101,7 +101,7 @@ def retime(cfg, motion, scale=1.0):
     release = int(ticks[motion.release])
     table = np.empty((ticks[-1] + 1, 6))
     table[:, MAPPING] = np.column_stack(
-        [np.interp(np.arange(len(table)), ticks, column + rig.PRELOAD) for column in effort.T]
+        [np.interp(np.arange(len(table)), ticks, column) for column in effort.T]
     )
     return table, dict(start=0, hold=release - rig.RATE, release=release,
                        stop=len(table), knots=ticks.tolist())

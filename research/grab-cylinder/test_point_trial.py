@@ -16,7 +16,7 @@ import xrkinescope
 
 class PointTrialTest(TestCase):
     def test_profile_edits(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1, target_limit_kgf=2.5)
+        cfg = dict(slew_kgf_s=0.5, speed=1, target_limit_kgf=2.5)
         table, tr = point_trial.tension(cfg, [-98, -40])
         job = dict(config=cfg, trials=[tr], targets=table.tolist())
         profile = point_profile.describe(job)
@@ -31,7 +31,7 @@ class PointTrialTest(TestCase):
                 point_profile.rebuild(job, invalid)
 
     def test_prepare_preserves_selected_motion_and_slew(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=0.75)
+        cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=0.5, speed=0.75)
         table, tr = point_trial.tension(cfg, [-98, -40])
         direct, unchanged = point_trial.prepend_preparation(cfg, table, tr, 90, 0)
         self.assertIs(direct, table)
@@ -44,7 +44,8 @@ class PointTrialTest(TestCase):
         self.assertEqual(shifted["start"], 0)
         for field in ("hold", "release", "stop"):
             self.assertEqual(shifted[field], tr[field] + k)
-        self.assertLessEqual(full.sum(axis=1).max(), 3.000001)
+        self.assertLessEqual(full.max(), rig.POINT_TARGET)
+        self.assertGreater(full.sum(axis=1).max(), 3)
         rate = np.abs(np.diff(full, axis=0)).max() * rig.RATE
         self.assertLessEqual(rate, 0.375)
 
@@ -68,7 +69,7 @@ class PointTrialTest(TestCase):
         preview = self.p.preview
         preview.snap, preview.revision = self.p.snap, "preview"
         preview.cfg = self.p.cfg = dict(cylinder="arm_cyl_r20", length_mm=180,
-            r20_side_z_mm=-60, total_target_kgf=3, slew_kgf_s=.5)
+            r20_side_z_mm=-60, target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=.5)
         preview.geom = self.p.geom = dict(center_mm=[0, 0, -150], axis=[0, 1, 0],
             markers_mm={"arm_tip": [0, 0, -240]},
             r20_balls_mm=[[0, 0, -140], [10, 0, -150], [20, 0, -150]])
@@ -175,7 +176,7 @@ class PointTrialTest(TestCase):
             point_trial.Search.plan(None, "either", 1, Mock())
 
     def test_adaptation_stretches_only_approach(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
+        cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=1, speed=1)
         table, tr = point_trial.tension(cfg, [-98, -40])
         table, tr = point_trial.prepend_preparation(cfg, table, tr, 90, 0.45)
         tr["uuid"] = "trial"
@@ -200,32 +201,33 @@ class PointTrialTest(TestCase):
             rig.validate(dict(schema="grab-cylinder/tip-mpc-1"))
 
     def test_retime_preserves_guide_ratios_and_slew_headroom(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=0.75)
+        cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=0.5, speed=0.75)
         pull = [10, 30, 0, 0, 0, 0]
         zero = [0] * 6
         motion = SimpleNamespace(ticks=np.array([0, 20, 95, 105, 225]),
                                  release=2, effort=np.array([zero, pull, pull, zero, zero]))
         table, tr = point_trial.retime(cfg, motion)
-        peak = table[tr["hold"], point_trial.MAPPING] - rig.PRELOAD
-        np.testing.assert_allclose(peak, [0.6, 1.8, 0, 0, 0, 0])
+        peak = table[tr["hold"], point_trial.MAPPING]
+        np.testing.assert_allclose(peak, [rig.POINT_TARGET/3, rig.POINT_TARGET, 0, 0, 0, 0])
         self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.375)
         np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
 
     def test_tension_and_release(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
+        cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=1, speed=1)
         for speed in (1, 0.5, 0.25):
             cfg["speed"] = speed
             table, row = point_trial.tension(cfg, [-120, -70, -109])
-            self.assertLessEqual(np.max(table.sum(1)), 3 + 1e-9)
+            self.assertGreater(np.max(table.sum(1)), 3)
+            self.assertEqual(table.min(), 0)
             self.assertLessEqual(
-                np.max(np.abs(np.diff(table, axis=0))) * rig.RATE, 0.5 * speed
+                np.max(np.abs(np.diff(table, axis=0))) * rig.RATE, speed
             )
-            self.assertLessEqual(table.max(), 2.5 + 1e-9)
+            self.assertLessEqual(table.max(), rig.POINT_TARGET + 1e-9)
             np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
             self.assertEqual(row["release"] - row["hold"], rig.RATE)
 
     def test_active_release_follows_hold_before_ramping_to_preload(self):
-        cfg = dict(total_target_kgf=3, slew_kgf_s=0.5, speed=1)
+        cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=1, speed=1)
         angles = (-153, -100, -120, -60, 70, 120)
         unwind = (-60, -100, -155, 155, 120)
         table, row = point_trial.tension(cfg, angles, unwind)
@@ -235,8 +237,8 @@ class PointTrialTest(TestCase):
         self.assertEqual(row["knots"][len(angles) + 1], j)
         first_unwind = row["knots"][len(angles) + 2]
         self.assertGreater(np.abs(table[j] - table[first_unwind]).max(), 1)
-        self.assertLessEqual(table.sum(1).max(), 3 + 1e-9)
-        self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.5)
+        self.assertGreater(table.sum(1).max(), 3)
+        self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 1.0)
         np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
 
     def test_independent_simulator_and_experiment(self):

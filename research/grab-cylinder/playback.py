@@ -160,10 +160,10 @@ class Playback:
     def relax(self):
         self.event("operator_release")
         slope = self.cfg["slew_kgf_s"]
-        while (self.target > rig.PRELOAD).any():
+        while (self.target != rig.PRELOAD).any():
             self.wait_tick()
             dt = min(1 / rig.RATE, (self.clock.monotonic_ns() - self.last) * 1e-9)
-            row = np.maximum(rig.PRELOAD, self.target - slope * dt)
+            row = np.clip(rig.PRELOAD, self.target - slope * dt, self.target + slope * dt)
             self.tick(row, (row - self.target) / dt, None)
         self.settle(release=True)
         self.event("released")

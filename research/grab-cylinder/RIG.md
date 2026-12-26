@@ -68,8 +68,10 @@ the usual setup profile. Check the estimates against the mounted geometry.
    confirmation. Failed checks prevent execution. Light preload is trimmed
    within the 0.01–0.22 kgf adjustment range. The motion preflight still
    requires 0.10 ± 0.03 kgf per tendon and stationary markers. The test uses
-   a 2.5 kgf target cap, 3 kgf total target cap, 3 kgf per-tendon trip and
-   0.5 kgf/s slew ceiling. The force PID follows a fixed 60 Hz target table.
+   0–2.99 kgf targets with a 3 kgf measured trip per tendon and no combined
+   target cap. The native controller requires targets strictly below the trip.
+   Ramps are limited to 1 kgf/s at full speed. Start and return stay at
+   0.10 kgf. The force PID follows a fixed 60 Hz target table.
    Mocap checks registration, marker clearance and motion safety. It never
    changes the targets or the clock. Auxiliary readings are for labeling only.
    Both the workstation and Pi must support `grab-cylinder/point-pid-1`.

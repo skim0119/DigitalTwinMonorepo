@@ -234,6 +234,14 @@ class TestRig(unittest.TestCase):
         self.assertTrue(self.ctrl.stopped)
         self.assertEqual(list(table(self.job, self.runner))[0]["status"], "partial")
 
+    def test_release_from_zero_and_loaded_tendons(self):
+        self.runner.table[:, 1] = np.maximum(0, 0.2 - self.runner.table[:, 0])
+        self.runner.action = lambda: "release" if self.ctrl.sent == 22 else None
+        self.assertEqual(self.runner.execute(), "released")
+        rows = np.array([r["target_kgf"] for r in self.runner.log])
+        self.assertEqual(rows[:, 1].min(), 0)
+        np.testing.assert_allclose(rows[-1], rig.PRELOAD)
+
     def test_release_on_request(self):
         self.runner.action = lambda: "release" if self.ctrl.sent == 22 else None
         self.assertEqual(self.runner.execute(), "released")
