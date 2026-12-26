@@ -1,4 +1,4 @@
-"""Run only simulation requests locally or in a disposable SSH twin worker."""
+"""Run only simulation requests locally or on a persistent SSH twin worker."""
 
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -15,7 +15,7 @@ from time import perf_counter
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCES = """
-twin_compute.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
+twin_compute.py worker_service.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
 rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py
 """.split()
 SOLVER = ["numeric-rigidlink/"+name for name in """
@@ -67,33 +67,42 @@ def simulate(operation, cfg, geom, workers, progress, **options):
     raise ValueError("Unknown simulation request")
 
 
-# The installed image supplies Python, the numerical solver and deployed fit.
-# All request files, including optional fit overlays, exist only in tmpfs.
-BOOT = """
-import json, sys, runpy, shutil, warp as wp
-wp.config.enable_backward=False
-from pathlib import Path
-root = Path('/tmp/study')
-root.mkdir()
-shutil.copytree('/repo/numeric-rigidlink',root/'numeric-rigidlink',
-    ignore=shutil.ignore_patterns('research','__pycache__','.venv','.git','output'), symlinks=True)
-for name in ('digital-twin', 'experiment-runner', 'pins.json'):
-    (root/name).symlink_to(Path('/repo')/name)
-(root/'data').mkdir()
-(root/'data/digital-twin').symlink_to('/repo/data/digital-twin')
-for name, content in json.loads(sys.stdin.readline()).items():
-    path = root/name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-sys.path.insert(0, str(root/'research/grab-cylinder'))
-runpy.run_module('twin_compute', run_name='__main__')
+# Serialize startup, upgrades and requests per SSH user. Only replace a
+# container we own, and only between requests. No TCP port is exposed.
+LAUNCH = r"""
+set -eu
+uid=$(id -u)
+name=spirob-planner-$uid
+exec 9>"${XDG_RUNTIME_DIR:-$HOME}/.spirob-planner.lock"
+flock -x 9
+viewer=$(docker inspect -f '{{.Id}}' digital-twin-twin-1)
+image=$(docker inspect -f '{{.Image}}' "$viewer")
+if docker inspect --type container "$name" >/dev/null 2>&1; then
+    owner=$(docker inspect -f '{{index .Config.Labels "spirob.planner.owner"}}' "$name")
+    if [ "$owner" != "$uid" ]; then
+        echo "Unmanaged container already uses $name" >&2
+        exit 1
+    fi
+    live=$(docker inspect -f '{{.State.Running}}:{{index .Config.Labels "spirob.planner.version"}}' "$name")
+    if [ "$live" != "true:${viewer}:$version" ]; then
+        docker stop -t 5 "$name" >/dev/null
+    fi
+fi
+if ! docker inspect --type container "$name" >/dev/null 2>&1; then
+    docker run --rm -d --name "$name" --network none --read-only --cap-drop ALL \
+      --label "spirob.planner.owner=$uid" --label "spirob.planner.version=${viewer}:$version" \
+      --user "$uid:$(id -g)" --tmpfs /tmp:exec,size=512m -e HOME=/tmp \
+      --gpus device=1 -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 \
+      -e PLANNER_VERSION="$version" --volumes-from "${viewer}:ro" \
+      --entrypoint python "$image" -Bu -c "$service" serve >/dev/null
+fi
+docker exec -i "$name" python -Bu -c "$service" relay
 """
-COMMAND = """
-image=$(docker inspect -f '{{.Image}}' digital-twin-twin-1) || exit 1
-exec docker run --rm -i --network none --read-only --cap-drop ALL \
-  --user "$(id -u):$(id -g)" --tmpfs /tmp:exec,size=512m -e HOME=/tmp \
-  --gpus device=1 -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 --volumes-from digital-twin-twin-1:ro \
-  --entrypoint python "$image" -Bu -c """ + shlex.quote(BOOT)
+
+
+def command(bundle, service):
+    version = sha256(bundle.encode()).hexdigest()
+    return f"version={version}\nservice={shlex.quote(service)}\n" + LAUNCH
 
 
 def check_host(host):
@@ -120,16 +129,13 @@ def remote(host, request=None, progress=lambda message: None):
     for path in (plant.TRANSMISSION, plant.PROFILE):
         if path.is_file():
             files[str(path.relative_to(ROOT))] = path.read_text()
-    payload = (
-        json.dumps(files)
-        + "\n"
-        + json.dumps(
-            dict(shared=fingerprints(), fits=fits, request=request,
-                 batch_size=os.environ.get("SPIROB_BATCH_SIZE")), allow_nan=False
-        )
-        + "\n"
+    shared = fingerprints()
+    bundle = json.dumps(dict(files=files, shared=shared), sort_keys=True)
+    payload = json.dumps(
+        dict(shared=shared, fits=fits, request=request,
+             batch_size=os.environ.get("SPIROB_BATCH_SIZE")), allow_nan=False
     )
-    command = [
+    ssh = [
         "ssh",
         "-T",
         "-oBatchMode=yes",
@@ -141,32 +147,36 @@ def remote(host, request=None, progress=lambda message: None):
         "-oServerAliveInterval=5",
         "-oServerAliveCountMax=2",
         host,
-        COMMAND,
+        command(bundle, files["research/grab-cylinder/worker_service.py"]),
     ]
     with (
         tempfile.TemporaryFile(mode="w+") as errors,
         subprocess.Popen(
-            command,
+            ssh,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=errors,
             text=True,
         ) as proc,
     ):
-        timer = threading.Timer(20 if request is None else 1800, proc.kill)
+        timer = threading.Timer(90 if request is None else 1800, proc.kill)
         timer.start()
         result = None
         try:
             try:
-                proc.stdin.write(payload)
-                proc.stdin.close()
+                proc.stdin.write(payload + "\n")
+                proc.stdin.flush()
             except BrokenPipeError:
                 pass
             for line in proc.stdout:
                 if not line.startswith("TWIN "):
                     continue
                 event = json.loads(line[5:])
-                if "progress" in event:
+                if "upload" in event:
+                    progress(f"Loading planner on {host}…")
+                    proc.stdin.write(bundle + "\n")
+                    proc.stdin.flush()
+                elif "progress" in event:
                     progress(f"{host} · " + event["progress"])
                 else:
                     result = event
@@ -177,7 +187,8 @@ def remote(host, request=None, progress=lambda message: None):
                 proc.kill()
         if code or result is None:
             errors.seek(0)
-            detail = errors.read().strip().splitlines()
+            detail = [line for line in errors.read().splitlines()
+                      if line.strip() and "docker run --help" not in line]
             raise RuntimeError(
                 f"{host} unavailable. "
                 + (detail[-1][:240] if detail else "Worker disconnected.")
@@ -320,12 +331,19 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
     return result
 
 
-def emit(**event):
-    print("TWIN " + json.dumps(event, allow_nan=False), flush=True)
+def warmup():
+    """Compile the CUDA kernels without retaining an experiment trajectory."""
+    import numpy as np
+    from opposite import case
+    from plant import Arm
+
+    arm = Arm(case())
+    forces = np.zeros((32, 6))
+    poses, _ = arm.advance(forces)
+    arm.surface(poses)
 
 
-def worker():
-    job = json.loads(input())
+def worker(job, progress):
     for name, digest in fingerprints().items():
         if job["shared"][name] != digest:
             raise ValueError(f"Twin version mismatch in {name}")
@@ -340,14 +358,8 @@ def worker():
     if job["request"] is None:
         return dict(fits=job["fits"])
     # One host thread captures the graph. Candidate articulations run together on GPU.
-    if job.get("batch_size") is not None:
+    if job.get("batch_size") is None:
+        os.environ.pop("SPIROB_BATCH_SIZE", None)
+    else:
         os.environ["SPIROB_BATCH_SIZE"] = job["batch_size"]
-    job["request"]["workers"] = 1
-    return simulate(**job["request"], progress=lambda message: emit(progress=message))
-
-
-if __name__ == "__main__":
-    try:
-        emit(result=worker())
-    except Exception as exc:
-        emit(error=str(exc))
+    return simulate(**dict(job["request"], workers=1), progress=progress)

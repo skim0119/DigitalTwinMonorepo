@@ -28,8 +28,9 @@ it if available. Otherwise **Local** turns on. To add a trusted host, select
 ready and red means the last check failed. The browser remembers tested
 addresses. Tests send planner code and calibration fits over SSH.
 
-Turn on the switches beside the machines you want to search with. Each
-uses the configured `--workers` count. Up to eight machines can participate.
+Turn on the switches beside the machines you want to search with. Up to
+eight machines can participate. Local CPU searches use `--workers`. Each
+remote GPU runs batched candidates on a single host thread.
 **Optimize** and optional MPC simulation use the first enabled remote, or Local if none is enabled.
 Physical batch planning, hardware checks and motor control stay on their
 existing workstation/Pi path.
@@ -38,13 +39,22 @@ Search interleaves the initial routes across machines. The laptop ranks
 distinct hold postures across their results. If a machine fails, a successful
 participant retries its share. The slowest machine can dominate elapsed time.
 
-[The worker](twin_compute.py) requires noninteractive SSH with a known host key,
-Docker access and the deployed `digital-twin-twin-1` container. Each check
-and request streams the simulation sources and optional material fits into
-a disposable, network-isolated container with read-only twin mounts.
-The worker verifies the solver, geometry, fit and configuration hashes.
-Simulation inputs include cylinder geometry and the requested goal or replay.
-No persistent planner service or changes to the shared viewer are needed.
+[The launcher](twin_compute.py) requires noninteractive SSH with a known
+host key, `flock`, Docker access, GPU 1 and the deployed `digital-twin-twin-1`
+container. **Test** or the first simulation starts one [persistent worker](worker_service.py)
+per SSH account. After the first successful test it warms up Warp while
+you set the goal. An immediate plan may still wait for compilation.
+
+The worker accepts one request at a time through a private Unix socket
+inside a network-isolated container with read-only twin mounts. SSH sends
+the code and fit overlays once. Each plan checks the shared inputs and
+simulates the requested geometry and motion again. Reopening the browser
+or restarting the laptop server reuses the worker. A changed source bundle,
+fit, shared fingerprint or viewer container replaces it between requests.
+Restart older laptop servers once to load the new launcher.
+
+To free GPU memory when idle, run `ssh kole 'docker stop spirob-planner-$(id -u)'`.
+The next test or plan starts the worker again. The viewer stays running.
 
 ### Custom cylinder · offline
 
@@ -675,6 +685,30 @@ A separate cold SSH check used the UI's inclined R20 example and the
 first of 12 shards (12 approaches). Including transfer, container startup
 and compilation, serial evaluation took 44.7 s and batching took 30.4 s.
 Both responses returned the same plan and the same 11 marker rejections.
+
+### Plan this goal on a persistent worker
+
+Run `.venv/bin/python research/grab-cylinder/benchmark_worker.py --interleave`
+from the repository root. This sends the offline UI's **Plan this goal**
+request to kole twice, with a different cylinder and winding in between.
+The reference is the full sorted JSON response from the disposable worker
+at `1da7033`, hashed without its random plan ID. For a different host, use
+`--host HOST --save --reference data/grab-cylinder/before.json` before a
+change and repeat without `--save` afterward. The benchmark never runs motors.
+
+On kole's RTX 3060 (GPU 1), the inclined R20 fixture used 144 initial
+routes, the deployed VFP fit, full speed and a clockwise 90° goal at the
+cylinder center. Wall time covers planner dispatch, SSH, simulation,
+ranking and the returned previews. The separate **Test** call is excluded.
+The disposable worker took 77.0 s. Immediately after starting the persistent
+worker, the first goal took 75.3 s including remaining compilation. The
+repeat after switching scenes took 56.5 s. A separate request through the
+restarted laptop server's `/simulation/plan` HTTP endpoint took 58.5 s on
+the same worker. All eight returned plans were partial grasps. Their order,
+commands, predictions, preview frames and all rejection counts matched the
+reference exactly. These are individual observations on a shared machine.
+
+### Material fits and traces
 
 The live case uses the December 20 final-transfer fit provisioned on Kole.
 Two optional sensitivity checks require separate private files locally.
