@@ -82,7 +82,6 @@ header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #material{max-width:34%;min-width:0}
 #fitWarning{position:absolute;bottom:33px;right:14px;background:#fff6e5;color:#884403;padding:2px 5px}
 #trackingNote{margin-top:3px}
-@media(min-width:891px){#cylinderPanel:not([hidden])+#goalPanel #auto{display:none}}
 main{display:grid;grid-template-columns:minmax(0,1fr) 356px;max-width:1650px;margin:auto}
 #inspect{min-width:0}
 aside{border-left:1px solid var(--line);padding:20px 21px;min-height:calc(100vh - 62px)}
@@ -107,7 +106,7 @@ canvas{display:block;width:100%;height:100%}
 input[type=range]{display:block;width:100%;margin:0;height:22px}
 #time{accent-color:var(--action)}
 #phases{gap:0}
-#phases button{border:0;border-radius:0;min-height:24px;padding:0 2px;color:var(--muted);font-size:.86rem}
+#phases button{border:0;border-radius:0;min-height:24px;padding:0 2px;color:var(--muted);font-size:.86rem;min-width:max-content;flex-shrink:1}
 #phases button+button{border-left:1px solid var(--line)}
 #phases .current{color:var(--action);font-weight:750;background:#e8f1fb}
 #clock{font-size:.92rem;white-space:nowrap}
@@ -207,10 +206,36 @@ body.review #past{margin-top:9px;padding-top:9px}
 @media(max-width:490px){body.point h1{font-size:1.09rem}}
 #comparison details{margin:6px 0}
 @media(min-width:891px){
+  main{grid-template-columns:minmax(0,1fr) clamp(356px,29vw,440px);max-width:none}
+  #twin{width:auto;padding-inline:12px}
+  #twinName{max-width:20ch;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  body:not(.point) #inspect:has(#timeline[hidden]) .results{display:none}
+  body:not(.point) #inspect:has(#timeline[hidden]) #stage{height:calc(100dvh - 104px)}
+  body.lab #tabs:has(#experiment[hidden]){display:none}
+  body.lab:not(.point) #inspect:has(#experiment[hidden]):has(#timeline[hidden]) #stage{height:calc(100dvh - 62px)}
+  body:not(.point) #stage{height:clamp(330px,calc(100dvh - 430px),62dvh)}
+  body:not(.point) aside{position:sticky;top:62px;align-self:start;max-height:calc(100dvh - 62px);overflow:auto}
+  body.lab #tabs{justify-content:center;gap:12px}
+  body.lab #tabs button{flex:0 1 180px}
+  #timeline{padding-block:9px}
+  .results{padding:12px 20px}
+  #list.alternatives{max-height:clamp(166px,calc(38dvh - 146px),340px)}
+  #editor{margin-top:15px}
+  #editor .ends{margin-bottom:5px}
+  #directions{margin-bottom:5px}
+  #cylinderPanel .searchActions{display:none}
   body.point main{grid-template-columns:minmax(0,1fr) 395px}
   body.point #stage{height:calc(100vh - 190px)}
   body.lab:not(.point) #adjust{display:none}
   body.lab:not(.point):not(.cylinderEdit) #compare{box-shadow:inset 0 -3px var(--action);color:var(--action)}
+}
+@media(min-width:891px) and (max-height:825px){
+  body:not(.point) aside{padding-block:12px}
+  #cylinderPanel .fields{margin:5px 0}
+  #cylinderPanel{padding-bottom:9px;margin-bottom:9px}
+  #editor{gap:5px;margin-top:9px}
+  #editor .ends,#directions{margin-bottom:2px}
+  #editor .searchActions,#editor #plan{margin-top:3px}
 }
 @media(max-width:490px){
   #pointPanel h2{font-size:1rem}
@@ -224,6 +249,7 @@ body.review #past{margin-top:9px;padding-top:9px}
 @media(max-width:1100px){#diagram{width:26%}}
 @media(max-width:460px){#diagram{width:28%;left:1%}#targetLabel{font-size:.75rem}}
 @media(max-width:890px){
+  #twinName{display:none}
   #tabs{display:flex;border-bottom:1px solid var(--line)}
   #tabs button{flex:1;border:0;border-bottom:3px solid transparent;border-radius:0;padding-block:10px}
   #tabs button[aria-pressed=true]{color:var(--action);border-color:var(--action)}
@@ -283,8 +309,13 @@ body.review #past{margin-top:9px;padding-top:9px}
   header{gap:6px} h1{font-size:1.1rem} header>svg{width:24px;height:24px}
   #mode{font-size:.8rem}
   .line{padding:8px 3px;font-size:.84rem}
-  #clock{white-space:normal;width:46px;font-size:.8rem}
+  #clock{font-size:.8rem}
   #phases button{font-size:.78rem}
+  #timeline{display:grid;grid-template-columns:40px 1fr auto}
+  .track{display:contents}
+  #time{grid-column:2;grid-row:1}
+  #clock{grid-column:3;grid-row:1}
+  #phases{grid-column:1/-1}
   #directions button{font-size:.84rem}
   .legend{font-size:.79rem}
   button,select{padding:7px}

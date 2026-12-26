@@ -111,12 +111,15 @@ function reset(){
 }
 function resize(){
   const {clientWidth:w,clientHeight:h}=$("scene")
+  if(!w||!h)return
   let half=Math.max(172,155*h/w)
   if(state?.custom){
     const extent=Math.max(orbit.target.length(),orbit.target.distanceTo(V(0,0,-258)),
       orbit.target.distanceTo(center)+Math.hypot(state.length/2+state.tip,state.radius+7))
     half=Math.max(half,(extent+26)*Math.max(1,h/w))
   }
+  // Leave room for the view controls above short canvases.
+  if(h<400)half=Math.max(half,145*h/Math.max(80,h-100))
   Object.assign(camera,{top:half,bottom:-half,left:-half*w/h,right:half*w/h})
   camera.updateProjectionMatrix()
   renderer.setSize(w,h,false)
@@ -492,6 +495,8 @@ function updateSearchPool(){
   local.disabled=!active.length||(!local.checked&&count>=8)
   for(const m of machines)m.toggle.disabled=!m.host||(!m.toggle.checked&&count>=8)
   $("twin").title="Digital twin · "+name+(count>1?" + "+(count-1):"")
+  $("twinName").textContent=name+(count>1?" + "+(count-1):"")
+  $("twin").setAttribute("aria-label",$("twin").title)
   $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+" · MPC on "+name
 }
 function saveHosts(){
@@ -565,14 +570,15 @@ function addMachine(value=""){
 }
 local.onchange=updateSearchPool
 $("addTwin").onclick=()=>addMachine().address.focus()
-async function connectTwin(){
+async function connectTwin(localOnly=false){
   const kole=addMachine("kole")
   try{
     for(const host of new Set(JSON.parse(localStorage.getItem("grasp.hosts")||"[]"))){
       if(typeof host==="string"&&host.toLowerCase()!=="kole")addMachine(host)
     }
   }catch{}
-  await kole.test(true)
+  if(localOnly)updateSearchPool()
+  else await kole.test(true)
 }
 function lock(on){
   busy=on
@@ -861,6 +867,10 @@ async function updateScene(){
   lock(false)
 }
 function switchSource(on){
+  const url=new URL(location.href)
+  if(on)url.searchParams.set("custom","")
+  else url.searchParams.delete("custom")
+  history.replaceState(null,"",url)
   $("experiment").hidden=!hasLab||on
   custom=on
   beforeExample=null
@@ -1301,9 +1311,8 @@ if(params.has("profile")){
 }else{
   status("waiting","Checking kole…")
   $("custom").disabled=$("refresh").disabled=true
-  await connectTwin()
+  await connectTwin(params.has("custom"))
   if(params.has("custom")){
-    history.replaceState(null,"",location.pathname)
     switchSource(true)
   }
   else if(saved.on&&!hasLab)switchSource(true)
