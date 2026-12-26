@@ -100,8 +100,8 @@ class Playback:
             "Need fresh, stable 0.10 ± 0.03 kgf on every tendon and stationary markers"
         )
 
-    def tick(self, row, rate, sample):
-        status, counts = self.check()
+    def tick(self, row, rate, sample, *, feedback=None):
+        status, counts = self.check() if feedback is None else feedback
         now = self.clock.monotonic_ns()
         if self.last is not None:
             elapsed = (now - self.last) * 1e-9
@@ -227,14 +227,20 @@ class Playback:
         for t in self.job["trials"]:
             self.trial = t["uuid"]
             sample = float(t["start"])
+            sampled_at = None
             final = t["stop"] - 1
             while True:
                 if self.wait_tick() == "release":
                     self.relax()
                     return "released"
-                if self.last is not None and self.phase != "settle":
-                    dt = (self.clock.monotonic_ns() - self.last) * 1e-9
+                # Use fresh feedback, and measure from the same point in the
+                # preceding tick. Otherwise each pose read shortens the ramp clock.
+                feedback = self.check()
+                now = self.clock.monotonic_ns()
+                if sampled_at is not None:
+                    dt = (now - sampled_at) * 1e-9
                     sample = min(final, sample + dt * rig.RATE)
+                sampled_at = now
                 i = int(sample)
                 self.event(
                     "approach"
@@ -245,7 +251,10 @@ class Playback:
                 )
                 delta = self.table[min(i + 1, final)] - self.table[i]
                 self.tick(
-                    self.table[i] + (sample - i) * delta, delta * rig.RATE, sample
+                    self.table[i] + (sample - i) * delta,
+                    delta * rig.RATE,
+                    sample,
+                    feedback=feedback,
                 )
                 if sample >= final:
                     break

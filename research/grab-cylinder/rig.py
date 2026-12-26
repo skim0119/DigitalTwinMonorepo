@@ -12,6 +12,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
+# Provisional R20 center distances. Tip tracking dropped near 28 mm in the
+# first top sweep. Reserve extra space in the twin for path tracking error.
+POINT_STOP_MM = 40.0
+POINT_PLAN_MM = 55.0
+TIP_EXTENSION_MM = 11.8
 CLIP_TOLERANCE = 2.0  # degrees, also included in the clip clearance envelope
 CYLINDER = re.compile(r"arm_cyl_(\d+(?:\.\d+)?)mm$")
 CAMERA = re.compile(r"arm_webcam_[A-Za-z0-9_-]+$")
@@ -79,6 +84,36 @@ def pose(row):
     return 1000 * a[:3], np.eye(3) + 2 * w * skew + 2 * skew @ skew
 
 
+def point_spacing(tip_mm, cylinder_markers_mm):
+    """Minimum center distance to any of the three measured R20 balls, in mm."""
+    tip = np.asarray(tip_mm, dtype=float)
+    balls = np.asarray(cylinder_markers_mm, dtype=float)
+    if (
+        balls.shape != (3, 3)
+        or tip.ndim not in (1, 2)
+        or tip.shape[-1] != 3
+        or not np.isfinite(balls).all()
+        or not np.isfinite(tip).all()
+    ):
+        raise ValueError("Invalid tip or cylinder marker coordinates.")
+    return np.linalg.norm(tip[..., None, :] - balls, axis=-1).min(axis=-1)
+
+
+def spacing_penalty(closest):
+    """Smooth cost below the preferred spacing, zero above it."""
+    return max(0.0, POINT_PLAN_MM - closest) ** 2 / (POINT_PLAN_MM - POINT_STOP_MM)
+
+
+def check_point_path(tip_mm, geom):
+    closest = float(np.min(point_spacing(tip_mm, geom["r20_balls_mm"])))
+    if closest < POINT_STOP_MM:
+        raise ValueError(
+            f"Tip passes {closest:.1f} mm from a cylinder marker. "
+            f"Tracking stops below {POINT_STOP_MM:g} mm spacing."
+        )
+    return closest
+
+
 def geometry(bodies, cfg):
     """All transforms use XYZW, positions in meters at the mocap boundary."""
     origin, base = pose(bodies["arm_base"])
@@ -116,10 +151,15 @@ def geometry(bodies, cfg):
         if np.linalg.norm(pos) > 300 or np.linalg.norm(pos) < 5:
             raise ValueError(f"Implausible base-relative position for {k}")
         markers[k] = pos.tolist()
+    extra = {}
+    if cfg.get("point_tip") and cfg["cylinder"] == "arm_cyl_r20":
+        local = np.asarray(cfg["r20_markers_mm"]) - cfg["center_in_body_mm"]
+        extra["r20_balls_mm"] = (center + local @ (inv @ obj).T).tolist()
     return dict(
         center_mm=center.tolist(),
         axis=(direction / np.linalg.norm(direction)).tolist(),
         markers_mm=markers,
+        **extra,
         **({"clip_axes": axes} if axes else {}),
     )
 
@@ -276,7 +316,17 @@ def consistent(actual, reference, *, opening=False):
     if math.dist(actual["center_mm"], reference["center_mm"]) > 3 or np.dot(
         actual["axis"], reference["axis"]
     ) < math.cos(math.radians(3)):
-        raise ValueError("Cylinder moved relative to base. Refresh and replan.")
+        raise ValueError("Mocap reports the cylinder moved. Check markers, refresh and replan.")
+    if "r20_balls_mm" in actual:
+        tip = actual["markers_mm"]["arm_tip"]
+        spacing = point_spacing(tip, actual["r20_balls_mm"])
+        if "r20_balls_mm" in reference:
+            spacing = min(spacing, point_spacing(tip, reference["r20_balls_mm"]))
+        if spacing < POINT_STOP_MM:
+            raise ValueError(
+                f"Tip too close to a cylinder marker ({spacing:.1f} mm). "
+                f"Tracking stop below {POINT_STOP_MM:g} mm."
+            )
     if opening:
         for name, row in reference.get("clip_targets", {}).items():
             turn, tilt = clip_turn(actual["clip_axes"][name], row)
@@ -297,16 +347,21 @@ def identity(value):
     return value
 
 
+POINT_PID = "grab-cylinder/point-pid-1"
+
+
 def validate(job):
     """Revalidate the complete transport payload on both sides before any motion."""
     if (
-        job.get("schema") != "grab-cylinder/1"
+        job.get("schema") not in ("grab-cylinder/1", POINT_PID)
         or job.get("units") != "kgf_motor_order"
         or job.get("rate") != RATE
     ):
         raise ValueError("Expected versioned motor-order kgf table at 60 Hz")
     cfg = job["config"]
     check_config(cfg)
+    if job["schema"] == POINT_PID and not cfg.get("point_tip"):
+        raise ValueError("Point PID requires a single point trial")
     if job["mapping"] != motor_order() or job["mapping"] != [0, 2, 3, 5, 4, 1]:
         raise ValueError("Rig map differs from the VFP fit")
     identity(job["session"])
@@ -350,6 +405,13 @@ def validate(job):
         raise ValueError("Target exceeds verified slew")
     cursor = 0
     trials = job["trials"]
+    if job["schema"] == POINT_PID:
+        tip = np.asarray(job.get("tip_reference_mm"), dtype=float)
+        if (len(trials) != 1 or tip.shape != (len(a), 3) or not np.isfinite(tip).all()
+                or abs(np.diff(a, axis=0)).max() * RATE
+                > cfg["slew_kgf_s"] * cfg["speed"] + 1e-6):
+            raise ValueError("Invalid predicted tip path or feedforward slew")
+        check_point_path(tip, reference)
     if [r["goal"] for r in trials] != cfg["goals"] * cfg["rounds"] or len(
         set(identity(t["uuid"]) for t in trials)
     ) != len(trials):
