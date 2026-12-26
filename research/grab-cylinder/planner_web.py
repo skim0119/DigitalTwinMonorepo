@@ -19,16 +19,7 @@ import twin_compute
 
 HERE = Path(__file__).parent
 PHYSICAL_OPTIMIZE = False
-THREE = rig.ROOT / "motion-board/node_modules/three"
-ASSETS = {
-    "/": (HERE / "planner.html", "text/html"),
-    "/planner.js": (HERE / "planner.js", "text/javascript"),
-    "/actuation.js": (HERE / "actuation.js", "text/javascript"),
-    "/planner.css": (HERE / "planner.css", "text/css"),
-    "/three.module.js": (THREE / "build/three.module.js", "text/javascript"),
-    "/three.core.js": (THREE / "build/three.core.js", "text/javascript"),
-    "/orbit.js": (THREE / "examples/jsm/controls/OrbitControls.js", "text/javascript"),
-}
+DIST = HERE / "frontend" / "dist"
 
 
 class Planner:
@@ -637,10 +628,8 @@ class Planner:
 
 def serve(args, ui):
     planner = Planner(args, ui)
-    if not THREE.is_dir():
-        raise SystemExit(
-            "Install the viewer dependency with npm ci --prefix motion-board"
-        )
+    if not (DIST / "index.html").is_file():
+        raise SystemExit("Run npm ci && npm run build in research/grab-cylinder/frontend")
     host = f"127.0.0.1:{args.port}"
 
     class Handler(BaseHTTPRequestHandler):
@@ -664,9 +653,12 @@ def serve(args, ui):
                 file = planner.guide_path()
                 return self.reply(file.read_bytes(), "image/svg+xml")
             path = self.path.partition("?")[0]
-            if path not in ASSETS:
+            if path == "/":
+                return self.reply((DIST / "index.html").read_bytes(), "text/html")
+            file = DIST / "assets" / Path(path).name
+            kind = {".js": "text/javascript", ".css": "text/css"}.get(file.suffix)
+            if not kind or path != "/assets/" + file.name or not file.is_file():
                 return self.send_error(404)
-            file, kind = ASSETS[path]
             self.reply(file.read_bytes(), kind)
 
         def do_POST(self):

@@ -23,8 +23,9 @@ button:disabled{opacity:.52;cursor:default}
 header,.row,.bar,#running,.legend,.ends,#phases{display:flex;align-items:center;gap:10px}
 header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #mode{color:var(--muted);font-size:.87rem;font-weight:550}
-#twin{margin-left:auto}
-#twin,#refresh{width:36px;height:36px;padding:0;flex:none}
+#twin{margin-left:auto;padding:0 9px;height:36px}
+#twinName{max-width:20ch;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#refresh{width:36px;height:36px;padding:0;flex:none}
 #twin svg,#refresh svg{width:19px;height:19px}
 #twinPanel{position:fixed;inset:56px 16px auto auto;margin:0;width:min(350px,calc(100vw - 32px));padding:16px;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 26px #172d4624;color:var(--ink)}
 #twinPanel .row{justify-content:space-between}
@@ -64,10 +65,10 @@ header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #usable{color:var(--teal);float:right}
 .searchActions{display:flex;gap:8px;margin-top:10px}
 .searchActions .primary{margin:0;flex:1}
-#example,#restore{padding-inline:7px}
-#example{margin-left:auto}
+#restore{margin-left:auto;padding-inline:7px}
 #planTools,#feedback .row{flex-wrap:wrap;gap:7px}
 #plans{margin-right:auto}
+#planTools button,.searchActions button,.row:has(#auto) button{min-height:38px;margin-block:0}
 #feedback{margin:11px 0;padding-top:10px;border-top:1px solid var(--line);font-size:.92rem}
 #feedback .row{justify-content:flex-start}
 #seed{width:81px}
@@ -98,15 +99,24 @@ canvas{display:block;width:100%;height:100%}
 .legend span:nth-child(2):before{background:#ed822e}
 #ringKey:before{background:var(--teal)}
 #avoid:before{background:#9c4029}
-#waiting{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 14px;background:white;border:1px solid var(--line);border-radius:6px;text-align:center}
+#waiting,#searchProgress{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 14px;background:white;border:1px solid var(--line);border-radius:6px;text-align:center}
+#searchProgress{width:min(390px,92%);text-align:left;font-size:.92rem}
+#searchStage{overflow-wrap:anywhere;font-weight:600}
+#elapsed{margin-left:auto;white-space:nowrap;color:var(--muted)}
+#searchMeter{display:block;width:100%;height:12px;margin-top:6px}
 #timeline{display:flex;align-items:center;gap:16px;padding:13px 20px;border-block:1px solid var(--line)}
 .track{flex:1;min-width:0}
 #play{width:40px;height:40px;border-radius:50%;background:var(--action);color:white}
 #play:hover,.primary:hover:not(:disabled){background:#16375e;color:white}
 input[type=range]{display:block;width:100%;margin:0;height:22px}
 #time{accent-color:var(--action)}
-#phases{gap:0}
-#phases button{border:0;border-radius:0;min-height:24px;padding:0 2px;color:var(--muted);font-size:.86rem;min-width:max-content;flex-shrink:1}
+#segments{display:flex;height:4px;margin:0 7px;background:#d6dfe7}
+#segments span{min-width:0;box-shadow:inset 1px 0 white}
+#segments .current{background:var(--action)}
+#phases{gap:0;margin-top:4px}
+#phases button{flex:1;border:0;border-radius:0;min-height:28px;padding:0 2px;color:var(--muted);font-size:.86rem}
+#timeline:has(#outdated:not([hidden]))>:not(#outdated){display:none}
+#outdated{grid-column:1/-1;color:#843921;font-weight:550}
 #phases button+button{border-left:1px solid var(--line)}
 #phases .current{color:var(--action);font-weight:750;background:#e8f1fb}
 #clock{font-size:.92rem;white-space:nowrap}
@@ -117,7 +127,10 @@ input[type=range]{display:block;width:100%;margin:0;height:22px}
 .alternatives .head{position:sticky;top:0;background:white}
 .line{display:grid;grid-template-columns:1.25fr 1fr .85fr .85fr 1.15fr;align-items:center;width:100%;gap:4px;font-size:.94rem;text-align:left;padding:10px 12px;border:1px solid transparent;border-bottom-color:var(--line);border-radius:0}
 .line.head{color:var(--muted);font-size:.85rem;padding-block:5px}
-.line[aria-pressed=true]{background:#edf4fd;color:#123e72;border:1px solid #89afd8;border-radius:5px}
+#list button.line[aria-pressed=true]{background:#dcecff;color:#123e72;border-color:#6490be;border-radius:5px}
+#list button.line[aria-pressed=false]:hover{background:#f4f7fa;border-color:#c7d3de}
+.line span.check{display:inline-block;width:1.25em;color:var(--action);font-weight:800;text-align:left}
+.line.head span:first-child{padding-left:1.25em}
 .line span:last-child{text-align:right}
 .miss{color:#914909}
 #auto{color:var(--action)}
@@ -132,7 +145,7 @@ small{font-weight:400}
 #directions button:last-child{border-radius:0 6px 6px 0}
 #directions button[aria-pressed=true]{background:#e1f5f0;border-color:var(--teal);color:#006459}
 .primary,#run{background:var(--action);color:white;border:0}
-.primary:not(:where(#planTools *)){margin-top:10px;min-height:42px;font-size:1rem}
+.primary:not(:where(#planTools *, .searchActions *)){margin-top:10px;min-height:42px;font-size:1rem}
 #setup,#hardware{margin-top:18px;border-top:1px solid var(--line);padding-top:15px}
 #facts p,#summary,#report:not(:empty),#queue{margin-block:10px;overflow-wrap:anywhere}
 #rounds{width:74px}
@@ -141,7 +154,10 @@ small{font-weight:400}
 #running{position:sticky;top:0;z-index:5}
 #running strong{margin-right:auto}
 #stop{background:#ad3030;color:white}
-#tabs{display:none}
+#tabs{display:flex;border-bottom:1px solid var(--line)}
+#tabs button{flex:1;border:0;border-radius:0;padding:10px 5px}
+#tabs [aria-pressed=true]{box-shadow:inset 0 -3px var(--action);color:var(--action)}
+body.live:not(.point) #tabs{display:none}
 #roi input{display:block;width:100%;min-height:35px}
 #roi label{display:block;margin-top:10px}
 #queue button:first-child{flex:1}
@@ -150,10 +166,6 @@ small{font-weight:400}
 body.point #goalPanel,body.point .results,body.point #diagram{display:none}
 body.point #custom{opacity:.6}
 body.lab header{position:sticky;top:0;background:white;z-index:3}
-body.lab #tabs{display:flex;border-bottom:1px solid var(--line)}
-body.lab #tabs button{flex:1;border:0;border-radius:0;padding:10px 5px}
-body.lab #tabs [aria-pressed=true]{box-shadow:inset 0 -3px var(--action);color:var(--action)}
-body.lab #tabs button:disabled{opacity:.52}
 body.point aside{display:block}
 body.point .legend #ringKey:before{background:#ba2367}
 body.point .legend span:first-child:before{background:#214c83}
@@ -208,15 +220,12 @@ body.review #past{margin-top:9px;padding-top:9px}
 @media(min-width:891px){
   main{grid-template-columns:minmax(0,1fr) clamp(356px,29vw,440px);max-width:none}
   #twin{width:auto;padding-inline:12px}
-  #twinName{max-width:20ch;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   body:not(.point) #inspect:has(#timeline[hidden]) .results{display:none}
   body:not(.point) #inspect:has(#timeline[hidden]) #stage{height:calc(100dvh - 104px)}
-  body.lab #tabs:has(#experiment[hidden]){display:none}
-  body.lab:not(.point) #inspect:has(#experiment[hidden]):has(#timeline[hidden]) #stage{height:calc(100dvh - 62px)}
   body:not(.point) #stage{height:clamp(330px,calc(100dvh - 430px),62dvh)}
   body:not(.point) aside{position:sticky;top:62px;align-self:start;max-height:calc(100dvh - 62px);overflow:auto}
-  body.lab #tabs{justify-content:center;gap:12px}
-  body.lab #tabs button{flex:0 1 180px}
+  #tabs{justify-content:center;gap:12px}
+  #tabs button{flex:0 1 180px}
   #timeline{padding-block:9px}
   .results{padding:12px 20px}
   #list.alternatives{max-height:clamp(166px,calc(38dvh - 146px),340px)}
@@ -226,8 +235,6 @@ body.review #past{margin-top:9px;padding-top:9px}
   #cylinderPanel .searchActions{display:none}
   body.point main{grid-template-columns:minmax(0,1fr) 395px}
   body.point #stage{height:calc(100vh - 190px)}
-  body.lab:not(.point) #adjust{display:none}
-  body.lab:not(.point):not(.cylinderEdit) #compare{box-shadow:inset 0 -3px var(--action);color:var(--action)}
 }
 @media(min-width:891px) and (max-height:825px){
   body:not(.point) aside{padding-block:12px}
@@ -249,10 +256,7 @@ body.review #past{margin-top:9px;padding-top:9px}
 @media(max-width:1100px){#diagram{width:26%}}
 @media(max-width:460px){#diagram{width:28%;left:1%}#targetLabel{font-size:.75rem}}
 @media(max-width:890px){
-  #twinName{display:none}
-  #tabs{display:flex;border-bottom:1px solid var(--line)}
-  #tabs button{flex:1;border:0;border-bottom:3px solid transparent;border-radius:0;padding-block:10px}
-  #tabs button[aria-pressed=true]{color:var(--action);border-color:var(--action)}
+  #twinName{max-width:12ch}
   body:not(.adjust) aside,.adjust .results{display:none}
   body.live aside{display:block}
   .adjust.live .results{display:block}
@@ -265,7 +269,7 @@ body.review #past{margin-top:9px;padding-top:9px}
   #cylinderPanel .fields{margin:6px 0}
   .cylinderEdit #stage{height:clamp(220px,34vh,420px)}
   .cylinderEdit #timeline{display:none}
-  #cylinderPanel .row button{min-height:28px;padding:3px 9px}
+  #cylinderPanel .row button{padding:4px 9px}
   #editor{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px}
   #editor>*{grid-column:1/-1}
   #editor>.row:first-child,#position,#editor>.ends:nth-child(3){grid-column:1}
@@ -313,7 +317,7 @@ body.review #past{margin-top:9px;padding-top:9px}
   #phases button{font-size:.78rem}
   #timeline{display:grid;grid-template-columns:40px 1fr auto}
   .track{display:contents}
-  #time{grid-column:2;grid-row:1}
+  .scrubber{grid-column:2;grid-row:1}
   #clock{grid-column:3;grid-row:1}
   #phases{grid-column:1/-1}
   #directions button{font-size:.84rem}
@@ -321,6 +325,9 @@ body.review #past{margin-top:9px;padding-top:9px}
   button,select{padding:7px}
 }
 @media(max-width:385px){
+  #twin{padding-inline:6px}
+  #twinName{max-width:7ch}
+  header>svg{display:none}
   #tabs button{font-size:.83rem}
   header{padding-inline:9px}
   h1{font-size:1rem}

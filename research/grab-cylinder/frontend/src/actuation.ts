@@ -1,14 +1,21 @@
+import { $ } from "./dom"
 // Each row is one motor. Only knot values are sent to the planner.
-export function profileEditor({pause,seek,apply}){
-  const $=id=>document.getElementById(id), panel=$("forcePanel"), graph=$("forceGraph")
+type Profile = {
+  ticks:number[], values:number[][], locked:number[], release:number,
+  floor:number, peak:number, slew:number, measured?:number[][]
+}
+export function profileEditor({pause,seek,apply}:{
+  pause:()=>void, seek:(time:number)=>void, apply:(values:number[][])=>void
+}){
+  const panel=$("forcePanel"), graph=$("forceGraph")
   const colors=["#175a9d","#087c72","#ab5120","#7253ac","#b43861","#347044"]
-  let p,values,history,drag,clock=0,width,height,cursor,labels,lines,dots
+  let p:Profile,values:number[][],history:number[][][],drag,clock=0,width,height,cursor,labels,lines,dots
   const left=67,top=26
   const X=t=>left+(width-left-13)*t/p.ticks.at(-1)
   const Y=(i,v)=>top+(i+1)*height-10-(height-20)*(v-p.floor)/(p.peak-p.floor)
-  function svg(tag,attrs,text){
+  function svg(tag,attrs,text?){
     const el=document.createElementNS("http://www.w3.org/2000/svg",tag)
-    Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v))
+    Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)))
     if(text!=null)el.textContent=text
     graph.append(el)
     return el

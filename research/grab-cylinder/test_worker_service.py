@@ -4,14 +4,130 @@ from hashlib import sha256
 import json
 import os
 import socket
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
+
+import goals
 import twin_compute
 import worker_service
 
 
 class WorkerServiceTest(unittest.TestCase):
+    @patch.dict(os.environ, SPIROB_BATCH_SIZE="2")
+    def test_two_devices_keep_scoring_order_and_tail(self):
+        from plant import Arm
+
+        for slow, diverged in [(False, False), (True, False), (True, True)]:
+            with self.subTest(slow=slow, diverged=diverged):
+                order, local, other = [], [], []
+                arm = Mock(device="cuda:0", validate=Arm.validate)
+                helper = Mock()
+
+                def predict(inputs, stride, log=local):
+                    self.assertEqual(stride, 4)
+                    ids = [int(f[0, 0]) for f in inputs]
+                    log.append(ids)
+                    return [(idx, 0) for idx in ids]
+
+                def submit(method, inputs, stride):
+                    self.assertEqual(method, arm.predict_many)
+                    pending = Mock()
+                    pending.done.return_value = not slow
+                    pending.result.return_value = predict(inputs, stride, other)
+                    if diverged:
+                        pending.result.side_effect = FloatingPointError()
+                    return pending
+
+                arm.predict_many.side_effect = predict
+                helper.submit.side_effect = submit
+
+                def score(i, sim=None):
+                    order.append(i)
+                    return -i if sim is None else sim
+
+                def commands(i):
+                    return np.full((4, 6), -1 if i == 2 else i)
+
+                token = goals.batch_helper.set(helper)
+                try:
+                    with patch("goals.observe_trace", side_effect=lambda a, f, s, p, n: p):
+                        actual = list(goals.predict_map(None, arm, range(9), commands, score, 4))
+                finally:
+                    goals.batch_helper.reset(token)
+                self.assertEqual(order, list(range(9)))
+                self.assertEqual(other, [[3], [8]] if slow else [[3], [6, 7]])
+                self.assertEqual(local, [[0, 1], [4, 5], [6, 7]] if slow else [[0, 1], [4, 5], [8]])
+                failed = [2, 3, 8] if diverged else [2]
+                self.assertEqual(actual, [-i if i in failed else i for i in range(9)])
+
+    @patch("twin_compute.fingerprints", return_value={})
+    @patch("preview.fits", return_value=[])
+    @patch("twin_compute._helper_pool")
+    def test_gpu_selection_is_per_request(self, pool, *_):
+        job = dict(shared={}, fits=[], request={}, gpu_count="2")
+        with (
+            patch.dict(os.environ, SPIROB_HELPER_GPU="GPU-0"),
+            patch("twin_compute.simulate", side_effect=lambda **kw: goals.batch_helper.get()),
+        ):
+            self.assertIs(twin_compute.worker(job, None), pool.return_value)
+            self.assertIsNone(goals.batch_helper.get())
+            self.assertIsNone(twin_compute.worker(dict(job, gpu_count="1"), None))
+            with self.assertRaisesRegex(ValueError, "SPIROB_PLANNER_GPUS"):
+                twin_compute.worker(dict(job, gpu_count="0"), None)
+            del os.environ["SPIROB_HELPER_GPU"]
+            self.assertIsNone(twin_compute.worker(job, None))
+            pool.assert_called_once()
+
+    def test_twin_discovery_and_gpu_selection(self):
+        shell = """
+        flock() { :; }
+        docker() {
+            case "$1" in
+                ps) printf '%s\\n' $TWINS ;;
+                inspect)
+                    [ "$2" != --type ] || return 1
+                    [ "$4" = unrelated ] || echo /repo/numeric-rigidlink ;;
+                run) printf '%s\\n' "$@" >&2 ;;
+            esac
+        }
+        """ + twin_compute.command("", "").replace(
+            "nvidia-smi --query-gpu=uuid --format=csv,noheader", 'printf "%s" "$GPUS"'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            def launch(twins, ids):
+                return subprocess.run(
+                    ["sh", "-c", shell], text=True, capture_output=True,
+                    env=dict(os.environ, XDG_RUNTIME_DIR=tmp, GPUS=ids, TWINS=twins),
+                )
+
+            for twins, error in [("", "No running"), ("unrelated", "No running"),
+                                 ("first second", "Multiple SpiRob")]:
+                result = launch(twins, "GPU-A")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertNotIn("--volumes-from", result.stderr)
+
+            for ids, devices, primary, helper in [
+                ("GPU-A", "device=GPU-A", "GPU-A", ""),
+                ("GPU-A\nGPU-B", '"device=GPU-A,GPU-B"', "GPU-B", "GPU-A"),
+                ("", None, None, None),
+            ]:
+                result = launch("unrelated custom-id", ids)
+                if not ids:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("No NVIDIA GPU", result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = result.stderr.splitlines()
+                self.assertEqual(args[args.index("--volumes-from") + 1], "custom-id:ro")
+                self.assertEqual(args[args.index("--gpus") + 1], devices)
+                self.assertIn("CUDA_VISIBLE_DEVICES=" + primary, args)
+                self.assertIn("SPIROB_HELPER_GPU=" + helper, args)
+
     def test_reuse_across_probe_error_and_goals(self):
         listener = Mock()
         clients = []

@@ -219,6 +219,24 @@ class PlannerTest(unittest.TestCase):
             compare.assert_called_once()
         self.ui.collect.assert_not_called()
 
+    def test_progress_counts_rejected_routes_and_clears_on_failure(self):
+        p = self.planner
+        scene = p.refresh()
+        data = dict(revision=scene["revision"], speed=1, rounds=1, goals=[])
+        seen = []
+
+        def results(*args):
+            for _ in range(2):
+                seen.append(p.dispatch("/progress", {})["message"])
+                yield "missed"
+
+        with patch("preview.preload"), patch("preview.routes", return_value=[1, 2]), \
+                patch("preview.predict_map", results):
+            with self.assertRaisesRegex(ValueError, "No plan retained"):
+                p.dispatch("/plan", data)
+        self.assertEqual(seen, ["Simulating routes · 0 of 2", "Simulating routes · 1 of 2"])
+        self.assertEqual(p.dispatch("/progress", {})["message"], "")
+
     def test_distinct_holds_have_no_fixed_row_count(self):
         def row(x, via=False):
             return (100, np.full((20, 3), x), dict(

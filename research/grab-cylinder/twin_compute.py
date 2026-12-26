@@ -1,8 +1,10 @@
 """Run only simulation requests locally or on a persistent SSH twin worker."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from functools import lru_cache
 from hashlib import sha256
 import json
+from multiprocessing import get_context
 import os
 from pathlib import Path
 import re
@@ -62,7 +64,8 @@ def simulate(operation, cfg, geom, workers, progress, **options):
         return trajectory.search(*args, shard=shard, progress=progress)
     if operation == "discover":
         rejected = {}
-        trials = preview.discover(*args, shard=shard, rejected=rejected)
+        trials = preview.discover(*args, shard=shard, rejected=rejected, progress=progress)
+        progress(f"Returning {len(trials)} plans…")
         return dict(trials=trials, speed=cfg["speed"], rejected=rejected)
     raise ValueError("Unknown simulation request")
 
@@ -75,7 +78,26 @@ uid=$(id -u)
 name=spirob-planner-$uid
 exec 9>"${XDG_RUNTIME_DIR:-$HOME}/.spirob-planner.lock"
 flock -x 9
-viewer=$(docker inspect -f '{{.Id}}' digital-twin-twin-1)
+# Planner workers inherit the image's Compose labels. SSH may use zsh.
+candidates=$(docker ps --no-trunc --filter status=running --filter label=com.docker.compose.service=twin \
+    --format '{{if not (.Label "spirob.planner.owner")}}{{.ID}}{{end}}')
+viewer=
+while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    mounts=$(docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$id")
+    printf '%s\n' "$mounts" | grep -Fxq /repo/numeric-rigidlink || continue
+    if [ -n "$viewer" ]; then
+        echo "Multiple SpiRob twins running. Leave one Compose twin service running on this host." >&2
+        exit 1
+    fi
+    viewer=$id
+done <<EOF
+$candidates
+EOF
+if [ -z "$viewer" ]; then
+    echo "No running SpiRob twin found. Start the Compose twin service on this host." >&2
+    exit 1
+fi
 image=$(docker inspect -f '{{.Image}}' "$viewer")
 if docker inspect --type container "$name" >/dev/null 2>&1; then
     owner=$(docker inspect -f '{{index .Config.Labels "spirob.planner.owner"}}' "$name")
@@ -89,10 +111,28 @@ if docker inspect --type container "$name" >/dev/null 2>&1; then
     fi
 fi
 if ! docker inspect --type container "$name" >/dev/null 2>&1; then
+    # Keep kole's second GPU primary. Match Docker and CUDA by UUID.
+    gpus=$(nvidia-smi --query-gpu=uuid --format=csv,noheader)
+    first=$(printf '%s\n' "$gpus" | awk '/^GPU-/ && ++n == 1')
+    second=$(printf '%s\n' "$gpus" | awk '/^GPU-/ && ++n == 2')
+    if [ -z "$first" ]; then
+        echo "No NVIDIA GPU detected on the twin host." >&2
+        exit 1
+    fi
+    if [ -n "$second" ]; then
+        devices="\"device=$first,$second\""
+        primary=$second
+        helper=$first
+    else
+        devices="device=$first"
+        primary=$first
+        helper=
+    fi
     docker run --rm -d --name "$name" --network none --read-only --cap-drop ALL \
       --label "spirob.planner.owner=$uid" --label "spirob.planner.version=${viewer}:$version" \
       --user "$uid:$(id -g)" --tmpfs /tmp:exec,size=512m -e HOME=/tmp \
-      --gpus device=1 -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 \
+      --gpus "$devices" -e CUDA_VISIBLE_DEVICES="$primary" -e SPIROB_HELPER_GPU="$helper" \
+      -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 \
       -e PLANNER_VERSION="$version" --volumes-from "${viewer}:ro" \
       --entrypoint python "$image" -Bu -c "$service" serve >/dev/null
 fi
@@ -133,7 +173,8 @@ def remote(host, request=None, progress=lambda message: None):
     bundle = json.dumps(dict(files=files, shared=shared), sort_keys=True)
     payload = json.dumps(
         dict(shared=shared, fits=fits, request=request,
-             batch_size=os.environ.get("SPIROB_BATCH_SIZE")), allow_nan=False
+             batch_size=os.environ.get("SPIROB_BATCH_SIZE"),
+             gpu_count=os.environ.get("SPIROB_PLANNER_GPUS", "2")), allow_nan=False
     )
     ssh = [
         "ssh",
@@ -237,6 +278,7 @@ def distributed(hosts, operation, cfg, geom, workers, progress, goal):
         progress(f"Retrying {labels[i]}'s routes on {owners[i]}…")
         completed[i] = run(i, hosts[backup])
 
+    progress(f"Combining results from {count} machines…")
     choices = []
     shards = []
     for i in range(count):
@@ -325,10 +367,24 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
             geom={k: geom[k] for k in ("axis", "center_mm", "r20_balls_mm") if k in geom},
             **options,
         )
-        progress(f"Starting simulation on {host}…")
+        progress(f"Connecting to {host} · Waiting for the twin…")
         result = remote(host, request, progress)
     result["compute"] = host or "Local"
     return result
+
+
+def _pin_helper():
+    # This initializer must run before the spawned process imports plant.
+    os.environ["CUDA_VISIBLE_DEVICES"] = os.environ.pop("SPIROB_HELPER_GPU")
+    import warp as wp
+
+    wp.config.enable_backward = False
+
+
+@lru_cache(maxsize=1)
+def _helper_pool():
+    # Forking would inherit the parent CUDA context and capture stream.
+    return ProcessPoolExecutor(1, mp_context=get_context("spawn"), initializer=_pin_helper)
 
 
 def warmup():
@@ -344,6 +400,8 @@ def warmup():
 
 
 def worker(job, progress):
+    if progress:
+        progress("Verifying solver and material files…")
     for name, digest in fingerprints().items():
         if job["shared"][name] != digest:
             raise ValueError(f"Twin version mismatch in {name}")
@@ -357,9 +415,18 @@ def worker(job, progress):
         plant.parameters(fit)
     if job["request"] is None:
         return dict(fits=job["fits"])
-    # One host thread captures the graph. Candidate articulations run together on GPU.
+    import goals
+
+    count = job.get("gpu_count", "2")
+    if count not in ("1", "2"):
+        raise ValueError("Set SPIROB_PLANNER_GPUS to 1 or 2.")
     if job.get("batch_size") is None:
         os.environ.pop("SPIROB_BATCH_SIZE", None)
     else:
         os.environ["SPIROB_BATCH_SIZE"] = job["batch_size"]
-    return simulate(**dict(job["request"], workers=1), progress=progress)
+    helper = _helper_pool() if count == "2" and os.getenv("SPIROB_HELPER_GPU") else None
+    token = goals.batch_helper.set(helper)
+    try:
+        return simulate(**dict(job["request"], workers=1), progress=progress)
+    finally:
+        goals.batch_helper.reset(token)

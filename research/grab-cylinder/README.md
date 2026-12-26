@@ -6,13 +6,25 @@ supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-
 provides the fitted material law. The [physical experiment guide](RIG.md)
 connects the workstation planner to the [Pi controller](../../control_core/README.md),
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
-The planner uses the local Three.js dependency from [Motion Board](../../motion-board/README.md).
+The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
 ## Interactive simulation
 
-From the repository root install the viewer dependency once if needed
-with `npm ci --prefix motion-board`, then run
-`.venv/bin/python research/grab-cylinder/collect_rig.py --gui`.
+Build the frontend on the laptop from the repository root with Node 22.12+
+and start the Python server.
+
+```sh
+npm ci --prefix research/grab-cylinder/frontend
+npm run build --prefix research/grab-cylinder/frontend
+.venv/bin/python research/grab-cylinder/collect_rig.py --gui
+```
+
+Restart any server launched before the frontend migration. For UI development,
+run `npm run dev --prefix research/grab-cylinder/frontend` in a second terminal
+and reload the Python server URL after each rebuild. The server serves the
+compiled files from `frontend/dist` alongside the experiment API.
+Use `npm run build` in `frontend/` to type-check before shipping changes.
+
 Open http://127.0.0.1:17682/ on the same laptop. No motors or recordings
 are enabled. This mode uses live mocap from spirob for the cylinder and base.
 With an empty cylinder profile it recognizes the R20 marker triangle on
@@ -40,8 +52,14 @@ distinct hold postures across their results. If a machine fails, a successful
 participant retries its share. The slowest machine can dominate elapsed time.
 
 [The launcher](twin_compute.py) requires noninteractive SSH with a known
-host key, `flock`, Docker access, GPU 1 and the deployed `digital-twin-twin-1`
-container. **Test** or the first simulation starts one [persistent worker](worker_service.py)
+host key, `flock`, Docker GPU access and `nvidia-smi`. It discovers one running
+Compose service labeled `com.docker.compose.service=twin` with a
+`/repo/numeric-rigidlink` mount. Project and container names can vary.
+If multiple twins match, the launcher stops before choosing an image or mounts.
+A single GPU runs the whole search. With two
+or more GPUs, the worker uses the second GPU reported by `nvidia-smi` as
+primary and the first as helper. Both are selected by UUID.
+**Test** or the first simulation starts one [persistent worker](worker_service.py)
 per SSH account. After the first successful test it warms up Warp while
 you set the goal. An immediate plan may still wait for compilation.
 
@@ -67,7 +85,7 @@ custom parameters and switch position across reloads.
 
 If startup or **Refresh** cannot read the base and cylinder, the planner
 switches to **Offline** automatically. Check **Setup & tracking** for the
-reason. Turn **Offline** off to retry mocap. Automatic fallback retries
+reason. Click **Refresh** or turn **Offline** off to retry mocap. Automatic fallback retries
 on reload too. Experiment checks and runs never substitute simulated data.
 
 - Set the center in mm relative to the arm base in the twin frame. Z is up.
@@ -149,7 +167,7 @@ not estimate the physical arm's current plasticity or certify a grasp.
 
 ### Six-tendon optimization and feedback
 
-Choose **Offline**, **R20 example**, **Deployed VFP** and **Find alternatives**.
+Choose **Offline**, set the cylinder geometry, select **Deployed VFP** and press **Find alternatives**.
 Select a row in **Compare plans** and press **Optimize**. This refines that
 row's six feedforward tendon commands. Physical playback uses force PID.
 The other rows stay available. **Kept targets** means the original motor
@@ -160,10 +178,9 @@ targets** and **MPC** at the same time on the scrubber. Deploy uses the
 refined nominal sequence. The simulated MPC corrections depend on the
 simulated disturbances and are never sent to the arm.
 
-The R20 example is synthetic. Its center is (63.4, 19.5, −72.2) mm, with
+To reproduce the inclined R20 example, use center (63.4, 19.5, −72.2) mm,
 azimuth 152°, elevation 14°, length 180 mm, radius 20 mm, side pair 29.5 mm
-from the mount and tip marker 8 mm past the face. **Restore** returns to
-the previous cylinder. The selector lists fits
+from the mount and tip marker 8 mm past the face. The selector lists fits
 installed locally. Deployed VFP is the reference on Kole. The L2 profile
 was calibrated on small bends and extrapolates during a wrap. Changing the
 model discards the old plans. **Same targets** shows how the selected
@@ -469,9 +486,10 @@ adds one writable output directory to a separate offline container.
 
 ```sh
 mkdir -p data/grab-cylinder
-image=$(docker inspect -f '{{.Image}}' digital-twin-twin-1)
+viewer=$(docker compose -f digital-twin/compose.yaml ps -q twin)
+image=$(docker inspect -f '{{.Image}}' "$viewer")
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  --volumes-from digital-twin-twin-1:ro \
+  --volumes-from "$viewer:ro" \
   --mount "type=bind,source=$PWD/data/grab-cylinder,target=/repo/data/grab-cylinder" \
   --entrypoint python "$image" -Bu /repo/research/grab-cylinder/collect.py
 ```

@@ -266,7 +266,8 @@ def search_failure(rejections):
     return f"No plan retained from {sum(counts.values())} paths. {details}."
 
 
-def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
+def discover(cfg, geom, requested, workers, *, shard=None, rejected=None, progress=lambda message: None):
+    progress("Preparing cylinder and arm preload…")
     target = scene(cfg, geom)
     fit = cfg.get("simulation_fit", "vfp")
     arm = preload(target, fit)
@@ -352,12 +353,15 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
         batch = batch[shard[0] :: shard[1]]
     choices = []
     reasons = Counter()
+    progress(f"Simulating routes · 0 of {len(batch)}")
     with ThreadPoolExecutor(workers) as pool:
-        for result in predict_map(pool, arm, batch, commands, simulate):
+        results = predict_map(pool, arm, batch, commands, simulate)
+        for done, result in enumerate(results, 1):
             if isinstance(result, str):
                 reasons[result] += 1
             else:
                 choices.append(result)
+            progress(f"Simulating routes · {done} of {len(batch)}")
     if rejected is not None:
         rejected.update(reasons)
     if shard:
@@ -369,7 +373,11 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
     if not choices:
         raise ValueError(search_failure(reasons))
 
+    progress(f"Comparing {len(choices)} candidate holds…")
     trials = select(choices, requested)
+    total = 2 * len(trials)
+    done = 0
+    progress(f"Checking friction ±1% · 0 of {total}")
     with ThreadPoolExecutor(workers) as pool:
         for percent in (-1, 1):
             variant = replace(target, friction=target.friction * (1 + percent / 100))
@@ -385,6 +393,8 @@ def discover(cfg, geom, requested, workers, *, shard=None, rejected=None):
                 trial["prediction"].setdefault("friction_check", {})[
                     f"{percent:+}%"
                 ] = issues
+                done += 1
+                progress(f"Checking friction ±1% · {done} of {total}")
     return trials
 
 

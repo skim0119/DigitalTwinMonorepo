@@ -26,8 +26,10 @@ research/
 !/research/grab-cylinder/
 /research/grab-cylinder/*
 !/research/grab-cylinder/twin_compute.py
-!/research/grab-cylinder/actuation.js
 !/research/grab-cylinder/point_profile.py
+!/research/grab-cylinder/frontend/
+/research/grab-cylinder/frontend/node_modules/
+/research/grab-cylinder/frontend/dist/
 
 *.txt
 !/control_core/CMakeLists.txt

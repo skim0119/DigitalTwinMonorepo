@@ -5,6 +5,7 @@ then finishes at the next hold. Scheduling a whole batch ahead of playback
 allows the preceding release to account for the following goal.
 """
 
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 import os
 
@@ -106,13 +107,10 @@ def observe_trace(arm, f, stride, p, n):
     )
 
 
-def predict_map(pool, arm, items, commands, score, stride=1):
-    """Evaluate independent branches in input order. One thread owns CUDA."""
-    width = int(os.environ.get("SPIROB_BATCH_SIZE", "16"))
-    if not str(arm.device).startswith("cuda") or width <= 1:
-        yield from pool.map(score, items)
-        return
-    items = list(items)
+batch_helper = ContextVar("batch_helper", default=None)
+
+
+def _groups(items, width, arm, commands, stride):
     for start in range(0, len(items), width):
         group = items[start:start + width]
         valid = {}
@@ -122,13 +120,55 @@ def predict_map(pool, arm, items, commands, score, stride=1):
             except (ValueError, RuntimeError, FloatingPointError):
                 # Preserve the serial evaluator's rejection reason.
                 continue
+        yield group, valid
+
+
+def _predict_groups(groups, arm, stride):
+    """Run whole batches on separate GPUs. Only transfer host arrays."""
+    helper = batch_helper.get()
+
+    def primary(batch):
         try:
-            predictions = iter(arm.predict_many(list(valid.values()), stride))
+            return arm.predict_many(list(batch[1].values()), stride)
         except FloatingPointError:
+            return None
+
+    for first in groups:
+        second = next(groups, None) if helper is not None else None
+        if second is None:
+            yield first, primary(first)
+            continue
+
+        pending = helper.submit(arm.predict_many, list(second[1].values()), stride)
+        yield first, primary(first)
+        # The viewer shares the other GPU. If it is still busy, do another
+        # batch locally, holding at most one extra batch for ordered scoring.
+        third = None if pending.done() else next(groups, None)
+        if third is not None:
+            extra = primary(third)
+        try:
+            result = pending.result()
+        except FloatingPointError:
+            result = None
+        yield second, result
+        if third is not None:
+            yield third, extra
+
+
+def predict_map(pool, arm, items, commands, score, stride=1):
+    """Keep scoring, tie breaking and optimizer updates in input order."""
+    width = int(os.environ.get("SPIROB_BATCH_SIZE", "16"))
+    if not str(arm.device).startswith("cuda") or width <= 1:
+        yield from pool.map(score, items)
+        return
+    groups = _groups(list(items), width, arm, commands, stride)
+    for (group, valid), results in _predict_groups(groups, arm, stride):
+        if results is None:
             # Isolate divergent trajectories so one failure cannot reject its peers.
             for item in group:
                 yield score(item)
             continue
+        predictions = iter(results)
         for i, item in enumerate(group):
             if i not in valid:
                 yield score(item)

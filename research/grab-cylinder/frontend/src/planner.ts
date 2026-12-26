@@ -1,11 +1,13 @@
 import * as T from "three"
-import {OrbitControls} from "/orbit.js"
+import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js"
 
-const $ = id => document.getElementById(id)
+import { $ } from "./dom"
+import { renderPlans, usePlans } from "./Plans"
 const V = (...coords) => new T.Vector3(...coords)
 const buttons = id => [...$(id).querySelectorAll("button")]
 const signed = n => (n > 0 ? "+" : "") + Math.round(n)
-const status = (id, msg) => {
+const errorMessage = (err:unknown) => err instanceof Error ? err.message : String(err)
+const status = (id:string, msg:string) => {
   $(id).textContent = msg
   $(id).hidden = !msg
 }
@@ -50,7 +52,7 @@ function rod(r1,r2,h,color,parent=model){
 }
 const up=V(0,1,0)
 function build(keepView=false){
-  model.traverse(o=>{o.geometry?.dispose(); o.material?.dispose()})
+  model.traverse(o=>{if(o instanceof T.Mesh || o instanceof T.Line){o.geometry.dispose(); o.material.dispose()}})
   model.clear()
   center = V(...state.geom.center_mm)
   axis = V(...state.geom.axis)
@@ -66,7 +68,7 @@ function build(keepView=false){
   if(state.side != null){band(-h,state.side+20);band(h-10,h)}
   $("avoid").hidden=state.side==null
   for (const point of state.markers || []) {
-    mesh(new T.SphereGeometry(6,24,16),0x667482).position.set(...point)
+    mesh(new T.SphereGeometry(6,24,16),0x667482).position.fromArray(point)
   }
   const mount=rod(24,24,6,0x334961)
   mount.rotation.x=Math.PI/2
@@ -134,7 +136,7 @@ function updateGoal(){
   const [d,z,angle]=currentGoal()
   $("diagram").hidden=false
   const x=80+142*z/state.length
-  $("point").setAttribute("cx",x)
+  $("point").setAttribute("cx",String(x))
   $("targetLabel").textContent=signed(z)+" mm · "+angle+"°"
   const tilt=angle*Math.PI/180, cos=Math.cos(tilt), sin=Math.sin(tilt)
   const scale=Math.min(22,x-3,157-x)
@@ -145,7 +147,7 @@ function updateGoal(){
   $("ends").setAttribute("d",state.side==null?"":`M9 26H${side}V58H9ZM${tipEdge} 26H151V58H${tipEdge}Z`)
   $("pos").textContent=signed(z)+" mm"
   $("deg").textContent=angle+"°"
-  buttons("directions").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.sign===d))
+  buttons("directions").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.sign===d)))
   goal.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
   goal.clear()
   goal.position.y=z
@@ -171,6 +173,7 @@ function updateGoal(){
 
 let restart = false, replay = "nominal"
 function setPhases(){
+  $("outdated").hidden=true
   const prep=trial.prepare_ticks||0
   const bounds=[trial.start,trial.hold,trial.release,trial.stop]
   const labels=["Approach","Hold","Release"]
@@ -178,10 +181,15 @@ function setPhases(){
     bounds.splice(1,0,trial.start+prep)
     labels.unshift("Prepare")
   }
+  $("segments").replaceChildren(...labels.map((_,j)=>{
+    const segment=document.createElement("span")
+    segment.style.flex=String(bounds[j+1]-bounds[j])
+    return segment
+  }))
   $("phases").replaceChildren(...labels.map((label,j)=>{
     const b=document.createElement("button")
     b.textContent=label
-    b.style.width=(bounds[j+1]-bounds[j])/(trial.stop-trial.start)*100+"%"
+    b.title=label+" · "+((bounds[j]-trial.start)/60).toFixed(2)+" s"
     b.onclick=()=>{pause();seek((bounds[j]-trial.start)/60)}
     return b
   }))
@@ -195,7 +203,11 @@ function seek(t){
   $("clock").textContent=t.toFixed(1)+" / "+length.toFixed(1)+" s"
   const active = t<(trial.hold-trial.start)/60 ? 0 : t<(trial.release-trial.start)/60 ? 1 : 2
   const phase=trial.prepare_ticks&&t>=trial.prepare_ticks/60?active+1:active
-  buttons("phases").forEach((b,i)=>b.classList.toggle("current",i===phase))
+  buttons("phases").forEach((b,i)=>{
+    b.classList.toggle("current",i===phase)
+    b.setAttribute("aria-current",i===phase?"step":"false")
+    $("segments").children[i].classList.toggle("current",i===phase)
+  })
   const frames=trial.comparison?.[replay]?.frames||trial.frames
   const i=Math.min(frames.length-1,Math.floor(t*20))
   trial.showTip?.(i)
@@ -223,41 +235,43 @@ $("play").onclick=()=>{
   }
   requestAnimationFrame(tick)
 }
-$("time").oninput=e=>{pause();seek(+e.target.value)}
+$("time").oninput=()=>{pause();seek(+$("time").value)}
 function currentGoal(){return [sign,+$("position").value,+$("angle").value]}
-function tab(adjust,cylinder=false){
-  document.body.classList.toggle("adjust",adjust)
-  document.body.classList.toggle("cylinderEdit",cylinder)
-  $("cylinderTab").setAttribute("aria-pressed",cylinder)
-  $("adjust").setAttribute("aria-pressed",adjust)
-  $("compare").setAttribute("aria-pressed",!adjust&&!cylinder)
+type Panel = "cylinder" | "goal" | "plans"
+
+function tab(panel:Panel | "experiment"){
+  document.body.classList.toggle("adjust",panel==="goal")
+  document.body.classList.toggle("cylinderEdit",panel==="cylinder")
+  $("cylinderTab").ariaPressed=String(panel==="cylinder")
+  $("adjust").ariaPressed=String(panel==="goal")
+  $("compare").ariaPressed=String(panel==="plans")
 }
-$("cylinderTab").onclick=()=>{pause();tab(false,true)}
-$("adjust").onclick=()=>showWorkspace(true)
-$("compare").onclick=()=>showWorkspace(false)
+function navigateTo(panel:Panel){
+  if(experimentOpen)return restoreWorkspace(panel)
+  pause()
+  tab(panel)
+  if(matchMedia("(min-width:891px)").matches){
+    const target=panel==="cylinder"?"cylinderPanel":panel==="goal"?"goalPanel":"planTools"
+    $(target).scrollIntoView({block:"nearest"})
+    const control=panel==="cylinder"?controls.x.number:panel==="goal"?$("position"):
+      $("list").querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+    control?.focus({preventScroll:true})
+    control?.scrollIntoView({block:"nearest"})
+  }else $("tabs").scrollIntoView({block:"nearest"})
+}
+$("cylinderTab").onclick=()=>navigateTo("cylinder")
+$("adjust").onclick=$("nextGoal").onclick=()=>navigateTo("goal")
+$("compare").onclick=()=>navigateTo("plans")
 function setGoal([d,z,a]){
   sign=d
   $("position").value=z
   $("angle").value=a
   updateGoal()
 }
-function line(values,heading=false){
-  const el=document.createElement(heading?"div":"button")
-  el.className=heading?"line head":"line"
-  for(const val of values){
-    const span=document.createElement("span")
-    span.textContent=val
-    el.append(span)
-  }
-  $("list").append(el)
-  return el
-}
-function sensitivity(p){
-  return Object.entries(p.friction_check||{})
-    .filter(([,issues])=>issues.length)
-    .map(([delta,issues])=>"Friction "+delta+" · "+issues.join(", ")+".").join(" ")
-}
-function modelComparison(p){
+function modelComparison(p:{winding:number, model_check?:Record<string,{
+  error?:string, clear:boolean, admissible:boolean, ready:boolean, winding:number,
+  gap_max_mm?:number, turn:number, wrapped:boolean
+}>}){
   return Object.entries(p.model_check||{}).map(([fit,x])=>{
     const name=state.fits[fit]
     if(x.error)return name+" · "+x.error
@@ -271,30 +285,11 @@ function modelComparison(p){
   }).join("  /  ")
 }
 function showPlans(data,index=0){
-  tab(false)
+  $("compare").disabled=false
+  tab("plans")
   result=data
-  $("list").replaceChildren()
   $("list").classList.toggle("alternatives",!data.session)
-  line(["Plan",...(!data.session?["Side"]:[]),"Position","Angle","Wrap","Result"],true)
-  data.trials.forEach((t,i)=>{
-    const p=t.prediction
-    const turn=p.turn??p.min_turn_deg*t.goal[0]
-    const side=p.angle_deg==null?0:p.winding??Math.sign(turn)
-    const label=p.angle_deg==null?(p.min_links===1?"1 link":"No span"):p.success?"Matched":p.wrapped?"Wrap":"Partial"
-    const row=line([(i+1)+" · "+(side<0?"CW":side>0?"CCW":"—"),
-      ...(!data.session?[p.side||"—"]:[]),
-      p.axial_mm==null?"—":signed(p.axial_mm)+" mm",p.angle_deg==null?"—":Math.round(p.angle_deg)+"°",
-      Math.round(Math.abs(turn))+"°",label+(sensitivity(p)?" ⚠":"")])
-    if(t.verified||p.via_tip||t.targets_changed!=null){
-      const route=document.createElement("small")
-      const tuning=t.targets_changed?"Tuned":"Kept targets"
-      route.textContent=[p.via_tip?"Via tip":"",t.verified?"Verified":t.targets_changed!=null?tuning:""].filter(Boolean).join(" · ")
-      row.firstChild.append(document.createElement("br"),route)
-    }
-    if(sensitivity(p))row.title=sensitivity(p)
-    if(!p.wrapped)row.lastChild.className="miss"
-    row.onclick=()=>select(i)
-  })
+  renderPlans(data.trials,!!data.session,index,select)
   $("timeline").hidden=false
   $("hardware").hidden=!data.session
   $("run").disabled=true
@@ -323,8 +318,8 @@ function select(i){
     ?"VFP motion verified · "+Math.round(trial.speed*100)+"% speed"+(!p.min_links?" · No sustained hold":!p.winding?" · No sustained winding":"")
     :result.speed<.25?"Simulation only · Choose at least 25% speed":trial.nominal?"Verification expired · Optimize again":"Deploy checks this motion at the current rest"):""
   status("transfer",[readiness,change,gap,spacing,transfer&&"Same targets with "+transfer].filter(Boolean).join(" · "))
-  buttons("list").forEach((b,k)=>b.setAttribute("aria-pressed",i===k))
-  $("time").max=(trial.stop-trial.start)/60
+  usePlans.setState({selected:i})
+  $("time").max=String((trial.stop-trial.start)/60)
   setPhases()
   const g=trial.goal||[p.winding,p.axial_mm??0,p.angle_deg??90]
   setGoal(g)
@@ -338,7 +333,7 @@ function select(i){
   $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===(trial.speed??result.speed))?.value||"1"
-  seek((trial.hold-trial.start)/60+.5)
+  seek((trial.hold-trial.start)/60+Math.min(.5,(trial.release-trial.hold)/120))
   restart=true
 }
 function showReplay(run){
@@ -358,7 +353,7 @@ function showReplay(run){
     const p=(c[key]||trial).prediction
     const status=c[key]?.feasible===false?" · Failed":p.wrapped?" · Wrap":" · Partial"
     button.textContent=labels[key]+" · "+Math.round(p.turn)+"°"+status
-    button.setAttribute("aria-pressed",key===run)
+    button.setAttribute("aria-pressed",String(key===run))
   })
   $("metrics").textContent="Tracking error · Fixed "+fixed.rms_mm.toFixed(2)+" mm → MPC "+mpc.rms_mm.toFixed(2)+" mm RMS"
   const failed=mpc.decisions.filter(d=>d.no_feasible_forecast).length
@@ -438,6 +433,9 @@ function renderQueue(){
 }
 function edit(){
   if(!state)return
+  pause()
+  if(!experimentOpen)tab("goal")
+  $("outdated").hidden=!trial
   $("deploy").disabled=true
   dirty=true
   updateGoal()
@@ -460,12 +458,14 @@ $("add").onclick=()=>{goals.push(currentGoal());editing=goals.length-1;edit()}
 for (const id of ["position","angle","rounds","speed","group"])$(id).oninput=edit
 buttons("directions").forEach(b=>b.onclick=()=>{sign=+b.dataset.sign;edit()})
 function clearPlans(){
+  $("compare").disabled=!experimentOpen
+  $("outdated").hidden=true
   $("deploy").hidden=true
   pause()
   trial=result=null
   $("timeline").hidden=$("hardware").hidden=true
   $("feedback").hidden=true
-  $("list").replaceChildren()
+  renderPlans([],false,-1,select)
   status("transfer","")
   $("optimize").disabled=true
   $("plans").textContent=state?.live?"Batch prediction":"Simulated alternatives"
@@ -505,10 +505,10 @@ function saveHosts(){
   }catch{}
 }
 function addMachine(value=""){
-  const row=$("machineRow").content.firstElementChild.cloneNode(true)
+  const row=$("machineRow").content.firstElementChild.cloneNode(true) as HTMLFormElement
   const [toggle,address]=row.querySelectorAll("input")
-  const lamp=row.querySelector(".lamp"), note=row.querySelector("small")
-  const m={toggle,address,host:null,saved:value}
+  const lamp=row.querySelector<HTMLElement>(".lamp"), note=row.querySelector("small")
+  const m={toggle,address,host:null,saved:value,test:null as (initial?:boolean)=>Promise<void>}
   machines.push(m)
   function light(state,label,error=""){
     lamp.dataset.state=state
@@ -527,27 +527,27 @@ function addMachine(value=""){
     light("idle","Untested")
     updateSearchPool()
   }
-  row.querySelector("button[type=button]").onclick=()=>{
+  row.querySelector<HTMLButtonElement>("button[type=button]").onclick=()=>{
     machines.splice(machines.indexOf(m),1)
     row.remove()
     saveHosts()
     updateSearchPool()
   }
   m.test=async(initial=false)=>{
-    if(probing||busy||updating)return
+    if(probing||(!initial&&busy)||updating)return
     const host=address.value.trim().toLowerCase()
     if(machines.some(other=>other!==m&&other.address.value.trim().toLowerCase()===host)){
       light("failed","Duplicate","This machine already has a row.")
       return
     }
     probing=true
-    lock(true)
+    if(!initial)lock(true)
     $("machineList").inert=true
     light("testing","Testing")
     const button=row.querySelector("button")
     button.textContent="Testing…"
     try{
-      await api("twin",{server:host})
+      await withProgress("twin",{server:host})
       m.host=m.saved=host
       saveHosts()
       light("ready","Ready")
@@ -555,13 +555,13 @@ function addMachine(value=""){
     }catch(err){
       m.host=null
       toggle.checked=false
-      light("failed","Test failed",err.message)
+      light("failed","Test failed",errorMessage(err))
     }finally{
       button.textContent="Test"
       probing=false
       $("machineList").inert=false
       updateSearchPool()
-      lock(false)
+      if(!initial)lock(false)
     }
   }
   row.onsubmit=e=>{e.preventDefault();m.test()}
@@ -570,15 +570,15 @@ function addMachine(value=""){
 }
 local.onchange=updateSearchPool
 $("addTwin").onclick=()=>addMachine().address.focus()
-async function connectTwin(localOnly=false){
+function setupMachines(){
   const kole=addMachine("kole")
   try{
     for(const host of new Set(JSON.parse(localStorage.getItem("grasp.hosts")||"[]"))){
       if(typeof host==="string"&&host.toLowerCase()!=="kole")addMachine(host)
     }
   }catch{}
-  if(localOnly)updateSearchPool()
-  else await kole.test(true)
+  updateSearchPool()
+  return kole
 }
 function lock(on){
   busy=on
@@ -586,7 +586,7 @@ function lock(on){
   $("pointPanel").inert=$("forcePanel").inert=on
   $("twin").disabled=(on&&!probing)||updating
   if(on&&!probing)$("twinPanel").hidePopover()
-  $("refresh").disabled=on||custom
+  $("refresh").disabled=on||updating
   $("custom").disabled=on||updating||experimentOpen
   $("tabs").inert=on||updating
   $("material").disabled=on||updating||!state
@@ -603,13 +603,13 @@ async function task(message,fn){
   status("error","")
   status("waiting",message)
   try{await fn()}
-  catch(err){status("error",err.message)}
+  catch(err){status("error",errorMessage(err))}
   finally{lock(false);status("waiting","")}
 }
 function describe(s,keepView=false){
   const previous=keepView?currentGoal():null
   const fit=$("material").value
-  $("material").replaceChildren(...Object.entries(s.fits).map(([id,label])=>new Option(label,id)))
+  $("material").replaceChildren(...Object.entries(s.fits).map(([id,label])=>new Option(String(label),id)))
   $("material").hidden=s.live||Object.keys(s.fits).length<2
   if(!s.live && s.fits[fit])$("material").value=fit
   $("fitWarning").hidden=$("material").value!=="profile"
@@ -632,8 +632,8 @@ function describe(s,keepView=false){
   for(const fact of facts.filter(Boolean)){
     const p=document.createElement("p");p.textContent=fact;$("facts").append(p)
   }
-  $("position").min=s.side==null?Math.floor(-s.length/2)+1:Math.floor(s.side+20)+1
-  $("position").max=Math.ceil(s.length/2-(s.side==null?0:10))-1
+  $("position").min=String(s.side==null?Math.floor(-s.length/2)+1:Math.floor(s.side+20)+1)
+  $("position").max=String(Math.ceil(s.length/2-(s.side==null?0:10))-1)
   $("rounds").value=s.rounds
   if(![...$("speed").options].some(o=>+o.value===s.speed))$("speed").add(new Option(Math.round(s.speed*100)+"%",s.speed))
   $("speed").value=[...$("speed").options].find(o=>+o.value===s.speed).value
@@ -659,16 +659,42 @@ function describe(s,keepView=false){
     $("roi").append(label)
   }
 }
-async function withProgress(path,args){
-  let finished=false
+function showStage(message:string){
+  if($("searchStage").textContent===message)return
+  $("searchStage").textContent=message
+  const meter=$("searchMeter")
+  // Only measured counts in the twin's “N of M” messages fill the bar.
+  const counts=message.match(/ · (\d+(?:\.\d+)?) of (\d+(?:\.\d+)?)(?: s)?$/)
+  if(counts&&+counts[2]>0){
+    meter.max=+counts[2]
+    meter.value=+counts[1]
+  }else meter.removeAttribute("value")
+}
+async function withProgress(path:string,args){
+  const started=performance.now()
+  const probe=path==="twin"
+  const endpoint=path==="simulation/refine"?"simulation/progress":"progress"
+  let finished=false, polling=false
+  showStage(probe?"Connecting to "+args.server+"…":$("waiting").textContent||"Preparing simulation…")
+  $("waiting").hidden=true
+  $("elapsed").textContent="0 s"
+  $("searchProgress").hidden=false
   const timer=setInterval(async()=>{
+    $("elapsed").textContent=Math.floor((performance.now()-started)/1000)+" s"
+    if(probe||polling)return
+    polling=true
     try{
-      const {message}=await api(path==="simulation/refine"?"simulation/progress":"progress")
-      if(message&&!finished)status("waiting",message)
+      const {message}=await api(endpoint)
+      if(message&&!finished)showStage(message)
     }catch{} // The main request reports errors.
-  },650)
+    finally{polling=false}
+  },500)
   try{return await api(path,args)}
-  finally{finished=true;clearInterval(timer)}
+  finally{
+    finished=true
+    clearInterval(timer)
+    $("searchProgress").hidden=true
+  }
 }
 async function plan(auto){
   pause()
@@ -681,6 +707,7 @@ async function plan(auto){
   showPlans(data)
 }
 function refresh(){
+  if(custom)switchSource(false)
   task("Reading mocap…",async()=>{
     clearPlans()
     state=null
@@ -698,18 +725,24 @@ function refresh(){
       // Only a missing preview snapshot can fall back. Never substitute a
       // simulated scene in Experiment, or when a measured plan fails.
       if(experimentOpen)throw err
-      switchSource(true,null,err.message||"No mocap snapshot")
+      switchSource(true,null,errorMessage(err)||"No mocap snapshot")
       return
+    }
+    // A missing snapshot should never wait on a remote GPU probe.
+    if(initialTwin){
+      status("waiting","Checking kole…")
+      await initialTwin.test(true)
+      initialTwin=null
     }
     measured=fromSnapshot(state)
     useMeasured=true
     model.visible=true
     describe(state)
     if(!state.live){
-      tab(true)
+      tab("goal")
       await plan(true)
-      tab(!hasLab)
-    }else tab(false)
+      tab(hasLab?"plans":"goal")
+    }else tab("plans")
   })
 }
 $("auto").onclick=$("customSearch").onclick=()=>task("Searching…",()=>plan(true))
@@ -764,7 +797,7 @@ const defaults={center:[37,-55,-137],yaw:-151.5,elevation:31.3,radius:20,length:
 let custom=false, measured=null, useMeasured=false, updating=false, pending=null, version=0
 let beforeExample=null,fallbackReason=""
 const storeKey="grasp-planner.custom.v1"
-let saved={}
+let saved:{on?:boolean,values?:ReturnType<typeof fromSnapshot>}={}
 try{saved=JSON.parse(localStorage.getItem(storeKey))||{}}catch{}
 function remember(values=saved.values){
   saved={on:custom&&!fallbackReason,values}
@@ -779,7 +812,7 @@ function fromSnapshot(s){
     elevation:Math.atan2(z,Math.hypot(x,y))*180/Math.PI,roll:roll*180/Math.PI,
     length:s.length,radius:s.radius,pair:s.side==null?30:s.side+s.length/2,tip:s.tip??8}
 }
-const controls={}
+const controls:Record<string,{slider:HTMLInputElement,number:HTMLInputElement}>={}
 function addFields(container,fields){
   const group=document.createElement("div")
   group.className="fields"
@@ -818,24 +851,25 @@ addFields("markerFields",[["roll","Marker roll · °",-180,180]])
 function setControls(values){
   const [x,y,z]=values.center
   for(const [key,{slider,number}] of Object.entries(controls)){
-    if(key==="pair")slider.max=number.max=468
-    slider.value=Math.round(({...values,x,y,z})[key]*10)/10
+    if(key==="pair")slider.max=number.max="468"
+    slider.value=String(Math.round(({...values,x,y,z})[key]*10)/10)
     number.value=slider.value
   }
   changeScene(!!beforeExample)
 }
 function changeScene(temporary=false){
+  tab("cylinder")
   const revision=++version
   pending=null
   clearPlans()
   status("error","")
   const {length,pair}=controls
   if(length.number.validity.valid){
-    const max=+(length.number.value-32).toFixed(1)
-    if(max<+pair.number.max && +pair.number.value>max)pair.number.value=max
-    pair.slider.max=pair.number.max=max
+    const max=+(+length.number.value-32).toFixed(1)
+    if(max<+pair.number.max && +pair.number.value>max)pair.number.value=String(max)
+    pair.slider.max=pair.number.max=String(max)
   }
-  const fields={}
+  const fields:Record<string,number>={}
   for(const [key,{number}] of Object.entries(controls)){
     if(!number.validity.valid){
       state=null
@@ -846,8 +880,8 @@ function changeScene(temporary=false){
     }
     fields[key]=+number.value
   }
-  const {x,y,z,...values}=fields
-  values.center=[x,y,z]
+  const {x,y,z,...rest}=fields
+  const values={...rest,center:[x,y,z]}
   pending={values,revision,temporary}
   if(!updating)updateScene()
 }
@@ -868,7 +902,7 @@ async function updateScene(){
       $("ringKey").textContent="Goal"
       if(!temporary)remember(values)
     }catch(err){
-      if(revision===version){state=null;status("error",err.message)}
+      if(revision===version){state=null;status("error",errorMessage(err))}
     }
   }
   updating=false
@@ -883,6 +917,8 @@ function switchSource(on,example=null,reason=""){
   history.replaceState(null,"",url)
   $("experiment").hidden=!hasLab||on
   custom=on
+  $("refresh").title=on?"Retry mocap":"Refresh mocap"
+  $("refresh").ariaLabel=$("refresh").title
   beforeExample=null
   clearPlans()
   state=null
@@ -890,7 +926,7 @@ function switchSource(on,example=null,reason=""){
   draw()
   document.body.classList.remove("live")
   $("custom").setAttribute("aria-checked",on)
-  $("custom").title=reason?"Mocap unavailable. Turn off Offline to retry.":on?"Reconnect to mocap":"Use a custom cylinder"
+  $("custom").title=reason?"Mocap unavailable. Refresh to retry.":on?"Reconnect to mocap":"Use a custom cylinder"
   $("cylinderPanel").hidden=$("cylinderTab").hidden=!on
   $("batch").hidden=$("diagram").hidden=$("setup").hidden=true
   $("material").hidden=$("fitWarning").hidden=true
@@ -901,7 +937,7 @@ function switchSource(on,example=null,reason=""){
   $("name").textContent=on?"Custom cylinder":"Motion capture"
   $("mode").textContent=on?"Simulation":"Mocap"
   $("restore").textContent=measured?"Use last mocap":"Reset"
-  tab(false,on)
+  tab(on?"cylinder":"plans")
   status("error","")
   status("waiting",on?"":"Refresh to read the cylinder from mocap.")
   lock(false)
@@ -922,20 +958,13 @@ $("restore").onclick=()=>{
   $("restore").textContent=measured?"Use last mocap":"Reset"
   setControls(original)
 }
-$("example").onclick=()=>{
-  beforeExample??=state?.custom||saved.values||defaults
-  $("restore").textContent="Restore"
-  setControls({...defaults,center:[63.4,19.5,-72.2],yaw:152,elevation:14})
-}
 const consoleMode=await api("info")
 hasLab=!!consoleMode.point
 document.body.classList.toggle("lab",hasLab)
 $("experiment").hidden=!hasLab
 let videoIds=consoleMode.cameras
 const sideName=s=>({top:"Top",bottom:"Bottom",left:"Left",right:"Right"})[s]||"Attempt"
-function showWorkspace(adjust){
-  if(busy)return
-  if(!experimentOpen)return tab(adjust)
+function restoreWorkspace(panel:Panel){
   task("Restoring the digital twin…",async()=>{
     await api("disarm")
     const prev=previewSession
@@ -962,7 +991,7 @@ function showWorkspace(adjust){
       $("name").textContent="Refresh to read mocap"
       draw()
     }
-    tab(adjust)
+    tab(panel)
     previewSession=null
   })
 }
@@ -977,8 +1006,7 @@ function enterExperiment(deploy){
   }
   previewSession={scene:state,data:result,index:result?.trials.indexOf(trial),goal:currentGoal(),
                   time:+$("time").value,speed:$("speed").value,dirty,restart,replay}
-  tab(false)
-  $("compare").setAttribute("aria-pressed",false)
+  tab("experiment")
   pointPanel(true)
   $("pointSpeed").value=String(Math.max(.25,+previewSession.speed))
   if(deploy)deploySelected()
@@ -986,6 +1014,7 @@ function enterExperiment(deploy){
 }
 function pointPanel(on){
   experimentOpen=on
+  $("compare").disabled=!on&&!previewSession?.data
   $("experiment").setAttribute("aria-pressed",on)
   document.body.classList.remove("review")
   document.body.classList.toggle("point",on)
@@ -1005,7 +1034,7 @@ function pointPanel(on){
   }
 }
 function updateVideo(){
-  $("videoSwitch").setAttribute("aria-checked",videoIds.length>0)
+  $("videoSwitch").setAttribute("aria-checked",String(videoIds.length>0))
   $("videoState").textContent=videoIds.length?"On":"Off"
   $("devices").textContent="Mocap · Tendons · Auxiliary sensor · "+(videoIds.length?videoIds.join(", "):"No video")
 }
@@ -1081,7 +1110,7 @@ function measuredScene(s){
   build()
   if(s.rest)setPose(s.rest)
   else links.forEach(link=>link.visible=false)
-  mesh(new T.SphereGeometry(4),0xba2367,model,true).position.set(...s.geom.markers_mm.arm_tip)
+  mesh(new T.SphereGeometry(4),0xba2367,model,true).position.fromArray(s.geom.markers_mm.arm_tip)
   draw()
 }
 async function readLive(){
@@ -1113,7 +1142,7 @@ function addTrack(path,color){
     new T.LineBasicMaterial({color,transparent:true,opacity:.78}))
   model.add(line)
   const dot=mesh(new T.SphereGeometry(4.4),color,model,true)
-  return i=>{dot.visible=!!path[i];if(path[i])dot.position.set(...path[i])}
+  return i=>{dot.visible=!!path[i];if(path[i])dot.position.fromArray(path[i])}
 }
 function showTrial(data){
   result=data
@@ -1136,7 +1165,7 @@ function showTrial(data){
   const p=trial.prediction,side=sideName(trial.approach)
   $("name").textContent=side+(stopped?" · Interrupted":data.recording?" · Recorded":" · Prediction")
   $("timeline").hidden=false
-  $("time").max=(trial.stop-trial.start)/60
+  $("time").max=String((trial.stop-trial.start)/60)
   setPhases()
   // Raw mocap can end between display frames. Open on a paired tip, never in the gap.
   let frame=Math.max(0,last)
@@ -1212,7 +1241,7 @@ function deploySelected(retune=false){
 }
 $("pointSpeed").onchange=()=>{if(result?.session)deploySelected(true)}
 const params=new URLSearchParams(location.search)
-const profileEditor=(consoleMode.profiles||params.has("profile"))?(await import("/actuation.js")).profileEditor:null
+const profileEditor=(consoleMode.profiles||params.has("profile"))?(await import("./actuation")).profileEditor:null
 const forces=profileEditor?.({pause,seek,apply:values=>task("Checking revised forces in the twin…",async()=>{
   pause()
   const time=+$("time").value
@@ -1304,6 +1333,7 @@ $("custom").onclick=()=>{
   switchSource(!custom)
   if(!custom)refresh()
 }
+let initialTwin:ReturnType<typeof addMachine>|null=null
 if(params.has("profile")){
   pointPanel(true)
   await task("Opening simulated actuation profile…",async()=>{
@@ -1330,12 +1360,14 @@ if(params.has("profile")){
     $("comparison").querySelector("details").open=true
   })
 }else{
-  status("waiting","Checking kole…")
   $("custom").disabled=$("refresh").disabled=true
-  await connectTwin(params.has("custom"))
+  const kole=setupMachines()
   if(params.has("custom")){
     switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
   }
   else if(saved.on&&!hasLab)switchSource(true)
-  else refresh()
+  else {
+    initialTwin=kole
+    refresh()
+  }
 }

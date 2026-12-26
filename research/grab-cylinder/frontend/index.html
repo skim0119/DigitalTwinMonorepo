@@ -2,8 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Grasp planner · SpiRob</title>
-<link rel="stylesheet" href="/planner.css">
-<script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
+<link rel="stylesheet" href="/src/planner.css">
 </head><body class="adjust">
 <header>
   <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="16" cy="17" r="6" fill="#ec8530"/><path d="M6 2v15a10 10 0 0 0 20 0" fill="none" stroke="#214c83" stroke-width="4" stroke-linecap="round"/></svg>
@@ -61,18 +60,24 @@
     <div class="legend"><span>Arm</span><span>Cylinder</span><span id="ringKey">Goal</span><span id="avoid">Keep clear</span></div>
     <small id="fitWarning" hidden>L2 profile · Large bend outside calibration</small>
     <div id="waiting" role="status">Reading mocap…</div>
+    <div id="searchProgress" hidden>
+      <div class="row"><strong id="searchStage" role="status"></strong><span id="elapsed"></span></div>
+      <progress id="searchMeter" aria-labelledby="searchStage"></progress>
+    </div>
   </div>
   <div id="timeline" hidden>
+    <p id="outdated" role="status" hidden>Goal changed. Replan or select a previous plan to resume playback.</p>
     <button id="play" aria-label="Play motion"><svg viewBox="0 0 24 24"><path id="glyph" fill="currentColor" d="M6 4v16l13-8Z"/></svg></button>
-    <div class="track"><input id="time" type="range" min="0" step="0.01" aria-label="Motion time">
+    <div class="track"><div class="scrubber"><input id="time" type="range" min="0" step="0.01" aria-label="Motion time">
+      <div id="segments" aria-hidden="true"></div></div>
       <div id="phases"><button>Approach</button><button>Hold</button><button>Release</button></div>
     </div>
     <output id="clock"></output>
   </div>
   <nav id="tabs" aria-label="Planner workspace">
-    <button id="adjust" aria-pressed="true">Adjust goal</button>
-    <button id="compare" aria-pressed="false">Compare plans</button>
     <button id="cylinderTab" hidden aria-pressed="false">Cylinder</button>
+    <button id="adjust" aria-pressed="true">Adjust goal</button>
+    <button id="compare" aria-pressed="false" disabled>Compare plans</button>
     <button id="experiment" aria-pressed="false" hidden>Experiment</button>
   </nav>
   <div class="results">
@@ -154,7 +159,7 @@
     <p id="forceLimit"></p>
   </section>
   <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
-    <div class="row"><h2>Cylinder setup</h2><button id="example">R20 example</button><button id="restore">Reset</button></div>
+    <div class="row"><h2>Cylinder setup</h2><button id="restore">Reset</button></div>
     <div id="poseFields"></div>
     <details id="markerControls">
       <summary>Marker placement <small id="usable"></small></summary>
@@ -162,7 +167,8 @@
       <p>Moving the pair changes the keep-clear band. Roll changes the marker view only.</p>
     </details>
     <div class="searchActions">
-      <button id="customSearch" class="primary">Find alternatives</button>
+      <button id="customSearch">Find alternatives</button>
+      <button id="nextGoal" class="primary">Adjust goal →</button>
     </div>
   </section>
   <div id="goalPanel">
@@ -202,5 +208,5 @@
   </div>
 </aside>
 </main>
-<script type="module" src="/planner.js"></script>
+<script type="module" src="/src/planner.ts"></script>
 </body></html>
