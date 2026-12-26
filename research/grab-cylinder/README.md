@@ -683,14 +683,24 @@ the convex envelope of the printed link rings, flat cylinder ends and one
 contact per link. The numerical normal stiffness is 20 kN/m and the example
 surface friction coefficient is 0.4. Both need physical calibration.
 The local planner defaults to CPU. Set `SPIROB_PLANNER_DEVICE=cuda:0`
-to use a compatible local GPU. On kole one host thread captures CUDA graphs
-for up to 16 independent Newton articulations at a time. Discovery, friction
+to use a compatible local GPU. On kole each GPU has its own persistent
+Python process and CUDA graphs in the same planner container. Discovery, friction
 checks, trajectory optimization and simulated MPC forecasts group candidates
 by starting state, material and cylinder. Each branch has separate joint
 positions, velocities, plastic references, friction and routing history.
 Shorter motions are trimmed before scoring. The original candidate order
 breaks ties. Sequential feedback updates still run in time order.
 
+One request can use both GPUs. The helper starts when a second batch is
+available. For long searches the primary can run two batches of 16 while
+the helper runs one alongside the viewer. For a generation of 32 candidates
+the primary takes 22 and the helper takes 10. Only host arrays cross the
+process boundary. If the helper stops, the primary retries its batch and
+finishes the request. The next request can start a fresh helper.
+
+Set `SPIROB_PLANNER_GPUS=1` on the laptop server to use only the primary
+for simulations. The default is `2`, with automatic fallback on single-GPU
+hosts. An explicit batch width disables the uneven split for short searches.
 Set `SPIROB_BATCH_SIZE=1` when launching the planner to use serial evaluation
 locally and on the SSH worker. The CPU path keeps the configured thread pool.
 No physical command or controller timing changes with batch width.
@@ -736,6 +746,11 @@ at `1da7033`, hashed without its random plan ID. For a different host, use
 `--host HOST --save --reference data/grab-cylinder/before.json` before a
 change and repeat without `--save` afterward. The benchmark never runs motors.
 
+Run `.venv/bin/python research/grab-cylinder/benchmark_worker.py --compare-gpus`
+for a warm comparison on the same container. It checks that the helper ran
+in two-GPU mode and matches both responses to the same reference. A worker
+restart during the measurements invalidates the comparison.
+
 On kole's RTX 3060 (GPU 1), the inclined R20 fixture used 144 initial
 routes, the deployed VFP fit, full speed and a clockwise 90° goal at the
 cylinder center. Wall time covers planner dispatch, SSH, simulation,
@@ -747,6 +762,20 @@ restarted laptop server's `/simulation/plan` HTTP endpoint took 58.5 s on
 the same worker. All eight returned plans were partial grasps. Their order,
 commands, predictions, preview frames and all rejection counts matched the
 reference exactly. These are individual observations on a shared machine.
+
+With both RTX 3060s visible in one container and the viewer running on
+GPU 0, warm measurements on kole were as follows.
+
+| Simulation | GPU 1 only | Both GPUs | Time saved |
+| --- | ---: | ---: | ---: |
+| Plan this goal, same 144 routes | 57.0 s | 42.6 s | 25% |
+| Optimize, selected high approach, 4 generations of 32 | 68.0 s | 56.0 s | 18% |
+
+The eight plans still matched the reference. The separate overhand trial
+matched the saved commands, frames and 190.4° predicted wrap. An equal
+16/16 split took 66.9 s for that trial. The 22/10 split accounts for the
+viewer load on this machine. These timings are single runs and exclude
+compilation. Final ranking and sequential control steps still run in order.
 
 ### Material fits and traces
 

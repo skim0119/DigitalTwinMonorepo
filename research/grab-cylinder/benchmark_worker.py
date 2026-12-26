@@ -3,8 +3,10 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from time import perf_counter
+from unittest.mock import patch
 
 from test_trajectory import fixture
 from target import ROOT
@@ -35,7 +37,14 @@ def main():
         action="store_true",
         help="Change the cylinder and winding between requests",
     )
+    parser.add_argument(
+        "--compare-gpus",
+        action="store_true",
+        help="Warm both devices, then time the same goal on one and two GPUs",
+    )
     args = parser.parse_args()
+    if args.compare_gpus and (args.save or args.interleave):
+        parser.error("--compare-gpus runs a separate comparison")
     if args.save and args.reference is None:
         args.reference = ROOT / "data/grab-cylinder/worker-reference.json"
     if args.save and args.reference.exists():
@@ -66,6 +75,32 @@ def main():
         return encoded
 
     timed("Test", lambda: planner.dispatch("/twin", dict(server=args.host)))
+    if args.compare_gpus:
+        def measure(count, label):
+            events = []
+            with (
+                patch.dict(os.environ, SPIROB_PLANNER_GPUS=count),
+                patch.object(planner, "update_progress", events.append),
+            ):
+                result = timed(label, plan)
+            if any("Loading planner on" in event for event in events):
+                raise RuntimeError("Worker restarted during comparison. Retry on a warm worker.")
+            used = [e for e in events if "Second GPU completed" in e]
+            if bool(used) != (count == "2"):
+                raise RuntimeError(f"Requested {count} GPU(s), but device use did not match")
+            if used:
+                print(used[-1], flush=True)
+            return result
+
+        warm = measure("2", "Warm-up")
+        if sha256(warm.encode()).hexdigest() != expected:
+            raise RuntimeError("Warm-up differs from reference")
+        for count in ("1", "2"):
+            result = measure(count, f"GPU count {count}")
+            if result != warm:
+                raise RuntimeError(f"GPU count {count} differs from reference")
+        print("Identical responses excluding plan UUID")
+        return
     first = timed("First goal", plan)
     if args.save:
         args.reference.parent.mkdir(parents=True, exist_ok=True)

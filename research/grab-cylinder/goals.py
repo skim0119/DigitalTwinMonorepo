@@ -5,6 +5,7 @@ then finishes at the next hold. Scheduling a whole batch ahead of playback
 allows the preceding release to account for the following goal.
 """
 
+from concurrent.futures import Executor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 import os
@@ -107,6 +108,15 @@ def observe_trace(arm, f, stride, p, n):
     )
 
 
+@dataclass
+class BatchHelper:
+    """Accounting belongs to one request, even when the GPU process is reused."""
+
+    pool: Executor
+    completed: int = 0
+    failed: bool = False
+
+
 batch_helper = ContextVar("batch_helper", default=None)
 
 
@@ -134,12 +144,18 @@ def _predict_groups(groups, arm, stride):
             return None
 
     for first in groups:
-        second = next(groups, None) if helper is not None else None
+        second = next(groups, None) if helper and not helper.failed else None
         if second is None:
             yield first, primary(first)
             continue
 
-        pending = helper.submit(arm.predict_many, list(second[1].values()), stride)
+        try:
+            pending = helper.pool.submit(arm.predict_many, list(second[1].values()), stride)
+        except (RuntimeError, OSError):
+            helper.failed = True
+            yield first, primary(first)
+            yield second, primary(second)
+            continue
         yield first, primary(first)
         # The viewer shares the other GPU. If it is still busy, do another
         # batch locally, holding at most one extra batch for ordered scoring.
@@ -150,6 +166,12 @@ def _predict_groups(groups, arm, stride):
             result = pending.result()
         except FloatingPointError:
             result = None
+        except (RuntimeError, OSError):
+            # A lost helper must not drop candidates or change their scores.
+            helper.failed = True
+            result = primary(second)
+        else:
+            helper.completed += 1
         yield second, result
         if third is not None:
             yield third, extra
@@ -161,7 +183,17 @@ def predict_map(pool, arm, items, commands, score, stride=1):
     if not str(arm.device).startswith("cuda") or width <= 1:
         yield from pool.map(score, items)
         return
-    groups = _groups(list(items), width, arm, commands, stride)
+    items = list(items)
+    helper = batch_helper.get()
+    # The viewer shares GPU 0. For large searches the primary can take a
+    # third batch while waiting. With only two batches, give it ~2/3 up front.
+    if (
+        helper and not helper.failed
+        and "SPIROB_BATCH_SIZE" not in os.environ
+        and width < len(items) <= 2 * width
+    ):
+        width = max(width, len(items) - len(items) // 3)
+    groups = _groups(items, width, arm, commands, stride)
     for (group, valid), results in _predict_groups(groups, arm, stride):
         if results is None:
             # Isolate divergent trajectories so one failure cannot reject its peers.

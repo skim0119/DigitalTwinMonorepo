@@ -424,9 +424,20 @@ def worker(job, progress):
         os.environ.pop("SPIROB_BATCH_SIZE", None)
     else:
         os.environ["SPIROB_BATCH_SIZE"] = job["batch_size"]
-    helper = _helper_pool() if count == "2" and os.getenv("SPIROB_HELPER_GPU") else None
+    helper = None
+    if count == "2" and os.getenv("SPIROB_HELPER_GPU"):
+        helper = goals.BatchHelper(_helper_pool())
     token = goals.batch_helper.set(helper)
     try:
-        return simulate(**dict(job["request"], workers=1), progress=progress)
+        result = simulate(**dict(job["request"], workers=1), progress=progress)
     finally:
         goals.batch_helper.reset(token)
+        if helper and helper.failed:
+            helper.pool.shutdown(wait=False, cancel_futures=True)
+            _helper_pool.cache_clear()
+    if progress and helper:
+        if helper.failed:
+            progress("Second GPU unavailable. Retried on the primary GPU.")
+        elif helper.completed:
+            progress(f"Second GPU completed {helper.completed} batches")
+    return result

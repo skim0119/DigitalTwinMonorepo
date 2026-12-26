@@ -17,6 +17,26 @@ import worker_service
 
 
 class WorkerServiceTest(unittest.TestCase):
+    @patch.dict(os.environ)
+    def test_short_generation_shares_less_work_with_viewer(self):
+        os.environ.pop("SPIROB_BATCH_SIZE", None)
+        arm = Mock(device="cuda:0")
+        arm.validate.side_effect = lambda item, stride: item
+        pool = Mock()
+        arm.predict_many.side_effect = lambda items, stride: [(i, 0) for i in items]
+        pending = pool.submit.return_value
+        pending.done.return_value = True
+        pending.result.return_value = [(i, 0) for i in range(22, 32)]
+        token = goals.batch_helper.set(goals.BatchHelper(pool))
+        try:
+            with patch("goals.observe_trace", side_effect=lambda a, f, s, p, n: p):
+                scores = list(goals.predict_map(None, arm, range(32), int, lambda i, sim: sim))
+        finally:
+            goals.batch_helper.reset(token)
+        arm.predict_many.assert_called_once_with(list(range(22)), 1)
+        pool.submit.assert_called_once_with(arm.predict_many, list(range(22, 32)), 1)
+        self.assertEqual(scores, list(range(32)))
+
     @patch.dict(os.environ, SPIROB_BATCH_SIZE="2")
     def test_two_devices_keep_scoring_order_and_tail(self):
         from plant import Arm
@@ -52,17 +72,70 @@ class WorkerServiceTest(unittest.TestCase):
                 def commands(i):
                     return np.full((4, 6), -1 if i == 2 else i)
 
-                token = goals.batch_helper.set(helper)
+                stats = goals.BatchHelper(helper)
+                token = goals.batch_helper.set(stats)
                 try:
                     with patch("goals.observe_trace", side_effect=lambda a, f, s, p, n: p):
                         actual = list(goals.predict_map(None, arm, range(9), commands, score, 4))
                 finally:
                     goals.batch_helper.reset(token)
                 self.assertEqual(order, list(range(9)))
+                self.assertEqual(stats.completed, 0 if diverged else 2)
+                self.assertFalse(stats.failed)
                 self.assertEqual(other, [[3], [8]] if slow else [[3], [6, 7]])
                 self.assertEqual(local, [[0, 1], [4, 5], [6, 7]] if slow else [[0, 1], [4, 5], [8]])
                 failed = [2, 3, 8] if diverged else [2]
                 self.assertEqual(actual, [-i if i in failed else i for i in range(9)])
+
+    def test_helper_failure_retries_locally_in_order(self):
+        for failure in ("submit", "result"):
+            with self.subTest(failure=failure):
+                pool, arm = Mock(), Mock()
+                if failure == "submit":
+                    pool.submit.side_effect = RuntimeError("closed pool")
+                else:
+                    pool.submit.return_value.done.return_value = False
+                    pool.submit.return_value.result.side_effect = RuntimeError("lost GPU")
+                arm.predict_many.side_effect = lambda values, stride: values
+                stats = goals.BatchHelper(pool)
+                token = goals.batch_helper.set(stats)
+                try:
+                    batches = ((i, {0: i}) for i in range(6))
+                    results = list(goals._predict_groups(batches, arm, 1))
+                finally:
+                    goals.batch_helper.reset(token)
+                self.assertTrue(stats.failed)
+                pool.submit.assert_called_once()
+                self.assertEqual([(i, row) for (i, _), row in results],
+                                 [(i, [i]) for i in range(6)])
+
+    @patch("twin_compute.fingerprints", return_value={})
+    @patch("preview.fits", return_value=[])
+    @patch("twin_compute._helper_pool")
+    def test_only_failed_helpers_are_retired(self, pool, *_):
+        job = dict(shared={}, fits=[], request={})
+        progress = Mock()
+
+        def simulate(**kw):
+            helper = goals.batch_helper.get()
+            helper.completed = 3
+            helper.failed = failed
+            return "ok"
+
+        with (
+            patch.dict(os.environ, SPIROB_HELPER_GPU="GPU-0"),
+            patch("twin_compute.simulate", side_effect=simulate),
+        ):
+            failed = False
+            self.assertEqual(twin_compute.worker(job, progress), "ok")
+            progress.assert_called_with("Second GPU completed 3 batches")
+            pool.return_value.shutdown.assert_not_called()
+            pool.cache_clear.assert_not_called()
+            failed = True
+            self.assertEqual(twin_compute.worker(job, progress), "ok")
+            pool.return_value.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+            pool.cache_clear.assert_called_once()
+            self.assertIsNone(goals.batch_helper.get())
 
     @patch("twin_compute.fingerprints", return_value={})
     @patch("preview.fits", return_value=[])
@@ -73,7 +146,7 @@ class WorkerServiceTest(unittest.TestCase):
             patch.dict(os.environ, SPIROB_HELPER_GPU="GPU-0"),
             patch("twin_compute.simulate", side_effect=lambda **kw: goals.batch_helper.get()),
         ):
-            self.assertIs(twin_compute.worker(job, None), pool.return_value)
+            self.assertIs(twin_compute.worker(job, None).pool, pool.return_value)
             self.assertIsNone(goals.batch_helper.get())
             self.assertIsNone(twin_compute.worker(dict(job, gpu_count="1"), None))
             with self.assertRaisesRegex(ValueError, "SPIROB_PLANNER_GPUS"):
