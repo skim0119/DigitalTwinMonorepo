@@ -40,6 +40,7 @@ class Planner:
         self.progress = ""
         self.point = args.live and getattr(args, "point_tip", False)
         self.video_ids = []
+        self.checked_record = None
         self.elapsed = None
         self.demo_job = None
         # The experiment and simulator have separate revisions, plans and
@@ -547,6 +548,7 @@ class Planner:
                 profiles=True,
                 recordings=self.history() if self.point else [],
                 cameras=self.video_ids,
+                recording_options=self.point,
             )
         if path == "/twin":
             return twin_compute.remote(data["server"])
@@ -631,6 +633,16 @@ class Planner:
                     self.checked = False
                     raise ValueError("XRKineScope cameras changed. Reconnect video.")
                 job["xrkinescope"] = list(self.video_ids)
+                streams = {"mocap", "controls", "auxiliary"}
+                record = data.get("record", dict.fromkeys(streams, True))
+                if (not isinstance(record, dict) or set(record) != streams
+                        or any(type(value) is not bool for value in record.values())):
+                    raise ValueError("Invalid recording settings.")
+                if path == "/run" and self.checked and record != self.checked_record:
+                    raise ValueError("Recording settings changed. Check equipment again.")
+                job["record"] = record.copy()
+                if path == "/check":
+                    self.checked_record = record.copy()
             if "clip_targets" in job["geometry"]:
                 self.ui.check_clips(job)
             if path == "/clips":

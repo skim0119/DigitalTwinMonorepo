@@ -1077,10 +1077,26 @@ function pointPanel(on){
     $("editor").hidden=$("setup").hidden=true
   }
 }
+const streamButtons=$("recordOptions").querySelectorAll<HTMLButtonElement>("[data-stream]")
+function recordingOptions(){
+  return Object.fromEntries(Array.from(streamButtons,b=>[b.dataset.stream!,b.getAttribute("aria-checked")==="true"]))
+}
+streamButtons.forEach(button=>{
+  button.disabled=!consoleMode.recording_options
+  button.onclick=()=>{
+    const on=button.getAttribute("aria-checked")!=="true"
+    button.setAttribute("aria-checked",String(on))
+    button.querySelector("b")!.textContent=on?"On":"Off"
+    $("confirmRig").hidden=true
+  }
+})
+if(!consoleMode.recording_options){
+  $("recordOptions").querySelector("small")!.textContent="Restart the planner to change sensor recording."
+}
 function updateVideo(){
   $("videoSwitch").setAttribute("aria-checked",String(videoIds.length>0))
   $("videoState").textContent=videoIds.length?"On":"Off"
-  $("devices").textContent="Mocap · Tendons · Auxiliary sensor · "+(videoIds.length?videoIds.join(", "):"No video")
+  $("devices").textContent=videoIds.join(" · ")
 }
 $("videoSwitch").onclick=()=>task("Updating video…",async()=>{
   $("startRig").disabled=true
@@ -1248,13 +1264,16 @@ async function openRun(id){
   $("comparison").hidden=false
   $("mode").textContent="Replay"
   $("pointStats").textContent=a.rms_mm==null?"No paired samples":
-    "Hold mean "+(a.hold_mm==null?"unavailable":a.hold_mm.toFixed(1)+" mm")+" · Motion RMS "+a.rms_mm.toFixed(1)+" mm · Peak "+a.peak.toFixed(2)+" kgf"
+    "Hold mean "+(a.hold_mm==null?"unavailable":a.hold_mm.toFixed(1)+" mm")+" · Motion RMS "+a.rms_mm.toFixed(1)+" mm"
+  if(a.peak!=null)$("pointStats").textContent+=" · Peak "+a.peak.toFixed(2)+" kgf"
   if(a.marker_spacing_mm!=null)$("pointStats").textContent+=" · Closest markers "+a.marker_spacing_mm.toFixed(1)+" mm"
   if(!trial.measured)$("tipDelta").textContent=a.status
   const timing=a.command_seconds==null?"":a.command_seconds.toFixed(2)+" s elapsed · "+a.plan_seconds.toFixed(2)+" s into plan"
   const counts=a.matched==null?"":a.matched+" / "+a.commands+" commands paired with mocap"
   $("runDetails").textContent=[a.status,timing,counts,a.error&&"Controller log · "+a.error,
-    a.valid+" / "+a.frames+" mocap frames",a.cameras.join(", ")||"No video",a.path].filter(Boolean).join("\n")
+    a.record?.mocap===false?"Mocap off":a.valid+" / "+a.frames+" mocap frames",
+    a.record?.controls===false&&"Tendon recording off",a.record?.auxiliary===false&&"Auxiliary recording off",
+    a.cameras.join(", ")||"No video",a.path].filter(Boolean).join("\n")
 }
 function deploySelected(retune=false){
   if(!pidReady())return
@@ -1342,7 +1361,8 @@ async function operate(){
     },350)
     let report
     try{
-      const check=await api("check",{cameras:videoIds})
+      const options={cameras:videoIds,record:recordingOptions()}
+      const check=await api("check",options)
       if(stopPending||check.status!=="checked"){
         listRuns(check.recordings)
         throw Error(stopPending?"Stopped before motion.":check.error||"Equipment check failed.")
@@ -1352,7 +1372,7 @@ async function operate(){
       $("phase").textContent="Preflight"
       seek(0)
       $("name").textContent="Twin · Predicted motion"
-      report=await api("run",{confirm:true,cameras:videoIds})
+      report=await api("run",{confirm:true,...options})
     }finally{
       clearInterval(timer)
       $("running").hidden=true

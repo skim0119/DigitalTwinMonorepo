@@ -309,6 +309,20 @@ class PointTrialTest(TestCase):
             self.p.dispatch("/run", dict(self.req, cameras=["cam"]))
         self.ui.collect.assert_not_called()
 
+    def test_recording_options_checked_before_run(self):
+        record = dict(mocap=True, controls=False, auxiliary=False)
+        req = dict(self.req, record=record)
+        with self.assertRaisesRegex(ValueError, "Invalid recording"):
+            self.p.dispatch("/check", dict(req, record=dict(record, controls="off")))
+        self.ui.collect.return_value = dict(status="checked")
+        self.p.dispatch("/check", req)
+        with self.assertRaisesRegex(ValueError, "Recording settings"):
+            self.p.dispatch("/run", self.req)
+        self.ui.collect.return_value = dict(status="complete")
+        self.p.dispatch("/run", req)
+        for call in self.ui.collect.call_args_list:
+            self.assertEqual(call.args[1]["record"], record)
+
     @patch("xrkinescope.request")
     def test_start_confirm_and_stop_only_our_own_take_on_error(self, api):
         api.side_effect = [

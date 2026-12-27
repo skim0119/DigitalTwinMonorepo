@@ -449,6 +449,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             report["video"] = recorder.stop()
         mocap.done.set()
         mocap.worker.join()
+        record = job.get("record", {})
         if playback:
             report.update(
                 commands=len(playback.log),
@@ -456,17 +457,25 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
                 final_status=playback.final_status,
                 events=playback.events,
             )
-            records(folder / "controls.jsonl", playback.log)
+            if record.get("controls", True):
+                records(folder / "controls.jsonl", playback.log)
+            elif record.get("mocap", True):
+                # Replay needs command timing even without the tendon readings.
+                records(folder / "timing.jsonl", (
+                    {key: row[key] for key in ("trial", "sample", "monotonic_ns")}
+                    for row in playback.log
+                ))
             if mode == "execute":
                 records(folder / "trials.jsonl", table(job, playback))
-        if aux:
+        if aux and record.get("auxiliary", True):
             records(
                 folder / "auxiliary.jsonl",
                 (dict(monotonic_ns=round(t * 1e9), reading=d) for t, d in aux.samples),
             )
             report["aux_rows"] = len(aux.samples)
             report["aux_missing"] = sum(d is None for _, d in aux.samples)
-        records(folder / "mocap.jsonl", mocap.frames)
+        if record.get("mocap", True):
+            records(folder / "mocap.jsonl", mocap.frames)
         if mocap.error:
             report["mocap_error"] = mocap.error
         report.update(closed_ns=time.monotonic_ns(), mocap_frames=len(mocap.frames))

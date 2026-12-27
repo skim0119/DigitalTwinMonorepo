@@ -249,6 +249,8 @@ class TestRig(unittest.TestCase):
         self.reviewed_runner(0)
         self.job["config"]["trim_preload"] = True
         for mode, frames in (("check", []), ("execute", []), ("execute", [self.job["snapshot"]])):
+            if mode == "execute":
+                self.job["record"] = dict(mocap=bool(frames), controls=False, auxiliary=False)
             with self.subTest(mode=mode, frames=len(frames)), TemporaryDirectory() as tmp:
                 ctrl = TestController()
                 ctrl.loads[0] = .06
@@ -266,6 +268,12 @@ class TestRig(unittest.TestCase):
                 self.assertEqual(ctrl.sent > 0, mode == "execute")
                 self.assertTrue(ctrl.stopped)
                 self.assertEqual(report["mocap_frames"], len(frames))
+                for name in ("controls", "auxiliary", "mocap", "timing"):
+                    expected = name != "timing" if mode == "check" else bool(frames) and name in ("mocap", "timing")
+                    self.assertEqual((Path(tmp) / (name + ".jsonl")).exists(), expected, name)
+                if frames:
+                    row = json.loads((Path(tmp) / "timing.jsonl").read_text().splitlines()[0])
+                    self.assertEqual(set(row), {"trial", "sample", "monotonic_ns"})
 
     def test_feedback_still_requires_pose_before_motion(self):
         self.reviewed_runner(0)

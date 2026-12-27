@@ -120,8 +120,14 @@
 </section>
 <aside>
   <section id="pointPanel" aria-label="Physical experiment" hidden>
-    <div class="row"><h2>Physical experiment</h2>
-      <button id="videoSwitch" role="switch" aria-checked="false" aria-label="XRKineScope">XRKineScope <b id="videoState">Off</b></button>
+    <h2>Physical experiment</h2>
+    <div id="recordOptions" role="group" aria-labelledby="recordLabel">
+      <strong id="recordLabel">Record during run</strong>
+      <button data-stream="mocap" role="switch" aria-checked="true">Mocap <b aria-hidden="true">On</b></button>
+      <button data-stream="controls" role="switch" aria-checked="true">Tendon loads <b aria-hidden="true">On</b></button>
+      <button data-stream="auxiliary" role="switch" aria-checked="true">Auxiliary sensor <b aria-hidden="true">On</b></button>
+      <button id="videoSwitch" role="switch" aria-checked="false" aria-label="XRKineScope video">XRKineScope <b id="videoState">Off</b></button>
+      <small>Run details and safety logs are always saved.</small>
     </div>
     <p id="devices"></p>
     <div id="routes" class="row">

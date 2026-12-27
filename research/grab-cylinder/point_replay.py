@@ -32,7 +32,7 @@ def recordings(data):
                     id=session,
                     side=job["trials"][0]["approach"],
                     status=summary["status"],
-                    commands=summary.get("commands", 0),
+                    commands=summary.get("commands", 0) if job.get("record", {}).get("controls", True) else 0,
                     wall_ms=summary["wall_ns"] // 1_000_000,
                 ),
                 folder,
@@ -71,13 +71,16 @@ def view(job, poses, folder=None):
             for line in f:
                 yield json.loads(line)
 
+    record = job.get("record", {})
+    controls = record.get("controls", True)
+    mocap = record.get("mocap", True)
     ctrl = [
         c
-        for c in read("controls")
+        for c in read("controls" if controls else "timing")
         if c["trial"] == tr["uuid"] and c["sample"] is not None
-    ]
+    ] if controls or mocap else []
     names = rig.required(cfg)
-    rows = [z for z in read("mocap") if names <= z["bodies"].keys()]
+    rows = [z for z in read("mocap") if names <= z["bodies"].keys()] if mocap else []
     info = json.loads((folder / "summary.json").read_text())
     data["recording"] = dict(
         session=job["session"],
@@ -87,6 +90,7 @@ def view(job, poses, folder=None):
         frames=info["mocap_frames"],
         error=info.get("error"),
         cameras=job.get("xrkinescope", []),
+        record=record,
         commands=len(ctrl),
     )
     if ctrl:
@@ -94,6 +98,8 @@ def view(job, poses, folder=None):
             command_seconds=(ctrl[-1]["monotonic_ns"] - ctrl[0]["monotonic_ns"]) * 1e-9,
             plan_seconds=(ctrl[-1]["sample"] - tr["start"]) / rig.RATE,
         )
+    if controls and ctrl:
+        data["recording"]["peak"] = float(np.max([z["measured_kgf"] for z in ctrl]))
     if len(ctrl) < 2 or len(rows) < 2:
         return data
     poses_mm = [rig.geometry(z["bodies"], cfg) for z in rows]
@@ -118,9 +124,7 @@ def view(job, poses, folder=None):
     good = np.isfinite(errors)
     held = good & (sample >= tr["hold"]) & (sample < tr["release"])
     if good.any():
-        load = np.array([z["measured_kgf"] for z in ctrl])
         data["recording"].update(
-            peak=float(load.max()),
             rms_mm=float(np.sqrt(np.mean(errors[good] ** 2))),
             hold_mm=float(errors[held].mean()) if held.any() else None,
             matched=int(good.sum()),
