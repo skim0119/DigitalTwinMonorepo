@@ -202,9 +202,8 @@ class TestRig(unittest.TestCase):
         self.runner.inspect_preload()
         self.assertFalse(self.runner.stable())
         self.assertEqual(self.ctrl.sent, 0)
-        self.ctrl.loads[2] = 0.25
-        with self.assertRaisesRegex(Halt, "Outside light preload"):
-            self.runner.inspect_preload()
+        self.ctrl.loads[:2] = [-0.01, 0.25]
+        np.testing.assert_allclose(self.runner.inspect_preload()[:2], [-0.01, 0.25])
         self.assertEqual(self.ctrl.sent, 0)
 
     def test_shifted_start_rejected(self):
@@ -491,9 +490,25 @@ class TestRig(unittest.TestCase):
         self.assertEqual(self.runner.log[0]["phase"], "preload")
         self.assertTrue(self.ctrl.stopped)
 
-    def test_trim_rejects_loaded_arm(self):
+    def test_trim_tolerates_preload_transients_and_signed_noise(self):
         self.job["config"]["trim_preload"] = True
-        self.ctrl.loads[1] = 0.32
+        self.ctrl.loads[:] = [-0.01, 0.02, 0.13, 0.21, 0.07, 0.13]
+        command = self.ctrl.command
+
+        def transient(*args, **kwargs):
+            command(*args, **kwargs)
+            if self.ctrl.sent == 12:
+                self.ctrl.loads[3] = 0.22005617330873212
+
+        self.ctrl.command = transient
+        self.assertEqual(self.runner.execute(), "complete")
+        self.assertLess(self.runner.log[0]["measured_kgf"][0], 0)
+        self.assertGreater(self.runner.log[12]["measured_kgf"][3], 0.22)
+        self.assertTrue(all(min(row["target_kgf"]) >= 0 for row in self.runner.log))
+
+    def test_trim_rejects_force_trip(self):
+        self.job["config"]["trim_preload"] = True
+        self.ctrl.loads[1] = self.job["config"]["trip_kgf"]
         with self.assertRaises(Halt):
             self.runner.execute()
         self.assertEqual(self.ctrl.sent, 0)

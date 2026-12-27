@@ -64,8 +64,8 @@ the usual setup profile. Check the estimates against the mounted geometry.
    to return. Changing ramp speed replans and replaces manual edits.
 
    **Start** automatically checks the controller and tracking after
-   confirmation. Failed checks prevent execution. Light preload is trimmed
-   within the 0.01–0.22 kgf adjustment range. The motion preflight still
+   confirmation. Failed checks prevent execution. The controller ramps
+   toward preload at up to 0.15 kgf/s for up to 5 seconds. Motion preflight
    requires 0.10 ± 0.03 kgf per tendon and stationary markers. The test uses
    0–3.50 kgf targets per tendon with no combined target cap. New point trials
    take the native measured-force trip from `max_force_kgf` in root `pins.json`.

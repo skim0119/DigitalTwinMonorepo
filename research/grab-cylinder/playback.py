@@ -191,8 +191,6 @@ class Playback:
                 continue
             status, _ = self.check(opening=True)
             loads = np.asarray(status)[:, 0]
-            if loads.max() > 0.22 or loads.min() < 0.01:
-                raise Halt("Outside light preload adjustment range")
             if (
                 len(self.stationary) < 2
                 or self.stationary[-1][0] - self.stationary[0][0] < 250_000_000
@@ -208,23 +206,22 @@ class Playback:
         raise Halt("No stable readings for preload")
 
     def trim_preload(self):
-        """Only settle a lightly loaded, stationary arm before the normal preflight."""
+        """Ramp a stationary arm to preload before the normal preflight."""
         loads = self.inspect_preload()
         if self.stable():
             return
         self.event("preload")
-        self.target = loads.copy()
+        # Preserve signed telemetry without commanding negative tension or
+        # copying a sensor reading above the configured command ceiling.
+        self.target = np.clip(loads, 0, self.cfg["target_limit_kgf"])
         end = self.clock.monotonic_ns() + 5_000_000_000
         while self.clock.monotonic_ns() < end:
             if self.wait_tick():
                 raise Halt("Preload interrupted")
-            status, _ = self.check(opening=True)
-            loads = np.asarray(status)[:, 0]
-            if loads.max() > 0.22 or loads.min() < 0.01:
-                raise Halt("Outside light preload adjustment range")
+            feedback = self.check(opening=True)
             step = min(self.cfg["slew_kgf_s"], 0.15) / rig.RATE
             delta = np.clip(rig.PRELOAD - self.target, -step, step)
-            self.tick(self.target + delta, delta * rig.RATE, None)
+            self.tick(self.target + delta, delta * rig.RATE, None, feedback=feedback)
             if np.allclose(self.target, rig.PRELOAD) and self.stable():
                 return
         raise Halt("Preload adjustment timed out")
