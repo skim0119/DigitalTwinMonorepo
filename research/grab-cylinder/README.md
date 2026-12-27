@@ -231,6 +231,27 @@ on reload too. Experiment checks and runs never substitute simulated data.
 
 ### Comparing approaches
 
+Choose **Planning algorithm** above **Plan this goal**. The default,
+**Best-first + CEM**, ranks approach primitives and refines complete
+trajectories. **Kinodynamic RRT** grows a forward tree from the same preload.
+Both use a simulated terminal posture as guidance and check the full motion
+and release. Recent runs show the algorithm and restore it on selection.
+Restart the Python server and reload after rebuilding the frontend.
+
+[RRT](rrt.py) seeds the tree with clear prefixes from eight oriented
+approaches. Five batches each sample five queries biased toward the target
+shape and a 200° signed wrap. Nearest-node distance combines link RMS,
+tip distance and winding arc length in mm. Each expansion simulates two
+tendon ramps and keeps the closer valid endpoint. Nodes retain their own
+command histories, even when they reach similar shapes. Up to eight
+finalists get an eight-second hold before release selection. A failed search
+within this budget does not establish that the goal is unreachable.
+
+To add another strategy, register its label and callable in
+[`pathway_web.ALGORITHMS`](pathway_web.py). Use `study.run` to simulate
+batches of guide-load knots and `study.release` to evaluate the selected
+path including its final hold. The browser reads the choices from `/info`.
+
 1. **Refresh** captures the placement. Select **Plan both directions** or
    set position, directed angle, winding and speed and use **Plan this goal**.
 2. [The browser planner](pathway_web.py) searches a fresh terminal posture,

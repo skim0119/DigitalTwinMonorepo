@@ -285,13 +285,15 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
   }).join("  /  ")
 }
 const recentRun=$("recentRun") as HTMLSelectElement
-function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number}[]=[]){
+const algorithm=$("algorithm") as HTMLSelectElement
+function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number,algorithm:string}[]=[]){
   $("recentRuns").hidden=false
   recentRun.replaceChildren(new Option(runs.length?"Open in simulation…":"No cached plans for this setup",""))
-  for(const {id,time,goal,speed} of runs){
+  for(const {id,time,goal,speed,algorithm} of runs){
     const stamp=new Date(time*1000).toLocaleTimeString()
     const target=goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
-    recentRun.add(new Option(stamp+" · "+target+" · "+Math.round(speed*100)+"%",id))
+    const name=algorithms[algorithm]
+    recentRun.add(new Option([stamp,name,target,Math.round(speed*100)+"%"].filter(Boolean).join(" · "),id))
   }
 }
 recentRun.onchange=()=>{
@@ -358,6 +360,10 @@ function select(i){
   else if(state.live){goals[editing]=currentGoal();renderQueue()}
   $("optimize").disabled=busy||!result.plan_id
   $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")+(result.elapsed_s?" · "+Math.round(result.elapsed_s)+" s":"")
+  if(result.algorithm){
+    algorithm.value=result.algorithm
+    $("plans").textContent=algorithms[result.algorithm]+" · "+$("plans").textContent
+  }
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===(trial.speed??result.speed))?.value||"1"
   seek((trial.hold-trial.start)/60+Math.min(.5,(trial.release-trial.hold)/120))
@@ -670,6 +676,7 @@ function describe(s,keepView=false){
   if(![...$("speed").options].some(o=>+o.value===s.speed))$("speed").add(new Option(Math.round(s.speed*100)+"%",s.speed))
   $("speed").value=[...$("speed").options].find(o=>+o.value===s.speed).value
   $("batch").hidden=!s.live
+  $("algorithmRow").hidden=s.live||!algorithm.length
   $("groupRow").hidden=!s.clips
   $("group").value="0"
   $("plan").textContent=s.live?"Plan batch":"Plan this goal"
@@ -734,6 +741,7 @@ async function plan(auto){
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
   const data=await withProgress("plan",{planner:"pathway",auto,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
+    algorithm:state.live?undefined:algorithm.value||undefined,
     group:+$("group").value,roi:[...$("roi").querySelectorAll("input")].map(el=>el.value.trim()),
     rounds:state.live?+$("rounds").value:1,speed:+$("speed").value})
   showPlans(data)
@@ -989,6 +997,8 @@ $("restore").onclick=()=>{
   setControls(original)
 }
 const consoleMode=await api("info")
+const algorithms:Record<string,string>=consoleMode.algorithms??{}
+for(const [id,label] of Object.entries(algorithms))algorithm.add(new Option(label,id))
 hasLab=!!consoleMode.point
 document.body.classList.toggle("lab",hasLab)
 $("experiment").hidden=!hasLab

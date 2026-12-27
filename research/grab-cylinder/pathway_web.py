@@ -1,4 +1,4 @@
-"""Browser adapter for backward-guided shooting. No hardware access."""
+"""Shared grasp search, motor verification and browser adapter. No hardware access."""
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
 
@@ -8,6 +8,7 @@ import cylinder_r20
 import pathway
 import preview
 import rig
+import rrt
 import twin_compute
 from batch import outcome
 from goals import Goal, observe_trace
@@ -81,7 +82,9 @@ class Search(pathway.Study):
             paths = [self.timed(path) for path in paths]
         return super().run(label, paths, backward, full)
 
-    def search(self):
+    def search(self, algorithm="pathway"):
+        if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
+            raise ValueError("Choose an available planning algorithm.")
         self.progress("Finding a tendon-supported posture")
         result = twin_compute.compute(self.host, "posture", self.cfg, self.geom, 1,
                                       self.progress, sign=self.sign, rounds=3,
@@ -91,6 +94,10 @@ class Search(pathway.Study):
         self.target = self.targets[0]
         ref = refs[0]
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
+        _, solve = ALGORITHMS[algorithm]
+        return solve(self)
+
+    def shooting(self):
         guide = pathway.unwrap(self)
         population = pathway.approach(self, guide, 3)
         archive = pathway.optimize(self, guide, population, 4, np.random.default_rng(18))
@@ -173,7 +180,15 @@ class Search(pathway.Study):
                                          not row["prediction"]["admissible"], row["stop"]))
 
 
-def plan(cfg, geom, server, progress):
+# Each strategy receives the same fitted scene and terminal references. Return
+# a trial via Search.release so all strategies keep the full forward checks.
+ALGORITHMS = {
+    "pathway": ("Best-first + CEM", Search.shooting),
+    "rrt": ("Kinodynamic RRT", rrt.search),
+}
+
+
+def plan(cfg, geom, server, progress, algorithm="pathway"):
     start = perf_counter()
     goal = next(iter(cfg["goals"]), None)
     signs = [int(goal[0])] if goal else [-1, 1]
@@ -186,7 +201,8 @@ def plan(cfg, geom, server, progress):
 
     def solve(i):
         try:
-            return Search(cfg, geom, hosts[i % len(hosts)], signs[i], goal, progress).search()
+            study = Search(cfg, geom, hosts[i % len(hosts)], signs[i], goal, progress)
+            return study.search(algorithm)
         except ValueError as exc:
             return str(exc)
 
@@ -197,4 +213,5 @@ def plan(cfg, geom, server, progress):
         raise ValueError(" · ".join(results))
     if len(rows) < len(results):
         rows[0]["path_note"] += " · Other direction unavailable"
-    return dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start)
+    return dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start,
+                algorithm=algorithm)

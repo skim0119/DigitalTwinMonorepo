@@ -45,6 +45,28 @@ class PlannerTest(unittest.TestCase):
             p.dispatch("/plan", dict(revision=changed["revision"], recall=key))
         self.assertEqual(len(p.dispatch("/custom", dict(values=values))["recent"]), 10)
 
+    def test_planner_selection_and_recall(self):
+        p = self.planner
+        algorithms = p.dispatch("/info", {})["algorithms"]
+        self.assertIn("rrt", algorithms)
+        scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
+            yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
+        request = dict(revision=scene["revision"], planner="pathway", rounds=1,
+                       speed=1, goals=[[1,0,90]])
+        with patch("pathway_web.Search.search", return_value=dict(speed=1)) as search:
+            default = p.dispatch("/plan", request)
+            search.assert_called_once_with("pathway")
+            result = p.dispatch("/plan", dict(request, algorithm="rrt"))
+            search.assert_called_with("rrt")
+            self.assertEqual([r["algorithm"] for r in result["recent"]], ["rrt", "pathway"])
+            for saved in (default, result):
+                recalled = p.dispatch("/plan", dict(request, recall=saved["plan_id"]))
+                self.assertEqual(recalled["algorithm"], saved["algorithm"])
+            self.assertEqual(search.call_count, 2)
+        with patch("twin_compute.compute", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "planning algorithm"):
+                p.dispatch("/plan", dict(request, algorithm="unknown"))
+
     def test_pathway_pipeline(self):
         from pathway_web import Search
         from path_rollout import controls
@@ -66,8 +88,10 @@ class PlannerTest(unittest.TestCase):
         reply = dict(choices=[[ref, dict(ref, pose=np.ones((20,7)))]])
         with patch("twin_compute.compute",return_value=reply) as compute, patch.object(
             search,"run",side_effect=rollout
-        ), patch.object(search,"release",side_effect=lambda path: path):
-            result = search.search()
+        ), patch.object(search, "release", return_value=dict(
+                path_ok=True, prediction=dict(success=True))) as release:
+            search.search()
+            result = release.call_args.args[0]
         self.assertEqual(compute.call_args.kwargs["requests"], [[-1,0,90]])
         self.assertEqual(len(search.targets), 2)
         self.assertEqual(result[-1,6], 8)

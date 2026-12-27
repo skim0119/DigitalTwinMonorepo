@@ -52,7 +52,7 @@ class Study:
         result = twin_compute.compute(
             self.host, "path_rollout", self.ref["cfg"], self.ref["geom"], 1,
             lambda s: print(s, flush=True) if "Loading" in s else None,
-            paths=np.asarray(paths).tolist(), backward=request, full=full)
+            paths=[np.asarray(p).tolist() for p in paths], backward=request, full=full)
         self.state = unpack(result["state"])
         self.start = result["start_pose"]
         runs = [unpack(trace) for trace in result["traces"]]

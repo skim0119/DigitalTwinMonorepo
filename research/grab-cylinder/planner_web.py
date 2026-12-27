@@ -424,7 +424,8 @@ class Planner:
                 )
             if data.get("planner") == "pathway":
                 from pathway_web import plan
-                result = plan(cfg, self.geom, data.get("server"), self.update_progress)
+                result = plan(cfg, self.geom, data.get("server"), self.update_progress,
+                              algorithm=data.get("algorithm", "pathway"))
             else:
                 result = twin_compute.compute(
                     data.get("server"), "optimize" if data.get("optimize") else "discover",
@@ -435,6 +436,7 @@ class Planner:
             self.simulation = result
             if data.get("planner") == "pathway" and not self.args.live and result["trials"]:
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
+                            algorithm=result.get("algorithm", "pathway"),
                             goal=next(iter(cfg["goals"]), None))
                 saved = result, (cfg, data.get("server")), getattr(self, "prepared", {})
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
@@ -535,7 +537,10 @@ class Planner:
                     self.lock.release()
             return self.preview.dispatch(route, data)
         if path == "/info":
+            from pathway_web import ALGORITHMS
+
             return dict(
+                algorithms={key: label for key, (label, _) in ALGORITHMS.items()},
                 point=self.point,
                 point_protocol=rig.POINT_PID if self.point else None,
                 physical_optimize=self.point and PHYSICAL_OPTIMIZE,
