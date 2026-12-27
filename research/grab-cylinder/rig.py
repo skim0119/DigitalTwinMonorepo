@@ -407,7 +407,10 @@ def validate(job):
         identity(t["goal_id"])
         if type(t["repetition"]) is not int or t["repetition"] < 1:
             raise ValueError("Invalid repetition number")
-        if not t["prediction"]["admissible"] or not t["prediction"]["rest"]["ready"]:
+        # Single operator-reviewed point trials can intentionally study failed
+        # contact and release. Automatic batches still require a predicted reset.
+        reviewed = job["schema"] == POINT_PID and t.get("operator_review") is True
+        if not reviewed and (not t["prediction"]["admissible"] or not t["prediction"]["rest"]["ready"]):
             raise ValueError("Predicted clearance or return failed")
         start, hold, release, stop = (
             t[k] for k in ("start", "hold", "release", "stop")
