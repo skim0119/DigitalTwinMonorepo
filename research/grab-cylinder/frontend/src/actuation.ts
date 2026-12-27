@@ -1,12 +1,14 @@
 import { $ } from "./dom"
-import { guideDegrees, tendonColors as colors } from "./tendons"
+import { Vector3 } from "three"
+import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
+import { guideDegrees, guideDirections, tendonColors as colors } from "./tendons"
 import { adjustmentRange } from "./adjustment"
 // Each row is one motor. Only knot values are sent to the planner.
 type Profile = {
   ticks:number[], values:number[][], locked:number[], release:number,
   floor:number, peak:number, slew:number, measured?:number[][]
 }
-export function profileEditor({pause,seek,apply}:{
+export function profileEditor(orbit:OrbitControls,{pause,seek,apply}:{
   pause:()=>void, seek:(time:number)=>void, apply:(values:number[][])=>void
 }){
   const panel=$("forcePanel"), graph=$("forceGraph")
@@ -22,13 +24,27 @@ export function profileEditor({pause,seek,apply}:{
     return el
   }
   const points=(rows,i)=>rows.map((r,k)=>X(p.ticks[k])+","+Y(i,r[i])).join(" ")
+  const guides:{rim:SVGElement,dot:SVGElement}[]=[]
+  function orientGuides(){
+    if(panel.hidden)return
+    // The Z-up orbit camera keeps the projected mount's long axis horizontal.
+    const toView=orbit.object.quaternion.clone().invert()
+    const tilt=Math.abs(new Vector3(0,0,1).applyQuaternion(toView).z)
+    guides.forEach(({rim,dot},i)=>{
+      const {x,y}=guideDirections[i].clone().applyQuaternion(toView)
+      rim.setAttribute("ry",String(Math.max(1,14*tilt)))
+      dot.setAttribute("cx",String(8.5*x))
+      dot.setAttribute("cy",String(-8.5*y))
+    })
+  }
+  orbit.addEventListener("change",orientGuides)
   function draw(){
     if(panel.hidden||!p)return
     width=graph.clientWidth
     height=width<370?53:Math.max(54,Math.min(77,(innerHeight-310)/6))
     graph.style.height=(top+6*height+6)+"px"
     graph.replaceChildren()
-    lines=[];dots=[];labels=[]
+    lines=[];dots=[];labels=[];guides.length=0
     for(let j=0;j<=4;j++){
       const tick=p.ticks.at(-1)*j/4,x=X(tick)
       svg("line",{x1:x,x2:x,y1:top,y2:top+height*6,stroke:"#dbe3eb","stroke-dasharray":"3 3"})
@@ -39,12 +55,13 @@ export function profileEditor({pause,seek,apply}:{
     for(let i=0;i<6;i++){
       const y=top+i*height
       svg("line",{x1:0,x2:width,y1:y,y2:y,stroke:"#e1e8ee"})
-      const cx=25,cy=y+height/2-8,angle=guideDegrees[i]*Math.PI/180
+      const cx=25,cy=y+height/2-8
       const name="Tendon "+(i+1)+" · "+guideDegrees[i]+"° from local +X"
       const icon=svg("g",{role:"img","aria-label":name,transform:`translate(${cx} ${cy})`,cursor:"default"})
       svg("title",{},name,icon)
-      svg("circle",{r:14,fill:"transparent",stroke:"#8798aa","stroke-width":1.5},null,icon)
-      svg("circle",{cx:8.5*Math.cos(angle),cy:-8.5*Math.sin(angle),r:4,fill:colors[i]},null,icon)
+      const rim=svg("ellipse",{rx:14,fill:"transparent",stroke:"#8798aa","stroke-width":1.5},null,icon)
+      const dot=svg("circle",{r:4,fill:colors[i]},null,icon)
+      guides.push({rim,dot})
       labels.push(svg("text",{x:cx,y:cy+28,"text-anchor":"middle"},""))
       if(p.measured?.length)svg("path",{d:p.measured.map(([t,...row],j)=>
         (!j||t-p.measured[j-1][0]>6?"M":"L")+X(t)+","+Y(i,Math.max(p.floor,Math.min(p.peak,row[i])))
@@ -77,6 +94,7 @@ export function profileEditor({pause,seek,apply}:{
         }
       })
     }
+    orientGuides()
     cursor=svg("line",{y1:top,y2:top+height*6,stroke:"#192e45","stroke-width":1.4,"pointer-events":"none"})
     update()
   }

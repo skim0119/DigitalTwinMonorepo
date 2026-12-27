@@ -2,7 +2,7 @@ import * as T from "three"
 import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js"
 
 import { $ } from "./dom"
-import { guideDegrees, tendonColors } from "./tendons"
+import { guideDirections, tendonColors } from "./tendons"
 import { renderPlans, usePlans } from "./Plans"
 const V = (...coords) => new T.Vector3(...coords)
 const buttons = id => [...$(id).querySelectorAll("button")]
@@ -74,8 +74,8 @@ function build(keepView=false){
   const mount=rod(24,24,6,0x334961)
   mount.rotation.x=Math.PI/2
   mount.position.z=3
-  guideDegrees.forEach((degrees,i)=>{
-    const a=degrees*Math.PI/180, x=21*Math.cos(a), y=21*Math.sin(a)
+  guideDirections.forEach((direction,i)=>{
+    const {x,y}=direction.clone().multiplyScalar(21)
     mesh(new T.RingGeometry(1.75,2.3,32),0xffffff,model,true).position.set(x,y,6.02)
     mesh(new T.SphereGeometry(1.8),tendonColors[i],model,true).position.set(x,y,6)
   })
@@ -1286,7 +1286,7 @@ function deploySelected(retune=false){
 $("pointSpeed").onchange=()=>{if(result?.session)deploySelected(true)}
 const params=new URLSearchParams(location.search)
 const profileEditor=(consoleMode.profiles||params.has("profile"))?(await import("./actuation")).profileEditor:null
-const forces=profileEditor?.({pause,seek,apply:values=>task("Checking revised forces in the twin…",async()=>{
+const forces=profileEditor?.(orbit,{pause,seek,apply:values=>task("Checking revised forces in the twin…",async()=>{
   pause()
   const time=+$("time").value
   const view=await api(params.has("profile")?"edit-demo":"edit-profile",{values})
