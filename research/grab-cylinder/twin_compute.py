@@ -155,7 +155,7 @@ if ! docker inspect --type container "$name" >/dev/null 2>&1; then
     fi
     docker run --rm -d --name "$name" --network none --read-only --cap-drop ALL \
       --label "spirob.planner.owner=$uid" --label "spirob.planner.version=${viewer}:$version" \
-      --user "$uid:$(id -g)" --tmpfs /tmp:exec,size=512m -e HOME=/tmp \
+      --user "$uid:$(id -g)" --tmpfs /tmp:exec,size=2g -e HOME=/tmp \
       --gpus "$devices" -e CUDA_VISIBLE_DEVICES="$primary" -e SPIROB_HELPER_GPU="$helper" \
       -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 \
       -e PLANNER_VERSION="$version" --volumes-from "${viewer}:ro" \
