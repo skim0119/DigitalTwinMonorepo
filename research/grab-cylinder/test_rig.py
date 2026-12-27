@@ -510,6 +510,39 @@ class TestRig(unittest.TestCase):
         self.assertIsNone(update(310, .25, .14))
         self.assertAlmostEqual(update(320, .25, .143)[0], .143)
 
+    def test_auto_prefers_rigid_tip_and_preserves_extra_bodies_through_dropout(self):
+        self.reviewed_runner(0)
+        bodies = self.job["snapshot"]["bodies"]
+        seed = bodies["arm_tip"]
+        cloud = np.array(seed, "<f4").tobytes()
+        m = pi_run.MotionCapture(seed)
+
+        def frame(ns, names):
+            pose = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=-.25),
+                                   orientation=SimpleNamespace(x=0, y=0, z=0, w=1))
+            return SimpleNamespace(
+                header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=ns)),
+                poses=[SimpleNamespace(name=k, pose=pose) for k in names])
+
+        m.accept(frame(1, []), cloud)
+        self.assertEqual(m.frames[-1]["tip_source"], "single")
+        rigid = frame(2, ["arm_tip", "arm_L1", "arm-extra"])
+        m.pair(rigid)
+        sample = m.frames[-1]
+        self.assertEqual(sample["tip_source"], "rigid")
+        self.assertEqual(sample["bodies"]["arm_tip"], [*seed, 0, 0, 0, 1])
+        self.assertEqual(rig.geometry({**bodies, **sample["bodies"]}, self.job["config"]),
+                         self.job["geometry"])
+        m.pair(frame(3, ["arm_L1", "arm-extra"]))
+        m.accept(frame(4, ["arm_L1", "arm-extra"]), cloud)
+        self.assertFalse(m.frames[-1]["tip_valid"])
+        self.assertEqual(set(m.frames[-1]["bodies"]), {"arm_L1", "arm-extra"})
+        with self.assertRaisesRegex(ValueError, "arm_tip is visible"):
+            pi_run.MotionCapture(seed, "single").accept(rigid, cloud)
+        pinned = pi_run.MotionCapture(seed, "rigid")
+        pinned.accept(rigid)
+        self.assertEqual(pinned.frames[-1]["bodies"], sample["bodies"])
+
     def test_pair_single_tip_with_exact_pose_frame(self):
         m = pi_run.MotionCapture([0.01, 0.02, 1.0])
 

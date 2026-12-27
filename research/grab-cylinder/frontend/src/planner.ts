@@ -1070,6 +1070,7 @@ function pointPanel(on){
   document.body.classList.toggle("point",on)
   document.body.classList.toggle("live",on)
   $("pointPanel").hidden=!on
+  $("tipSetup").hidden=params.has("recording")||params.has("profile")
   $("ringKey").textContent=on?"Measured tip":"Goal"
   document.querySelector(".legend span").textContent=on?"Twin":"Arm"
   $("ringKey").hidden=false
@@ -1083,6 +1084,23 @@ function pointPanel(on){
     $("editor").hidden=$("setup").hidden=true
   }
 }
+const tipSource=$("tipSource") as HTMLSelectElement
+function showTip(snapshot){
+  const label=snapshot.tip_source==="rigid"?"Rigid body · arm_tip":"Single marker"
+  const others=snapshot.tracked.filter(name=>/^arm[-_]/.test(name)&&name!=="arm_tip")
+  $("tipReading").textContent=[label,...others].join(" · ")+
+    (snapshot.tip_source==="rigid"?" — Align the pivot with the original marker center.":"")
+}
+function detectTip(){
+  $("confirmRig").hidden=true
+  if(!result?.session)return liveRefresh()
+  return task("Detecting tip…",async()=>{
+    $("tipReading").textContent="Checking…"
+    try{showTip(await api("tip-source",{tip_source:tipSource.value}))}
+    catch(err){$("tipReading").textContent="Tip unavailable · Check markers and retry";throw err}
+  })
+}
+tipSource.onchange=$("detectTip").onclick=detectTip
 const streamButtons=$("recordOptions").querySelectorAll<HTMLButtonElement>("[data-stream]")
 function recordingOptions(){
   return Object.fromEntries(Array.from(streamButtons,b=>[b.dataset.stream!,b.getAttribute("aria-checked")==="true"]))
@@ -1190,7 +1208,10 @@ async function readLive(){
   $("name").textContent="Live setup"
   $("dimensions").textContent=""
   listRuns(consoleMode.recordings)
-  measuredScene(await api("refresh"))
+  $("tipReading").textContent=""
+  const snapshot=await api("refresh",{tip_source:tipSource.value})
+  showTip(snapshot)
+  measuredScene(snapshot)
   const previous=previewSession.scene
   if(previous){
     const old=previous.geom
@@ -1268,6 +1289,7 @@ function formatBytes(bytes:number){
 }
 async function openRun(id){
   resetRig()
+  $("tipReading").textContent="Detect the tip for the next run."
   const data=await api("recording",{id})
   measuredScene(data.scene)
   showTrial(data)
@@ -1380,7 +1402,7 @@ async function operate(){
     let report
     try{
       const options={cameras:videoIds,record:recordingOptions()}
-      const check=await api("check",options)
+      const check=await api("check",{...options,tip_source:tipSource.value})
       if(stopPending||check.status!=="checked"){
         listRuns(check.recordings)
         throw Error(stopPending?"Stopped before motion.":check.error||"Equipment check failed.")
@@ -1390,7 +1412,7 @@ async function operate(){
       $("phase").textContent="Preflight"
       seek(0)
       $("name").textContent="Twin · Predicted motion"
-      report=await api("run",{confirm:true,...options})
+      report=await api("run",{confirm:true,...options,tip_source:tipSource.value})
     }finally{
       clearInterval(timer)
       $("running").hidden=true

@@ -41,6 +41,7 @@ class Planner:
         self.point = args.live and getattr(args, "point_tip", False)
         self.video_ids = []
         self.checked_record = None
+        self.checked_tip = None
         self.elapsed = None
         self.demo_job = None
         # The experiment and simulator have separate revisions, plans and
@@ -55,7 +56,7 @@ class Planner:
     def update_progress(self, message):
         self.progress = message
 
-    def refresh(self):
+    def refresh(self, source="auto"):
         self.verified.clear()
         self.simulation = None
         self.custom = self.checked = False
@@ -63,7 +64,7 @@ class Planner:
         if self.point:
             import point_trial
 
-            cfg, snap = point_trial.snapshot(self.ui)
+            cfg, snap = point_trial.snapshot(self.ui, source)
             self.geom = rig.geometry(snap["bodies"], cfg)
             self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
             scene = self.describe(cfg, snap, True)
@@ -113,6 +114,7 @@ class Planner:
             speed=cfg["speed"],
             cameras=cfg["cameras"] if self.args.live else [],
             tracked=snap["updating"],
+            tip_source=snap.get("tip_source"),
             clips=bool(cfg.get("marker_clip")),
             radii=(preview.RADII * 1000).tolist(),
             lengths=(preview.LENGTHS * 1000).tolist(),
@@ -593,8 +595,15 @@ class Planner:
                 if data.get("enabled") is True:
                     self.video_ids = xrkinescope.available()
                 return dict(cameras=self.video_ids)
+            if self.point and path == "/tip-source":
+                import point_trial
+
+                self.checked = False
+                cfg, snap = point_trial.snapshot(self.ui, data.get("tip_source", "auto"))
+                rig.geometry(snap["bodies"], cfg)
+                return dict(tip_source=snap["tip_source"], tracked=snap["updating"])
             if path == "/refresh":
-                return self.refresh()
+                return self.refresh(data.get("tip_source", "auto"))
             if path == "/custom":
                 scene = self.custom_scene(data["values"])
                 return dict(scene, recent=self.recent_runs())
@@ -641,8 +650,16 @@ class Planner:
                 if path == "/run" and self.checked and record != self.checked_record:
                     raise ValueError("Recording settings changed. Check equipment again.")
                 job["record"] = record.copy()
+                source = data.get("tip_source", "auto")
+                if source not in ("auto", "single", "rigid"):
+                    raise ValueError("Unknown tip source.")
                 if path == "/check":
+                    job["tip_source"] = source
                     self.checked_record = record.copy()
+                if path == "/run" and self.checked:
+                    if not self.checked_tip or source != self.checked_tip[0]:
+                        raise ValueError("Tip source changed. Check equipment again.")
+                    job["tip_source"] = self.checked_tip[1]
             if "clip_targets" in job["geometry"]:
                 self.ui.check_clips(job)
             if path == "/clips":
@@ -669,6 +686,9 @@ class Planner:
                 mode, job, self.args.video_dir, self.args.mac_cameras, self.heartbeat
             )
             self.checked = mode == "check" and summary["status"] == "checked"
+            if self.point and self.checked:
+                resolved = "rigid" if summary.get("tip_source") == "rigid" else source
+                self.checked_tip = (source, resolved)
             return dict(
                 status=summary["status"],
                 needs_trim=summary.get("needs_trim", False),

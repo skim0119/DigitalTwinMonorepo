@@ -20,7 +20,9 @@ from plant import LENGTHS, RADII, Arm
 from policy import MAPPING, MOTOR, NEWTONS_PER_KGF, pulls
 
 
-def snapshot(ui):
+def snapshot(ui, source="auto"):
+    if source not in ("auto", "single", "rigid"):
+        raise ValueError("Choose Auto, Single marker or Rigid body.")
     cfg = rig.profile()
     cfg.update(
         r20.registration(r20.read_spirob(), 8),
@@ -36,19 +38,23 @@ def snapshot(ui):
     rig.check_config(cfg)
     res = subprocess.run(
         ui.remote("point-snapshot"),
-        input=json.dumps({"r20_markers_mm": cfg["r20_markers_mm"]}) + "\n",
+        input=json.dumps({"r20_markers_mm": cfg["r20_markers_mm"], "tip_source": source}) + "\n",
         text=True,
         capture_output=True,
         timeout=14,
     )
     if res.returncode:
         raise ValueError(
-            "Check spirob, R20 and the single tip ball. "
+            "Check spirob, R20 and the selected tip. "
             + (res.stderr.strip().splitlines() or ["No mocap"])[-1]
         )
     snap = json.loads(res.stdout)
     if rig.required(cfg) - set(snap["updating"]):
-        raise ValueError("Need live base, R20 and one free tip ball.")
+        raise ValueError("Need live base, R20 and the selected tip.")
+    if snap.get("tip_source") not in ("single", "rigid") or (
+        source != "auto" and snap["tip_source"] != source
+    ):
+        raise ValueError("Selected tip source unavailable. Check the Pi receiver.")
     return cfg, snap
 
 

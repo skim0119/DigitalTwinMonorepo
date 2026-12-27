@@ -130,9 +130,10 @@ def geometry(bodies, cfg):
     axes = {}
     for k in cfg["marker_links"]:
         if k == "arm_tip" and cfg.get("point_tip"):
-            # A ball has no measured orientation. Keep the actual ball center
-            # for registration, stationarity tests and offline comparisons.
-            pos = inv @ (1000 * vector(bodies[k], 3) - origin)
+            # The rigid pivot must coincide with the original ball center.
+            row = bodies[k]
+            world = pose(row)[0] if len(row) == 7 else 1000 * vector(row, 3)
+            pos = inv @ (world - origin)
             if not 5 <= np.linalg.norm(pos) <= 300:
                 raise ValueError("Implausible point tip position")
             markers[k] = pos.tolist()

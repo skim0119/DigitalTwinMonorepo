@@ -121,6 +121,18 @@
 <aside>
   <section id="pointPanel" aria-label="Physical experiment" hidden>
     <h2>Physical experiment</h2>
+    <div id="tipSetup">
+      <div class="row">
+        <label for="tipSource">Tip</label>
+        <select id="tipSource">
+          <option value="auto">Auto</option>
+          <option value="single">Single marker</option>
+          <option value="rigid">Rigid body · arm_tip</option>
+        </select>
+        <button id="detectTip">Detect</button>
+      </div>
+      <small id="tipReading" role="status"></small>
+    </div>
     <div id="recordOptions" role="group" aria-labelledby="recordLabel">
       <strong id="recordLabel">Record during run</strong>
       <button data-stream="mocap" role="switch" aria-checked="true">Mocap <b aria-hidden="true">On</b></button>

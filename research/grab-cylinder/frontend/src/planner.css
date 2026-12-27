@@ -200,6 +200,9 @@ body.profiling #stage{height:calc(100dvh - 150px)}
 #recordOptions b{border-radius:4px;padding:3px 6px;color:#3d5267;background:#ebf0f5}
 #recordOptions [aria-checked=true] b{color:white;background:var(--teal)}
 body.review #recordOptions{display:none}
+#tipSetup .row{flex-wrap:wrap}
+#tipSetup select{flex:1;min-width:0}
+#tipReading{display:block;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}
 #devices,#routeNote,#rigStatus,#pointStats{margin-block:5px;overflow-wrap:anywhere}
 #rigStatus{color:var(--ink)}
 #routes,#operate{margin:12px 0}

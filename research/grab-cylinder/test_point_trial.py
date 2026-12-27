@@ -324,6 +324,28 @@ class PointTrialTest(TestCase):
             self.p.dispatch("/run", dict(self.req, cameras=["cam"]))
         self.ui.collect.assert_not_called()
 
+    @patch("xrkinescope.available", return_value=["left", "right"])
+    def test_tip_switch_preserves_profile_and_video(self, cameras):
+        job = self.p.job
+        job["targets"] = [[.1] * 6]
+        self.p.dispatch("/video", {"enabled": True})
+        snap = dict(bodies={}, tip_source="rigid", updating=["arm_tip", "arm_L1"])
+        with patch("point_trial.snapshot", return_value=({}, snap)), patch("rig.geometry"):
+            info = self.p.dispatch("/tip-source", dict(tip_source="rigid"))
+        self.assertEqual(info["tracked"], snap["updating"])
+        self.assertIs(self.p.job, job)
+        req = dict(self.req, tip_source="auto", cameras=cameras.return_value)
+        self.ui.collect.side_effect = [dict(status="checked", tip_source="rigid"),
+                                       dict(status="complete")]
+        self.p.dispatch("/check", req)
+        with self.assertRaisesRegex(ValueError, "Tip source changed"):
+            self.p.dispatch("/run", dict(req, tip_source="single"))
+        self.p.dispatch("/run", req)
+        executed = self.ui.collect.call_args.args[1]
+        self.assertEqual(executed["targets"], job["targets"])
+        self.assertEqual(executed["tip_source"], "rigid")
+        self.assertEqual(executed["xrkinescope"], cameras.return_value)
+
     def test_recording_options_checked_before_run(self):
         record = dict(mocap=True, controls=False, auxiliary=False)
         req = dict(self.req, record=record)

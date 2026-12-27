@@ -110,7 +110,10 @@ class PointTip:
 
 
 class MotionCapture:
-    def __init__(self, point_seed=None):
+    def __init__(self, point_seed=None, source="auto"):
+        if source not in ("auto", "single", "rigid"):
+            raise ValueError("Unknown tip source")
+        self.source = source
         self.point = PointTip(point_seed) if point_seed is not None else None
         self.pending = {}
         self.frames = []
@@ -120,6 +123,15 @@ class MotionCapture:
         self.error = None
 
     def pair(self, frame):
+        # Once Motive identifies the tip, pose delivery is independent of clouds.
+        if self.source == "rigid" or (
+            self.source == "auto" and hasattr(frame, "poses")
+            and any(item.name == "arm_tip" for item in frame.poses)
+        ):
+            self.pending.clear()
+            if hasattr(frame, "poses"):
+                self.accept(frame)
+            return
         stamp = frame.header.stamp
         key = (stamp.sec, stamp.nanosec)
         other = self.pending.pop(key, None)
@@ -144,13 +156,14 @@ class MotionCapture:
             row = [p.x, p.y, p.z, q.x, q.y, q.z, q.w]
             if all(map(math.isfinite, row)):
                 if self.point and item.name == "arm_tip":
-                    raise ValueError(
-                        "A named arm_tip is present. Use rigid-body tracking."
-                    )
+                    if self.source == "single":
+                        raise ValueError("arm_tip is visible. Select Auto or Rigid body.")
+                    # Never substitute a loose marker during a rigid-body dropout.
+                    self.source = "rigid"
                 bodies[item.name] = row
                 if self.frames and self.frames[-1]["bodies"].get(item.name) != row:
                     self.changed[item.name] = mono
-        if self.point:
+        if self.point and self.source != "rigid":
             tip = self.point.update(cloud, wall, bodies)
             if tip is not None:
                 bodies["arm_tip"] = tip
@@ -159,6 +172,7 @@ class MotionCapture:
         sample = dict(wall_ns=wall, monotonic_ns=mono, arrival_ns=arrival, bodies=bodies)
         if self.point:
             sample["tip_valid"] = "arm_tip" in bodies
+            sample["tip_source"] = "rigid" if self.source == "rigid" else "single"
             sample["tip_reacquisitions"] = self.point.reacquired
         self.frames.append(sample)
 
@@ -166,7 +180,7 @@ class MotionCapture:
         try:
             callbacks = (
                 dict(poses=self.pair, cloud=self.pair)
-                if self.point
+                if self.point and self.source != "rigid"
                 else dict(poses=self.accept)
             )
             with Reader(**callbacks, latest=False) as reader:
@@ -186,6 +200,8 @@ class MotionCapture:
         for candidate in reversed(self.frames):
             if now - candidate["monotonic_ns"] > 200_000_000:
                 break
+            if self.point and candidate["tip_source"] == "single" and self.source == "rigid":
+                continue
             if all(name in candidate["bodies"] for name in names):
                 last = candidate
                 break
@@ -199,7 +215,7 @@ class MotionCapture:
                 "Missing or frozen mocap bodies " + ", ".join(sorted(missing))
             )
         for name in names:
-            if self.point and name == "arm_tip":
+            if self.point and name == "arm_tip" and self.source != "rigid":
                 rig.vector(last["bodies"][name], 3)
             else:
                 rig.pose(last["bodies"][name])
@@ -363,8 +379,14 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             dump(folder / "job.json", job)
         check(cfg["cameras"], calibrated=mode != "capture")
         observe_only = mode in ("check", "execute") and fixed_profile(job)
+        # A manually pinned recording source must be visible at equipment check.
+        # Auto preserves open-loop playback when mocap is unavailable.
+        pinned = (mode == "check" and job.get("tip_source") in ("single", "rigid")
+                  and job.get("record", {}).get("mocap", True))
         if not observe_only:
             opening = mocap.snapshot(set(names).union(job.get("mac_cameras", [])))
+        elif pinned:
+            mocap.snapshot({"arm_tip"})
         recorder = Recorder(cfg["cameras"], folder, calibrated=mode != "capture")
         recorder.start()
         try:
@@ -478,6 +500,8 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             records(folder / "mocap.jsonl", mocap.frames)
         if mocap.error:
             report["mocap_error"] = mocap.error
+        if cfg.get("point_tip") and mocap.frames and "tip_source" in mocap.frames[-1]:
+            report["tip_source"] = mocap.frames[-1]["tip_source"]
         report.update(closed_ns=time.monotonic_ns(), mocap_frames=len(mocap.frames))
         dump(folder / "summary.json", report)
     return report
@@ -485,7 +509,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
 
 def serve(mode, job):
     if mode == "point-snapshot":
-        with MotionCapture(job.get("tip_m", job)) as mocap:
+        with MotionCapture(job.get("tip_m", job), job.get("tip_source", "auto")) as mocap:
             return mocap.snapshot({"arm_base", "arm_tip", "arm_cyl_r20"})
     if mode == "snapshot":
         with MotionCapture() as mocap:
@@ -502,10 +526,11 @@ def serve(mode, job):
         folder = rig.ROOT / "data/staging" / session
         folder.mkdir(parents=True, exist_ok=False)
         with MotionCapture(
-            dict(tip_m=job["snapshot"]["bodies"]["arm_tip"],
+            dict(tip_m=job["snapshot"]["bodies"]["arm_tip"][:3],
                  r20_markers_mm=job["config"]["r20_markers_mm"])
             if job["config"].get("point_tip")
-            else None
+            else None,
+            source=job.get("tip_source", "auto"),
         ) as mocap:
             return run_capture(job, mocap, Operator(), folder, mode, report_progress)
 
