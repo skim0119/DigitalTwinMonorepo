@@ -364,13 +364,33 @@ class TestRig(unittest.TestCase):
         def frame(*xs):
             return np.array([[x, 0.02, 1.0] for x in xs], dtype="<f4").tobytes()
 
-        self.assertAlmostEqual(tracker.update(frame(0.01, 0.025), 0)[0], 0.01)
+        self.assertIsNone(tracker.update(frame(0.01, 0.025), 0))
+        self.assertAlmostEqual(tracker.update(frame(0.01, 0.075), 0)[0], 0.01)
         self.assertIsNone(tracker.update(frame(0.012, 0.013, 0.025), 3_000_000))
-        self.assertIsNone(tracker.update(frame(0.025), 15_000_000))
+        self.assertIsNone(tracker.update(frame(0.075), 15_000_000))
         self.assertAlmostEqual(
-            tracker.update(frame(0.013, 0.025), 18_000_000)[0], 0.013
+            tracker.update(frame(0.013, 0.075), 18_000_000)[0], 0.013
         )
         self.assertIsNone(tracker.update(frame(0.014, 0.025), 250_000_000))
+        self.assertIsNone(tracker.update(frame(.075, .14), 260_000_000))
+        self.assertAlmostEqual(tracker.update(frame(.075, .15), 270_000_000)[0], .15)
+        self.assertEqual(tracker.reacquired, 1)
+
+    def test_stationary_gate_and_moving_fixture(self):
+        tracker = pi_run.PointTip(dict(tip_m=[.2, 0, 0], r20_markers_mm=[[220, 0, 0]]))
+        frame = [0, 0, 0, 0, 0, 0, 1]
+        bodies = dict(arm_base=frame, arm_cyl_r20=frame)
+
+        def update(t, *xs):
+            raw = np.array([[x, 0, 0] for x in xs], dtype="<f4")
+            return tracker.update(raw.tobytes(), t * 1_000_000, bodies)
+
+        self.assertIsNone(update(0, .22, .251))
+        self.assertAlmostEqual(update(10, .22, .249)[0], .249)
+        bodies["arm_cyl_r20"] = [.03, *frame[1:]]
+        self.assertIsNone(update(300, .25))
+        self.assertIsNone(update(310, .25, .14))
+        self.assertAlmostEqual(update(320, .25, .143)[0], .143)
 
     def test_pair_single_tip_with_exact_pose_frame(self):
         m = pi_run.MotionCapture([0.01, 0.02, 1.0])

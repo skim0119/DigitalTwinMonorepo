@@ -14,6 +14,8 @@ import threading
 import time
 import traceback
 
+import numpy as np
+
 import rig
 from playback import Playback, table
 
@@ -39,9 +41,11 @@ class PointTip:
 
     def __init__(self, seed):
         self.registration = seed if isinstance(seed, dict) else None
-        self.point = (
-            None if self.registration is not None else rig.vector(seed, 3).tolist()
-        )
+        initial = seed.get("tip_m") if self.registration is not None else seed
+        self.point = None if initial is None else rig.vector(initial, 3).tolist()
+        self.pending = None
+        self.velocity = np.zeros(3)
+        self.reacquired = 0
         self.static = None
         self.last = None
 
@@ -51,9 +55,7 @@ class PointTip:
         points = {
             p for p in struct.iter_unpack("<fff", data) if all(map(math.isfinite, p))
         }
-        if self.point is None:
-            # Only discover at rest. Execution always starts with the
-            # measured, reviewed world-space seed, never a new association.
+        if self.registration is not None:
             if not bodies or not {"arm_base", "arm_cyl_r20"} <= bodies.keys():
                 return None
             center, rot = rig.pose(bodies["arm_cyl_r20"])
@@ -64,26 +66,42 @@ class PointTip:
             candidates = [
                 p
                 for p in points
-                if 0.09 < math.dist(p, base) < 0.29
+                if (0.09 if self.point is None else .005) < math.dist(p, base) < .30
                 and all(math.dist(p, q) > 0.012 for q in fixed)
             ]
-            if len(candidates) != 1:
-                return None
-            self.point = list(candidates[0])
-        if self.last is not None and wall - self.last > 200_000_000:
+            points = candidates
+        if self.last is not None and wall <= self.last:
             return None
-        gate = (
-            0.012
-            if self.last is None
-            else min(0.025, 0.004 + 2.0 * (wall - self.last) * 1e-9)
-        )
-        close = [p for p in points if math.dist(p, self.point) < gate]
+        dt = (wall - self.last) * 1e-9 if self.last is not None else 0
+        if self.last is None:
+            # Preflight independently checks stationarity over multiple frames.
+            close = [p for p in points if self.point is None or math.dist(p, self.point) <= .050]
+        else:
+            predicted = np.asarray(self.point) + self.velocity * min(dt, .025)
+            gate = min(.60, .004 + 2 * dt)
+            close = [p for p in points if math.dist(p, predicted) <= gate]
         if self.static is not None:
             close = [
                 p for p in close if all(math.dist(p, q) > 0.009 for q in self.static)
             ]
         if len(close) != 1:
+            self.pending = None
             return None
+        if dt > .05:
+            # Confirm a new track twice. Never backfill missing measurements.
+            previous = self.pending
+            self.pending = (wall, close[0])
+            if previous is None:
+                return None
+            interval = (wall - previous[0]) * 1e-9
+            if not 0 < interval <= .05 or math.dist(previous[1], close[0]) > .004 + 2 * interval:
+                return None
+            self.reacquired += 1
+            self.velocity[:] = 0
+        elif dt:
+            self.velocity = .5 * self.velocity + .5 * (np.asarray(close[0]) - self.point) / dt
+            self.velocity /= max(1., np.linalg.norm(self.velocity) / 2)
+        self.pending = None
         if self.static is None:
             self.static = [q for q in points if q != close[0]]
         self.point = list(close[0])
@@ -138,9 +156,11 @@ class MotionCapture:
                 bodies["arm_tip"] = tip
                 if self.frames and self.frames[-1]["bodies"].get("arm_tip") != tip:
                     self.changed["arm_tip"] = mono
-        self.frames.append(
-            dict(wall_ns=wall, monotonic_ns=mono, arrival_ns=arrival, bodies=bodies)
-        )
+        sample = dict(wall_ns=wall, monotonic_ns=mono, arrival_ns=arrival, bodies=bodies)
+        if self.point:
+            sample["tip_valid"] = "arm_tip" in bodies
+            sample["tip_reacquisitions"] = self.point.reacquired
+        self.frames.append(sample)
 
     def capture(self):
         try:
@@ -447,7 +467,8 @@ def serve(mode, job):
         folder = rig.ROOT / "data/staging" / session
         folder.mkdir(parents=True, exist_ok=False)
         with MotionCapture(
-            job["snapshot"]["bodies"]["arm_tip"]
+            dict(tip_m=job["snapshot"]["bodies"]["arm_tip"],
+                 r20_markers_mm=job["config"]["r20_markers_mm"])
             if job["config"].get("point_tip")
             else None
         ) as mocap:
