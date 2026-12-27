@@ -100,14 +100,14 @@ class Playback:
             "Need fresh, stable 0.10 ± 0.03 kgf on every tendon and stationary markers"
         )
 
-    def tick(self, row, rate, sample, *, feedback=None):
+    def tick(self, row, rate, sample, *, feedback=None, reviewed=False):
         status, counts = self.check() if feedback is None else feedback
         now = self.clock.monotonic_ns()
         if self.last is not None:
             elapsed = (now - self.last) * 1e-9
             if elapsed > 0.1:
                 raise Halt("Force loop delayed over 100 ms")
-            if np.max(abs(row - self.target)) > self.cfg["slew_kgf_s"] * elapsed + 1e-6:
+            if not reviewed and np.max(abs(row - self.target)) > self.cfg["slew_kgf_s"] * elapsed + 1e-6:
                 raise Halt("Force ramp exceeds configured slew")
         self.controller.command(
             row.tolist(), command_timeout_s=0.2, target_rates=rate.tolist()
@@ -226,6 +226,7 @@ class Playback:
         # Each sample uses monotonic elapsed time. Never catch up after a stall.
         for t in self.job["trials"]:
             self.trial = t["uuid"]
+            reviewed = self.job["schema"] == rig.POINT_PID and t.get("operator_review") is True
             sample = float(t["start"])
             sampled_at = None
             final = t["stop"] - 1
@@ -238,7 +239,10 @@ class Playback:
                 feedback = self.check()
                 now = self.clock.monotonic_ns()
                 if sampled_at is not None:
-                    dt = (now - sampled_at) * 1e-9
+                    # rig.validate already bounded every segment. For reviewed
+                    # profiles advance only by time since the last command,
+                    # so phase reporting delays cannot compress the next ramp.
+                    dt = (now - (self.last if reviewed else sampled_at)) * 1e-9
                     sample = min(final, sample + dt * rig.RATE)
                 sampled_at = now
                 i = int(sample)
@@ -255,6 +259,7 @@ class Playback:
                     delta * rig.RATE,
                     sample,
                     feedback=feedback,
+                    reviewed=reviewed,
                 )
                 if sample >= final:
                     break

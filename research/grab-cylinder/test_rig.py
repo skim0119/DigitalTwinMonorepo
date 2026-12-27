@@ -162,6 +162,20 @@ class TestRig(unittest.TestCase):
         with self.assertRaises(ValueError):
             rig.check_config(rig.profile())
 
+    def test_reviewed_ramp_after_slow_phase_report(self):
+        # Use the fixture's validated force table with the single-grasp dispatch.
+        self.job["schema"] = rig.POINT_PID
+        self.job["trials"][0]["operator_review"] = True
+        self.runner.progress = lambda run: (
+            self.clock.sleep(0.015) if run.phase == "approach" else None
+        )
+        self.assertEqual(self.runner.execute(), "complete")
+        rows = self.runner.log
+        for a, b in zip(rows, rows[1:]):
+            elapsed = (b["monotonic_ns"] - a["monotonic_ns"]) * 1e-9
+            change = np.subtract(b["target_kgf"], a["target_kgf"])
+            self.assertLessEqual(abs(change).max(), self.job["config"]["slew_kgf_s"] * elapsed + 1e-6)
+
     def test_force_order_complete_attempt(self):
         self.assertEqual(self.runner.execute(), "complete")
         self.assertTrue(self.ctrl.stopped)
