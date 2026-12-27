@@ -17,7 +17,7 @@ import traceback
 import numpy as np
 
 import rig
-from playback import Playback, table
+from playback import Playback, fixed_profile, table
 
 sys.path[:0] = [
     str(rig.ROOT / k) for k in ("stream-mocap", "experiment-runner", "camera-rig")
@@ -349,10 +349,17 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             recording_regions(cfg["cameras"])
             dump(folder / "job.json", job)
         check(cfg["cameras"], calibrated=mode != "capture")
-        opening = mocap.snapshot(set(names).union(job.get("mac_cameras", [])))
+        observe_only = mode in ("check", "execute") and fixed_profile(job)
+        if not observe_only:
+            opening = mocap.snapshot(set(names).union(job.get("mac_cameras", [])))
         recorder = Recorder(cfg["cameras"], folder, calibrated=mode != "capture")
         recorder.start()
-        report["mocap_minus_video_ms"] = recorder.verify_timing(mocap.frames)
+        try:
+            report["mocap_minus_video_ms"] = recorder.verify_timing(mocap.frames)
+        except RuntimeError as exc:
+            if not observe_only:
+                raise
+            report["mocap_timing_error"] = str(exc)
         if mode == "capture":
             end = time.monotonic() + job["seconds"]
             while time.monotonic() < end:
@@ -361,13 +368,17 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
                 time.sleep(0.05)
             report.update(status="captured")
         else:
-            opening_geometry = rig.geometry(opening["bodies"], cfg)
-            if rig.reviewed_point(job):
-                report["opening_geometry"] = opening_geometry
-            else:
-                rig.consistent(opening_geometry, job["geometry"], opening=True)
+            if not observe_only:
+                opening_geometry = rig.geometry(opening["bodies"], cfg)
+                if rig.reviewed_point(job):
+                    report["opening_geometry"] = opening_geometry
+                else:
+                    rig.consistent(opening_geometry, job["geometry"], opening=True)
+            since = time.monotonic_ns()
+            if not observe_only and cfg["require_aux"]:
+                since = opening.get("arrival_ns", since)
             while cfg["require_aux"] and not aux_available(aux.samples):
-                if action() or time.monotonic_ns() - opening["arrival_ns"] > 4e9:
+                if action() or time.monotonic_ns() - since > 4e9:
                     raise RuntimeError("No fresh auxiliary load cell for labeling")
                 time.sleep(0.05)
             motion_names = {"arm_base", cfg["cylinder"], *cfg["marker_links"]}
@@ -387,7 +398,8 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
                     return "release"
                 return None
 
-            mocap.recent(names)
+            if not observe_only:
+                mocap.recent(names)
             if watch():
                 raise RuntimeError(
                     "Check operator connection and video before controller startup"

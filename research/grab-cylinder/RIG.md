@@ -63,10 +63,11 @@ the usual setup profile. Check the estimates against the mounted geometry.
    draft in the twin before replacing the prepared plan. Select **Done**
    to return. Changing ramp speed replans and replaces manual edits.
 
-   **Start** automatically checks the controller and tracking after
-   confirmation. Failed checks prevent execution. The controller ramps
+   **Start** checks the controller after confirmation. For reviewed fixed
+   profiles, verify the arm and cylinder placement yourself. Missing or
+   frozen markers do not block playback. The controller ramps
    toward preload at up to 0.15 kgf/s for up to 5 seconds. Motion preflight
-   requires 0.10 ± 0.03 kgf per tendon and stationary markers. The test uses
+   requires stable loads of 0.10 ± 0.03 kgf per tendon. The test uses
    0–3.50 kgf targets per tendon with no combined target cap. New point trials
    take the native measured-force trip from `max_force_kgf` in root `pins.json`.
    Saved jobs retain their recorded trip. The rig ceiling does not establish
@@ -74,8 +75,8 @@ the usual setup profile. Check the estimates against the mounted geometry.
    The editor limits each adjustment using both adjacent ramps, up to
    1 kgf/s at full speed. Start and return stay at
    0.10 kgf. The force PID follows a fixed 60 Hz target table.
-   Mocap checks registration, marker clearance and motion safety. It never
-   changes the targets or the clock. Auxiliary readings are for labeling only.
+   Mocap records motion when available. It never changes the targets
+   or the clock. The auxiliary sensor supplies labels only.
    Both the workstation and Pi must support `grab-cylinder/point-pid-1`.
 6. Clear the area, keep the local stop available and confirm **Start
    physical motion**. Keep the page open. The live timeline shows estimated
@@ -458,9 +459,9 @@ slopes to the native force PID. Shared settings come from root `pins.json`.
 There is no learned policy, online replanning or image-based feedback.
 The checked shape may differ in the physical experiment.
 
-For operator-reviewed single point trials, preflight requires a fresh,
-stationary tip and stable preload within 0.03 kgf. The measured start can
-differ from the plan. After preflight, mocap records independently. Cylinder
+For reviewed fixed force profiles, preflight requires stable preload within
+0.03 kgf. The physical start can differ from the plan. Mocap records
+independently and may be unavailable for the entire run. Cylinder
 motion and tracking gaps do not interrupt playback. Release checks use
 preload alone, so visually confirm release. A delayed command pauses profile
 progress instead of skipping ahead. The command watchdog is 250 ms.

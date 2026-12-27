@@ -243,6 +243,43 @@ class TestRig(unittest.TestCase):
 
         return Playback(self.job, self.ctrl, pose, action, self.clock)
 
+    def test_fixed_profile_without_mocap(self):
+        from unittest.mock import Mock
+
+        self.reviewed_runner(0)
+        self.job["config"]["trim_preload"] = True
+        for mode, frames in (("check", []), ("execute", []), ("execute", [self.job["snapshot"]])):
+            with self.subTest(mode=mode, frames=len(frames)), TemporaryDirectory() as tmp:
+                ctrl = TestController()
+                ctrl.loads[0] = .06
+                with (
+                    patch("pi_run.open_controller", return_value=ctrl),
+                    patch("experiment_runner.auxiliary.Auxiliary") as auxiliary,
+                    patch("pi_run.Playback", side_effect=lambda *a: Playback(*a, TestTime())),
+                ):
+                    mocap = Mock(frames=frames, error=None if frames else "No stream")
+                    auxiliary.return_value.samples = [(time.monotonic(), dict(raw=1, kg=0.0))]
+                    report = pi_run.run_capture(self.job, mocap, lambda: None, Path(tmp), mode)
+                    mocap.snapshot.assert_not_called()
+                    mocap.recent.assert_not_called()
+                self.assertEqual(report["status"], "checked" if mode == "check" else "complete", report)
+                self.assertEqual(ctrl.sent > 0, mode == "execute")
+                self.assertTrue(ctrl.stopped)
+                self.assertEqual(report["mocap_frames"], len(frames))
+
+    def test_feedback_still_requires_pose_before_motion(self):
+        self.reviewed_runner(0)
+        self.job["feedback"] = True
+
+        def unavailable():
+            raise RuntimeError("No fresh pose")
+
+        runner = Playback(self.job, self.ctrl, unavailable, lambda: None, self.clock)
+        with self.assertRaisesRegex(RuntimeError, "No fresh pose"):
+            runner.execute()
+        self.assertEqual(self.ctrl.sent, 0)
+        self.assertTrue(self.ctrl.stopped)
+
     def test_reviewed_shift_dropout_and_short_stall(self):
         runner = self.reviewed_runner(.21)
         self.assertEqual(runner.execute(), "complete")

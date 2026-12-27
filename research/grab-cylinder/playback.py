@@ -12,6 +12,11 @@ class Halt(RuntimeError):
     """Operator, telemetry or controller stop. Do not issue further commands."""
 
 
+def fixed_profile(job):
+    """Only reviewed, open-loop point profiles can run without pose data."""
+    return rig.reviewed_point(job) and job.get("feedback") is None
+
+
 class Playback:
     def __init__(self, job, controller, read_pose, action, clock=time):
         self.table = rig.validate(job)
@@ -25,6 +30,7 @@ class Playback:
         self.cap = rig.pins()["max_tightening_steps"]
         self.log = []
         self.events = []
+        self.needs_pose = not fixed_profile(job)
         self.completed = []
         self.target = np.full(6, rig.PRELOAD)
         self.last = None
@@ -66,10 +72,9 @@ class Playback:
             or max(counts) >= self.cap
         ):
             raise Halt("Invalid feedback, force trip or travel limit")
-        # During reviewed force playback the independent mocap recorder is
-        # observational. Only preflight needs a stationary, visible tip.
+        # Fixed profiles use load feedback from inspection through release.
         xyz = None
-        if not self.reviewed or self.trial is None:
+        if self.needs_pose:
             pose = self.read_pose()
             if not self.reviewed:
                 rig.consistent(pose, self.job["geometry"], opening=opening)
@@ -104,9 +109,8 @@ class Playback:
             else:
                 self.stationary.clear()
             self.clock.sleep(0.02)
-        raise Halt(
-            "Need fresh, stable 0.10 ± 0.03 kgf on every tendon and stationary markers"
-        )
+        message = "Need fresh, stable 0.10 ± 0.03 kgf on every tendon"
+        raise Halt(message + (" and stationary markers" if self.needs_pose else ""))
 
     def tick(self, row, rate, sample, *, feedback=None, reviewed=False):
         status, counts = self.check() if feedback is None else feedback
@@ -197,7 +201,7 @@ class Playback:
             ):
                 self.clock.sleep(0.02)
                 continue
-            if any(
+            if self.needs_pose and any(
                 np.linalg.norm(p - self.stationary[-1][2], axis=1).max() >= 4
                 for _, _, p in self.stationary
             ):
@@ -206,7 +210,7 @@ class Playback:
         raise Halt("No stable readings for preload")
 
     def trim_preload(self):
-        """Ramp a stationary arm to preload before the normal preflight."""
+        """Ramp to preload before the normal preflight."""
         loads = self.inspect_preload()
         if self.stable():
             return
