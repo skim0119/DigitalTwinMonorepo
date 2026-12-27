@@ -8,6 +8,63 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
+## Terminal posture study
+
+[posture.py](posture.py) tests whether constant tendon loads can hold a wrap
+around a fixed cylinder in the Newton/Warp VFP twin. This offline experiment
+has no approach planner, marker hardware, motor controller or browser route.
+It uses the same [solver](../../numeric-rigidlink/README.md) and
+[remote worker](twin_compute.py) as the interactive planner.
+
+Run from the repository root. The first two commands each print a new
+directory under `data/grab-cylinder/`. Substitute the first directory for
+`SEARCH` and the second for `AUDIT`.
+
+```sh
+.venv/bin/python research/grab-cylinder/posture.py --host kole --rounds 3
+.venv/bin/python research/grab-cylinder/posture.py --host kole --audit SEARCH
+.venv/bin/python research/grab-cylinder/render_posture.py AUDIT --video
+```
+
+Use `--host local` for CPU. Use the same `--cases` on both passes to select
+a subset of `horizontal`, `inclined` and `upright`. The renderer expects a
+pair for each case. The normalized axis points toward the free end. Looking
+from that end and tracing the arm from base to tip, −1 is clockwise and
++1 is counterclockwise.
+
+1. Fit tapered helical sections with several entry links and pitches.
+   Bridge to the fixed base with exact link lengths and soft bend limits.
+   Discard seeds with initial cylinder penetration or nonlocal overlap.
+2. Seed the six tensions with a bounded inverse torque balance and with
+   pulls oriented around the mean distal bend. The balance approximates
+   elastic stiffness, guide routing, gravity and compressive reactions.
+   Only the full dynamic twin decides whether contact survives.
+3. Initialize zero velocity, straight plastic references, elastic strain
+   equal to the seeded bend and zero transient history. Remove all geometric
+   constraints except the real base and cylinder. Vary six constant tensions
+   within the point experiment target ceiling, quantized in guide order.
+   Verify the best eight candidates for 3.2 s and replay the winner separately.
+4. The audit independently repeats the hold for 8 s alongside a zero-load
+   control. From the loaded state, try three unloading patterns over five
+   plateaus, retaining material history. Prefer admissible plateau windows
+   and the closest progression to a linearly decreasing loaded arc. These
+   are candidate states for future work. Zero loaded arc does not imply
+   geometric clearance, and reversing the commands is not a validated approach.
+
+A passing window requires more than 180° of signed contact arc, at least
+three loaded side links at every 240 Hz sample, less than 0.6 mm penetration,
+positive nonlocal separation and at most 2 mm of endpoint drift relative
+to the final frame. Read the last second of the 8 s replay in `audit.hold`,
+the entire 2.2–8 s window in `audit.sustained`, and the unloaded control in
+`audit.passive`. The first seconds of relaxation are excluded. These tests
+establish finite-time support in one simulated material state. They do not
+certify static equilibrium, reachability, payload capacity or physical safety.
+
+[render_posture.py](render_posture.py) writes `holds.png`, one image per
+placement, `holds.csv` with six guide loads in kgf and, for audited pairs,
+`unwrapping.png`. The optional `orbit.mp4` moves only the camera around the
+simulated endpoint poses. Results and renderings stay outside Git.
+
 ## Interactive simulation
 
 Build the frontend on the laptop from the repository root with Node 22.12+

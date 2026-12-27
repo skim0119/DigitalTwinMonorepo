@@ -241,6 +241,18 @@ class Arm:
         f = self.validate(forces, stride)
         return self._run(f[:, None, :], stride, True)[0]
 
+    def predict_from(self, starts, commands, stride=1):
+        """Equal-duration predictions from different histories on the same model."""
+        if not self.dynamic or not starts or len(starts) != len(commands):
+            raise ValueError("Expected paired dynamic arm states and commands")
+        for a in starts:
+            if (a.target, a.fit, a.hz, a.stiffness, a.dynamic) != (
+                self.target, self.fit, self.hz, self.stiffness, self.dynamic
+            ):
+                raise ValueError("All starts must use the same arm and cylinder")
+        f = np.stack([self.validate(command, stride) for command in commands], axis=1)
+        return self._run(f, stride, False, initial=[a.state for a in starts])
+
     def predict_many(self, commands, stride=1):
         """Predict independent branches. Padding is discarded before observation."""
         lengths = [len(self.validate(f, stride)) for f in commands]
@@ -257,7 +269,7 @@ class Arm:
             for (p, loads), n in zip(results, lengths, strict=True)
         ]
 
-    def _run(self, f, stride, commit):
+    def _run(self, f, stride, commit, initial=None):
         worlds = f.shape[1]
         with _build_lock, wp.ScopedDevice(self.device):
             robot = engine(self, worlds)
@@ -265,8 +277,12 @@ class Arm:
             key = (id(robot.state_0), dt)
             if key not in robot.graphs:
                 robot.graphs[key] = Replay(robot, dt)
-            for dest, src in zip(fields(robot), self.state, strict=True):
-                dest.assign(src if worlds == 1 else np.concatenate([src] * worlds))
+            if initial is None:
+                initial = [self.state] * worlds
+            if len(initial) != worlds or (commit and worlds != 1):
+                raise ValueError("Expected one starting state per world")
+            for dest, arrays in zip(fields(robot), zip(*initial, strict=True), strict=True):
+                dest.assign(arrays[0] if worlds == 1 else np.concatenate(arrays))
             robot.fk()
             poses, loads = robot.graphs[key].play(
                 robot,

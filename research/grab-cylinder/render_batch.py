@@ -75,18 +75,13 @@ def profile(center, axis, rings):
     )
 
 
-class Scene:
-    def __init__(self, folder, orbit=False):
-        self.orbit = orbit
-        self.target = read_target(folder / "scene.json")
-        self.meta = json.loads((folder / "batch.json").read_text())
-        with np.load(folder / "execution.npz") as sim:
-            self.poses = sim["poses"]
-        self.hz = self.meta["simulation_hz"]
-        self.frames = self.meta["command_hz"]
+class Renderer:
+    def __init__(self, target, poses, draw):
+        self.target = target
+        self.poses = poses
         self.center = self.target.position * 1000
         self.axes = self.target.rotation.as_matrix().T
-        self.draw = native()
+        self.draw = draw
         cylinder = self.target
         r, h = cylinder.radius_mm, cylinder.height_mm / 2
         self.fixed = np.vstack(
@@ -180,6 +175,16 @@ class Scene:
         )
         im = Image.fromarray(pixels)
         return im.resize(size, Image.Resampling.LANCZOS) if ss > 1 else im
+
+
+class Scene(Renderer):
+    def __init__(self, folder, orbit=False):
+        self.orbit = orbit
+        self.meta = json.loads((folder / "batch.json").read_text())
+        with np.load(folder / "execution.npz") as sim:
+            super().__init__(read_target(folder / "scene.json"), sim["poses"], native())
+        self.hz = self.meta["simulation_hz"]
+        self.frames = self.meta["command_hz"]
 
     def frame(self, k, factor=1):
         geom = self.geometry(k)
