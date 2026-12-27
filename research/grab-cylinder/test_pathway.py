@@ -29,7 +29,11 @@ class PathTest(unittest.TestCase):
                     self.assertEqual(len(steps)*HZ, len(kgf)*RATE)
 
     def test_invalid_command(self):
-        for x in (-.01, 3, np.nan, np.inf):
+        for x in (3.0, 3.5):
+            kgf, _ = controls([[x]*6+[.5]])
+            np.testing.assert_allclose(kgf[-1], x)
+            self.assertLessEqual(abs(np.diff(kgf, axis=0)).max()*HZ, 1.0+1e-10)
+        for x in (-.01, 3.51, np.nan, np.inf):
             with self.assertRaises(ValueError):
                 controls([[x]*6+[.5]])
 

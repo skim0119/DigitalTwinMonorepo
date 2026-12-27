@@ -12,8 +12,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
-POINT_TRIP = 3.0
-POINT_TARGET = POINT_TRIP - 0.01  # Native controller requires target < trip.
+POINT_TARGET = 3.5
+POINT_TRIP = POINT_TARGET + 0.01  # Native controller requires target < trip.
 POINT_SLEW = 1.0
 # R20 marker spacing is a planning preference only. Tracking quality is
 # checked separately by the point association and mocap freshness gates.

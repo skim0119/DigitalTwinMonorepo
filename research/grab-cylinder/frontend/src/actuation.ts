@@ -1,4 +1,5 @@
 import { $ } from "./dom"
+import { adjustmentRange } from "./adjustment"
 // Each row is one motor. Only knot values are sent to the planner.
 type Profile = {
   ticks:number[], values:number[][], locked:number[], release:number,
@@ -98,7 +99,12 @@ export function profileEditor({pause,seek,apply}:{
       const v=values[k][i]
       dot.setAttribute("cy",Y(i,v))
       dot.setAttribute("aria-valuenow",v.toFixed(3))
-      if(!p.locked.includes(k))dot.setAttribute("fill",v===p.values[k][i]?"white":colors[i])
+      if(!p.locked.includes(k)){
+        const [low,high]=adjustmentRange(p,values,i,k)
+        dot.setAttribute("aria-valuemin",low)
+        dot.setAttribute("aria-valuemax",high)
+        dot.setAttribute("fill",v===p.values[k][i]?"white":colors[i])
+      }
     })
     $("undoForce").disabled=!history.length
     $("resetForce").disabled=!dirty
@@ -109,10 +115,14 @@ export function profileEditor({pause,seek,apply}:{
     sync(clock)
   }
   function change(i,k,v){
-    const val=Math.max(p.floor,Math.min(p.peak,Math.round(v*100)/100))
+    const [low,high]=adjustmentRange(p,values,i,k)
+    const requested=Math.round(v*100)/100
+    const val=Math.max(low,Math.min(high,requested))
     values[k][i]=val
     if(k===p.release||k===p.release-1)values[k===p.release?k-1:k+1][i]=val
     update()
+    if(val!==requested)$("forceStatus").textContent=
+      "Tendon "+(i+1)+" limit reached · "+low.toFixed(3)+"–"+high.toFixed(3)+" kgf at this point"
   }
   graph.onpointerdown=e=>{
     pause()
