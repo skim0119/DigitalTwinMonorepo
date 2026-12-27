@@ -26,6 +26,38 @@ def rollout(path, sign, turn):
 
 
 class RRTTest(unittest.TestCase):
+    def test_action_cost_matches_quantized_motor_travel(self):
+        for values in ([.2001, .45, .45], [.8, .2, .45], [.1, .1, .1]):
+            path = np.array([[v]*6 + [.4] for v in values])
+            forces, _ = controls(path)
+            travel = np.abs(np.diff(np.vstack((rrt.REST, forces)), axis=0)).sum()
+            direct = np.abs(forces[-1] - rrt.REST).sum()
+            self.assertAlmostEqual(rrt.action_cost(path), travel + (travel - direct))
+            if values[-1] == values[-2]:
+                self.assertEqual(rrt.action_cost(path), rrt.action_cost(path[:-1]))
+        for bad in (-1, np.inf, np.nan):
+            with self.assertRaises(ValueError):
+                rrt.Budget(action_weight=bad)
+
+    def test_regularization_trades_small_shape_error_for_less_reversal(self):
+        xyz = np.zeros((20, 3))
+        query = xyz, 200
+        direct = rrt.Node(np.array([[.5]*6+[0]]), xyz+1, 200)
+        detour = rrt.Node(np.array([[1.]*6+[0], [.5]*6+[0]]), xyz, 200)
+        self.assertLess(detour.cost(query, 20, 0), direct.cost(query, 20, 0))
+        self.assertLess(direct.cost(query, 20, 1), detour.cost(query, 20, 1))
+
+    def test_held_wrap_outranks_cheaper_miss(self):
+        s = study()
+        s.targets = [np.zeros((20, 3))]
+        s.target = s.targets[0]
+        nodes = [rrt.Node(np.array([[v]*6+[0]]), s.target, 200) for v in (.2, 2.)]
+        s.run = lambda label, paths: [rollout(p, 1, 181 if p[0,0] > 1 else 179)
+                                      for p in paths]
+        s.release = lambda path: path
+        with patch.object(rrt, "grow", return_value=nodes):
+            self.assertEqual(rrt.regularized(s)[0,0], 2.)
+
     def test_slow_preview_can_reverse_within_segment_limit(self):
         s = study(speed=.1)
         limit = rrt.load_limit(s)

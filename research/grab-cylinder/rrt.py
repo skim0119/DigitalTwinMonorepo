@@ -19,6 +19,23 @@ class Budget:
     rounds: int = 5
     samples: int = 5
     finalists: int = 8
+    action_weight: float = 0.
+
+    def __post_init__(self):
+        if not np.isfinite(self.action_weight) or self.action_weight < 0:
+            raise ValueError("Action weight must be finite and nonnegative.")
+
+
+def action_cost(path):
+    """Total absolute tension change plus excess travel from reversals (kgf).
+
+    Each motor ramp is monotone after quantization, so its total variation
+    equals the difference between its endpoints regardless of speed.
+    """
+    loads = np.rint(np.vstack((REST, path[:, :6])) / STEP)
+    travel = np.abs(np.diff(loads, axis=0)).sum()
+    direct = np.abs(loads[-1] - loads[0]).sum()
+    return float((2 * travel - direct) * STEP)
 
 
 @dataclass
@@ -34,6 +51,12 @@ class Node:
         delta = self.xyz - xyz
         return (np.square(delta).sum() / len(delta) + .16 * (delta[-1] @ delta[-1])
                 + (radius * np.radians(self.turn - turn)) ** 2)
+
+    def cost(self, query, radius, weight):
+        distance = self.distance(*query, radius)
+        if not weight:
+            return distance
+        return np.sqrt(distance) + weight * action_cost(self.path)
 
 
 def sample(nodes, targets, rng, goal):
@@ -149,7 +172,7 @@ def grow(study, budget):
             children = [reachable(study, p, t) for p, t in zip(paths[pair], runs[pair], strict=True)]
             valid = [n for n in children if n is not None]
             if valid:
-                nodes.append(min(valid, key=lambda n: n.distance(*query, radius)))
+                nodes.append(min(valid, key=lambda n: n.cost(query, radius, budget.action_weight)))
     return nodes[1:]
 
 
@@ -158,7 +181,8 @@ def search(study, budget=Budget()):
     if not nodes:
         raise ValueError("RRT found no clear approach. Check the placement or change the goal.")
     radius = rig.radius(study.cfg["cylinder"])
-    nodes.sort(key=lambda n: min(n.distance(t, TARGET_ARC, radius) for t in study.targets))
+    nodes.sort(key=lambda n: min(n.cost((t, TARGET_ARC), radius, budget.action_weight)
+                                 for t in study.targets))
     # A promising instant is not a hold. Extend finalists at constant load
     # and judge the last second before checking the complete release.
     paths = [np.vstack((n.path, [*n.path[-1, :6], 8 * study.cfg["speed"]]))
@@ -166,15 +190,20 @@ def search(study, budget=Budget()):
     runs = study.run("RRT · Checking extended holds", paths)
 
     def rank(pair):
-        _, trace = pair
+        path, trace = pair
         target = pathway.nearest_target(study, trace)
         report = pathway.measure(trace, study.sign, target)
         held = pathway.held(report)
         matched = (held and study.goal is not None and "grasp" in trace
                    and np.all(abs(trace["grasp"] - study.goal[1:]) <= 5))
         score = (report["turn"] - study.goal_cost(trace) - .5 * report["rms_mm"]
-                 - 4 * report["drift_mm"])
+                 - 4 * report["drift_mm"] - budget.action_weight * action_cost(path))
         return matched, held, report["admissible"], report["turn"] > 0, score
 
     best, _ = max(zip(paths, runs, strict=True), key=rank)
     return study.release(best)
+
+
+def regularized(study):
+    """Charge one mm during steering and one hold-score point per kgf."""
+    return search(study, Budget(action_weight=1.))

@@ -247,6 +247,15 @@ command histories, even when they reach similar shapes. Up to eight
 finalists get an eight-second hold before release selection. A failed search
 within this budget does not establish that the goal is unreachable.
 
+**RRT + action cost** penalizes changes in commanded tendon tension during
+the approach. It sums absolute changes across all six quantized channels
+from preload and charges twice for travel beyond the net change. Constant
+holds add no cost. The preset uses `Budget(action_weight=1)`, equivalent to
+1 mm per kgf when choosing extensions and finalists and one score point
+per kgf when ranking holds. Zero retains the original RRT. Goal matches,
+held wraps, admissibility and winding take priority in hold ranking.
+Release selection and the full motion checks stay unchanged.
+
 To add another strategy, register its label and callable in
 [`pathway_web.ALGORITHMS`](pathway_web.py). Use `study.run` to simulate
 batches of guide-load knots and `study.release` to evaluate the selected

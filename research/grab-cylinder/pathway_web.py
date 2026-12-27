@@ -185,6 +185,7 @@ class Search(pathway.Study):
 ALGORITHMS = {
     "pathway": ("Best-first + CEM", Search.shooting),
     "rrt": ("Kinodynamic RRT", rrt.search),
+    "rrt_regularized": ("RRT + action cost", rrt.regularized),
 }
 
 
