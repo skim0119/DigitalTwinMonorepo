@@ -1,4 +1,5 @@
 import { $ } from "./dom"
+import { guideDegrees, tendonColors as colors } from "./tendons"
 import { adjustmentRange } from "./adjustment"
 // Each row is one motor. Only knot values are sent to the planner.
 type Profile = {
@@ -9,9 +10,6 @@ export function profileEditor({pause,seek,apply}:{
   pause:()=>void, seek:(time:number)=>void, apply:(values:number[][])=>void
 }){
   const panel=$("forcePanel"), graph=$("forceGraph")
-  const colors=["#175a9d","#087c72","#ab5120","#7253ac","#b43861","#347044"]
-  // VFP guide angles in motor order, with local +X right and +Y up.
-  const guideDegrees=[0,60,-60,120,-120,180]
   let p:Profile,values:number[][],history:number[][][],drag,clock=0,width,height,cursor,labels,lines,dots
   const left=67,top=26
   const X=t=>left+(width-left-13)*t/p.ticks.at(-1)

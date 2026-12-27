@@ -2,6 +2,7 @@ import * as T from "three"
 import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js"
 
 import { $ } from "./dom"
+import { guideDegrees, tendonColors } from "./tendons"
 import { renderPlans, usePlans } from "./Plans"
 const V = (...coords) => new T.Vector3(...coords)
 const buttons = id => [...$(id).querySelectorAll("button")]
@@ -73,10 +74,11 @@ function build(keepView=false){
   const mount=rod(24,24,6,0x334961)
   mount.rotation.x=Math.PI/2
   mount.position.z=3
-  for(let i=0;i<6;i++){
-    const a=i*Math.PI/3
-    mesh(new T.SphereGeometry(1.8),0xc6d1de).position.set(21*Math.cos(a),21*Math.sin(a),6)
-  }
+  guideDegrees.forEach((degrees,i)=>{
+    const a=degrees*Math.PI/180, x=21*Math.cos(a), y=21*Math.sin(a)
+    mesh(new T.RingGeometry(1.75,2.3,32),0xffffff,model,true).position.set(x,y,6.02)
+    mesh(new T.SphereGeometry(1.8),tendonColors[i],model,true).position.set(x,y,6)
+  })
   links=state.radii.map((r,i)=>{
     const link=new T.Group()
     model.add(link)
