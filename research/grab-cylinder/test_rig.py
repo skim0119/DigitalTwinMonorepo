@@ -250,6 +250,32 @@ class TestRig(unittest.TestCase):
         self.assertAlmostEqual(runner.log[15]["sample"] - runner.log[14]["sample"], 1)
         self.assertTrue(self.ctrl.stopped)
 
+    def test_playback_and_logging_without_simulation(self):
+        self.reviewed_runner(0)
+        self.job.pop("tip_reference_mm")
+        self.job["trials"][0].pop("prediction")
+        runner = Playback(self.job, self.ctrl, lambda: self.job["geometry"],
+                          lambda: None, self.clock)
+        self.assertEqual(runner.execute(), "complete")
+        self.assertEqual(next(table(self.job, runner))["predicted"], {})
+        self.job["tip_reference_mm"] = [[1, 2]]
+        self.job["config"]["speed"] = .25
+        with self.assertRaisesRegex(ValueError, "ramp speed"):
+            rig.validate(self.job)
+
+    def test_failed_prediction_does_not_override_real_settle(self):
+        self.job["trials"][0]["prediction"] = dict(admissible=False, rest=dict(ready=False))
+        rig.validate(self.job)
+
+        def fail_to_unload():
+            if self.ctrl.sent > 100:
+                self.ctrl.loads[:] = .3
+
+        self.runner.action = fail_to_unload
+        with self.assertRaisesRegex(Halt, "preload and rest"):
+            self.runner.execute()
+        self.assertFalse(self.runner.completed)
+
     def test_reviewed_long_stall(self):
         with self.assertRaisesRegex(Halt, "250 ms"):
             self.reviewed_runner(.26).execute()

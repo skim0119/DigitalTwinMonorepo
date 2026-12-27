@@ -308,7 +308,7 @@ def table(job, playback):
             goal_id=t["goal_id"],
             repetition=t["repetition"],
             goal=t["goal"],
-            predicted=t["prediction"],
+            predicted=t.get("prediction") or {},
             status="completed"
             if t["uuid"] in playback.completed
             else "partial"

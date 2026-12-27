@@ -177,6 +177,7 @@ class MarkerTests(unittest.TestCase):
         self.job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
         self.assertAlmostEqual(result["min_ball_spacing_mm"], 18.56, places=1)
         rig.validate(self.job)
+        rig.validate(dict(self.job, min_ball_spacing_mm=1.0))
         rig.consistent(self.geom, self.geom, opening=True)
         adjusted = deepcopy(self.job["snapshot"]["bodies"])
         adjusted["arm_L1"][3:] = (

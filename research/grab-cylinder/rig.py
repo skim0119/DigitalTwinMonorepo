@@ -356,7 +356,7 @@ def validate(job):
     if job["schema"] == POINT_PID and not cfg.get("point_tip"):
         raise ValueError("Point PID requires a single point trial")
     if job["mapping"] != motor_order() or job["mapping"] != [0, 2, 3, 5, 4, 1]:
-        raise ValueError("Rig map differs from the VFP fit")
+        raise ValueError("Unexpected tendon to motor order")
     identity(job["session"])
     identity(job["setup"])
     reference = geometry(job["snapshot"]["bodies"], cfg)
@@ -365,8 +365,8 @@ def validate(job):
         mounts = geom.get("clip_targets", {})
         if set(mounts) != set(cfg["marker_links"]):
             raise ValueError("Missing marker clearance plan")
-        if not 15 <= float(job.get("min_ball_spacing_mm", 0)) < math.inf:
-            raise ValueError("Expected at least 15 mm between markers")
+        # min_ball_spacing_mm is a forecast. Verify actual clip registration
+        # here and alignment at preflight, independently of the simulation.
         for name, row in mounts.items():
             if row["link"] != cfg["marker_links"][name] + 1:
                 raise ValueError("Wrong marker station")
@@ -394,12 +394,10 @@ def validate(job):
     cursor = 0
     trials = job["trials"]
     if job["schema"] == POINT_PID:
-        tip = np.asarray(job.get("tip_reference_mm"), dtype=float)
-        if (len(trials) != 1 or tip.shape != (len(a), 3) or not np.isfinite(tip).all()
-                or abs(np.diff(a, axis=0)).max() * RATE
-                > cfg["slew_kgf_s"] * cfg["speed"] + 1e-6):
-            raise ValueError("Invalid predicted tip path or feedforward slew")
-        check_point_path(tip, reference)
+        if len(trials) != 1:
+            raise ValueError("Point PID requires one trial")
+        if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] * cfg["speed"] + 1e-6:
+            raise ValueError("Target exceeds selected ramp speed")
     if [r["goal"] for r in trials] != cfg["goals"] * cfg["rounds"] or len(
         set(identity(t["uuid"]) for t in trials)
     ) != len(trials):
@@ -408,11 +406,8 @@ def validate(job):
         identity(t["goal_id"])
         if type(t["repetition"]) is not int or t["repetition"] < 1:
             raise ValueError("Invalid repetition number")
-        # Single operator-reviewed point trials can intentionally study failed
-        # contact and release. Automatic batches still require a predicted reset.
-        reviewed = reviewed_point(job)
-        if not reviewed and (not t["prediction"]["admissible"] or not t["prediction"]["rest"]["ready"]):
-            raise ValueError("Predicted clearance or return failed")
+        # The controller consumes force commands. Prediction fields are optional
+        # recording metadata. Playback checks measured preload between trials.
         start, hold, release, stop = (
             t[k] for k in ("start", "hold", "release", "stop")
         )
