@@ -11,6 +11,7 @@ from path_rollout import NEWTONS_PER_KGF, POINT_TARGET, RATE, REST, SLEW, STEP
 from plant import RADII
 
 TARGET_ARC = 200.  # degrees, with margin over the 180° wrap threshold
+WIDE_BENDS = ((2.1, 2.5), (2.4, 2.9), (2.75, 2.9))
 
 
 class NoApproach(ValueError):
@@ -163,7 +164,7 @@ def sweep_paths(study):
     # counterbend delays that contact while the distal links swing around.
     reach = np.linalg.norm(study.geom["center_mm"][:2])
     if radius >= 40 and reach <= radius+28 and abs(tilt) <= 35:
-        for peak, entry in ((2.1, 2.5), (2.4, 2.9), (2.75, 2.9)):
+        for peak, entry in WIDE_BENDS:
             for offset in (-30, 30):
                 yield bend([(180, peak), (offset, entry), (0, POINT_TARGET)])
     for lift in (1.5, 2.05):
@@ -361,6 +362,45 @@ def hybrid(study, budget=Budget()):
     return verify(study, list(unique.values())[:budget.finalists], budget, holds)
 
 
+def early_counterbend(study):
+    """Verify common under-barrel seeds before spending a whole tree on them."""
+    radius = rig.radius(study.cfg["cylinder"])
+    axis = np.asarray(study.geom["axis"])
+    if radius not in (20, 40) or abs(axis[2]) > np.sin(np.deg2rad(20)):
+        return None
+    center = study.geom["center_mm"]
+    normal = cylinder_r20.approach_normal(study.geom, study.cfg["length_mm"])
+    # The arm initially travels downwards. At the near contact, only one
+    # winding lets that motion continue around the barrel without reversing.
+    if study.sign*np.cross(axis, normal)[2] <= 0:
+        return None
+    reach, depth = (62, 120) if radius == 20 else (68, 70)
+    if np.linalg.norm(center[:2]) > reach or not 0 < -center[2] <= depth:
+        return None
+    yaw = np.degrees(np.arctan2(normal[1], normal[0]))
+    limit = min(load_limit(study), study.cfg.get("target_limit_kgf", POINT_TARGET))
+    entries = ((2.4, 2.8),) if radius == 20 else WIDE_BENDS[:2]
+    offset = -15 if radius == 20 else -30
+    best = None
+    for peak, entry in entries:
+        path = pathway.knots([(yaw+180, peak), (yaw+offset, entry), (yaw, POINT_TARGET)],
+                             hold=8*study.cfg["speed"])
+        pulse = pathway.pull(yaw+180, 2.4)
+        path = np.vstack([path, [*pulse, 0], [*REST, 0], [*REST, 0], [*REST, 3]])
+        path[:-3, :6] = np.minimum(path[:-3, :6], limit)
+        # Score one full motion, including unloading. A miss falls through
+        # to the original RRT+CEM and its normal release search.
+        row = study.evaluate([study.timed(path)])
+        if row["path_ok"]:
+            row["wider_approach"] = True
+            row["early_counterbend"] = True
+            if not study.goal or row["prediction"]["success"]:
+                return row
+            if best is None:
+                best = row
+    return best
+
+
 def lateral_hold(study):
     """Check steep R20 seeds that can finish settling after the usual 8 s.
 
@@ -421,12 +461,11 @@ def coverage(study):
     """Retain verified successes. Retry misses from the identical preload."""
     trials = []
     for budget in (Budget(), Budget(coverage=True)):
-        if budget.coverage:
-            lateral = lateral_hold(study)
-            if lateral is not None:
-                if not study.goal or lateral["prediction"]["success"]:
-                    return lateral
-                trials.append(lateral)
+        seed = lateral_hold(study) if budget.coverage else early_counterbend(study)
+        if seed is not None:
+            if not study.goal or seed["prediction"]["success"]:
+                return seed
+            trials.append(seed)
         try:
             row = hybrid(study, budget)
         except NoApproach:

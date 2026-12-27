@@ -62,7 +62,10 @@ replay recorded commands. Use `--controls` on both generations for a separate
 diagnostic set with off-center R20 goals and closer R40 and R60 placements.
 These cases were chosen during development. Keep their results separate.
 
-**RRT + CEM · wider approaches** keeps a verified success from RRT + CEM.
+**RRT + CEM · wider approaches** first checks one or two complete counterbend
+motions for nearby, nearly horizontal R20 and R40 barrels when the requested
+winding follows the hanging arm. Only a fully verified result can finish
+the search early. Otherwise it runs RRT + CEM and keeps a verified success.
 After a miss it retries from preload with lateral entries, counterbends and
 closing pulls oriented to the barrel. It evaluates the recovery population
 on eight-second holds and reuses those traces for finalist ranking. Within

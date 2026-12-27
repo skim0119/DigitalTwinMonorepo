@@ -26,6 +26,42 @@ def rollout(path, sign, turn):
 
 
 class RRTTest(unittest.TestCase):
+    def test_early_seed_requires_a_full_goal_and_release(self):
+        s = study(speed=.5)
+        s.cfg.update(cylinder="arm_cyl_20mm", target_limit_kgf=3.)
+        s.geom = dict(center_mm=[0., 51., -105.], axis=[1., 0., 0.])
+        s.evaluate = Mock(return_value=dict(path_ok=True, prediction=dict(success=True)))
+        with patch.object(rrt, "hybrid") as tree:
+            self.assertTrue(rrt.coverage(s)["early_counterbend"])
+            tree.assert_not_called()
+        path, = s.evaluate.call_args.args[0]
+        controls(path)
+        self.assertEqual(path[-5, 6], 8.)
+        self.assertLessEqual(path[:, :6].max(), 3.)
+        np.testing.assert_allclose(path[-1, :6], rrt.REST)
+
+        for ok in (False, True):
+            s.evaluate.return_value = dict(path_ok=ok, prediction=dict(success=not ok))
+            good = dict(path_ok=True, prediction=dict(wrapped=True, success=True))
+            with patch.object(rrt, "hybrid", return_value=good) as tree:
+                self.assertIs(rrt.coverage(s), good)
+                tree.assert_called_once()
+
+    def test_early_seed_respects_geometry_and_winding(self):
+        s = study()
+        s.cfg["cylinder"] = "arm_cyl_40mm"
+        s.geom = dict(center_mm=[0., 63., -55.], axis=[1., 0., 0.])
+        s.evaluate = Mock(return_value=dict(path_ok=False))
+        self.assertIsNone(rrt.early_counterbend(s))
+        self.assertEqual(s.evaluate.call_count, 2)
+        s.evaluate.reset_mock()
+        s.sign = -1
+        self.assertIsNone(rrt.early_counterbend(s))
+        s.sign = 1
+        s.geom["center_mm"][2] = -111.
+        self.assertIsNone(rrt.early_counterbend(s))
+        s.evaluate.assert_not_called()
+
     def test_near_wide_barrels_get_a_stronger_counterbend(self):
         s = study()
         for radius in (40, 60):
