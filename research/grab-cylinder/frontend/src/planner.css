@@ -220,6 +220,10 @@ body.review #past{margin-top:9px;padding-top:9px}
 @media(max-width:490px){body.point h1{font-size:1.09rem}}
 #comparison details{margin:6px 0}
 @media(min-width:891px){
+  body.point:not(.profiling) aside,#pointPanel,#past{display:flex;flex-direction:column}
+  #pointPanel,#past{flex:1 0 auto}
+  #history{flex:1 0 240px;max-height:none;margin-bottom:0}
+  #comparison{margin-top:10px}
   main{grid-template-columns:minmax(0,1fr) clamp(356px,29vw,440px);max-width:none}
   #twin{width:auto;padding-inline:12px}
   body:not(.point) #inspect:has(#timeline[hidden]) .results{display:none}
