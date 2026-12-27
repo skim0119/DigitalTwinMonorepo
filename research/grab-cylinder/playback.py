@@ -171,7 +171,7 @@ class Playback:
 
     def settle(self, release=False):
         self.event("settle")
-        deadline = self.clock.monotonic_ns() + 5_000_000_000
+        deadline = self.clock.monotonic_ns() + 15_000_000_000
         while not self.stable():
             if self.clock.monotonic_ns() > deadline:
                 raise Halt("Could not verify preload and rest after release")
