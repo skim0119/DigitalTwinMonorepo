@@ -74,6 +74,12 @@ settle. The cylinder bearing defines the direction of a two-stage unwind
 even when the axis has no horizontal projection. For nearby wide barrels
 the tree tries a stronger counterbend before closing.
 
+If a valid wrap and release misses the goal by at most 15 mm and 15°,
+the wider planner tries small changes to one closing tendon at a time.
+Every candidate retains the approach and holds the adjusted closing load.
+Only a full replay passing both the goal and release can replace the
+original motion. Otherwise the result remains marked off target.
+
 Screened sweeps reserve additional release CEM for wraps within the drift
 limit that failed the path checks. Every returned trajectory still gets a
 full 240 Hz motion and release check. `--full-release` includes release

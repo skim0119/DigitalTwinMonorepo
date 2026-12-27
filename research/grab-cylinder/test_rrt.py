@@ -26,6 +26,30 @@ def rollout(path, sign, turn):
 
 
 class RRTTest(unittest.TestCase):
+    def test_alignment_edits_only_closing_loads_and_rechecks_release(self):
+        s = study(speed=.5)
+        start = np.array([[.3]*6+[0.], [2.]*6+[0.], [2.]*6+[4.]])
+        published = s.timed(start)
+        near = dict(path_ok=True, path_kgf=published.tolist(), profile=dict(release=3),
+                    prediction=dict(success=False, axial_mm=7., angle_deg=90., approach_gap_mm=10.))
+        s.run = lambda _, paths: [rollout(s.timed(p), 1, 190.) for p in paths]
+        s.release = Mock(side_effect=[dict(path_ok=False),
+                                    dict(path_ok=True, prediction=dict(success=True))])
+        self.assertTrue(rrt.align_hold(s, near)["aligned_hold"])
+        self.assertEqual(s.release.call_count, 2)
+        for call in s.release.call_args_list:
+            path = s.timed(call.args[0])
+            np.testing.assert_allclose(path[0], published[0])
+            np.testing.assert_allclose(path[-2, :6], path[-1, :6])
+            self.assertEqual(np.count_nonzero(path[-1, :6] != published[-1, :6]), 1)
+            self.assertEqual(path[-1, 6], 8.)
+        np.testing.assert_allclose(near["path_kgf"], published)
+        s.release = Mock(return_value=dict(path_ok=False))
+        self.assertIs(rrt.align_hold(s, near), near)
+        s.run = Mock(side_effect=AssertionError("Unnecessary alignment"))
+        near["prediction"]["axial_mm"] = 28.
+        self.assertIs(rrt.align_hold(s, near), near)
+
     def test_early_seed_requires_a_full_goal_and_release(self):
         s = study(speed=.5)
         s.cfg.update(cylinder="arm_cyl_20mm", target_limit_kgf=3.)

@@ -86,6 +86,7 @@ def solve(case):
                 wider_approach=trial.get("wider_approach", False),
                 lateral_hold=trial.get("lateral_hold", False),
                 early_counterbend=trial.get("early_counterbend", False),
+                aligned_hold=trial.get("aligned_hold", False),
                 success=bool(trial["path_ok"] and p["success"]),
                 prediction=p, path=trial["path_kgf"], batches=study.log,
                 terminal=study.ref["audit"]["hold"], release=trial.get("release_search"))

@@ -457,6 +457,50 @@ def needs_release(trial):
     return p["wrapped"] and p.get("hold_drift_mm", 0.) <= 2 and not trial["path_ok"]
 
 
+def align_hold(study, trial):
+    """Polish a close, releasable grasp without disturbing the entry ramps."""
+    if not trial["path_ok"] or not study.goal or trial["prediction"]["success"]:
+        return trial
+    p = trial["prediction"]
+    error = np.abs(np.array([p["axial_mm"], p["angle_deg"]])-study.goal[1:])
+    if error.max() > 15 or p["approach_gap_mm"] <= 3:
+        return trial
+    prefix = np.array(trial["path_kgf"][:trial["profile"]["release"]])
+    # The published profile has already been slowed. Recover the original
+    # minimum ticks before Search.timed applies its ceil(ticks / speed).
+    speed = study.cfg["speed"]
+    if speed != 1:
+        prefix[:, 6] = np.floor(prefix[:, 6]*RATE*speed+1e-8)/RATE
+    limit = min(load_limit(study), study.cfg.get("target_limit_kgf", POINT_TARGET))
+    seen = {prefix.tobytes()}
+    for step in (.15, .35):
+        # CEM may have saturated one side of the bend. Vary a single guide
+        # at a time, keeping the last ramp and the constant hold linked.
+        paths = []
+        for i in range(6):
+            for delta in (-step, step):
+                path = prefix.copy()
+                path[-2:, i] = np.clip(path[-1, i]+delta, 0., limit)
+                key = path.tobytes()
+                if key not in seen:
+                    paths.append(path)
+                    seen.add(key)
+        if not paths:
+            continue
+        traces = study.run("RRT + CEM · Adjusting grasp station and pitch", paths)
+        matches = []
+        for path, trace in zip(paths, traces, strict=True):
+            report = pathway.measure(trace, study.sign, trace["xyz"][-1])
+            if study.accepts(report, trace) and reachable(study, path, trace) is not None:
+                matches.append((study.goal_cost(trace), path))
+        for _, path in sorted(matches, key=lambda pair: pair[0])[:2]:
+            candidate = study.release(path)
+            if candidate["path_ok"] and candidate["prediction"]["success"]:
+                candidate.update(wider_approach=True, aligned_hold=True)
+                return candidate
+    return trial
+
+
 def coverage(study):
     """Retain verified successes. Retry misses from the identical preload."""
     trials = []
@@ -487,7 +531,7 @@ def coverage(study):
         return (row["path_ok"], row["route_clear"], p["admissible"], p["rest"]["ready"],
                 p["matched"], p["wrapped"], -error, p["min_turn_deg"])
 
-    return max(trials, key=rank)
+    return align_hold(study, max(trials, key=rank))
 
 
 def regularized(study):
