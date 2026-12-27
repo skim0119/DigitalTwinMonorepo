@@ -284,7 +284,32 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
     return name+" "+Math.round(x.turn)+"° · "+(status.join(", ")||(x.wrapped?"wrap":"partial"))+gap
   }).join("  /  ")
 }
+const recentRun=$("recentRun") as HTMLSelectElement
+function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number}[]=[]){
+  $("recentRuns").hidden=!runs.length
+  recentRun.replaceChildren(new Option("Choose a run…",""))
+  for(const {id,time,goal,speed} of runs){
+    const stamp=new Date(time*1000).toLocaleTimeString()
+    const target=goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
+    recentRun.add(new Option(stamp+" · "+target+" · "+Math.round(speed*100)+"%",id))
+  }
+}
+recentRun.onchange=()=>{
+  const recall=recentRun.value
+  recentRun.value=""
+  if(!recall||busy||updating)return
+  task("Opening saved run…",async()=>{
+    pause()
+    const data=await api("plan",{recall})
+    clearPlans()
+    showPlans(data)
+  })
+}
 function showPlans(data,index=0){
+  if(data.recent){
+    state.recent=data.recent
+    listRecentPlans(data.recent)
+  }
   $("compare").disabled=false
   tab("plans")
   result=data
@@ -585,6 +610,7 @@ function setupMachines(){
 }
 function lock(on){
   busy=on
+  recentRun.disabled=on||updating||!state
   $("deploy").disabled=on||dirty||!result?.plan_id||!trial||(!!trial.nominal&&!trial.verified)||!!state?.moved||experimentOpen
   $("pointPanel").inert=$("forcePanel").inert=on
   $("twin").disabled=(on&&!probing)||updating
@@ -610,6 +636,7 @@ async function task(message,fn){
   finally{lock(false);status("waiting","")}
 }
 function describe(s,keepView=false){
+  listRecentPlans(s.recent)
   const previous=keepView?currentGoal():null
   const fit=$("material").value
   $("material").replaceChildren(...Object.entries(s.fits).map(([id,label])=>new Option(String(label),id)))

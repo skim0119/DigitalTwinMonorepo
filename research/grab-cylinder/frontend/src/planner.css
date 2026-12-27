@@ -85,6 +85,9 @@ header{height:62px;padding:0 22px;border-bottom:1px solid var(--line)}
 #trackingNote{margin-top:3px}
 main{display:grid;grid-template-columns:minmax(0,1fr) 356px;max-width:1650px;margin:auto}
 #inspect{min-width:0}
+#recentRuns{display:flex;align-items:center;gap:10px;padding:10px 20px;font-size:.9rem}
+#recentRun{min-width:0;flex:1}
+body.point #recentRuns,body.profiling #recentRuns,body.live #recentRuns{display:none}
 aside{border-left:1px solid var(--line);padding:20px 21px;min-height:calc(100vh - 62px)}
 .row,.ends{justify-content:space-between}
 #stage{background:#f2f6f9;position:relative;height:clamp(365px,55vh,740px);isolation:isolate}

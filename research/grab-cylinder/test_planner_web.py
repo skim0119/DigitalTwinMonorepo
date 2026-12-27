@@ -16,6 +16,35 @@ from rig_plan import fixture
 
 
 class PlannerTest(unittest.TestCase):
+    def test_recent_pathways(self):
+        p = self.planner
+        values = dict(center=[10,66,-105], yaw=0, elevation=0, roll=0,
+                      radius=16, length=180, pair=30, tip=8)
+        scene = p.dispatch("/custom", dict(values=values))
+        request = dict(revision=scene["revision"], planner="pathway", rounds=1, speed=1)
+        with patch("pathway_web.plan") as search:
+            for i in range(11):
+                search.return_value = dict(trials=[dict(index=i)], speed=1)
+                result = p.dispatch("/plan", dict(request, goals=[[-1,i,90]]))
+                if not i:
+                    first = result["plan_id"]
+            self.assertEqual(len(result["recent"]), 10)
+            with self.assertRaises(ValueError):
+                p.dispatch("/plan", dict(request, recall=first))
+            key = result["recent"][-1]["id"]
+            restored = p.dispatch("/plan", dict(request, recall=key))
+            self.assertEqual(restored["trials"][0]["index"], 1)
+            restored["trials"][0]["index"] = 42
+            again = p.dispatch("/plan", dict(request, recall=key))
+            self.assertNotEqual(again["plan_id"], restored["plan_id"])
+            self.assertEqual(again["trials"][0]["index"], 1)
+            self.assertEqual(search.call_count, 11)
+        changed = p.dispatch("/custom", dict(values=dict(values, yaw=1)))
+        self.assertEqual(changed["recent"], [])
+        with self.assertRaises(ValueError):
+            p.dispatch("/plan", dict(revision=changed["revision"], recall=key))
+        self.assertEqual(len(p.dispatch("/custom", dict(values=values))["recent"]), 10)
+
     def test_pathway_pipeline(self):
         from pathway_web import Search
         from path_rollout import controls

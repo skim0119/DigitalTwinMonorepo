@@ -4,6 +4,7 @@ from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
+from collections import deque
 from pathlib import Path
 import threading
 import time
@@ -35,6 +36,7 @@ class Planner:
         self.custom = False
         self.simulation = None
         self.verified = {}
+        self.recent = deque(maxlen=10)
         self.progress = ""
         self.point = args.live and getattr(args, "point_tip", False)
         self.video_ids = []
@@ -370,7 +372,29 @@ class Planner:
             markers=self.geom["r20_balls_mm"],
         )
 
+    def cache_scope(self):
+        # Synthetic setups can be recreated exactly. A measured rest cannot.
+        return (self.cfg, self.geom) if self.custom else self.revision
+
+    def recent_runs(self):
+        return [meta for scope, meta, _ in self.recent if scope == self.cache_scope()]
+
+    def recall(self, key):
+        for scope, meta, saved in self.recent:
+            if meta["id"] == key and scope == self.cache_scope():
+                result, settings, prepared = deepcopy(saved)
+                self.path_settings, self.prepared = settings, prepared
+                self.verified.clear()
+                self.job = None
+                self.checked = False
+                result["plan_id"] = str(uuid4())
+                self.simulation = result
+                return dict(result, recent=self.recent_runs())
+        raise ValueError("Run expired or setup changed. Choose a current run.")
+
     def plan(self, data):
+        if not self.args.live and "recall" in data:
+            return self.recall(data["recall"])
         self.verified.clear()
         self.simulation = None
         self.job = None
@@ -409,6 +433,12 @@ class Planner:
                 )
             result["plan_id"] = str(uuid4())
             self.simulation = result
+            if data.get("planner") == "pathway" and not self.args.live and result["trials"]:
+                meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
+                            goal=next(iter(cfg["goals"]), None))
+                saved = result, (cfg, data.get("server")), getattr(self, "prepared", {})
+                self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
+                return dict(result, recent=self.recent_runs())
             return result
         for cam, roi in zip(cfg["cameras"], data.get("roi", []), strict=True):
             if roi == "saved":
@@ -559,7 +589,8 @@ class Planner:
             if path == "/refresh":
                 return self.refresh()
             if path == "/custom":
-                return self.custom_scene(data["values"])
+                scene = self.custom_scene(data["values"])
+                return dict(scene, recent=self.recent_runs())
             if not self.revision or data.get("revision") != self.revision:
                 raise ValueError("Setup changed. Refresh the snapshot.")
             if self.custom and path not in ("/plan", "/refine", "/mpc"):
