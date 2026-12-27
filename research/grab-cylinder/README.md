@@ -10,6 +10,16 @@ The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
 ## Terminal posture study
 
+Run `.venv/bin/python research/grab-cylinder/goal_sweep.py --host kole` for
+horizontal R16 at −20, 0 and +20 mm crossed with 75°, 90° and 105° in both
+directions. Use `--render FOLDER` to rebuild the PNG and CSV from saved JSON.
+The sweep shares candidates across goals within each winding. The browser
+searches one requested goal at a time. Helix seeds target station and pitch.
+Held wraps take priority, followed by matching both tolerances (5 mm and 5°)
+and minimizing normalized squared errors with drift and wrap preferences.
+The best posture guides unwrapping and up to three distinct postures guide
+forward scoring. The sweep tests loaded equilibrium only, without an approach.
+
 [posture.py](posture.py) tests whether constant tendon loads can hold a wrap
 around a fixed cylinder in the Newton/Warp VFP twin. This offline experiment
 has no approach planner, marker hardware, motor controller or browser route.

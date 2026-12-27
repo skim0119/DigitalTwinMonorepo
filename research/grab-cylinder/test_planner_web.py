@@ -34,10 +34,13 @@ class PlannerTest(unittest.TestCase):
         geom = dict(center_mm=[10,66,-105], axis=[1.,0.,0.])
         search = Search(dict(speed=1, length_mm=180),geom,None,-1,[-1,0,90],Mock())
         ref = dict(pose=np.zeros((20,7)), q=[], force_n=[0]*6, report=dict(turn=200))
-        with patch("twin_compute.compute",return_value=ref), patch.object(
+        reply = dict(choices=[[ref, dict(ref, pose=np.ones((20,7)))]])
+        with patch("twin_compute.compute",return_value=reply) as compute, patch.object(
             search,"run",side_effect=rollout
         ), patch.object(search,"release",side_effect=lambda path: path):
             result = search.search()
+        self.assertEqual(compute.call_args.kwargs["requests"], [[-1,0,90]])
+        self.assertEqual(len(search.targets), 2)
         self.assertEqual(result[-1,6], 8)
         np.testing.assert_array_equal(result[-1,:6],result[-2,:6])
 

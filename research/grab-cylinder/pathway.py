@@ -96,6 +96,11 @@ def unwrap(study):
     return np.asarray(reports[0]["poses"])[::-1].copy()
 
 
+def nearest_target(study, trace):
+    return min(getattr(study, "targets", [study.target]),
+               key=lambda target: rms(trace["xyz"][-1], target))
+
+
 def measure(t, sign, target):
     ids = t["ticks"] > len(t["turn"])-HZ
     end = t["xyz"][-1]
@@ -160,7 +165,7 @@ def approach(study, guide, hold):
         paths = [study.orient(p) for p in paths]
     queue = []
     for i, trace in enumerate(study.run("Approaches", paths)):
-        priority = route_cost(trace, guide, study.target, study.sign)
+        priority = route_cost(trace, guide, nearest_target(study, trace), study.sign)
         heapq.heappush(queue, (priority, i))
     edges = []
     for _ in range(4):
@@ -191,7 +196,7 @@ def optimize(study, guide, population, generations, rng):
     for gen in range(generations+1):
         runs = study.run(f"Closing {gen}", population)
         for path, t in zip(population, runs, strict=True):
-            score, report = objective(t, study.sign, study.target, guide)
+            score, report = objective(t, study.sign, nearest_target(study, t), guide)
             if hasattr(study, "goal_cost"):
                 score -= study.goal_cost(t)
             archive.append(dict(score=score, report=report, path=path.tolist()))

@@ -83,9 +83,13 @@ class Search(pathway.Study):
 
     def search(self):
         self.progress("Finding a tendon-supported posture")
-        ref = twin_compute.compute(self.host, "posture", self.cfg, self.geom, 1,
-                                   self.progress, sign=self.sign, rounds=3)
-        self.target = np.array(ref["pose"])[:, :3]*1000
+        result = twin_compute.compute(self.host, "posture", self.cfg, self.geom, 1,
+                                      self.progress, sign=self.sign, rounds=3,
+                                      requests=[self.goal] if self.goal else None)
+        refs = result["choices"][0] if self.goal else [result]
+        self.targets = [np.array(row["pose"])[:, :3]*1000 for row in refs]
+        self.target = self.targets[0]
+        ref = refs[0]
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
         guide = pathway.unwrap(self)
         population = pathway.approach(self, guide, 3)
@@ -96,7 +100,7 @@ class Search(pathway.Study):
 
         def rank(pair):
             _, t = pair
-            score, report = pathway.objective(t, self.sign, self.target, guide)
+            score, report = pathway.objective(t, self.sign, pathway.nearest_target(self,t), guide)
             return pathway.held(report), score-self.goal_cost(t)
 
         path, t = max(zip(paths, traces), key=rank)

@@ -11,6 +11,18 @@ from rig_plan import scene
 
 
 class PostureTest(unittest.TestCase):
+    def test_goal_ranking(self):
+        goal = p.goals.Goal(-1, 20, 75)
+        base = dict(admissible=True, links=4, drift_mm=1, turn=200,
+                    axial_mm=20, angle_deg=75)
+        def score(**changes):
+            return p.goal_rank(dict(base, **changes), goal)
+
+        self.assertGreater(score(), score(angle_deg=90))
+        self.assertGreater(score(), score(axial_mm=0))
+        self.assertGreater(score(axial_mm=0), score(turn=-230))
+        self.assertGreater(score(angle_deg=90), score(drift_mm=3))
+
     def setUp(self):
         self.target = scene(dict(cylinder="arm_cyl_20mm", length_mm=180),
                             dict(center_mm=[56, 0, -138], axis=[0, 0, 1]))

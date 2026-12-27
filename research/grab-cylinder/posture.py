@@ -33,7 +33,7 @@ def frames(joints):
     return rot, centers, ends
 
 
-def geometry(target, sign, start, slope, offset, padding=1.0):
+def geometry(target, sign, start, slope, offset, padding=1.0, station=None):
     """Fit a tapered helical arc from the tip back to a free entry phase.
 
     Solve for the proximal bridge to the fixed base with soft bending limits.
@@ -57,6 +57,8 @@ def geometry(target, sign, start, slope, offset, padding=1.0):
     angles -= angles[start]
     heights = slope * (s - s[start])
     axial = (np.array([0, 0, -s[start]]) - c) @ z + offset
+    if station is not None:
+        axial = station - np.average(heights[start:19], weights=L[start:19])
     half = target.height_mm / 2 - 10
     axial = np.clip(axial, -half - min(0, heights[-1]), half - max(0, heights[-1]))
     arc = slice(start, 19)
@@ -153,11 +155,16 @@ def seed_pose(q):
     return np.c_[ends / 1000, Rotation.from_matrix(rot).as_quat()][None]
 
 
-def seeds(arm, sign):
+def seeds(arm, sign, goal=None):
     """Bracket the distal bend direction as well as the whole-arm torque fit."""
-    for start, slope in ((5, -0.12), (6, -0.12), (6, -0.32), (7, -0.12)):
+    options = ((5, -0.12), (6, -0.12), (6, -0.32), (7, -0.12))
+    if goal:
+        slope = np.cos(np.radians(goal.angle_deg))
+        options = [(i, slope) for i in (5, 6, 7)]
+    for start, slope in options:
         for padding in (1.0, 1.8, 3.0):
-            q = geometry(arm.target, sign, start, slope, 0, padding)
+            q = geometry(arm.target, sign, start, slope, 0, padding,
+                         None if goal is None else goal.axial_mm)
             pose = seed_pose(q)
             info = metrics(arm, pose, np.zeros((1, 20)), sign)
             if info["admissible"] and info["overlap_mm"] == 0:
@@ -177,7 +184,9 @@ def metrics(arm, p, n, sign):
     sim = observe(arm.target, p, n, hits)
     turn = sign * sim["turn_deg"]
     drift = np.linalg.norm(p[:, :, :3] - p[-1, :, :3], axis=2).max() * 1000
+    contact = goals.measure(arm.target, dict(sim, poses=p), goals.Goal(sign, 0, 90), len(p))
     return dict(turn=float(turn.min()), links=int(sim["active"].sum(1).min()),
+                axial_mm=contact["axial_mm"], angle_deg=contact["angle_deg"],
                 drift_mm=float(drift), **goals.limits(sim))
 
 
@@ -216,8 +225,82 @@ def held(r):
     return r["admissible"] and r["drift_mm"] <= 2 and r["turn"] > 180 and r["links"] >= 3
 
 
-def solve(cfg, geom, progress, sign=None, rounds=3, audit=None):
+def goal_rank(report, goal, final=True):
+    """Rank actual loaded contact, in units of the two matching tolerances."""
+    r = report
+    valid = r["axial_mm"] is not None and r["angle_deg"] is not None
+    distance = 1e6
+    matched = False
+    if valid:
+        dz = (r["axial_mm"]-goal.axial_mm)/5
+        da = (r["angle_deg"]-goal.angle_deg)/5
+        distance = dz*dz + da*da
+        matched = max(abs(dz), abs(da)) <= 1
+    wrap = r["turn"] > 180 and r["links"] >= 3 and r["admissible"]
+    ok = wrap and (not final or held(r))
+    return (ok, wrap, r["turn"] > 0, r["admissible"], matched,
+            -distance - .12*r["drift_mm"] + .003*min(300, r["turn"]))
+
+
+def conditioned(arm, sign, requests, rounds, progress):
+    """Each requested grasp gets its own elites, sharing physical evaluations."""
+    targets = [goals.Goal(*row) for row in requests]
+    if any(g.winding != sign or abs(g.axial_mm) >= arm.target.height_mm/2 for g in targets):
+        raise ValueError("Check winding and axial position")
+    rng = np.random.default_rng(42)
+    pool = list(seeds(arm, sign))
+    for goal in targets:
+        pool.extend(seeds(arm, sign, goal))
+    if not pool:
+        raise ValueError("No clear terminal seed for this placement.")
+    archive = []
+    for generation in range(rounds):
+        progress(f"Evaluating {len(pool)} posture candidates · {generation+1} of {rounds}")
+        inputs = [(seeded(arm, q), quantized(f)) for q, f in pool]
+        reports = evaluate(arm, inputs, sign, 384, 32, 4)
+        archive.extend((q, f, r) for (q, _), (_, f), r in zip(pool, inputs, reports, strict=True))
+        pool = []
+        for goal in targets:
+            elite = sorted(archive, key=lambda a: goal_rank(a[2], goal, False), reverse=True)
+            for i in range(max(8, 24//len(targets))):
+                q, f, _ = elite[i % min(4, len(elite))]
+                pool.append((q, f+rng.normal(0, (1.5, 4, 8)[i%3], 6)))
+
+    keep = set()
+    for goal in targets:
+        ranked = sorted(range(len(archive)), key=lambda i: goal_rank(archive[i][2], goal, False),
+                        reverse=True)
+        keep.update(ranked[:max(6, 18//len(targets))])
+    finalists = [archive[i] for i in sorted(keep)]
+    progress(f"Checking {len(finalists)} constant loads for eight seconds")
+    starts = [seeded(arm, q) for q, _, _ in finalists]
+    runs = arm.predict_from(starts, [np.tile(f, (8*HZ, 1)) for _, f, _ in finalists])
+    results = []
+    for (q, f, _), (p, n) in zip(finalists, runs, strict=True):
+        report = metrics(arm, p[-HZ:], n[-HZ:], sign)
+        results.append(dict(q=q.tolist(), force_n=f.tolist(), pose=p[-1].tolist(),
+                            sign=sign, report=report, held=held(report)))
+    choices = []
+    for goal in targets:
+        best = []
+        for row in sorted(results, key=lambda r: goal_rank(r["report"], goal), reverse=True):
+            if best and not row["held"]:
+                continue
+            shape = np.array(row["pose"])[:, :3]
+            if any(np.sqrt(np.mean(np.sum((shape-np.array(prev["pose"])[:, :3])**2, 1)))
+                   < .003 for prev in best):
+                continue
+            best.append(row)
+            if len(best) == 3:
+                break
+        choices.append(best)
+    return dict(choices=choices, screened=len(archive), verified=len(results))
+
+
+def solve(cfg, geom, progress, sign=None, rounds=3, audit=None, requests=None):
     arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
+    if requests:
+        return conditioned(arm, sign, requests, rounds, progress)
     if audit is not None:
         return verify(arm, audit, progress)
     archive = search(arm, sign, progress, rounds)
