@@ -20,6 +20,15 @@ def fixed_profile(job):
 class Playback:
     def __init__(self, job, controller, read_pose, action, clock=time):
         self.table = rig.validate(job)
+        self.tracker = None
+        self.read_tip = None
+        if isinstance(job.get("feedback"), dict):
+            from tip_feedback import Tracker
+
+            if not rig.reviewed_point(job):
+                raise ValueError("Tip tracking requires a reviewed point profile")
+            self.tracker = Tracker(job["feedback"], len(self.table), job["trials"][0],
+                                   job["config"]["target_limit_kgf"])
         self.reviewed = rig.reviewed_point(job)
         self.job = job
         self.cfg = job["config"]
@@ -74,7 +83,7 @@ class Playback:
             raise Halt("Invalid feedback, force trip or travel limit")
         # Fixed profiles use load feedback from inspection through release.
         xyz = None
-        if self.needs_pose:
+        if self.needs_pose and not (self.tracker and self.trial is not None):
             pose = self.read_pose()
             if not self.reviewed:
                 rig.consistent(pose, self.job["geometry"], opening=opening)
@@ -242,6 +251,7 @@ class Playback:
                 self.stationary.clear()
             sample = float(t["start"])
             sampled_at = None
+            dt = 1 / rig.RATE
             final = t["stop"] - 1
             while True:
                 if self.wait_tick() == "release":
@@ -269,13 +279,16 @@ class Playback:
                     else "release"
                 )
                 delta = self.table[min(i + 1, final)] - self.table[i]
-                self.tick(
-                    self.table[i] + (sample - i) * delta,
-                    delta * rig.RATE,
-                    sample,
-                    feedback=feedback,
-                    reviewed=reviewed,
-                )
+                row = self.table[i] + (sample - i) * delta
+                rate = delta * rig.RATE
+                tracking = {}
+                if self.tracker:
+                    tip, age = self.read_tip()
+                    before = self.tracker.delta.copy()
+                    row, tracking = self.tracker.update(sample, row, tip, age, dt)
+                    rate += (self.tracker.delta-before) / max(dt, 1e-6)
+                self.tick(row, rate, sample, feedback=feedback, reviewed=reviewed)
+                self.log[-1].update(tracking)
                 if sample >= final:
                     break
             if not self.settle():

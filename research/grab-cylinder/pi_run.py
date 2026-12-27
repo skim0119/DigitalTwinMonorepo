@@ -282,6 +282,19 @@ def open_controller(cfg):
     )
 
 
+def tracking_sample(mocap, cfg):
+    """Use capture time, never a cached tip from before an occlusion."""
+    if not mocap.frames or mocap.error:
+        return None, 0.
+    frame = mocap.frames[-1]
+    age = (time.monotonic_ns() - frame["monotonic_ns"]) * 1e-9
+    try:
+        tip = rig.geometry(frame["bodies"], cfg)["markers_mm"]["arm_tip"]
+    except (KeyError, ValueError, TypeError):
+        return None, age
+    return tip, age
+
+
 def aux_available(samples):
     if not samples:
         return False
@@ -407,6 +420,7 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             ctrl = open_controller(cfg)
             try:
                 playback = Playback(job, ctrl, read_pose, watch)
+                playback.read_tip = lambda: tracking_sample(mocap, cfg)
                 playback.progress = progress
                 if mode == "check":
                     if cfg.get("trim_preload"):
