@@ -9,7 +9,7 @@ from time import perf_counter
 
 import numpy as np
 
-from path_rollout import HZ, NEWTONS_PER_KGF, POINT_TARGET, unpack
+from path_rollout import HZ, NEWTONS_PER_KGF, POINT_TARGET, command_table, unpack
 from posture import CASES, held
 from target import ROOT
 import twin_compute
@@ -46,20 +46,49 @@ class Study:
         self.clock = perf_counter()
         self.log = []
 
-    def run(self, label, paths, backward=False, full=False):
+    def run(self, label, paths, backward=False, full=False, replay=False):
         t = perf_counter()
         request = {k: self.ref[k] for k in ("q", "force_n")} if backward else None
+        shared = {}
+        if not replay and not backward:
+            if hasattr(self, "_preload"):
+                shared["origin"] = self._preload
+            if getattr(self, "knot_cache", False):
+                shared["checkpoints"] = "knots"
+        if isinstance(self.host, list) and len(self.host) > 1 and not replay:
+            # Compute the preload once on a single worker. Even minor CPU/GPU
+            # rounding differences in the fitted material state can alter a wrap.
+            if not hasattr(self, "_origins"):
+                self._origins = {}
+            if backward not in self._origins:
+                for host in self.host:
+                    try:
+                        state = twin_compute.compute(host, "path_rollout", self.ref["cfg"],
+                            self.ref["geom"], 1, lambda _: None, paths=[], backward=request)
+                    except (OSError, RuntimeError, ValueError):
+                        if host == self.host[-1]:
+                            raise
+                        continue
+                    self._origins[backward] = {k: state[k] for k in ("state", "start_pose")}
+                    break
+            shared["origin"] = self._origins[backward]
         result = twin_compute.compute(
             self.host, "path_rollout", self.ref["cfg"], self.ref["geom"], 1,
             lambda s: print(s, flush=True) if "Loading" in s else None,
-            paths=[np.asarray(p).tolist() for p in paths], backward=request, full=full)
+            paths=[np.asarray(p).tolist() for p in paths], backward=request, full=full,
+            replay=replay, **shared)
+        if not replay and not backward:
+            self._preload = {k: result[k] for k in ("state", "start_pose")}
         self.state = unpack(result["state"])
         self.start = result["start_pose"]
         runs = [unpack(trace) for trace in result["traces"]]
         elapsed = perf_counter()-t
         self.log.append(dict(label=label, count=len(paths), worker_s=result["seconds"],
-                             wall_s=elapsed, device=result["device"]))
-        print(f"{self.sign:+} {label} {len(paths)} in {elapsed:.1f} s", flush=True)
+                             device_rows=result.get("device_rows", {}),
+                             wall_s=elapsed, device=result["device"],
+                             saved_ticks=result["saved_ticks"], total_ticks=result["total_ticks"]))
+        reuse = result["saved_ticks"]/result["total_ticks"]
+        print(f"{self.sign:+} {label} {len(paths)} in {elapsed:.1f} s · reused {reuse:.1%}", flush=True)
         return runs
 
     def save(self, name, data):
@@ -67,12 +96,12 @@ class Study:
         path.write_text(json.dumps(data, indent=2, allow_nan=False))
 
 
-def unwrap(study):
+def unwrap(study, compact=False):
     """Shoot from a known loaded posture. Test reclosure on each branch."""
     f = np.asarray(study.ref["force_n"]) / NEWTONS_PER_KGF
     bearing = np.angle(f @ np.exp(1j*np.radians(60*np.arange(6))), deg=True)
     paths = []
-    for delta in (-65, -25, 0, 25, 65):
+    for delta in ((-65, 0, 65) if compact else (-65, -25, 0, 25, 65)):
         for strength in (0.5, 1.2, 2.2):
             open_load = pull(bearing+180+delta, strength)
             paths.append(np.array([[*(f*.7), 1], [*(f*.35+open_load*.3), 1],
@@ -141,7 +170,45 @@ def closings(sign):
             yield knots([(a, 2.99), (b, 2.99)])
 
 
-def route_cost(t, guide, target, sign):
+def cylinder_cost(trace, target, geom, sign):
+    """Match link positions in barrel coordinates at entry, sliding and closure."""
+    axis = np.asarray(geom["axis"], dtype=float)
+    axis = axis / np.linalg.norm(axis)
+    center = np.asarray(geom["center_mm"])
+    ticks = trace["ticks"]-1
+    contact = trace["links"][ticks] > 0
+    # The entry may be near the free end. Require progress towards the
+    # target station as more of the arm winds, without excluding attempts.
+    arc = sign*trace["turn"][ticks]
+    stages = np.array([0., 90., 180.])
+    ids = []
+    start = 0
+    for value in stages:
+        reached = np.flatnonzero(contact[start:] & (arc[start:] >= value))
+        start = start + reached[0] if len(reached) else len(ticks)-1
+        ids.append(start)
+    xyz = trace["xyz"][ids] - center
+    goal = target - center
+    station = xyz @ axis
+    z = goal @ axis
+    radial = xyz - station[...,None]*axis
+    ref = goal - z[:,None]*axis
+    radius = np.linalg.norm(ref, axis=1)
+    distance = np.linalg.norm(radial, axis=2)
+    # atan2 gives the short arc at the +/-pi seam, independent of cylinder roll.
+    angle = np.arctan2(np.cross(ref, radial) @ axis, (ref*radial).sum(2))
+    # Focus on links near the target contact band. At entry the proximal
+    # links matter more than the tip, which still has to swing around.
+    weights = np.exp(-(radius-radius.min())/12)
+    weights = weights * np.exp(-(distance-distance.min(1,keepdims=True)) /
+                               np.array([[12.], [24.], [60.]]))
+    weights /= np.maximum(weights.sum(1,keepdims=True), 1e-12)
+    error = (abs(station-z) + .35*abs(distance-radius) + .25*radius*abs(angle))
+    deficit = np.maximum(0, stages-arc[ids])
+    return float(np.array([.1,.35,.55]) @ ((weights*error).sum(1)+.15*deficit))
+
+
+def route_cost(t, guide, target, sign, geom=None):
     # A* priority g+h on the forward tree. Compare to reference postures in
     # their original order, allowing the approach to reach them at any time.
     shape = t["xyz"]
@@ -153,32 +220,39 @@ def route_cost(t, guide, target, sign):
     h = .3*d[-1].min() + 1.5*rms(shape[-1], target)
     h += .4*np.linalg.norm(shape[-1,-1]-target[-1])
     h -= .2*(sign*t["turn"][-120:]).mean()
+    if geom is not None:
+        h += 1.6*cylinder_cost(t, target, geom, sign)
     return float(g+h)
 
 
-def approach(study, guide, hold):
+def approach(study, guide, hold, compact=False):
     # Bounded best-first expansion. Nodes are entire command histories so
     # two geometrically similar shapes never share their hidden material state.
     family = getattr(study, "family", study.sign)
     paths = list(primitives(family))
+    suffixes = list(closings(family))
+    if compact:
+        paths = [paths[i] for i in np.linspace(0, len(paths)-1, 16, dtype=int)]
+        suffixes = [suffixes[i] for i in (0, 1, 3, 5)]
     if hasattr(study, "orient"):
         paths = [study.orient(p) for p in paths]
     queue = []
     for i, trace in enumerate(study.run("Approaches", paths)):
-        priority = route_cost(trace, guide, nearest_target(study, trace), study.sign)
+        priority = route_cost(trace, guide, nearest_target(study, trace), study.sign,
+                              study.ref["geom"])
         heapq.heappush(queue, (priority, i))
     edges = []
     for _ in range(4):
         priority, i = heapq.heappop(queue)
         print("Expand", i, round(priority, 2), flush=True)
-        for suffix in closings(family):
+        for suffix in suffixes:
             if hasattr(study, "orient"):
                 suffix = study.orient(suffix)
             edges.append(np.vstack((paths[i], suffix, [*suffix[-1,:6], hold])))
     return np.array(edges)
 
 
-def objective(t, sign, target, guide):
+def objective(t, sign, target, guide, geom=None):
     r = measure(t, sign, target)
     arc = sign*t["turn"][-HZ:]
     # Rank a sustained, correctly wound grasp first. Use a continuous shape
@@ -188,21 +262,29 @@ def objective(t, sign, target, guide):
              - .14*route_cost(t, guide, target, sign)
              - 4*min(8, r["drift_mm"]) - 110*max(0, r["overlap_mm"]-.58)
              - 500*max(0, .1-r["nonlocal_gap_mm"]))
+    if geom is not None:
+        r["cylinder_cost"] = cylinder_cost(t, target, geom, sign)
+        score -= .75*r["cylinder_cost"]
     return float(score + 60*held(r)), r
 
 
-def optimize(study, guide, population, generations, rng):
+def optimize(study, guide, population, generations, rng, accepts=None):
     archive = []
     for gen in range(generations+1):
         runs = study.run(f"Closing {gen}", population)
         for path, t in zip(population, runs, strict=True):
-            score, report = objective(t, study.sign, nearest_target(study, t), guide)
+            score, report = objective(t, study.sign, nearest_target(study, t), guide,
+                                      study.ref["geom"])
             if hasattr(study, "goal_cost"):
                 score -= study.goal_cost(t)
             archive.append(dict(score=score, report=report, path=path.tolist()))
-        archive.sort(key=lambda item: -item["score"])
+            if accepts and accepts(report, t):
+                archive[-1]["matched"] = True
+        archive.sort(key=lambda item: (item.get("matched", False), item["score"]), reverse=True)
         print(archive[0]["report"], flush=True)
         study.save("candidates", archive)
+        if archive[0].get("matched"):
+            break
         # Diagonal CEM. Include the incumbent and local samples to retain
         # narrow contact transitions even if the elite mean loses its wrap.
         elite = np.array([v["path"] for v in archive[:5]])[:, :-1]
@@ -225,7 +307,7 @@ def optimize(study, guide, population, generations, rng):
     return archive
 
 
-def relief(path, index, sign, orient=None):
+def relief(path, index, sign, orient=None, first_loaded=None):
     """Vary entry and dwell for the upper route, closing load for the lower."""
     def heading(angle, strength):
         load = pull(angle, strength)
@@ -238,6 +320,16 @@ def relief(path, index, sign, orient=None):
             for strength in (2.3, 2.55, 2.8, 2.99):
                 load = heading(angle, strength)
                 trials.append(np.vstack([path[:-1], [*load, 1], [*load, 8]]))
+    elif index >= len(path)-2:
+        # Peak overlap can occur during the hold itself. Keep the entry
+        # trajectory and separately unload the sliding and closing segments.
+        first = min(len(path)-3, first_loaded if first_loaded is not None else len(path)-4)
+        for slide in (.75, .8, .85, .9, .94, .97, .99, 1.):
+            for close in (.8, .88, .95, 1.):
+                trial = path.copy()
+                trial[first:-2,:6] *= slide
+                trial[-2:,:6] *= close
+                trials.append(trial)
     else:
         # Change where the arm first bears against the cylinder and ease
         # the load on both sides of the peak before resuming closure.
@@ -250,19 +342,26 @@ def relief(path, index, sign, orient=None):
     return np.asarray(trials)
 
 
+def contact_segments(trace):
+    gap = trace["gap"]
+    peak = int(np.searchsorted(trace["ends"], gap.argmin()+1))
+    loaded = np.flatnonzero(gap < -.55)
+    first = int(np.searchsorted(trace["ends"], loaded[0]+1)) if len(loaded) else None
+    return peak, first
+
+
 def solve(study, args):
     if args.polish:
         # Reuse only the backward guide and commands. Every rollout still
         # starts from the identical straight-reference preload state.
         with np.load(args.polish/f"motion-{study.sign:+}.npz") as previous:
             guide = previous["guide"]
-            peak = previous["gap"].argmin()+1
-            index = int(np.searchsorted(previous["ends"], peak))
+            index, first = contact_segments(previous)
         result = json.loads((args.polish/f"result-{study.sign:+}.json").read_text())
         path = np.asarray(result["knots"])
-        if study.sign < 0 and not 2 <= index < len(path)-2:
-            raise ValueError("Contact peak must lie between two approach knots")
-        population = relief(path, index, study.sign)
+        if study.sign < 0 and index < 2:
+            raise ValueError("Contact peak precedes the adjustable entry")
+        population = relief(path, index, study.sign, first_loaded=first)
         archive = optimize(study, guide, population, args.rounds, np.random.default_rng(args.seed))
         paths = np.array([c["path"] for c in archive[:6]])
     else:
@@ -272,14 +371,21 @@ def solve(study, args):
         paths = np.array([c["path"] for c in archive[:10]])
     paths[:, -1, 6] = 8
     runs = study.run("8 s holds", paths)
-    rank = [objective(t, study.sign, study.target, guide) for t in runs]
+    rank = [objective(t, study.sign, study.target, guide, study.ref["geom"]) for t in runs]
     i = max(range(len(paths)), key=lambda j: (held(rank[j][1]), rank[j][0]))
-    t, = study.run("Independent replay", [paths[i]], full=True)
+    plan, = study.run("Selected trajectory", [paths[i]], full=True)
+    table, ends = command_table(paths[i])
+    t, = study.run("Independent motor replay", [table], full=True, replay=True)
+    t["ends"] = ends
     reference = runs[i]
     for key in ("links", "turn", "gap", "sep"):
         np.testing.assert_array_equal(t[key], reference[key])
     np.testing.assert_array_equal(t["xyz"][reference["ticks"]-1], reference["xyz"])
     report = measure(t, study.sign, study.target)
+    delta = t["xyz"] - plan["xyz"]
+    report.update(replay_rms_mm=float(np.sqrt(np.mean(np.sum(delta**2, axis=-1)))),
+                  replay_max_mm=float(np.linalg.norm(delta, axis=-1).max()),
+                  tip_error_mm=float(np.linalg.norm(t["xyz"][-1,-1]-study.target[-1])))
     print("Final", report, flush=True)
     np.savez_compressed(study.folder/f"motion-{study.sign:+}.npz",
                         **t, **study.state, start_pose=study.start, target=study.target, guide=guide)

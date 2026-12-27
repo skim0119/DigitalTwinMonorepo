@@ -1,6 +1,8 @@
 """Exercise worker reuse and job isolation without Docker, SSH or the rig."""
 
 from hashlib import sha256
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import json
 import os
 import socket
@@ -17,6 +19,108 @@ import worker_service
 
 
 class WorkerServiceTest(unittest.TestCase):
+    def test_release_generation_order_and_recovery(self):
+        import release_cem
+        cfg = dict(speed=1)
+        geom = dict(axis=[1., 0., 0.])
+        opts = dict(prefix=[[.1]*6+[1.]]*2, count=9, rounds=3)
+
+        def scores(paths):
+            return [dict(cost=float(np.sum(p)), valid=True, gap=1., rms=2.) for p in paths]
+
+        expected = release_cem.optimize(cfg, geom, progress=Mock(), dispatch=scores, **opts)
+        frozen = dict(state="shared", ticks=480, start=[[0]*3])
+        for fail in (False, True):
+            def remote(host, request, progress):
+                json.dumps(request, allow_nan=False)
+                if request["operation"] == "release_origin":
+                    return frozen.copy()
+                self.assertEqual(request["operation"], "release_rows")
+                self.assertEqual(request["origin"], frozen)
+                if fail and host == "a":
+                    raise OSError("disconnected")
+                return dict(reports=scores(request["rows"]))
+
+            with patch("twin_compute.remote", side_effect=remote):
+                result = twin_compute.compute(["a", "b"], "release_cem", cfg, geom, 1,
+                                              Mock(), **opts)
+            self.assertEqual(result["paths"], expected["paths"])
+            self.assertEqual(result["scores"], expected["scores"])
+            self.assertEqual(sum(result["machine_rows"].values()), 27)
+            self.assertEqual(set(result["machine_rows"]), {"b"} if fail else {"a", "b"})
+
+    def test_faster_device_claims_more_work_in_order(self):
+        released = Event()
+
+        def score(group):
+            if group[0] == 0:
+                self.assertTrue(released.wait(3))
+            if group[-1] == 23:
+                released.set()
+            return list(group)
+
+        with ThreadPoolExecutor(1) as pool:
+            helper = goals.BatchHelper(pool)
+            token = goals.batch_helper.set(helper)
+            try:
+                groups = goals.schedule_rows(score, list(range(24)))
+            finally:
+                goals.batch_helper.reset(token)
+        self.assertEqual(helper.completed, 3)
+        self.assertEqual([i for _, _, batch in groups for i in batch], list(range(24)))
+
+    def test_lost_gpu_retries_without_dropping_candidates(self):
+        helper = goals.BatchHelper(Mock())
+        helper.pool.submit.return_value.result.side_effect = RuntimeError("GPU lost")
+        token = goals.batch_helper.set(helper)
+        try:
+            groups = goals.schedule_rows(list, list(range(17)))
+        finally:
+            goals.batch_helper.reset(token)
+        self.assertTrue(helper.failed)
+        self.assertEqual([i for _, _, batch in groups for i in batch], list(range(17)))
+
+    def test_shared_goal_reorders_hosts_and_retries_disconnect(self):
+        finished = Event()
+
+        def remote(host, request, progress):
+            paths = request["paths"]
+            if host == "slow":
+                self.assertTrue(finished.wait(3))
+                raise OSError("offline")
+            finished.set()
+            return dict(state="same", traces=paths, total_ticks=len(paths), saved_ticks=0,
+                        device_rows={"0":len(paths)})
+
+        with patch("twin_compute.remote", side_effect=remote):
+            out = twin_compute.compute(["slow","fast"], "path_rollout", {}, {}, 1,
+                                       Mock(), paths=list(range(25)))
+        self.assertEqual(out["traces"], list(range(25)))
+        self.assertEqual(out["device_rows"], {"fast/0":25})
+        self.assertEqual(out["total_ticks"], 25)
+
+    def test_distributed_posture_workers_use_same_population(self):
+        from posture import CASES
+        c, a, r = CASES["horizontal"]
+        cfg = dict(cylinder=f"arm_cyl_{r}mm", length_mm=180)
+        geom = dict(center_mm=c, axis=a)
+        def coordinator(arm, dispatch, **kwargs):
+            return dispatch([(np.array([i]),np.zeros(6)) for i in range(19)],True)
+        def remote(host, request, progress):
+            self.assertEqual(request["operation"], "posture_rows")
+            self.assertTrue(request["final"])
+            return dict(reports=[q[0] for q, _ in request["rows"]])
+        with patch("twin_compute.remote", side_effect=remote), patch("posture.conditioned", coordinator):
+            result = twin_compute.compute(["a","b"], "posture", cfg, geom, 1, Mock(),
+                                          sign=-1, requests=[[-1,0,90]], rounds=3)
+        self.assertEqual(result, list(range(19)))
+
+    @patch("twin_compute.remote", return_value={})
+    def test_rest_bends_reach_worker(self, remote):
+        bends = np.full((19, 3), .001).tolist()
+        twin_compute.compute("kole", "path_rollout", dict(rest_bends=bends), {}, 1, Mock(), paths=[])
+        self.assertEqual(remote.call_args.args[1]["cfg"]["rest_bends"], bends)
+
     @patch.dict(os.environ)
     def test_short_generation_shares_less_work_with_viewer(self):
         os.environ.pop("SPIROB_BATCH_SIZE", None)

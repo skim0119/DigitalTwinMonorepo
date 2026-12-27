@@ -269,7 +269,16 @@ class Arm:
             for (p, loads), n in zip(results, lengths, strict=True)
         ]
 
-    def _run(self, f, stride, commit, initial=None):
+    def branch(self, initial, commands):
+        """Advance equal-length dynamic branches and take independent snapshots."""
+        if not self.dynamic or not commands or len(initial) != len(commands):
+            raise ValueError("Expected paired dynamic branch states and commands")
+        controls = np.stack([self.validate(f, 1) for f in commands], axis=1)
+        final = []
+        runs = self._run(controls, 1, False, initial, snapshots=final)
+        return runs, final
+
+    def _run(self, f, stride, commit, initial=None, snapshots=None):
         worlds = f.shape[1]
         with _build_lock, wp.ScopedDevice(self.device):
             robot = engine(self, worlds)
@@ -301,6 +310,10 @@ class Arm:
                 raise RuntimeError("Non-finite Newton VFP state")
             if commit:
                 self.state = tuple(x.numpy().copy() for x in fields(robot))
+            if snapshots is not None:
+                arrays = [field.numpy().reshape((worlds, *template.shape))
+                          for field, template in zip(fields(robot), self.state, strict=True)]
+                snapshots.extend(tuple(arr[i].copy() for arr in arrays) for i in range(worlds))
             return [(p[:, i], normal[:, i]) for i in range(worlds)]
 
     def surface(self, poses):

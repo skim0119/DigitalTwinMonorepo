@@ -45,10 +45,21 @@ class PlannerTest(unittest.TestCase):
             p.dispatch("/plan", dict(revision=changed["revision"], recall=key))
         self.assertEqual(len(p.dispatch("/custom", dict(values=values))["recent"]), 10)
 
+    def test_single_winding_receives_every_selected_machine(self):
+        import pathway_web as web
+        cfg = dict(goals=[[-1,0,90]], speed=1)
+        with patch.object(web,"Search") as search:
+            search.return_value.search.return_value = dict(speed=1)
+            web.plan(cfg, {}, ["kole","other",None], Mock())
+        search.assert_called_once()
+        self.assertEqual(search.call_args.args[2], ["kole","other",None])
+        self.assertEqual(search.call_args.args[3], -1)
+
     def test_planner_selection_and_recall(self):
         p = self.planner
         algorithms = p.dispatch("/info", {})["algorithms"]
         self.assertIn("rrt", algorithms)
+        self.assertEqual(algorithms["rrt_cem"], "RRT + CEM")
         scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
             yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
         request = dict(revision=scene["revision"], planner="pathway", rounds=1,

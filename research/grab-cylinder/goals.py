@@ -5,7 +5,8 @@ then finishes at the next hold. Scheduling a whole batch ahead of playback
 allows the preceding release to account for the following goal.
 """
 
-from concurrent.futures import Executor
+from collections import deque
+from concurrent.futures import Executor, ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 import os
@@ -118,6 +119,48 @@ class BatchHelper:
 
 
 batch_helper = ContextVar("batch_helper", default=None)
+
+
+def schedule_rows(fn, rows, *args):
+    """Feed contiguous groups to resident GPUs as they finish, preserving row order."""
+    helper = batch_helper.get()
+    n = len(rows)
+    if not helper or helper.failed or n < 2:
+        return [(0, n, fn(rows, *args))]
+    # Keep sibling closures together to reuse their simulation checkpoints.
+    width = max(1, (n + 3) // 4)
+    pending = deque(range(0, n, width))
+    results = {}
+
+    def consume(device, first):
+        i = first
+        while True:
+            group = rows[i:i+width]
+            if device:
+                try:
+                    value = helper.pool.submit(fn, group, *args).result()
+                except Exception:
+                    helper.failed = True
+                    pending.appendleft(i)
+                    return
+                helper.completed += 1
+            else:
+                value = fn(group, *args)
+            results[i] = (device, len(group), value)
+            try:
+                i = pending.popleft()
+            except IndexError:
+                return
+
+    # Keep the primary on the calling thread for Warp and its thread-local cache.
+    primary, secondary = pending.popleft(), pending.popleft()
+    with ThreadPoolExecutor(1) as feeder:
+        other = feeder.submit(consume, 1, secondary)
+        consume(0, primary)
+        other.result()
+    if pending:  # helper failed after the primary drained the queue
+        consume(0, pending.popleft())
+    return [results[i] for i in sorted(results)]
 
 
 def _groups(items, width, arm, commands, stride):

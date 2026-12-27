@@ -256,6 +256,39 @@ per kgf when ranking holds. Zero retains the original RRT. Goal matches,
 held wraps, admissibility and winding take priority in hold ranking.
 Release selection and the full motion checks stay unchanged.
 
+**RRT + CEM** starts with the same tree as Kinodynamic RRT. It screens the
+eight best approaches with a two-second hold, then draws up to two more
+populations of 16 closing ramps from the four best candidates. Each ramp
+keeps its own approach history. A matching short hold ends refinement early.
+The original top approach stays in the eight-second hold comparison.
+Both CEM planners also optimize the release after choosing a grasp.
+
+RRT workers cache the full simulator state at motor knot boundaries.
+A branch can reuse a prefix only when the starting material state, scene,
+solver settings and expanded delayed forces agree. A cold worker replays
+the missing history. Release CEM shares one frozen end-of-hold state across
+the selected machines. Each generation ranks all 32 results in candidate
+order before updating the distribution. The best three releases receive
+full 240 Hz checks against the original release.
+
+To compare the planners offline, use a saved JSON pair of configuration
+and geometry. From this directory, run each strategy in a fresh process
+with the same zero-based goal index and a new output directory.
+
+```sh
+for algorithm in pathway rrt rrt_regularized rrt_cem; do
+  ../../.venv/bin/python benchmark_planners.py "$SCENE" "$OUT/$algorithm.json" \
+    --goal 0 --algorithm "$algorithm"
+done
+../../.venv/bin/python benchmark_planners.py "$SCENE" "$OUT/blocks.json" \
+  --goal 0 --algorithm rrt --blocks
+```
+
+Keep outputs under `data/grasp-planner/analysis/`. Omit `--host` for local
+simulation or repeat it for multiple twin hosts. Compare elapsed time,
+verified wrap, goal match, release readiness and action cost together.
+Saved ticks measure skipped integration work, not elapsed time.
+
 To add another strategy, register its label and callable in
 [`pathway_web.ALGORITHMS`](pathway_web.py). Use `study.run` to simulate
 batches of guide-load knots and `study.release` to evaluate the selected

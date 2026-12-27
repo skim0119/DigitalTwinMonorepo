@@ -40,8 +40,7 @@ def action_cost(path):
 
 @dataclass
 class Node:
-    # Retain the entire prefix. The rollout worker can restore exact cached
-    # blocks, including material history, and replay any uncached remainder.
+    # Retain the entire prefix for exact checkpoint lookup and cold workers.
     path: np.ndarray
     xyz: np.ndarray
     turn: float
@@ -176,17 +175,21 @@ def grow(study, budget):
     return nodes[1:]
 
 
-def search(study, budget=Budget()):
+def finalists(study, budget):
     nodes = grow(study, budget)
     if not nodes:
         raise ValueError("RRT found no clear approach. Check the placement or change the goal.")
     radius = rig.radius(study.cfg["cylinder"])
     nodes.sort(key=lambda n: min(n.cost((t, TARGET_ARC), radius, budget.action_weight)
                                  for t in study.targets))
+    return [n.path for n in nodes[:budget.finalists]]
+
+
+def verify(study, approaches, budget):
     # A promising instant is not a hold. Extend finalists at constant load
     # and judge the last second before checking the complete release.
-    paths = [np.vstack((n.path, [*n.path[-1, :6], 8 * study.cfg["speed"]]))
-             for n in nodes[:budget.finalists]]
+    paths = [np.vstack((path, [*path[-1, :6], 8 * study.cfg["speed"]]))
+             for path in approaches]
     runs = study.run("RRT · Checking extended holds", paths)
 
     def rank(pair):
@@ -202,6 +205,51 @@ def search(study, budget=Budget()):
 
     best, _ = max(zip(paths, runs, strict=True), key=rank)
     return study.release(best)
+
+
+def search(study, budget=Budget()):
+    return verify(study, finalists(study, budget), budget)
+
+
+def hybrid(study, budget=Budget()):
+    """Refine the closing ramp without averaging incompatible RRT histories."""
+    roots = finalists(study, budget)
+    rng = np.random.default_rng(budget.seed)
+    speed = study.cfg["speed"]
+    limit = min(load_limit(study), study.cfg.get("target_limit_kgf", POINT_TARGET))
+    archive = []
+    population = roots
+    for generation in range(3):
+        tests = [np.vstack((p, [*p[-1, :6], 2*speed])) for p in population]
+        traces = study.run(f"RRT + CEM · Refining closure {generation+1}/3", tests)
+        for path, trace in zip(population, traces, strict=True):
+            if reachable(study, path, trace) is None:
+                continue
+            target = pathway.nearest_target(study, trace)
+            score, report = pathway.objective(trace, study.sign, target, [target], study.geom)
+            match = study.goal is not None and study.accepts(report, trace)
+            archive.append(((match, pathway.held(report), score-study.goal_cost(trace)), path))
+        if not archive:
+            break
+        archive.sort(key=lambda item: item[0], reverse=True)
+        if generation == 2 or archive[0][0][0]:
+            break
+        elite = [p for _, p in archive[:4]]
+        loads = np.array([p[-1, :6] for p in elite])
+        mean = loads.mean(axis=0)
+        spread = np.maximum(loads.std(axis=0), .18 * .7**generation)
+        population = []
+        for i in range(2*budget.finalists):
+            path = elite[i % len(elite)].copy()
+            # Alternate a population draw with local changes near each parent.
+            center = mean if (i//len(elite)) % 2 == 0 else path[-1, :6]
+            path[-1, :6] = np.clip(rng.normal(center, spread), 0, limit)
+            population.append(path)
+    # Keep the strongest unmodified RRT approach in the long-hold comparison.
+    unique = {roots[0].tobytes(): roots[0]}
+    for path in [p for _, p in archive] + roots:
+        unique.setdefault(path.tobytes(), path)
+    return verify(study, list(unique.values())[:budget.finalists], budget)
 
 
 def regularized(study):

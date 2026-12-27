@@ -26,6 +26,29 @@ def rollout(path, sign, turn):
 
 
 class RRTTest(unittest.TestCase):
+    def test_hybrid_refines_variable_depth_then_verifies(self):
+        s = study(speed=.5)
+        s.target = np.zeros((20, 3))
+        s.targets = [s.target]
+        roots = [np.array([[v]*6+[.4]]*i) for i, v in enumerate((.2, .6), 1)]
+        batches = []
+
+        def run(label, paths):
+            batches.append(paths)
+            return [rollout(s.timed(p), 1, 160 if len(batches) == 1 else 195) for p in paths]
+
+        s.run = run
+        s.release = Mock(return_value="verified")
+        with patch.object(rrt, "finalists", return_value=roots):
+            self.assertEqual(rrt.hybrid(s), "verified")
+        self.assertEqual([len(b) for b in batches], [2, 16, 8])
+        for p in batches[1]:
+            np.testing.assert_array_equal(p[:-2], roots[len(p)-2][:-1])
+            self.assertEqual(p[-1, 6], 1)
+        for p in batches[-1]:
+            self.assertEqual(p[-1, 6], 4)
+        s.release.assert_called_once()
+
     def test_action_cost_matches_quantized_motor_travel(self):
         for values in ([.2001, .45, .45], [.8, .2, .45], [.1, .1, .1]):
             path = np.array([[v]*6 + [.4] for v in values])

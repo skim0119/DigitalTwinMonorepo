@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCES = """
 twin_compute.py worker_service.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
+release_cem.py
 rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py posture.py path_rollout.py
 """.split()
 SOLVER = ["numeric-rigidlink/"+name for name in """
@@ -41,11 +42,24 @@ def simulate(operation, cfg, geom, workers, progress, **options):
     import preview
     import trajectory
 
+    if operation == "release_origin":
+        import release_cem
+        return release_cem.freeze(cfg, geom, **options)
+    if operation == "release_rows":
+        import release_cem
+        return release_cem.score_rows(cfg, geom, **options)
+    if operation == "release_cem":
+        import release_cem
+        return release_cem.optimize(cfg, geom, progress=progress, **options)
     if operation == "path_rollout":
         import path_rollout
 
         return path_rollout.run(cfg, geom, **options)
 
+    if operation == "posture_rows":
+        import posture
+        arm = posture.Arm(posture.scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
+        return dict(reports=posture.score_rows(arm, **options))
     if operation == "posture":
         import posture
 
@@ -413,6 +427,62 @@ def distributed(hosts, operation, cfg, geom, workers, progress, **options):
     return result
 
 
+def distribute_rows(hosts, operation, cfg, geom, progress, options, counts=None):
+    """One ordered population, with a work queue shared across selected hosts."""
+    start = perf_counter()
+    key = "paths" if operation == "path_rollout" else "rows"
+    rows = options[key]
+    width = max(1, (len(rows) + 2*len(hosts)-1)//(2*len(hosts)))
+    jobs = [dict(options, **{key: rows[i:i+width]}) for i in range(0, len(rows), width)]
+
+    def run(host, job):
+        result = compute(host, operation, cfg, geom, 1, lambda _: None, **job)
+        field = "traces" if key == "paths" else "reports"
+        if len(result[field]) != len(job[key]):
+            raise ValueError("Incomplete batch from twin worker")
+        return result
+
+    parts = _schedule(hosts, jobs, run, progress)
+    if operation in ("posture_rows", "release_rows"):
+        if counts is not None:
+            for part in parts:
+                counts[part["compute"]] += len(part["reports"])
+        return [r for part in parts for r in part["reports"]]
+    result = dict(parts[0])
+    if any(p["state"] != result["state"] for p in parts):
+        raise ValueError("Twin workers disagree on the initial material state.")
+    counts = Counter()
+    for part in parts:
+        for device, count in part["device_rows"].items():
+            counts[part["compute"]+"/"+device] += count
+    result.update(traces=[t for p in parts for t in p["traces"]],
+                  seconds=perf_counter()-start, device="distributed", device_rows=dict(counts))
+    for k in ("saved_ticks", "total_ticks"):
+        result[k] = sum(p[k] for p in parts)
+    return result
+
+
+def distributed_release(hosts, cfg, geom, progress, options):
+    """Keep one CEM population, one frozen state and one surviving host pool."""
+    import release_cem
+    start = perf_counter()
+
+    def freeze(machine, prefix):
+        return compute(machine, "release_origin", cfg, geom, 1, progress, prefix=prefix)
+
+    frozen, = _schedule(hosts, [options["prefix"]], freeze, progress)
+    origin = {k: frozen[k] for k in ("state", "ticks", "start")}
+    counts = Counter()
+
+    def dispatch(paths):
+        payload = dict(origin=origin, rows=[p.tolist() for p in paths])
+        return distribute_rows(hosts, "release_rows", cfg, geom, progress, payload, counts)
+
+    result = release_cem.optimize(cfg, geom, progress=progress, dispatch=dispatch, **options)
+    result.update(seconds=perf_counter()-start, machine_rows=dict(counts))
+    return result
+
+
 def compute(host, operation, cfg, geom, workers, progress, **options):
     if isinstance(host, list):
         if not 1 <= len(host) <= 8:
@@ -422,6 +492,18 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
                 check_host(item)
         if len({item.lower() if item else None for item in host}) != len(host):
             raise ValueError("Select each machine only once.")
+        if len(host) > 1 and operation == "release_cem":
+            return distributed_release(list(host), cfg, geom, progress, options)
+        if len(host) > 1 and operation == "path_rollout" and len(options["paths"]) > 1:
+            return distribute_rows(list(host), operation, cfg, geom, progress, options)
+        if len(host) > 1 and operation == "posture" and options.get("requests"):
+            import posture
+            arm = posture.Arm(posture.scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
+            def dispatch(rows, final):
+                payload = dict(rows=[(q.tolist(), f.tolist()) for q,f in rows],
+                               sign=options["sign"], final=final)
+                return distribute_rows(list(host), "posture_rows", cfg, geom, progress, payload)
+            return posture.conditioned(arm, progress=progress, dispatch=dispatch, **options)
         if len(host) > 1 and operation in ("discover", "optimize", "refine"):
             return distributed(
                 host, operation, cfg, geom, workers, progress, **options
@@ -436,6 +518,10 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
             "r20_side_z_mm",
             "r20_tip_offset_mm",
             "simulation_fit",
+            "rest_bends",
+            "target_limit_kgf",
+            "point_tip",
+            "tip_extension_mm",
             "speed",
         )
         request = dict(

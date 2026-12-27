@@ -18,7 +18,7 @@ from target import Asset
 
 
 def scene(cfg, geom):
-    z = np.array(geom["axis"])
+    z = np.array(geom["axis"], dtype=float)
     # Set the otherwise free roll about the cylinder to keep the x axis horizontal.
     y = (
         np.cross(z, np.cross([0, 0, 1], z))
@@ -66,6 +66,17 @@ def rest_fit(cfg, geom):
             f"Rest fit error {err:.1f} mm. Check arm markers and registration."
         )
     return angles(result.x), float(err)
+
+
+def warm_start(arm, bends=None):
+    if bends is not None:
+        arm.reset_curved(bends)
+    return trace(arm, inputs(WARM, MOTOR, HZ))
+
+
+def motor_forces(table):
+    """Apply the same motor order, delay and interpolation to every kgf table."""
+    return forces(np.asarray(table) / MOTOR["force_kgf_per_step"], WARM)
 
 
 class Program:

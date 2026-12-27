@@ -190,11 +190,19 @@ def metrics(arm, p, n, sign):
                 drift_mm=float(drift), **goals.limits(sim))
 
 
-def evaluate(arm, rows, sign, ticks, window, stride):
+def _evaluate_rows(rows, arm, sign, ticks, window, stride, poses=False):
     """Independent worlds start from distinct configurations and histories."""
     starts, forces = zip(*rows)
     traces = arm.predict_from(starts, [np.tile(f, (ticks, 1)) for f in forces], stride)
-    return [metrics(arm, p[-window:], n[-window:], sign) for p, n in traces]
+    reports = [metrics(arm, p[-window:], n[-window:], sign) for p, n in traces]
+    if poses:
+        return [(report, p[-1].tolist()) for report, (p, _) in zip(reports, traces, strict=True)]
+    return reports
+
+
+def evaluate(arm, rows, sign, ticks, window, stride, poses=False):
+    groups = goals.schedule_rows(_evaluate_rows, list(rows), arm, sign, ticks, window, stride, poses)
+    return [item for _, _, items in groups for item in items]
 
 
 def search(arm, sign, progress, rounds):
@@ -242,7 +250,14 @@ def goal_rank(report, goal, final=True):
             -distance - .12*r["drift_mm"] + .003*min(300, r["turn"]))
 
 
-def conditioned(arm, sign, requests, rounds, progress):
+def score_rows(arm, rows, sign, final):
+    inputs = [(seeded(arm, np.asarray(q)), np.asarray(f)) for q, f in rows]
+    if final:
+        return evaluate(arm, inputs, sign, 8*HZ, HZ, 1, True)
+    return evaluate(arm, inputs, sign, 384, 32, 4)
+
+
+def conditioned(arm, sign, requests, rounds, progress, dispatch=None, compact=False):
     """Each requested grasp gets its own elites, sharing physical evaluations."""
     targets = [goals.Goal(*row) for row in requests]
     if any(g.winding != sign or abs(g.axial_mm) >= arm.target.height_mm/2 for g in targets):
@@ -253,16 +268,21 @@ def conditioned(arm, sign, requests, rounds, progress):
         pool.extend(seeds(arm, sign, goal))
     if not pool:
         raise ValueError("No clear terminal seed for this placement.")
+    if compact:
+        # Cover the seed range, then spend the remaining budget around the elites.
+        pool = [pool[i] for i in np.linspace(0, len(pool)-1, min(8, len(pool)), dtype=int)]
+        rounds = 2
     archive = []
     for generation in range(rounds):
         progress(f"Evaluating {len(pool)} posture candidates · {generation+1} of {rounds}")
-        inputs = [(seeded(arm, q), quantized(f)) for q, f in pool]
-        reports = evaluate(arm, inputs, sign, 384, 32, 4)
-        archive.extend((q, f, r) for (q, _), (_, f), r in zip(pool, inputs, reports, strict=True))
+        inputs = [(q, quantized(f)) for q, f in pool]
+        reports = dispatch(inputs, False) if dispatch else score_rows(arm, inputs, sign, False)
+        archive.extend((q, f, r) for (q, f), r in zip(inputs, reports, strict=True))
         pool = []
         for goal in targets:
             elite = sorted(archive, key=lambda a: goal_rank(a[2], goal, False), reverse=True)
-            for i in range(max(8, 24//len(targets))):
+            mutations = 16-len(archive) if compact else max(8, 24//len(targets))
+            for i in range(mutations):
                 q, f, _ = elite[i % min(4, len(elite))]
                 pool.append((q, f+rng.normal(0, (1.5, 4, 8)[i%3], 6)))
 
@@ -270,15 +290,14 @@ def conditioned(arm, sign, requests, rounds, progress):
     for goal in targets:
         ranked = sorted(range(len(archive)), key=lambda i: goal_rank(archive[i][2], goal, False),
                         reverse=True)
-        keep.update(ranked[:max(6, 18//len(targets))])
+        keep.update(ranked[:8 if compact else max(6, 18//len(targets))])
     finalists = [archive[i] for i in sorted(keep)]
     progress(f"Checking {len(finalists)} constant loads for eight seconds")
-    starts = [seeded(arm, q) for q, _, _ in finalists]
-    runs = arm.predict_from(starts, [np.tile(f, (8*HZ, 1)) for _, f, _ in finalists])
+    inputs = [(q, f) for q, f, _ in finalists]
+    runs = dispatch(inputs, True) if dispatch else score_rows(arm, inputs, sign, True)
     results = []
-    for (q, f, _), (p, n) in zip(finalists, runs, strict=True):
-        report = metrics(arm, p[-HZ:], n[-HZ:], sign)
-        results.append(dict(q=q.tolist(), force_n=f.tolist(), pose=p[-1].tolist(),
+    for (q, f, _), (report, pose) in zip(finalists, runs, strict=True):
+        results.append(dict(q=q.tolist(), force_n=f.tolist(), pose=pose,
                             sign=sign, report=report, held=held(report)))
     choices = []
     for goal in targets:
@@ -297,10 +316,10 @@ def conditioned(arm, sign, requests, rounds, progress):
     return dict(choices=choices, screened=len(archive), verified=len(results))
 
 
-def solve(cfg, geom, progress, sign=None, rounds=3, audit=None, requests=None):
+def solve(cfg, geom, progress, sign=None, rounds=3, audit=None, requests=None, compact=False):
     arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     if requests:
-        return conditioned(arm, sign, requests, rounds, progress)
+        return conditioned(arm, sign, requests, rounds, progress, compact=compact)
     if audit is not None:
         return verify(arm, audit, progress)
     archive = search(arm, sign, progress, rounds)
