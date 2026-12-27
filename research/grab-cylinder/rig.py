@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 RATE = 60
 PRELOAD = 0.1
 POINT_TARGET = 3.5
-POINT_TRIP = POINT_TARGET + 0.01  # Native controller requires target < trip.
 POINT_SLEW = 1.0
 # R20 marker spacing is a planning preference only. Tracking quality is
 # checked separately by the point association and mocap freshness gates.
@@ -385,7 +384,7 @@ def validate(job):
     if a.min() < floor or a.max() > cfg["target_limit_kgf"] + 1e-8:
         raise ValueError("Target outside verified tension range")
     if cfg.get("point_tip"):
-        if (cfg["trip_kgf"] > POINT_TRIP or cfg["slew_kgf_s"] > POINT_SLEW
+        if (cfg["slew_kgf_s"] > POINT_SLEW
                 or cfg["target_limit_kgf"] > POINT_TARGET):
             raise ValueError("Outside point trial force or slew limits")
     if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] + 1e-6:

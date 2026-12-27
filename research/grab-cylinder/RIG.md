@@ -67,8 +67,10 @@ the usual setup profile. Check the estimates against the mounted geometry.
    confirmation. Failed checks prevent execution. Light preload is trimmed
    within the 0.01–0.22 kgf adjustment range. The motion preflight still
    requires 0.10 ± 0.03 kgf per tendon and stationary markers. The test uses
-   0–3.50 kgf targets with a 3.51 kgf measured trip per tendon and no combined
-   target cap. The native controller requires targets strictly below the trip.
+   0–3.50 kgf targets per tendon with no combined target cap. New point trials
+   take the native measured-force trip from `max_force_kgf` in root `pins.json`.
+   Saved jobs retain their recorded trip. The rig ceiling does not establish
+   a safe working load for the arm.
    The editor limits each adjustment using both adjacent ramps, up to
    1 kgf/s at full speed. Start and return stay at
    0.10 kgf. The force PID follows a fixed 60 Hz target table.

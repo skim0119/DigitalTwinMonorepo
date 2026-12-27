@@ -58,7 +58,8 @@ class Playback:
             len(loads) != 6
             or not np.isfinite(status).all()
             or loads.min() < -0.03
-            or loads.max() >= self.cfg["trip_kgf"]
+            # Point trials use the native controller's measured-force trip.
+            or (self.job["schema"] != rig.POINT_PID and loads.max() >= self.cfg["trip_kgf"])
             or abs(steps).max() >= self.cap
             or max(counts) >= self.cap
         ):

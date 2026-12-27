@@ -30,7 +30,7 @@ def snapshot(ui):
         rounds=1,
         tip_extension_mm=rig.TIP_EXTENSION_MM,
         target_limit_kgf=rig.POINT_TARGET,
-        trip_kgf=rig.POINT_TRIP,
+        trip_kgf=rig.pins()["max_force_kgf"],
         slew_kgf_s=rig.POINT_SLEW,
     )
     rig.check_config(cfg)
