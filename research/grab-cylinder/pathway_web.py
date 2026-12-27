@@ -254,6 +254,7 @@ class Search(pathway.Study):
                 issues.append("Requested wrap missed")
             drift = np.linalg.norm(t["xyz"][release*SUB-HZ:release*SUB] -
                                    t["xyz"][release*SUB-1], axis=-1).max()
+            p["hold_drift_mm"] = float(drift)
             if drift > 2:
                 issues.append(f"Hold drift {drift:.1f} mm")
             if not p["admissible"]:
@@ -295,6 +296,7 @@ ALGORITHMS = {
     "rrt": ("Kinodynamic RRT", rrt.search),
     "rrt_regularized": ("RRT + action cost", rrt.regularized),
     "rrt_cem": ("RRT + CEM", rrt.hybrid),
+    "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
 }
 
 

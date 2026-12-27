@@ -13,6 +13,10 @@ from plant import RADII
 TARGET_ARC = 200.  # degrees, with margin over the 180° wrap threshold
 
 
+class NoApproach(ValueError):
+    """All prefixes, including extensions from preload, were obstructed."""
+
+
 @dataclass(frozen=True)
 class Budget:
     seed: int = 18
@@ -20,6 +24,7 @@ class Budget:
     samples: int = 5
     finalists: int = 8
     action_weight: float = 0.
+    coverage: bool = False
 
     def __post_init__(self):
         if not np.isfinite(self.action_weight) or self.action_weight < 0:
@@ -44,6 +49,7 @@ class Node:
     path: np.ndarray
     xyz: np.ndarray
     turn: float
+    complete_seed: bool = False
 
     def distance(self, xyz, turn, radius):
         """Squared distance in mm² from shape RMS, tip and signed contact arc."""
@@ -121,10 +127,80 @@ def seed_paths(study):
             ]))
 
 
-def seed_tree(study):
-    paths = list(seed_paths(study))
+def sweep_paths(study):
+    """Approach tangentially, then rotate the bend around the loaded barrel.
+
+    For an upright cylinder the entry tangent is horizontal. Its direction
+    reverses with either the winding or the cylinder axis. As the cylinder
+    tips down, the entry and closing pulls move toward the barrel normal.
+    Generate loads in the actual guide frame, avoiding interpolation of two
+    already saturated loads. The solver checks every intermediate motion.
+    """
+    axis = np.asarray(study.geom["axis"])
+    normal = cylinder_r20.approach_normal(study.geom, study.cfg["length_mm"])
+    yaw = np.degrees(np.arctan2(normal[1], normal[0]))
+    tilt = study.sign*np.degrees(np.arcsin(np.clip(axis[2], -1., 1.)))
+    direction = np.clip(tilt/30, -1., 1.)
+    radius = rig.radius(study.cfg["cylinder"])
+    # A larger barrel needs less curl before it intercepts the arm.
+    scale = np.sqrt(30 / (radius+10))
+
+    def bend(entries):
+        return pathway.knots([(yaw+angle, force) for angle, force in entries])
+
+    for offset in (-12, 0, 12):
+        yield bend([(offset-.4*tilt, 2.8*scale), (.65*tilt, 3.45)])
+    for offset in (-5, 5):
+        yield bend([(offset, 2.85*scale), (0, POINT_TARGET)])
+    for peak in (2.7, 3.45):
+        yield bend([(0, peak)])
+    # A counterbend changes the starting curvature and friction history
+    # before the first loaded link pins the arm against the near surface.
+    for peak in (1.85, 2.4):
+        for offset in (-15, 15):
+            yield bend([(180, peak*scale), (offset, 2.8*scale), (0, POINT_TARGET)])
+    # Near a wide barrel the first links can touch early. A stronger
+    # counterbend delays that contact while the distal links swing around.
+    reach = np.linalg.norm(study.geom["center_mm"][:2])
+    if radius >= 40 and reach <= radius+28 and abs(tilt) <= 35:
+        for peak, entry in ((2.1, 2.5), (2.4, 2.9), (2.75, 2.9)):
+            for offset in (-30, 30):
+                yield bend([(180, peak), (offset, entry), (0, POINT_TARGET)])
+    for lift in (1.5, 2.05):
+        yield bend([(-145*direction, lift), (-35*direction, 1.8*scale),
+                    (15*direction, 1.92*scale), (80*tilt/90, 3.4)])
+    for close, peak in ((75, 3.), (82.5, 3.16), (84, 2.94), (87, 3.), (95, 3.)):
+        yield bend([(-110*direction, 1.5), (-10*direction, 1.65*scale),
+                    (40*direction, 2.2*scale), (close*direction, peak)])
+    for entry, lift in ((-5, 1.65), (8, 1.9)):
+        for sweep, peak in ((52, 3.4), (70, 2.6), (70, 3.4)):
+            yield bend([(-85*direction, 1.1), (entry*direction, lift*scale),
+                        (sweep*tilt/90, 2.4*scale), (82*tilt/90, peak)])
+
+    # For a turn that needs upward motion at first contact, go past
+    # the free end and then reverse. Aim at the actual translated tip.
+    if study.sign*np.cross(axis, normal)[2] < 0:
+        tip = np.asarray(study.geom["center_mm"]) + .5*study.cfg["length_mm"]*axis
+        bearing = np.degrees(np.arctan2(tip[1], tip[0]))
+        offset = (bearing-yaw+180) % 360 - 180
+        side = 1 if offset > 0 else -1
+        for lift in (1.8, 2.4):
+            for reversal in (65, 105):
+                yield bend([(offset+side*25, lift), (offset*.6, lift),
+                            (0, lift), (-side*reversal, 2.2), (180, 3.35)])
+
+
+def seed_tree(study, coverage=False):
+    paths = list(sweep_paths(study) if coverage else seed_paths(study))
+    limit = load_limit(study)
+    if coverage:
+        limit = min(limit, study.cfg.get("target_limit_kgf", POINT_TARGET))
     for path in paths:
-        path[:, :6] = np.minimum(path[:, :6], load_limit(study))
+        path[:, :6] = np.minimum(path[:, :6], limit)
+    complete = {}
+    if coverage:
+        complete = {p.tobytes(): p for p in paths}
+        paths = list(complete.values())
     traces = study.run("RRT · Seeding approaches", paths)
     root = Node(np.empty((0, 7)), np.asarray(study.start)[:, :3] * 1000, 0.)
     nodes = [root]
@@ -141,6 +217,7 @@ def seed_tree(study):
             node = reachable(study, prefix, part)
             if node is None:
                 break
+            node.complete_seed = key in complete
             seen.add(key)
             nodes.append(node)
     return nodes
@@ -150,7 +227,7 @@ def grow(study, budget):
     """Seed from the preloaded root, then repeatedly extend nearest nodes."""
     rng = np.random.default_rng(budget.seed)
     radius = rig.radius(study.cfg["cylinder"])
-    nodes = seed_tree(study)
+    nodes = seed_tree(study, budget.coverage)
     for step in range(budget.rounds):
         # Sample without replacement within a batch to avoid spending the
         # whole batch on one attractive but potentially trapped parent.
@@ -178,19 +255,26 @@ def grow(study, budget):
 def finalists(study, budget):
     nodes = grow(study, budget)
     if not nodes:
-        raise ValueError("RRT found no clear approach. Check the placement or change the goal.")
+        raise NoApproach("RRT found no clear approach. Check the placement or change the goal.")
     radius = rig.radius(study.cfg["cylinder"])
     nodes.sort(key=lambda n: min(n.cost((t, TARGET_ARC), radius, budget.action_weight)
                                  for t in study.targets))
-    return [n.path for n in nodes[:budget.finalists]]
+    # Time at closing tension can reorder the approaches. Screen complete
+    # seeds alongside the tree finalists before dropping distinct histories.
+    return [n.path for i, n in enumerate(nodes) if i < budget.finalists or n.complete_seed]
 
 
-def verify(study, approaches, budget):
+def verify(study, approaches, budget, holds=None):
     # A promising instant is not a hold. Extend finalists at constant load
     # and judge the last second before checking the complete release.
     paths = [np.vstack((path, [*path[-1, :6], 8 * study.cfg["speed"]]))
              for path in approaches]
-    runs = study.run("RRT · Checking extended holds", paths)
+    # Recovery CEM has already simulated these exact eight-second holds.
+    # Always replay the winner together with its exit at full frequency.
+    if holds is None:
+        runs = study.run("RRT · Checking extended holds", paths)
+    else:
+        runs = [holds[p.tobytes()] for p in approaches]
 
     def rank(pair):
         path, trace = pair
@@ -201,6 +285,10 @@ def verify(study, approaches, budget):
                    and np.all(abs(trace["grasp"] - study.goal[1:]) <= 5))
         score = (report["turn"] - study.goal_cost(trace) - .5 * report["rms_mm"]
                  - 4 * report["drift_mm"] - budget.action_weight * action_cost(path))
+        if budget.coverage:
+            clear = reachable(study, path, trace) is not None
+            start_clear = trace["gap"][:round(.9*pathway.HZ)].min() > 3
+            return clear, matched and start_clear, matched, held, report["turn"] > 0, score
         return matched, held, report["admissible"], report["turn"] > 0, score
 
     best, _ = max(zip(paths, runs, strict=True), key=rank)
@@ -218,17 +306,30 @@ def hybrid(study, budget=Budget()):
     speed = study.cfg["speed"]
     limit = min(load_limit(study), study.cfg.get("target_limit_kgf", POINT_TARGET))
     archive = []
+    holds = {} if budget.coverage else None
     population = roots
     for generation in range(3):
-        tests = [np.vstack((p, [*p[-1, :6], 2*speed])) for p in population]
+        # Long relaxation can change the active links after a promising
+        # two-second screen. Score recovery candidates on the actual hold.
+        duration = 8 if budget.coverage else 2
+        tests = [np.vstack((p, [*p[-1, :6], duration*speed])) for p in population]
         traces = study.run(f"RRT + CEM · Refining closure {generation+1}/3", tests)
         for path, trace in zip(population, traces, strict=True):
+            if holds is not None:
+                holds[path.tobytes()] = trace
             if reachable(study, path, trace) is None:
                 continue
             target = pathway.nearest_target(study, trace)
             score, report = pathway.objective(trace, study.sign, target, [target], study.geom)
             match = study.goal is not None and study.accepts(report, trace)
-            archive.append(((match, pathway.held(report), score-study.goal_cost(trace)), path))
+            if budget.coverage and match:
+                match = trace["gap"][:round(.9*pathway.HZ)].min() > 3
+            cost = study.goal_cost(trace)
+            if budget.coverage and not pathway.held(report):
+                # First get around the cylinder. A promising partial wrap
+                # can be far from the target station before the tip loads.
+                cost *= .25
+            archive.append(((match, pathway.held(report), score-cost), path))
         if not archive:
             break
         archive.sort(key=lambda item: item[0], reverse=True)
@@ -241,6 +342,14 @@ def hybrid(study, budget=Budget()):
         population = []
         for i in range(2*budget.finalists):
             path = elite[i % len(elite)].copy()
+            if budget.coverage and (i//len(elite)) % 2:
+                # Keep the parent approach, rotating the final pull as a
+                # unit. Near saturation independent noise often weakens it.
+                heading = np.angle(path[-1, :6] @ np.exp(1j*np.arange(6)*np.pi/3), deg=True)
+                peak = rng.uniform(.8, 1.)*limit
+                path[-1, :6] = pathway.pull(heading+rng.normal(0, 16*.65**generation), peak)
+                population.append(path)
+                continue
             # Alternate a population draw with local changes near each parent.
             center = mean if (i//len(elite)) % 2 == 0 else path[-1, :6]
             path[-1, :6] = np.clip(rng.normal(center, spread), 0, limit)
@@ -249,7 +358,97 @@ def hybrid(study, budget=Budget()):
     unique = {roots[0].tobytes(): roots[0]}
     for path in [p for _, p in archive] + roots:
         unique.setdefault(path.tobytes(), path)
-    return verify(study, list(unique.values())[:budget.finalists], budget)
+    return verify(study, list(unique.values())[:budget.finalists], budget, holds)
+
+
+def lateral_hold(study):
+    """Check steep R20 seeds that can finish settling after the usual 8 s.
+
+    At vertical, the projection of the cylinder axis into XY vanishes.
+    Use the bearing to the barrel for both entry and unloading. Unwind
+    across the entry side before pulling away to avoid catching the mount.
+    """
+    axis_z = study.geom["axis"][2]
+    if rig.radius(study.cfg["cylinder"]) != 20 or abs(axis_z) < np.cos(np.deg2rad(20)):
+        return None
+    normal = cylinder_r20.approach_normal(study.geom, study.cfg["length_mm"])
+    yaw = np.degrees(np.arctan2(normal[1], normal[0]))
+    side = study.sign*np.sign(axis_z)
+    limit = min(load_limit(study), study.cfg.get("target_limit_kgf", POINT_TARGET))
+
+    def pull(angle, force):
+        return pathway.pull(yaw+side*angle, min(limit, force))
+
+    entry = [(-90, 2.45), (-45, 2.3), (0, 2.48), (10, 2.48)]
+    approaches = []
+    for close, peak, settle in ((58, 3.05, 12), (63, 2.78, 14), (58, 2.78, 14),
+                                (63, 3.05, 14), (68, 3.05, 10)):
+        path = [[*pull(a, f), 0.] for a, f in [*entry, (close, peak)]]
+        approaches.append(np.array([*path, [*path[-1][:6], settle*study.cfg["speed"]]]))
+    runs = study.run("RRT · Checking lateral holds", approaches)
+    candidates = []
+    for path, trace in zip(approaches, runs, strict=True):
+        report = pathway.measure(trace, study.sign, trace["xyz"][-1])
+        if not pathway.held(report) or reachable(study, path, trace) is None:
+            continue
+        candidates.append((study.goal_cost(trace), path))
+
+    best = None
+    for _, path in sorted(candidates, key=lambda pair: pair[0]):
+        exits = [study.timed(np.vstack([path, [*pull(angle, peak), 0],
+                                       [*pull(150, 2.4), 0], [*REST, 0], [*REST, 3]]))
+                 for angle, peak in ((-75, 3.25), (-115, 2.4), (-115, 3.25))]
+        # Different approaches cannot share a release ranking. Verify each
+        # shortlisted prefix with its own suffixes at the full sample rate.
+        row = study.evaluate(exits)
+        if row["path_ok"]:
+            row["wider_approach"] = True
+            row["lateral_hold"] = True
+            if not study.goal or row["prediction"]["success"]:
+                return row
+            if best is None:
+                best = row
+    return best
+
+
+def needs_release(trial):
+    """A different suffix cannot change a missing wrap or excessive hold drift."""
+    p = trial["prediction"]
+    return p["wrapped"] and p.get("hold_drift_mm", 0.) <= 2 and not trial["path_ok"]
+
+
+def coverage(study):
+    """Retain verified successes. Retry misses from the identical preload."""
+    trials = []
+    for budget in (Budget(), Budget(coverage=True)):
+        if budget.coverage:
+            lateral = lateral_hold(study)
+            if lateral is not None:
+                if not study.goal or lateral["prediction"]["success"]:
+                    return lateral
+                trials.append(lateral)
+        try:
+            row = hybrid(study, budget)
+        except NoApproach:
+            if budget.coverage and not trials:
+                raise
+            continue
+        if needs_release(row):
+            row = study.optimize_release(row)
+        row["wider_approach"] = budget.coverage
+        trials.append(row)
+        if row["path_ok"] and (not study.goal or row["prediction"]["success"]):
+            return row
+
+    def rank(row):
+        p = row["prediction"]
+        error = 0.
+        if row["path_ok"] and study.goal:
+            error = abs(p["axial_mm"]-study.goal[1]) + abs(p["angle_deg"]-study.goal[2])
+        return (row["path_ok"], row["route_clear"], p["admissible"], p["rest"]["ready"],
+                p["matched"], p["wrapped"], -error, p["min_turn_deg"])
+
+    return max(trials, key=rank)
 
 
 def regularized(study):

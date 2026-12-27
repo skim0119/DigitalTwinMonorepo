@@ -8,6 +8,83 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
+## Parallel planning on Kole and Gulam
+
+Run these commands from the repository root with both twin containers running.
+[offline_pool.py](offline_pool.py) uses SSH to launch a temporary, isolated
+worker on each host. Each planner gets one GPU by UUID and maintains its own
+simulator state. All results stream to a new local directory. The arm, Pi and
+mocap can stay off.
+
+```sh
+planner=research/grab-cylinder
+out=data/grasp-planner/analysis
+.venv/bin/python "$planner/offline_pool.py" tuneA --host kole --host gulam --tune 1 2 4 8 16
+.venv/bin/python "$planner/offline_pool.py" --select "$out"/tuneA/*.jsonl
+.venv/bin/python "$planner/offline_sweep.py" --generate "$out/base.json"
+.venv/bin/python "$planner/offline_sweep.py" --generate "$out/wider.json" --wider
+.venv/bin/python "$planner/offline_pool.py" baseA --tuned "$out/tuneA" --run "$out/base.json"
+.venv/bin/python "$planner/offline_pool.py" widerA --tuned "$out/tuneA" --run "$out/wider.json"
+.venv/bin/python "$planner/offline_sweep.py" --summary "$out/baseA"
+.venv/bin/python "$planner/offline_sweep.py" --compare "$out/baseA" "$out/widerA"
+```
+
+The calibration runs repeated horizontal and upright R20 searches after
+warmup. Each GPU must produce the same path and prediction on every repeat.
+`--tuned` selects the highest measured plans per hour for each device, checks
+the GPU order and fixes the number of independent planners for the sweep.
+Each host takes a different subset of cases and feeds idle planners from a
+shared queue. For a manual selection use `--host kole:16,1 --host gulam:16,1`
+in place of `--tuned`. Device numbers follow `nvidia-smi` order.
+
+Measured plans per hour for this workload on the four RTX 3060s
+
+| Device | N=1 | N=2 | N=4 | N=8 | N=16 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Kole GPU 0 | 26.89 | 34.34 | 39.74 | 44.35 | **46.97** |
+| Kole GPU 1 | **57.55** | 54.26 | 51.41 | 50.30 | 50.17 |
+| Gulam GPU 0 | 46.35 | 45.15 | 43.87 | 46.00 | **47.57** |
+| Gulam GPU 1 | **56.55** | 54.68 | 51.54 | 50.59 | 50.51 |
+
+These are throughput choices for a backlog. At N=16 individual results can
+take much longer. Gulam GPU 0 gained only 2.6% over N=1. Repeat calibration
+after changing hardware or background load. The two benchmark grasps missed
+the wrap, so campaigns with many release searches can behave differently.
+
+[offline_sweep.py](offline_sweep.py) generates 168 candidates across three
+radii, 14 elevations from −90° through +90°, two placements and both
+windings. The placements sample eight bearings, with paired poses at 74°
+and 76°. Synthetic cases blocked at rest are listed and excluded. The goal
+is the middle of a 180 mm cylinder at 90° pitch. Add `--plan JOB.json` to both
+generation commands for each recorded cylinder center and axis. The sweep
+uses the same simulated arm and marker guards for all radii. It does not
+replay recorded commands. Use `--controls` on both generations for a separate
+diagnostic set with off-center R20 goals and closer R40 and R60 placements.
+These cases were chosen during development. Keep their results separate.
+
+**RRT + CEM · wider approaches** keeps a verified success from RRT + CEM.
+After a miss it retries from preload with lateral entries, counterbends and
+closing pulls oriented to the barrel. It evaluates the recovery population
+on eight-second holds and reuses those traces for finalist ranking. Within
+20° of vertical, R20 also gets five lateral entries with 10–14 seconds to
+settle. The cylinder bearing defines the direction of a two-stage unwind
+even when the axis has no horizontal projection. For nearby wide barrels
+the tree tries a stronger counterbend before closing.
+
+Screened sweeps reserve additional release CEM for wraps within the drift
+limit that failed the path checks. Every returned trajectory still gets a
+full 240 Hz motion and release check. `--full-release` includes release
+optimization on every calibration case.
+
+Read the summary from left to right. **Held** tests a posture initialized
+around the cylinder. **Wrap** requires more than 180° in the requested
+direction and three or more loaded links throughout the final second of
+the forward hold. **Path** also requires at most 2 mm drift, admissible
+overlap and separation, a clear route and a settled release. **Goal** adds
+initial approach clearance over 3 mm and tolerances of 5 mm and 5°.
+Use `--partial` with `--summary` while jobs run. Comparisons require complete,
+paired logs. Keep cases, logs and paths under `data/grasp-planner/analysis/`.
+
 ## Terminal posture study
 
 Run `.venv/bin/python research/grab-cylinder/goal_sweep.py --host kole` for
