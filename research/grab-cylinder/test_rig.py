@@ -250,6 +250,25 @@ class TestRig(unittest.TestCase):
         self.assertAlmostEqual(runner.log[15]["sample"] - runner.log[14]["sample"], 1)
         self.assertTrue(self.ctrl.stopped)
 
+    def test_reviewed_manual_profile_preserves_fast_targets(self):
+        runner = self.reviewed_runner(0)
+        tr = self.job["trials"][0]
+        self.job["config"]["speed"] = .5
+        self.job["targets"][10][0] += .02
+        with self.assertRaisesRegex(ValueError, "verified slew"):
+            rig.validate(self.job)
+        tr["edited_from"] = str(uuid4())
+        np.testing.assert_array_equal(rig.validate(self.job), self.job["targets"])
+        playback = Playback(self.job, self.ctrl, runner.read_pose, runner.action, self.clock)
+        self.assertEqual(playback.execute(), "complete")
+        tr["operator_review"] = False
+        with self.assertRaisesRegex(ValueError, "verified slew"):
+            rig.validate(self.job)
+        tr["operator_review"] = True
+        self.job["targets"][10][0] = rig.POINT_TARGET + .1
+        with self.assertRaisesRegex(ValueError, "tension range"):
+            rig.validate(self.job)
+
     def test_playback_and_logging_without_simulation(self):
         self.reviewed_runner(0)
         self.job.pop("tip_reference_mm")

@@ -389,14 +389,17 @@ def validate(job):
         if (cfg["slew_kgf_s"] > POINT_SLEW
                 or cfg["target_limit_kgf"] > POINT_TARGET):
             raise ValueError("Outside point trial force or slew limits")
-    if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] + 1e-6:
-        raise ValueError("Target exceeds verified slew")
     cursor = 0
     trials = job["trials"]
-    if job["schema"] == POINT_PID:
-        if len(trials) != 1:
-            raise ValueError("Point PID requires one trial")
-        if abs(np.diff(a, axis=0)).max() * RATE > cfg["slew_kgf_s"] * cfg["speed"] + 1e-6:
+    if job["schema"] == POINT_PID and len(trials) != 1:
+        raise ValueError("Point PID requires one trial")
+    # Manual force edits specify both amplitude and timing. edited_from
+    # persists when a fresh simulation clears the preview-outdated flag.
+    if not (reviewed_point(job) and trials[0].get("edited_from")):
+        slew = abs(np.diff(a, axis=0)).max() * RATE
+        if slew > cfg["slew_kgf_s"] + 1e-6:
+            raise ValueError("Target exceeds verified slew")
+        if job["schema"] == POINT_PID and slew > cfg["slew_kgf_s"] * cfg["speed"] + 1e-6:
             raise ValueError("Target exceeds selected ramp speed")
     if [r["goal"] for r in trials] != cfg["goals"] * cfg["rounds"] or len(
         set(identity(t["uuid"]) for t in trials)
