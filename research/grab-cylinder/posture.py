@@ -316,13 +316,40 @@ def conditioned(arm, sign, requests, rounds, progress, dispatch=None, compact=Fa
     return dict(choices=choices, screened=len(archive), verified=len(results))
 
 
-def solve(cfg, geom, progress, sign=None, rounds=3, audit=None, requests=None, compact=False):
+def diverse_references(arm, sign, archive, limit=4):
+    """Retain different quantized tensions even for nearly identical shapes."""
+    candidates = []
+    for _, q, f, _ in archive:
+        if all(np.max(abs(f-prev)) >= .15*NEWTONS_PER_KGF for _, prev in candidates):
+            candidates.append((q, f))
+        if len(candidates) == 12:
+            break
+    checks = score_rows(arm, candidates, sign, True)
+    refs = [dict(q=q.tolist(), force_n=f.tolist(), pose=pose, report=r, held=held(r))
+            for (q, f), (r, pose) in zip(candidates, checks, strict=True)]
+    refs.sort(key=lambda x: (x["held"], x["report"]["admissible"],
+                            x["report"]["turn"]-4*x["report"]["drift_mm"]), reverse=True)
+    # Partial references remain useful for guidance when no seeded hold survives.
+    pool = [x for x in refs if x["held"]] or refs
+    selected = [pool.pop(0)]
+    while pool and len(selected) < limit:
+        def novelty(i):
+            f = np.asarray(pool[i]["force_n"])
+            return min(np.linalg.norm(f-x["force_n"]) for x in selected)
+        selected.append(pool.pop(max(range(len(pool)), key=novelty)))
+    return dict(references=selected, checked=len(checks))
+
+
+def solve(cfg, geom, progress, sign=None, rounds=3, audit=None, requests=None, compact=False,
+          diverse=False):
     arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     if requests:
         return conditioned(arm, sign, requests, rounds, progress, compact=compact)
     if audit is not None:
         return verify(arm, audit, progress)
     archive = search(arm, sign, progress, rounds)
+    if diverse:
+        return diverse_references(arm, sign, archive)
     top = archive[:8]
     rows = [(seeded(arm, q), f) for _, q, f, _ in top]
     reports = evaluate(arm, rows, sign, 768, HZ, 1)

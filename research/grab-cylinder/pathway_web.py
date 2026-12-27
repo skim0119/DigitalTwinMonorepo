@@ -5,6 +5,7 @@ from time import perf_counter
 import numpy as np
 
 import cylinder_r20
+import free_grasp
 import pathway
 import preview
 import rig
@@ -125,12 +126,19 @@ class Search(pathway.Study):
     def search(self, algorithm="pathway"):
         if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
             raise ValueError("Choose an available planning algorithm.")
+        free = algorithm == "rrt_free"
+        if free and self.goal:
+            raise ValueError("Free grasp needs an empty goal list.")
         compact = bool(self.goal)
         self.progress("Finding a tendon-supported posture")
         result = twin_compute.compute(self.host, "posture", self.cfg, self.geom, 1,
                                       self.progress, sign=self.sign, rounds=3,
-                                      requests=[self.goal] if self.goal else None, compact=compact)
-        refs = result["choices"][0] if self.goal else [result]
+                                      requests=[self.goal] if self.goal else None, compact=compact,
+                                      **({"diverse": True} if free else {}))
+        if free:
+            self.load_refs = refs = result["references"]
+        else:
+            refs = result["choices"][0] if self.goal else [result]
         self.targets = [np.array(row["pose"])[:, :3]*1000 for row in refs]
         self.target = self.targets[0]
         ref = refs[0]
@@ -282,6 +290,14 @@ class Search(pathway.Study):
                          path_note=" · ".join(issues) or "Wrap and release simulated",
                          frames=preview.frames(t["poses"], trial))
             trial["profile"] = profile(trial)
+            if getattr(self, "load_refs", None):
+                if p["approach_gap_mm"] <= 3:
+                    trial["path_ok"] = False
+                    trial["path_note"] = "Insufficient initial clearance"
+                p["success"] = trial["path_ok"]
+                p["matched"] = None
+                trial["hold_xyz_mm"] = t["xyz"][release*SUB-HZ:release*SUB].mean(0).tolist()
+                trial["hold_motor_kgf"] = free_grasp.signature(self.cfg, trial)[0].tolist()
             rank = return_rank(trial)
             if best is None or rank < best[0]:
                 best = rank, trial, sim
@@ -297,11 +313,14 @@ ALGORITHMS = {
     "rrt_regularized": ("RRT + action cost", rrt.regularized),
     "rrt_cem": ("RRT + CEM", rrt.hybrid),
     "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
+    "rrt_free": ("RRT + CEM · any grasp, both windings", free_grasp.search),
 }
 
 
 def plan(cfg, geom, server, progress, algorithm="pathway"):
     start = perf_counter()
+    if algorithm == "rrt_free":
+        cfg = dict(cfg, goals=[])
     goal = next(iter(cfg["goals"]), None)
     signs = [int(goal[0])] if goal else [-1, 1]
     hosts = server if isinstance(server, list) else [server]
@@ -315,16 +334,21 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
         try:
             pool = hosts[i::len(signs)] or hosts[:1]
             study = Search(cfg, geom, pool if len(pool)>1 else pool[0], signs[i], goal, progress)
-            return study.search(algorithm)
+            trial = study.search(algorithm)
+            return study.solutions if algorithm == "rrt_free" else [trial]
         except ValueError as exc:
             return str(exc)
 
     with ThreadPoolExecutor(min(len(hosts), len(signs))) as pool:
         results = list(pool.map(solve, range(len(signs))))
-    rows = [r for r in results if isinstance(r, dict)]
+    groups = [group for group in results if isinstance(group, list)]
+    if algorithm == "rrt_free":
+        # Keep pairwise differences indexed within each winding family.
+        groups.sort(key=lambda group: free_grasp.quality(group[0]), reverse=True)
+    rows = [r for group in groups for r in group]
     if not rows:
         raise ValueError(" · ".join(results))
-    if len(rows) < len(results):
+    if any(isinstance(r, str) for r in results):
         rows[0]["path_note"] += " · Other direction unavailable"
     return dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start,
                 algorithm=algorithm)

@@ -34,8 +34,10 @@ def scene(case):
             or not np.isfinite([case["azimuth"], case["elevation"]]).all()
             or np.shape(case["center"]) != (3,) or not np.isfinite(case["center"]).all()):
         raise ValueError("Expected a finite XYZ center, elevation in ±90° and R20/40/60")
-    goal = Goal(*case["goal"])
-    if abs(goal.axial_mm) >= 90:
+    free = case.get("algorithm") == "rrt_free"
+    if free and (case.get("goal") is not None or case.get("sign") not in (-1, 1)):
+        raise ValueError("A free search needs a winding and no station or pitch")
+    if not free and abs(Goal(*case["goal"]).axial_mm) >= 90:
         raise ValueError("Choose a station inside the 180 mm barrel")
     a, b = np.deg2rad([case["azimuth"], case["elevation"]])
     axis = [np.cos(a)*np.cos(b), np.sin(a)*np.cos(b), np.sin(b)]
@@ -43,7 +45,7 @@ def scene(case):
         axis = [0., 0., np.sign(b)]
     cfg = dict(cylinder=f"arm_cyl_{radius:g}mm", length_mm=180, simulation_fit="vfp",
                speed=1., target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=rig.POINT_SLEW,
-               r20_side_z_mm=-60., r20_tip_offset_mm=8., goals=[case["goal"]])
+               r20_side_z_mm=-60., r20_tip_offset_mm=8., goals=[] if free else [case["goal"]])
     return cfg, dict(center_mm=case["center"], axis=axis)
 
 
@@ -70,9 +72,9 @@ def solve(case):
             return baseline
 
     cfg, geom = scene(case)
-    goal = case["goal"]
+    goal = case.get("goal")
     planner = Screen if case.get("screen") else pathway_web.Search
-    study = planner(cfg, geom, None, goal[0], goal, lambda _: None)
+    study = planner(cfg, geom, None, goal[0] if goal else case["sign"], goal, lambda _: None)
     try:
         trial = study.search(case.get("algorithm", "rrt_cem"))
     except ValueError as exc:
@@ -82,6 +84,17 @@ def solve(case):
                     terminal=study.ref.get("audit", {}).get("hold"))
     p = trial["prediction"]
     pathway_web.motor_table(cfg, trial)
+    if not goal:
+        valid = []
+        for row in study.solutions:
+            if row["path_ok"]:
+                pathway_web.motor_table(cfg, row)
+                valid.append({k: row[k] for k in ("path_kgf", "prediction", "hold_xyz_mm",
+                              "hold_motor_kgf", "release", "speed", "profile", "path_ok",
+                              "hold", "stop", "differences") if k in row})
+        return dict(note=trial["path_note"], path_ok=bool(valid), success=bool(valid),
+                    prediction=p, path=trial["path_kgf"], batches=study.log, solutions=valid,
+                    terminal=study.ref["audit"]["hold"], references=study.load_refs)
     return dict(note=trial["path_note"], path_ok=trial["path_ok"],
                 wider_approach=trial.get("wider_approach", False),
                 lateral_hold=trial.get("lateral_hold", False),
@@ -266,7 +279,7 @@ exec docker run --rm -i --name "spirob-offline-$(id -u)" --network none --read-o
 def remote(host, waves, output, devices=None):
     import preview
     twin.check_host(host)
-    extra = ["offline_pool.py", "pathway.py", "pathway_web.py", "rrt.py"]
+    extra = ["offline_pool.py", "pathway.py", "pathway_web.py", "rrt.py", "free_grasp.py"]
     files = {"research/grab-cylinder/"+f: (twin.HERE/f).read_text()
              for f in twin.SOURCES + extra}
     files.update({f: (twin.ROOT/f).read_text() for f in twin.SOLVER})
@@ -430,8 +443,8 @@ def main():
             parser.error("Choose unique case IDs")
         for case in cases:
             scene(case)
-            if case.get("algorithm", "rrt_cem") not in ("rrt_cem", "rrt_coverage"):
-                parser.error("Choose rrt_cem or rrt_coverage")
+            if case.get("algorithm", "rrt_cem") not in ("rrt_cem", "rrt_coverage", "rrt_free"):
+                parser.error("Choose rrt_cem, rrt_coverage or rrt_free")
     output.mkdir(parents=True, exist_ok=False)
     with ThreadPoolExecutor(len(hosts)) as pool:
         jobs = []

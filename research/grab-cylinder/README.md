@@ -8,6 +8,33 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
+## Any grasp, both windings
+
+Choose **RRT + CEM · any grasp, both windings** in simulation. The planner
+chooses the station and pitch. It searches both directions from the same
+preload, using up to four different loaded references per direction. Seeded
+holds guide the search. Only forward simulations with a stable wrap, clear
+route and settled non-contact release count as successful paths.
+
+Use `offline_sweep.py --generate CASES.json --free` with the plan inputs
+below. Run the pool and summarize its directory as usual. Each placement
+counts once across both directions. Each winding's `solutions` contains
+the simulated paths in order. Each variant's `differences` compares it to
+every preceding solution in that winding. For comparable grasps we require
+at most 5 mm RMS displacement of the mean link positions over the last
+hold second, 5 mm station difference and 5° pitch difference. We count a
+change of at least 0.15 kgf RMS in the six mean hold commands or in 64
+time-normalized approach samples separately. These are analysis thresholds
+for commanded tensions. They do not establish physical repeatability or
+exactly identical postures.
+
+Run `offline_sweep.py --dataset RUN OUTPUT_JSONL` to replay the successful
+paths locally from preload. Choose a new file under
+`data/grasp-planner/analysis/` outside the run directory. The export contains
+one family per successful placement and winding, including motor-order
+command tables, hold shapes, predictions and pairwise differences. It stops
+if a path or pair fails revalidation. Keep the pool logs for failed attempts.
+
 ## Parallel planning on Kole and Gulam
 
 Run these commands from the repository root with both twin containers running.

@@ -83,11 +83,15 @@ def load_limit(study):
     return min(POINT_TARGET, ticks * SLEW * STEP)
 
 
-def steer(study, node, goal, rng):
+def steer(study, node, goal, rng, target=None):
     """Shoot two controls from the same node, one informed and one random."""
     last = node.path[-1, :6] if len(node.path) else REST
     if goal:
-        desired = np.asarray(study.ref["force_n"]) / NEWTONS_PER_KGF
+        reference = study.ref
+        if getattr(study, "load_refs", None) and target is not None:
+            reference = next(ref for xyz, ref in zip(study.targets, study.load_refs, strict=True)
+                             if xyz is target)
+        desired = np.asarray(reference["force_n"]) / NEWTONS_PER_KGF
     else:
         desired = last
     local = desired + rng.normal(0, .35, 6)
@@ -236,13 +240,16 @@ def grow(study, budget):
         queries, paths = [], []
         for j in range(budget.samples):
             goal = j == 0 or rng.random() < .45
-            query = sample(nodes, study.targets, rng, goal)
+            if j == 0 and getattr(study, "load_refs", None):
+                query = study.targets[step % len(study.targets)], TARGET_ARC
+            else:
+                query = sample(nodes, study.targets, rng, goal)
             idx = min(range(len(available)), key=lambda i: available[i].distance(*query, radius))
             parent = available.pop(idx)
             if not available:
                 available = nodes.copy()
             queries.append(query)
-            paths.extend(steer(study, parent, goal, rng))
+            paths.extend(steer(study, parent, goal, rng, query[0]))
         runs = study.run(f"RRT · Growing tree {step+1}/{budget.rounds}", paths)
         for j, query in enumerate(queries):
             pair = slice(2*j, 2*j+2)

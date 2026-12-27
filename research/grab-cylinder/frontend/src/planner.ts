@@ -288,6 +288,12 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
 }
 const recentRun=$("recentRun") as HTMLSelectElement
 const algorithm=$("algorithm") as HTMLSelectElement
+function updateGraspMode(){
+  const free=!state.live&&algorithm.value==="rrt_free"
+  for(const control of [$("position"),$("angle"),...buttons("directions")])control.disabled=free
+  $("plan").textContent=state.live?"Plan batch":free?"Find grasps":"Plan this goal"
+}
+algorithm.onchange=updateGraspMode
 function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number,algorithm:string}[]=[]){
   $("recentRuns").hidden=false
   recentRun.replaceChildren(new Option(runs.length?"Open in simulation…":"No cached plans for this setup",""))
@@ -364,6 +370,7 @@ function select(i){
   $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")+(result.elapsed_s?" · "+Math.round(result.elapsed_s)+" s":"")
   if(result.algorithm){
     algorithm.value=result.algorithm
+    updateGraspMode()
     $("plans").textContent=algorithms[result.algorithm]+" · "+$("plans").textContent
   }
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
@@ -687,7 +694,7 @@ function describe(s,keepView=false){
   $("algorithmRow").hidden=s.live||!algorithm.length
   $("groupRow").hidden=!s.clips
   $("group").value="0"
-  $("plan").textContent=s.live?"Plan batch":"Plan this goal"
+  updateGraspMode()
   $("report").textContent=s.live?"Physical mode · Check the rig before starting.":""
   goals=s.goals.map(g=>[...g])
   editing=0
@@ -718,6 +725,7 @@ function showStage(message:string){
   }else meter.removeAttribute("value")
 }
 async function withProgress(path:string,args){
+  if(path==="plan"&&args.algorithm==="rrt_free")args.goals=[]
   const started=performance.now()
   const probe=path==="twin"
   const endpoint=path==="simulation/refine"?"simulation/progress":"progress"

@@ -129,6 +129,91 @@ def records(folder, partial=False):
     return found
 
 
+def free_cases(cases):
+    """One independently schedulable job for each winding of each placement."""
+    placements = {}
+    for c in cases:
+        item = dict(c)
+        item.pop("goal", None)
+        item.pop("sign", None)
+        name = item.pop("id")
+        if name.endswith(("_s1", "_s-1")):
+            name = name.rsplit("_s", 1)[0]
+        item["algorithm"] = "rrt_free"
+        if placements.setdefault(name, item) != item:
+            raise ValueError(f"Inconsistent placement {name}")
+    return [dict(c, placement=name, id=f"{name}_s{sign}", sign=sign)
+            for name, c in placements.items() for sign in (-1, 1)]
+
+
+def free_summary(rows, partial=False):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["case"]["placement"]].append(row)
+    counts = defaultdict(lambda: np.zeros(5, dtype=int))
+    for name, pair in groups.items():
+        if len(pair) != 2 or {r["case"]["sign"] for r in pair} != {-1, 1}:
+            if partial:
+                continue
+            raise ValueError(f"Missing winding for {name}")
+        if len(free_cases([r["case"] for r in pair])) != 2:
+            raise ValueError(f"Inconsistent placement {name}")
+        solutions = [x for r in pair for x in r["result"].get("solutions", [])]
+        diffs = [d for x in solutions for d in x.get("differences", [])]
+        for label in ("all", f"R{pair[0]['case']['radius']:g}"):
+            counts[label] += [1, bool(solutions), len(solutions),
+                              any(d["distinct_hold"] for d in diffs),
+                              any(d["distinct_approach"] for d in diffs)]
+    print("group placements grasped paths varied_hold varied_approach")
+    for key, values in sorted(counts.items()):
+        print(key, *values)
+    return counts
+
+
+def replay_family(row):
+    """Rebuild quantized commands and verify each path from a fresh preload."""
+    import free_grasp
+    import path_rollout
+    import pathway_web
+    from offline_pool import scene
+
+    case, result = row["case"], row["result"]
+    cfg, geom = scene(case)
+    accepted = []
+    for i, sol in enumerate(result.get("solutions", [])):
+        path_rollout._worker.__dict__.clear()
+        study = pathway_web.Search(cfg, geom, None, case["sign"], None, lambda _: None)
+        study.load_refs = result["references"]
+        trial = study.evaluate([np.array(sol["path_kgf"])], release_knot=sol["profile"]["release"])
+        if not trial["path_ok"]:
+            raise ValueError(f"{case['id']} path {i} failed replay. {trial['path_note']}")
+        diff = [free_grasp.compare(cfg, prev, trial) for prev in accepted]
+        if not all(d["distinct_hold"] or d["distinct_approach"] for d in diff):
+            raise ValueError(f"{case['id']} path {i} lost diversity on replay")
+        table, _ = pathway_web.motor_table(cfg, trial)
+        trial.pop("frames")
+        trial.update(differences=diff, motor_kgf=table.tolist())
+        accepted.append(trial)
+    return dict(case=case, geometry=geom, cfg=cfg, simulated=True,
+                motor_hz=path_rollout.RATE, solutions=accepted)
+
+
+def export_dataset(folder, output):
+    rows = list(records(folder).values())
+    if any(r["case"].get("algorithm") != "rrt_free" for r in rows):
+        raise ValueError("Expected a free-grasp sweep")
+    free_summary(rows)
+    if not output.resolve().is_relative_to(twin.ROOT/"data/grasp-planner/analysis"):
+        raise ValueError("Keep datasets under data/grasp-planner/analysis/")
+    if output.exists():
+        raise FileExistsError(output)
+    families = [replay_family(row) for row in rows if row["result"].get("solutions")]
+    with output.open("x") as stream:
+        for family in families:
+            print(dumps(family), file=stream)
+    print(f"Replayed {sum(len(f['solutions']) for f in families)} paths into {output}")
+
+
 def summary(rows):
     groups = defaultdict(list)
     for row in rows:
@@ -188,14 +273,24 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--generate", type=Path)
     mode.add_argument("--summary", type=Path)
+    mode.add_argument("--dataset", type=Path, nargs=2, metavar=("RUN", "OUTPUT_JSONL"))
     mode.add_argument("--compare", type=Path, nargs=2, metavar=("BASELINE", "WIDER"))
-    parser.add_argument("--wider", action="store_true")
+    strategy = parser.add_mutually_exclusive_group()
+    strategy.add_argument("--wider", action="store_true")
+    strategy.add_argument("--free", action="store_true")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--plan", type=Path, action="append", default=[])
     parser.add_argument("--partial", action="store_true")
     args = parser.parse_args()
+    if args.dataset:
+        export_dataset(*args.dataset)
+        return
     if args.summary:
-        summary(records(args.summary, args.partial).values())
+        rows = list(records(args.summary, args.partial).values())
+        if rows[0]["case"].get("algorithm") == "rrt_free":
+            free_summary(rows, args.partial)
+        else:
+            summary(rows)
         return
     if args.compare:
         compare(*(records(folder) for folder in args.compare))
@@ -204,6 +299,8 @@ def main():
     for plan in args.plan:
         cases.extend(from_plan(plan))
     cases = check(cases, skip_blocked=True)
+    if args.free:
+        cases = free_cases(cases)
     if args.wider:
         for case in cases:
             case["algorithm"] = "rrt_coverage"
