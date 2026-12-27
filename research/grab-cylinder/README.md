@@ -8,11 +8,13 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
-## Any grasp, both windings
+## Automatic grasp position and pitch
 
-Choose **RRT + CEM · any grasp, both windings** in simulation. The planner
-chooses the station and pitch. It searches both directions from the same
-preload, using up to four different loaded references per direction. Seeded
+Choose **RRT + CEM · automatic position and pitch** in simulation. Under
+**Winding**, choose **Either direction** (default), **Clockwise only** or
+**Counterclockwise only**, viewed from the cylinder tip. A fixed direction
+never falls back to the opposite winding. The planner searches from the same
+preload using up to four different loaded references per direction. Seeded
 holds guide the search. Only forward simulations with a stable wrap, clear
 route and settled non-contact release count as successful paths.
 

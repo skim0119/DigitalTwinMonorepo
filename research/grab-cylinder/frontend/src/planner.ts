@@ -288,18 +288,26 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
 }
 const recentRun=$("recentRun") as HTMLSelectElement
 const algorithm=$("algorithm") as HTMLSelectElement
+const freeWinding=$("freeWinding") as HTMLSelectElement
+freeWinding.onchange=()=>{
+  if(+freeWinding.value)sign=+freeWinding.value
+  edit()
+}
 function updateGraspMode(){
   const free=!state.live&&algorithm.value==="rrt_free"
-  for(const control of [$("position"),$("angle"),...buttons("directions")])control.disabled=free
+  for(const control of [$("position"),$("angle")])control.disabled=free
+  $("directions").hidden=free
+  freeWinding.hidden=!free
   $("plan").textContent=state.live?"Plan batch":free?"Find grasps":"Plan this goal"
 }
 algorithm.onchange=updateGraspMode
-function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number,algorithm:string}[]=[]){
+function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number,algorithm:string,free_winding?:number}[]=[]){
   $("recentRuns").hidden=false
   recentRun.replaceChildren(new Option(runs.length?"Open in simulation…":"No cached plans for this setup",""))
-  for(const {id,time,goal,speed,algorithm} of runs){
+  for(const {id,time,goal,speed,algorithm,free_winding} of runs){
     const stamp=new Date(time*1000).toLocaleTimeString()
-    const target=goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
+    const target=algorithm==="rrt_free"?(free_winding===-1?"CW only":free_winding===1?"CCW only":"Either direction"):
+      goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
     const name=algorithms[algorithm]
     recentRun.add(new Option([stamp,name,target,Math.round(speed*100)+"%"].filter(Boolean).join(" · "),id))
   }
@@ -370,6 +378,7 @@ function select(i){
   $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")+(result.elapsed_s?" · "+Math.round(result.elapsed_s)+" s":"")
   if(result.algorithm){
     algorithm.value=result.algorithm
+    if(result.algorithm==="rrt_free")freeWinding.value=String(result.free_winding??0)
     updateGraspMode()
     $("plans").textContent=algorithms[result.algorithm]+" · "+$("plans").textContent
   }
@@ -725,7 +734,10 @@ function showStage(message:string){
   }else meter.removeAttribute("value")
 }
 async function withProgress(path:string,args){
-  if(path==="plan"&&args.algorithm==="rrt_free")args.goals=[]
+  if(path==="plan"&&args.algorithm==="rrt_free"){
+    args.goals=[]
+    args.free_winding=+freeWinding.value
+  }
   const started=performance.now()
   const probe=path==="twin"
   const endpoint=path==="simulation/refine"?"simulation/progress":"progress"

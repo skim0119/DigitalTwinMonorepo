@@ -71,8 +71,27 @@ class FreeGraspTests(unittest.TestCase):
         with patch.object(pathway_web.Search, "__init__", init), patch.object(
                 pathway_web.Search, "search", solve):
             result = pathway_web.plan(dict(speed=1, goals=[[1, 10, 90]]), {}, None, None, "rrt_free")
+            self.assertEqual(result["free_winding"], 0)
+            for sign in (-1, 1):
+                cfg = dict(speed=1, goals=[[-sign, 10, 90]], free_winding=sign)
+                fixed = pathway_web.plan(cfg, {}, None, None, "rrt_free")
+                self.assertEqual(fixed["free_winding"], sign)
+                self.assertEqual([x["prediction"]["min_turn_deg"] for x in fixed["trials"]],
+                                 [200+sign]*2)
         self.assertEqual([x["prediction"]["min_turn_deg"] for x in result["trials"]],
                          [201, 201, 199, 199])
+
+    def test_no_opposite_winding_fallback(self):
+        with patch.object(pathway_web, "Search") as search:
+            search.return_value.search.side_effect = ValueError("No clear approach")
+            cfg = dict(speed=1, goals=[], free_winding=-1)
+            with self.assertRaisesRegex(ValueError, "No clear approach"):
+                pathway_web.plan(cfg, {}, ["kole", "gulam"], None, "rrt_free")
+            search.assert_called_once()
+            self.assertEqual(search.call_args.args[2:5], (["kole", "gulam"], -1, None))
+            for invalid in (True, 2, "1", None):
+                with self.assertRaisesRegex(ValueError, "clockwise"):
+                    pathway_web.plan(dict(cfg, free_winding=invalid), {}, None, None, "rrt_free")
 
     def test_count_placement_once(self):
         cases = offline_sweep.free_cases([dict(id="a", radius=40, goal=[1, 0, 90])])

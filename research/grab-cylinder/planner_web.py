@@ -413,6 +413,8 @@ class Planner:
             or cfg["rounds"] < 1
         ):
             raise ValueError("Choose 10–100% speed and a positive round count.")
+        if data.get("planner") == "pathway" and data.get("algorithm") == "rrt_free":
+            cfg.update(goals=[], free_winding=data.get("free_winding", 0))
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
         if (
@@ -442,6 +444,8 @@ class Planner:
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
                             algorithm=result.get("algorithm", "pathway"),
                             goal=next(iter(cfg["goals"]), None))
+                if "free_winding" in result:
+                    meta["free_winding"] = result["free_winding"]
                 saved = result, (cfg, data.get("server")), getattr(self, "prepared", {})
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
                 return dict(result, recent=self.recent_runs())

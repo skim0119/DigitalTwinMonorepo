@@ -313,7 +313,7 @@ ALGORITHMS = {
     "rrt_regularized": ("RRT + action cost", rrt.regularized),
     "rrt_cem": ("RRT + CEM", rrt.hybrid),
     "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
-    "rrt_free": ("RRT + CEM · any grasp, both windings", free_grasp.search),
+    "rrt_free": ("RRT + CEM · automatic position and pitch", free_grasp.search),
 }
 
 
@@ -321,8 +321,13 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
     start = perf_counter()
     if algorithm == "rrt_free":
         cfg = dict(cfg, goals=[])
+        winding = cfg.pop("free_winding", 0)
+        if type(winding) is not int or winding not in (-1, 0, 1):
+            raise ValueError("Choose either direction, clockwise or counterclockwise.")
     goal = next(iter(cfg["goals"]), None)
     signs = [int(goal[0])] if goal else [-1, 1]
+    if algorithm == "rrt_free" and winding:
+        signs = [winding]
     hosts = server if isinstance(server, list) else [server]
     if not 1 <= len(hosts) <= 8:
         raise ValueError("Select one to eight digital twins.")
@@ -350,5 +355,8 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
         raise ValueError(" · ".join(results))
     if any(isinstance(r, str) for r in results):
         rows[0]["path_note"] += " · Other direction unavailable"
-    return dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start,
-                algorithm=algorithm)
+    result = dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start,
+                  algorithm=algorithm)
+    if algorithm == "rrt_free":
+        result["free_winding"] = winding
+    return result
