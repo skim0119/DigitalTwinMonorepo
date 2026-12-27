@@ -303,7 +303,7 @@ function select(i){
   pause()
   trial=result.trials[i]
   replay="nominal"
-  $("feedback").hidden=!result.plan_id||state.live||!!trial.verified
+  $("feedback").hidden=!!trial.path_kgf||!result.plan_id||state.live||!!trial.verified
   $("deploy").hidden=!hasLab||custom||!result.plan_id
   $("deploy").disabled=busy||!!state.moved||!!trial.nominal&&!trial.verified
   $("tracking").hidden=!trial.comparison
@@ -317,7 +317,7 @@ function select(i){
   const readiness=hasLab&&!custom?(trial.verified
     ?"VFP motion verified · "+Math.round(trial.speed*100)+"% speed"+(!p.min_links?" · No sustained hold":!p.winding?" · No sustained winding":"")
     :result.speed<.25?"Simulation only · Choose at least 25% speed":trial.nominal?"Verification expired · Optimize again":"Deploy checks this motion at the current rest"):""
-  status("transfer",[readiness,change,gap,spacing,transfer&&"Same targets with "+transfer].filter(Boolean).join(" · "))
+  status("transfer",[trial.path_note,readiness,change,gap,spacing,transfer&&"Same targets with "+transfer].filter(Boolean).join(" · "))
   usePlans.setState({selected:i})
   $("time").max=String((trial.stop-trial.start)/60)
   setPhases()
@@ -330,7 +330,7 @@ function select(i){
   }
   else if(state.live){goals[editing]=currentGoal();renderQueue()}
   $("optimize").disabled=busy||!result.plan_id
-  $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")
+  $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")+(result.elapsed_s?" · "+Math.round(result.elapsed_s)+" s":"")
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===(trial.speed??result.speed))?.value||"1"
   seek((trial.hold-trial.start)/60+Math.min(.5,(trial.release-trial.hold)/120))
@@ -499,7 +499,7 @@ function updateSearchPool(){
   $("twin").setAttribute("aria-label",$("twin").title)
   const gpus=active.reduce((total,m)=>total+m.gpus,0)
   const devices=gpus?" · "+gpus+(gpus===1?" GPU":" GPUs"):""
-  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+devices+" · MPC on "+name
+  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+devices+" · One machine per direction"
 }
 function saveHosts(){
   try{
@@ -598,7 +598,7 @@ function lock(on){
   $("editor").inert=$("list").inert=$("hardware").inert=on||!state
   $("auto").disabled=$("plan").disabled=$("customSearch").disabled=on||!state||updating
   $("optimize").disabled=on||dirty||!result?.plan_id||updating
-  $("optimize").hidden=!!state?.live||(hasLab&&!custom&&!consoleMode.physical_optimize)
+  $("optimize").hidden=!!trial?.path_kgf||!!state?.live||(hasLab&&!custom&&!consoleMode.physical_optimize)
 }
 async function task(message,fn){
   if(busy)return
@@ -704,7 +704,7 @@ async function plan(auto){
   $("hardware").hidden=true
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
-  const data=await withProgress("plan",{auto,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
+  const data=await withProgress("plan",{planner:"pathway",auto,fit:$("material").value,goals:auto?[]:state.live?goals:[currentGoal()],
     group:+$("group").value,roi:[...$("roi").querySelectorAll("input")].map(el=>el.value.trim()),
     rounds:state.live?+$("rounds").value:1,speed:+$("speed").value})
   showPlans(data)
@@ -743,8 +743,6 @@ function refresh(){
     describe(state)
     if(!state.live){
       tab("goal")
-      await plan(true)
-      tab(hasLab?"plans":"goal")
     }else tab("plans")
   })
 }
@@ -1012,6 +1010,7 @@ function enterExperiment(deploy){
   tab("experiment")
   pointPanel(true)
   $("pointSpeed").value=String(Math.max(.25,+previewSession.speed))
+  $("pointSpeed").disabled=!!(deploy&&trial?.path_kgf)
   if(deploy)deploySelected()
   else liveRefresh()
 }

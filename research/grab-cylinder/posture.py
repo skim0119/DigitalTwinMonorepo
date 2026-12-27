@@ -217,7 +217,7 @@ def held(r):
 
 
 def solve(cfg, geom, progress, sign=None, rounds=3, audit=None):
-    arm = Arm(scene(cfg, geom))
+    arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     if audit is not None:
         return verify(arm, audit, progress)
     archive = search(arm, sign, progress, rounds)

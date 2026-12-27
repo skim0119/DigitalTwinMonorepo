@@ -16,6 +16,55 @@ from rig_plan import fixture
 
 
 class PlannerTest(unittest.TestCase):
+    def test_pathway_pipeline(self):
+        from pathway_web import Search
+        from path_rollout import controls
+
+        def rollout(label, paths, backward=False, full=False):
+            runs = []
+            for path in paths:
+                kgf, ends = controls(path)
+                ticks = np.arange(1, len(kgf)+1)
+                runs.append(dict(ticks=ticks, ends=np.array(ends),
+                                 turn=np.full(len(ticks), -200.), links=np.full(len(ticks), 4),
+                                 gap=np.full(len(ticks), 2.), sep=np.ones(len(ticks)),
+                                 xyz=np.zeros((len(ticks),20,3)), grasp=np.array([0,90])))
+            return runs
+
+        geom = dict(center_mm=[10,66,-105], axis=[1.,0.,0.])
+        search = Search(dict(speed=1, length_mm=180),geom,None,-1,[-1,0,90],Mock())
+        ref = dict(pose=np.zeros((20,7)), q=[], force_n=[0]*6, report=dict(turn=200))
+        with patch("twin_compute.compute",return_value=ref), patch.object(
+            search,"run",side_effect=rollout
+        ), patch.object(search,"release",side_effect=lambda path: path):
+            result = search.search()
+        self.assertEqual(result[-1,6], 8)
+        np.testing.assert_array_equal(result[-1,:6],result[-2,:6])
+
+    def test_pathway_compare_and_absolute_tensions(self):
+        from pathway_web import motor_table
+        from policy import MAPPING
+        p = self.planner
+        scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
+            yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
+        request = dict(planner="pathway",revision=scene["revision"],goals=[],speed=1,rounds=1)
+        row = dict(speed=1,hold=60,release=120,path_kgf=[
+            [0,.2,.3,.4,.5,.6,1], [0,.2,.3,.4,.5,.6,1], [.1]*6+[2]])
+        with patch("pathway_web.Search.search",return_value=row) as solve:
+            result = p.dispatch("/plan", request)
+            self.assertEqual(solve.call_count, 2)
+            self.assertIsNone(p.job)
+            with self.assertRaisesRegex(ValueError,"Pathway"):
+                p.compare(dict(plan_id=result["plan_id"],index=0),refine=True)
+            p.dispatch("/plan",dict(request,goals=[[-1,0,90]]))
+            self.assertEqual(solve.call_count, 3)
+        cfg = dict(speed=1,target_limit_kgf=2.99,slew_kgf_s=1)
+        table, tr = motor_table(cfg,row)
+        np.testing.assert_allclose(table[60,MAPPING], row["path_kgf"][0][:6])
+        self.assertEqual(tr["stop"], len(table))
+        with self.assertRaises(ValueError):
+            motor_table(dict(cfg,speed=.5),row)
+
     def setUp(self):
         self.cfg, snap = fixture()
         snap["updating"] = list(snap["bodies"])

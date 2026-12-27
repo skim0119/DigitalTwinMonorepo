@@ -22,21 +22,20 @@ This test profile assumes the ball center extends 11.8 mm along the final
 link and the cylinder ball extends 8 mm beyond the tip face. It supersedes
 the usual setup profile. Check the estimates against the mounted geometry.
 
-1. Leave **Offline** off and press **Refresh**. Choose a motion in **Compare
-   plans**, or set position, angle and winding in **Adjust goal** and press
-   **Plan this goal**. Play the alternatives and select the one to try.
-   Choose **Deploy** directly to check the selected sequence from measured
-   rest. It scales forces and stretches ramps to meet rig limits without
-   searching for another trajectory. Physical **Optimize** is paused.
-   The Experiment timeline shows the retimed prediction. A missed grasp
-   is a valid forward trial, including a prediction with no contact.
-   Offline and 10% plans stay simulation only. MPC is simulation only.
+1. Leave **Offline** off and press **Refresh**. In **Adjust goal** set
+   speed and choose **Plan both directions** or specify position, angle
+   and winding and press **Plan this goal**. Optimization runs during
+   planning. Select a row in **Compare plans** and inspect the approach,
+   hold and release. **Attempt** flags a missed criterion. A missed grasp
+   can be recorded if the physical checks pass. Offline and 10% plans
+   stay simulation only.
 2. **Deploy** opens **Experiment**, checks the placement and rest again,
    and prepares the selected targets without commanding motors.
    If the setup changed, refresh and replan. The ball must be the
    unique free point between 90 and 290 mm from the base after excluding
    the R20 markers. One point leaves the rest shape and material history
-   uncertain. Direct playback adds no preparation or counterbend.
+   uncertain. Deploy uses the selected absolute guide tensions including
+   the planned release. Change speed in Adjust goal and replan.
    Leaving Experiment disarms the prepared motion.
 3. Leave **XRKineScope** off for mocap, motor steps, target and measured
    forces, and auxiliary labels only. Off makes no camera requests.

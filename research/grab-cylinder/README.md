@@ -158,28 +158,11 @@ tests `kole`. In Offline mode you can test hosts directly. To add a trusted host
 ready and red means the last check failed. The browser remembers tested
 addresses. Tests send planner code and calibration fits over SSH.
 
-Turn on both remote switches and turn off **Local** for a four-GPU search.
-Check for **2 machines · 4 GPUs**. The number indicates configured remote
-devices. Small jobs and serial steps can leave some GPUs idle. Up to eight
-machines can participate. Local CPU searches use `--workers`.
-
-- **Plan this goal** and **Find alternatives** interleave routes across a
-  shared queue. Each host runs one group at a time and takes another as soon
-  as it finishes. The laptop restores route order, compares all surviving
-  holds once and distributes the two friction checks for the selected plans.
-- **Optimize** runs a full search from the selected motion on each machine.
-  The first search uses the original seed 18. The next uses 19, then 20,
-  and so on. At full speed two machines explore 256 mutations in four
-  generations, plus the starting motion on each. The usual winding, friction
-  and wrap priorities choose one result for the selected row. This increases
-  coverage and can change the winning motion. A missed grasp on one seed
-  leaves the other valid results available.
-- **Simulate MPC** keeps sequential feedback on the first enabled remote or
-  Local. Physical planning, hardware checks and motor control stay on the
-  existing workstation/Pi path.
-
-If a machine disconnects, its unfinished work returns to the queue for
-another enabled machine. The last running group can still limit total speed.
+**Plan this goal** uses the first enabled machine. **Plan both directions**
+can use a second machine for the other winding. Each remote worker can
+split large batches between its two GPUs. The laptop ranks candidates.
+A single machine runs the directions sequentially. Allow several minutes
+per direction on kole. CPU-only searches can take considerably longer.
 For a new host, start the same [digital twin](../../digital-twin/README.md)
 with matching solver files, model, geometry and calibration inputs. Test each
 physical machine once under a single SSH alias.
@@ -231,150 +214,34 @@ on reload too. Experiment checks and runs never substitute simulated data.
   The side balls are modeled opposite each other 7 mm beyond the surface.
   Roll changes their appearance. Clearance uses the entire mounting band,
   with a radial guard 25 mm beyond the surface. Camera visibility is not modeled.
-- Select **Find alternatives** to simulate. Editing the geometry clears
+- Select **Plan both directions** to simulate. Editing the geometry clears
   the candidates. Offline mode
   disables Refresh and physical actions, including on a live server.
   Turn it off and press **Refresh** for a new measured snapshot.
 
 ### Comparing approaches
 
-**Refresh** searches 48 direct bends and 48 motions that lift the arm,
-sweep over the barrel, close toward the base and actively open before
-unloading. For the R20 it also searches 48 sweeps toward the single-marker
-tip. **Via tip** means the simulated arm crossed the near/far plane beyond
-the free tip during approach. This is independent of which side it holds.
+1. **Refresh** captures the placement. Select **Plan both directions** or
+   set position, directed angle, winding and speed and use **Plan this goal**.
+2. [The browser planner](pathway_web.py) searches a fresh terminal posture,
+   uses backward opening and reclosure for guidance, then runs the forward
+   motion search and refinement described above. The R16 primitive headings
+   rotate with the barrel bearing. Other placements and material fits need
+   validation. The geometric goal biases ranking, with winding first.
+3. **Compare plans** shows the predicted loaded span and winding. Inspect
+   approach, hold and release on the timeline. An **Attempt** can miss the
+   requested wrap or a clearance, overlap or release check. A simulated
+   wrap requires over 180° and three loaded links throughout the last
+   second of the hold. It need not match the requested location and angle.
+4. For a measured scene select a row and use **Deploy**. The server takes
+   its own saved absolute guide targets, maps them to motor order and checks
+   the motion from the measured rest with the physical controller model.
+   Speed changes require a new search. Custom placements cannot deploy.
+   Equipment checks and explicit Start remain separate.
 
-For an inclined or horizontal R20, **Find alternatives** also tries 32
-high sweeps. Three guides share the lift. The arm crosses above the barrel,
-pulls back to close, then lifts and swings clear before unloading. Bearings
-mirror with the free end. **Plan this goal** includes these sweeps when the
-requested winding corresponds to the overhand approach. The planner measures
-winding from loaded links and checks the entire exit as well as the grasp.
-
-To reproduce the two directions in simulation, use the offline default
-center (37, −55, −137) mm, azimuth −151.5°, elevation 31.3°, radius 20 mm,
-length 180 mm, pair 29.5 mm, tip 8 mm, deployed VFP and 100% speed.
-Choose **Find alternatives**. The clockwise far-side candidate crosses
-above the cylinder. The counterclockwise near-side candidate approaches
-from below. For a specific overhead goal try CW, +42 mm and 76°.
-The high sweep uses the simulation tension envelope. It has narrow marker
-margins and is sensitive to the material fit. No physical run was validated.
-
-The two-marker mount stays blocked during approach and release. Vertical
-placements must have the single marker up. Within 15° of upright the planner
-also tries mirrored lateral sweeps. It lifts away from the mount, closes
-from either side and reverses the sweep before relaxing. Left and Right
-describe first contact looking from the hanging arm toward the cylinder.
-Try the [upright R20 example](http://127.0.0.1:17746/?custom&upright)
-with **Find alternatives**. **Restore** returns to the previous placement.
-All previews start independently
-from nominal preload. Each candidate
-must sustain a consistent winding through the hold and release clear.
-The list retains holds at least 4 mm apart in length-weighted RMS link
-position within each winding, contact side and free-tip route. The number
-of candidates depends on the placement and search.
-For other orientations the side describes where the first loaded link from the base contacts
-the cylinder during the hold, relative to the base vertical. The sign of
-the loaded arc determines CW or CCW. A placement may yield just one side.
-Each suggestion is replayed with friction changed by −1% and +1%.
-A warning beside the result means at least one replay lost marker clearance,
-exceeded model limits, failed to release, lost the wrap or failed to solve.
-Hover over the warning for details. This small perturbation only
-tests sensitivity to friction.
-The longer motion is a simulation candidate only. **Plan batch** independently
-optimizes the selected goal under the measured hardware profile.
-Select a prediction and drag to orbit, scroll to zoom or choose **From tip**.
-Play starts at the approach after selecting a plan. Scrub to resume from
-any point. On narrow screens choose **Adjust goal**.
-The green arrow follows the arm from its base toward its tip. Position
-increases toward the single cylinder marker. **Grab angle** runs from 0°
-(toward the cylinder tip), through 90° (perpendicular), to 180° (toward
-the mount). Winding controls the direction around the axis independently.
-At 0° and 180° the target tangent is parallel to the axis. These are
-limiting directions and may be unreachable while holding a wrap.
-Change the sliders and winding, then choose **Plan this goal**. The preview
-ranks the candidates by closeness to that request. Compare the actual
-predicted values in the table.
-The 20 Hz viewer samples predictions made at 240 Hz. These simulations do
-not estimate the physical arm's current plasticity or certify a grasp.
-
-### Six-tendon optimization and feedback
-
-Choose **Offline**, set the cylinder geometry, select **Deployed VFP** and press **Find alternatives**.
-Select a row in **Compare plans** and press **Optimize**. This refines that
-row's six feedforward tendon commands. Physical playback uses force PID.
-The other rows stay available. **Kept targets** means the original motor
-commands won the comparison. **Tuned** means the commands changed.
-Open **MPC simulation only**, choose a marker layout and seed, then press
-**Simulate MPC**. Switch between **Planned**, **Fixed
-targets** and **MPC** at the same time on the scrubber. Deploy uses the
-refined nominal sequence. The simulated MPC corrections depend on the
-simulated disturbances and are never sent to the arm.
-
-To reproduce the inclined R20 example, use center (63.4, 19.5, −72.2) mm,
-azimuth 152°, elevation 14°, length 180 mm, radius 20 mm, side pair 29.5 mm
-from the mount and tip marker 8 mm past the face. The selector lists fits
-installed locally. Deployed VFP is the reference on Kole. The L2 profile
-was calibrated on small bends and extrapolates during a wrap. Changing the
-model discards the old plans. **Same targets** shows how the selected
-commands performed under the other available fits.
-
-1. [Refinement](trajectory.py) keeps the selected contact side and free-tip
-   route when its winding matches the goal. If both directions are present,
-   selecting the other winding makes it the new suggestion. If every attempt
-   missed the requested winding, refinement searches globally and allows a
-   side change to achieve that winding. Without a specified goal the global
-   optimizer reserves a place for each available winding in the parent pool
-   and shortlist. It prefers the requested CW or CCW winding, then candidates that
-   pass the friction checks, then a full wrap and the largest sustained
-   wrap rounded to a degree. Position, angle and the other quality terms
-   break ties. Without an explicit goal it keeps the selected winding.
-   If no variation achieves the requested direction, the best available
-   attempt remains visible with its actual winding. It checks the original
-   alongside four generations of up to 32 variations each. The full-rate
-   validation ranks the finalists with friction perturbations.
-2. Six independent pull-only tensions vary at each approach, closure and
-   release knot. Opposing guides can be co-activated. Knot times are fixed
-   within a family. The hold stays flat and the last knots return to preload.
-   Travel, rate and tension checks apply after quantization. Scores favor
-   sustained arc and loaded links, penalize gaps, abrupt changes in tension
-   rate and small marker margins, and optionally reward a goal match.
-   Early screening samples at 60 Hz. The finalists are checked at the full
-   240 Hz integration rate, including release and ±1% friction replays.
-   If the leading plan wraps in all installed fits but fails to release,
-   the solver tests 30 opposing release pulses without changing the grasp.
-   A replacement must pass clearance, limits and release on every fit and
-   the selected model's friction checks.
-3. [Receding-horizon control](mpc.py) runs on an independent simulated arm.
-   Both tests share a seeded initial bend, +0.75% friction, actuator gain
-   error, drift, noise and the same [tension feedback](batch.py). **Fixed
-   targets** keeps the plan. **MPC** fits the initial shape from the chosen
-   delayed, noisy markers and maintains nine histories at three curvature
-   scales and three friction values. Measured tension propagates each
-   history. Recent marker residuals select the estimate. Every 200 ms,
-   the controller predicts up to 800 ms, compares a shifted plan with
-   bounded pulses on each motor, and commits only the next interval.
-   It tracks predicted link positions and penalizes loss of hold contacts.
-   The execution arm's hidden state and contact forces never enter feedback.
-   If every prediction fails, the simulation logs that event and continues
-   the previous targets to retain the failure case.
-
-Use the same seed to compare marker subsets. Scoring always measures the RMS
-3D tracking error over the whole motion at the four simulated marker sites,
-including the sites withheld from feedback. The estimates assume link-end
-markers with ideal registration. This test omits occlusion, clip interference,
-dropouts and unknown marker offsets. A lower RMS can still accompany fewer
-contacts. **Wrap** requires over 180° between the outermost loaded links and
-at least three loaded links throughout one second. Check the gap between
-loaded links too. The model allows unloaded sections inside that arc.
-Guard margin measures spare clearance from the conservative marker bounds.
-The release check requires a clear, settled arm at preload and allows
-residual curvature.
-
-The replay includes 20 Hz geometry, 60 Hz guide targets, measured
-tensions, issued motor steps, per-update residuals and solve times. The
-simulation clock pauses for solves. The browser performs no real-time
-scheduling. These previews cannot be used to start a physical batch.
+The older discovery, refinement and MPC functions remain available to
+benchmark scripts and legacy API clients. The browser includes optimization
+in the search. It does not apply MPC corrections during deployment.
 
 ## Physical collection · Work in progress
 

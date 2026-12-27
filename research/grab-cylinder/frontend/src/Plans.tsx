@@ -4,6 +4,8 @@ import { create } from "zustand"
 import { $ } from "./dom"
 
 interface Trial {
+  path_note?: string
+  path_ok?: boolean
   goal: number[]
   verified?: boolean
   targets_changed?: boolean
@@ -41,10 +43,10 @@ function Plans() {
       <span>Plan</span>{!session && <span>Side</span>}
       <span>Position</span><span>Angle</span><span>Wrap</span><span>Result</span>
     </div>
-    {trials.map(({ prediction: p, goal, verified, targets_changed }, i) => {
+    {trials.map(({ prediction: p, goal, verified, targets_changed, path_ok }, i) => {
       const turn = p.turn ?? p.min_turn_deg * goal[0]
       const side = p.angle_deg == null ? 0 : p.winding ?? Math.sign(turn)
-      const label = p.angle_deg == null ? (p.min_links === 1 ? "1 link" : "No span")
+      const label = path_ok === false ? "Attempt" : p.angle_deg == null ? (p.min_links === 1 ? "1 link" : "No span")
         : p.success ? "Matched" : p.wrapped ? "Wrap" : "Partial"
       const warning = Object.entries(p.friction_check ?? {})
         .filter(([, issues]) => issues.length)
@@ -59,7 +61,7 @@ function Plans() {
         <span>{p.axial_mm == null ? "—" : (p.axial_mm > 0 ? "+" : "") + Math.round(p.axial_mm) + " mm"}</span>
         <span>{p.angle_deg == null ? "—" : Math.round(p.angle_deg) + "°"}</span>
         <span>{Math.round(Math.abs(turn))}°</span>
-        <span className={p.wrapped ? "" : "miss"}>{label}{warning && " ⚠"}</span>
+        <span className={p.wrapped && path_ok !== false ? "" : "miss"}>{label}{warning && " ⚠"}</span>
       </button>
     })}
   </>

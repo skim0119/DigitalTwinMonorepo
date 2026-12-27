@@ -65,6 +65,10 @@ def batch(arm, paths, initial, full):
         fields = dict(ticks=ids+1, ends=ends, xyz=p[ids, :, :3]*1000,
                       turn=sim["turn_deg"], links=sim["active"].sum(1).astype("u1"),
                       gap=sim["gap_mm"].min(1), sep=sim["separation_mm"])
+        if len(p) >= HZ:
+            g = goals.measure(arm.target, dict(sim, poses=p), goals.Goal(1, 0, 90), HZ)
+            if g["angle_deg"] is not None:
+                fields["grasp"] = [g["axial_mm"], g["angle_deg"]]
         if full:
             fields.update(poses=p, normal=n, kgf=kgf, active=sim["active"])
         output.append(pack(**fields))
@@ -73,7 +77,7 @@ def batch(arm, paths, initial, full):
 
 def run(cfg, geom, paths, backward=None, full=False):
     start = perf_counter()
-    arm = Arm(scene(cfg, geom))
+    arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     if backward is None:
         initial = REST
         p, _ = arm.advance(np.tile(REST * NEWTONS_PER_KGF, (HZ, 1)))

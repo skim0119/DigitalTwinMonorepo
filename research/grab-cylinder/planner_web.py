@@ -161,7 +161,11 @@ class Planner:
         p = selected["prediction"]
         search.goal = selected.get("goal") or [p["winding"], p["axial_mm"], p["angle_deg"]]
         rig.check_goal(cfg, search.goal)
-        table, tr = point_trial.retime(cfg, Motion.from_trial(selected))
+        if "path_kgf" in selected:
+            from pathway_web import motor_table
+            table, tr = motor_table(cfg, selected)
+        else:
+            table, tr = point_trial.retime(cfg, Motion.from_trial(selected))
         tr.update(prepare_ticks=0, source=dict(plan_id=plan_id, index=index, direct=True))
         self.update_progress("Checking selected motion and release at 240 Hz…")
         table, tr, poses = search.verify(table, tr, None, 1, 1)
@@ -394,11 +398,15 @@ class Planner:
                 raise ValueError(
                     "This material fit is unavailable on this workstation."
                 )
-            result = twin_compute.compute(
-                data.get("server"), "optimize" if data.get("optimize") else "discover",
-                cfg, self.geom, self.args.workers, self.update_progress,
-                goal=next(iter(cfg["goals"]), None),
-            )
+            if data.get("planner") == "pathway":
+                from pathway_web import plan
+                result = plan(cfg, self.geom, data.get("server"), self.update_progress)
+            else:
+                result = twin_compute.compute(
+                    data.get("server"), "optimize" if data.get("optimize") else "discover",
+                    cfg, self.geom, self.args.workers, self.update_progress,
+                    goal=next(iter(cfg["goals"]), None),
+                )
             result["plan_id"] = str(uuid4())
             self.simulation = result
             return result
@@ -441,6 +449,8 @@ class Planner:
         rows = self.simulation["trials"]
         if type(i) is not int or not 0 <= i < len(rows):
             raise ValueError("Select a simulated plan.")
+        if "path_kgf" in rows[i]:
+            raise ValueError("Pathway includes trajectory optimization. Plan again to change the goal.")
         if refine and self.physical_preview and not self.custom and self.simulation["speed"] >= 0.25:
             if not PHYSICAL_OPTIMIZE:
                 raise ValueError("Physical optimization paused. Use Deploy for forward playback.")

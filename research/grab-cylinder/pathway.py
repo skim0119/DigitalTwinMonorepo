@@ -154,7 +154,10 @@ def route_cost(t, guide, target, sign):
 def approach(study, guide, hold):
     # Bounded best-first expansion. Nodes are entire command histories so
     # two geometrically similar shapes never share their hidden material state.
-    paths = list(primitives(study.sign))
+    family = getattr(study, "family", study.sign)
+    paths = list(primitives(family))
+    if hasattr(study, "orient"):
+        paths = [study.orient(p) for p in paths]
     queue = []
     for i, trace in enumerate(study.run("Approaches", paths)):
         priority = route_cost(trace, guide, study.target, study.sign)
@@ -163,7 +166,9 @@ def approach(study, guide, hold):
     for _ in range(4):
         priority, i = heapq.heappop(queue)
         print("Expand", i, round(priority, 2), flush=True)
-        for suffix in closings(study.sign):
+        for suffix in closings(family):
+            if hasattr(study, "orient"):
+                suffix = study.orient(suffix)
             edges.append(np.vstack((paths[i], suffix, [*suffix[-1,:6], hold])))
     return np.array(edges)
 
@@ -187,6 +192,8 @@ def optimize(study, guide, population, generations, rng):
         runs = study.run(f"Closing {gen}", population)
         for path, t in zip(population, runs, strict=True):
             score, report = objective(t, study.sign, study.target, guide)
+            if hasattr(study, "goal_cost"):
+                score -= study.goal_cost(t)
             archive.append(dict(score=score, report=report, path=path.tolist()))
         archive.sort(key=lambda item: -item["score"])
         print(archive[0]["report"], flush=True)
@@ -213,14 +220,18 @@ def optimize(study, guide, population, generations, rng):
     return archive
 
 
-def relief(path, index, sign):
+def relief(path, index, sign, orient=None):
     """Vary entry and dwell for the upper route, closing load for the lower."""
+    def heading(angle, strength):
+        load = pull(angle, strength)
+        return load if orient is None else orient(np.array([[*load, 0]]))[0, :6]
+
     trials = []
     if sign == 1:
         # Relax into a holding load after closure to reduce late slip.
         for angle in (78, 82, 86, 90, 94, 98, 102, 106):
             for strength in (2.3, 2.55, 2.8, 2.99):
-                load = pull(angle, strength)
+                load = heading(angle, strength)
                 trials.append(np.vstack([path[:-1], [*load, 1], [*load, 8]]))
     else:
         # Change where the arm first bears against the cylinder and ease
@@ -228,7 +239,7 @@ def relief(path, index, sign):
         for yaw in (88, 90, 91, 92, 93, 94, 95, 96):
             for wait, scale in ((0, 1), (.5, .95), (1.5, .9), (2, 1)):
                 trial = path.copy()
-                trial[index-2,:6] = pull(yaw, 2.52)
+                trial[index-2,:6] = heading(yaw, 2.52)
                 trial[index-1:index+1,:6] *= scale
                 trials.append(np.insert(trial,index-1,[*trial[index-2,:6], wait],axis=0))
     return np.asarray(trials)
