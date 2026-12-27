@@ -516,6 +516,7 @@ async function api(path,fields={}){
 }
 let twinServer=null, probing=false
 const machines=[]
+const maxMachines=8
 const local=$("localTwin")
 function searchServers(){
   const selected=machines.filter(m=>m.toggle.checked).map(m=>m.host)
@@ -527,8 +528,8 @@ function updateSearchPool(){
   if(!active.length)local.checked=true
   twinServer=active[0]?.host||null
   const count=active.length+Number(local.checked), name=twinServer||"Local"
-  local.disabled=!active.length||(!local.checked&&count>=8)
-  for(const m of machines)m.toggle.disabled=!m.host||(!m.toggle.checked&&count>=8)
+  local.disabled=!active.length||(!local.checked&&count>=maxMachines)
+  for(const m of machines)m.toggle.disabled=!m.host||(!m.toggle.checked&&count>=maxMachines)
   $("twin").title="Digital twin · "+name+(count>1?" + "+(count-1):"")
   $("twinName").textContent=name+(count>1?" + "+(count-1):"")
   $("twin").setAttribute("aria-label",$("twin").title)
@@ -571,7 +572,7 @@ function addMachine(value=""){
     updateSearchPool()
   }
   m.test=async(initial=false)=>{
-    if(probing||(!initial&&busy)||updating)return
+    if(probing||(!initial&&(busy||updating)))return
     const host=address.value.trim().toLowerCase()
     if(machines.some(other=>other!==m&&other.address.value.trim().toLowerCase()===host)){
       light("failed","Duplicate","This machine already has a row.")
@@ -589,7 +590,10 @@ function addMachine(value=""){
       m.host=m.saved=host
       saveHosts()
       light("ready",m.gpus?"Ready · "+m.gpus+(m.gpus===1?" GPU":" GPUs"):"Ready")
-      if(initial){toggle.checked=true;local.checked=false}
+      if(initial&&machines.filter(other=>other.toggle.checked).length<maxMachines){
+        toggle.checked=true
+        local.checked=false
+      }
     }catch(err){
       m.host=null
       toggle.checked=false
@@ -609,14 +613,16 @@ function addMachine(value=""){
 local.onchange=updateSearchPool
 $("addTwin").onclick=()=>addMachine().address.focus()
 function setupMachines(){
-  const kole=addMachine("kole")
+  addMachine("kole")
   try{
     for(const host of new Set(JSON.parse(localStorage.getItem("grasp.hosts")||"[]"))){
       if(typeof host==="string"&&host.toLowerCase()!=="kole")addMachine(host)
     }
   }catch{}
   updateSearchPool()
-  return kole
+}
+async function testInitialMachines(){
+  for(const machine of machines)await machine.test(true)
 }
 function lock(on){
   busy=on
@@ -771,10 +777,10 @@ function refresh(){
       return
     }
     // A missing snapshot should never wait on a remote GPU probe.
-    if(initialTwin){
-      status("waiting","Checking kole…")
-      await initialTwin.test(true)
-      initialTwin=null
+    if(checkMachinesOnRefresh){
+      checkMachinesOnRefresh=false
+      status("waiting","Checking machines…")
+      await testInitialMachines()
     }
     measured=fromSnapshot(state)
     useMeasured=true
@@ -1409,7 +1415,7 @@ $("custom").onclick=()=>{
   switchSource(!custom)
   if(!custom)refresh()
 }
-let initialTwin:ReturnType<typeof addMachine>|null=null
+let checkMachinesOnRefresh=false
 if(params.has("profile")){
   pointPanel(true)
   await task("Opening simulated actuation profile…",async()=>{
@@ -1437,13 +1443,13 @@ if(params.has("profile")){
   })
 }else{
   $("custom").disabled=$("refresh").disabled=true
-  const kole=setupMachines()
+  setupMachines()
   if(params.has("custom")){
     switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
   }
   else if(saved.on&&!hasLab)switchSource(true)
   else {
-    initialTwin=kole
+    checkMachinesOnRefresh=true
     refresh()
   }
 }
