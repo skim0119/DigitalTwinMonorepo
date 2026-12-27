@@ -10,15 +10,17 @@ export function profileEditor({pause,seek,apply}:{
 }){
   const panel=$("forcePanel"), graph=$("forceGraph")
   const colors=["#175a9d","#087c72","#ab5120","#7253ac","#b43861","#347044"]
+  // VFP guide angles in motor order, with local +X right and +Y up.
+  const guideDegrees=[0,60,-60,120,-120,180]
   let p:Profile,values:number[][],history:number[][][],drag,clock=0,width,height,cursor,labels,lines,dots
   const left=67,top=26
   const X=t=>left+(width-left-13)*t/p.ticks.at(-1)
   const Y=(i,v)=>top+(i+1)*height-10-(height-20)*(v-p.floor)/(p.peak-p.floor)
-  function svg(tag,attrs,text?){
+  function svg(tag,attrs,text?,parent:SVGElement=graph){
     const el=document.createElementNS("http://www.w3.org/2000/svg",tag)
     Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)))
     if(text!=null)el.textContent=text
-    graph.append(el)
+    parent.append(el)
     return el
   }
   const points=(rows,i)=>rows.map((r,k)=>X(p.ticks[k])+","+Y(i,r[i])).join(" ")
@@ -39,8 +41,13 @@ export function profileEditor({pause,seek,apply}:{
     for(let i=0;i<6;i++){
       const y=top+i*height
       svg("line",{x1:0,x2:width,y1:y,y2:y,stroke:"#e1e8ee"})
-      svg("text",{x:2,y:y+height/2-3,fill:colors[i],"font-weight":700},"T"+(i+1))
-      labels.push(svg("text",{x:2,y:y+height/2+14},""))
+      const cx=25,cy=y+height/2-8,angle=guideDegrees[i]*Math.PI/180
+      const name="Tendon "+(i+1)+" · "+guideDegrees[i]+"° from local +X"
+      const icon=svg("g",{role:"img","aria-label":name,transform:`translate(${cx} ${cy})`,cursor:"default"})
+      svg("title",{},name,icon)
+      svg("circle",{r:14,fill:"transparent",stroke:"#8798aa","stroke-width":1.5},null,icon)
+      svg("circle",{cx:8.5*Math.cos(angle),cy:-8.5*Math.sin(angle),r:4,fill:colors[i]},null,icon)
+      labels.push(svg("text",{x:cx,y:cy+28,"text-anchor":"middle"},""))
       if(p.measured?.length)svg("path",{d:p.measured.map(([t,...row],j)=>
         (!j||t-p.measured[j-1][0]>6?"M":"L")+X(t)+","+Y(i,Math.max(p.floor,Math.min(p.peak,row[i])))
       ).join(" "),stroke:"#8494a4",fill:"none"})
@@ -111,7 +118,7 @@ export function profileEditor({pause,seek,apply}:{
     $("applyForce").disabled=!dirty||!!warning
     $("closeForces").disabled=dirty
     $("forceStatus").classList.toggle("miss",!!warning)
-    $("forceStatus").textContent=warning||(dirty?"Draft · Twin shows the last simulation.":"Drag a circle vertically to adjust tension.")
+    $("forceStatus").textContent=warning||(dirty?"Draft · Twin shows the last simulation.":"Drag a point on a curve vertically to adjust tension.")
     sync(clock)
   }
   function change(i,k,v){
@@ -125,6 +132,7 @@ export function profileEditor({pause,seek,apply}:{
       "Tendon "+(i+1)+" limit reached · "+low.toFixed(3)+"–"+high.toFixed(3)+" kgf at this point"
   }
   graph.onpointerdown=e=>{
+    if(e.clientX-graph.getBoundingClientRect().left<left)return
     pause()
     const tick=(e.clientX-graph.getBoundingClientRect().left-left)/(width-left-13)
     seek(Math.min(1,Math.max(0,tick))*p.ticks.at(-1)/60)
