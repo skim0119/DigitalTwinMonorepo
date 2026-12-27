@@ -341,9 +341,11 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
                 time.sleep(0.05)
             report.update(status="captured")
         else:
-            rig.consistent(
-                rig.geometry(opening["bodies"], cfg), job["geometry"], opening=True
-            )
+            opening_geometry = rig.geometry(opening["bodies"], cfg)
+            if rig.reviewed_point(job):
+                report["opening_geometry"] = opening_geometry
+            else:
+                rig.consistent(opening_geometry, job["geometry"], opening=True)
             while cfg["require_aux"] and not aux_available(aux.samples):
                 if action() or time.monotonic_ns() - opening["arrival_ns"] > 4e9:
                     raise RuntimeError("No fresh auxiliary load cell for labeling")
@@ -419,6 +421,8 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             report["aux_rows"] = len(aux.samples)
             report["aux_missing"] = sum(d is None for _, d in aux.samples)
         records(folder / "mocap.jsonl", mocap.frames)
+        if mocap.error:
+            report["mocap_error"] = mocap.error
         report.update(closed_ns=time.monotonic_ns(), mocap_frames=len(mocap.frames))
         dump(folder / "summary.json", report)
     return report

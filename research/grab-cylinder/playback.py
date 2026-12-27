@@ -15,6 +15,7 @@ class Halt(RuntimeError):
 class Playback:
     def __init__(self, job, controller, read_pose, action, clock=time):
         self.table = rig.validate(job)
+        self.reviewed = rig.reviewed_point(job)
         self.job = job
         self.cfg = job["config"]
         self.clock = clock
@@ -64,11 +65,16 @@ class Playback:
             or max(counts) >= self.cap
         ):
             raise Halt("Invalid feedback, force trip or travel limit")
-        pose = self.read_pose()
-        rig.consistent(pose, self.job["geometry"], opening=opening)
+        # During reviewed force playback the independent mocap recorder is
+        # observational. Only preflight needs a stationary, visible tip.
+        xyz = None
+        if not self.reviewed or self.trial is None:
+            pose = self.read_pose()
+            if not self.reviewed:
+                rig.consistent(pose, self.job["geometry"], opening=opening)
+            xyz = np.array(list(pose["markers_mm"].values()))
         now = self.clock.monotonic_ns()
         settled = bool(np.all(abs(loads - rig.PRELOAD) <= 0.03))
-        xyz = np.array(list(pose["markers_mm"].values()))
         self.stationary.append((now, settled, xyz))
         while self.stationary and self.stationary[0][0] < now - 350_000_000:
             self.stationary.popleft()
@@ -79,7 +85,7 @@ class Playback:
             len(self.stationary) > 1
             and self.stationary[-1][0] - self.stationary[0][0] >= 250_000_000
             and all(
-                ok and np.linalg.norm(p - self.stationary[-1][2], axis=1).max() < 4
+                ok and (p is None or np.linalg.norm(p - self.stationary[-1][2], axis=1).max() < 4)
                 for _, ok, p in self.stationary
             )
         )
@@ -106,12 +112,14 @@ class Playback:
         now = self.clock.monotonic_ns()
         if self.last is not None:
             elapsed = (now - self.last) * 1e-9
-            if elapsed > 0.1:
-                raise Halt("Force loop delayed over 100 ms")
+            limit_ms = 250 if self.reviewed else 100
+            if elapsed > limit_ms / 1000:
+                raise Halt(f"Force loop delayed over {limit_ms} ms")
             if not reviewed and np.max(abs(row - self.target)) > self.cfg["slew_kgf_s"] * elapsed + 1e-6:
                 raise Halt("Force ramp exceeds configured slew")
         self.controller.command(
-            row.tolist(), command_timeout_s=0.2, target_rates=rate.tolist()
+            row.tolist(), command_timeout_s=0.25 if self.reviewed else 0.2,
+            target_rates=rate.tolist()
         )
         self.target = row
         self.last = now
@@ -227,7 +235,9 @@ class Playback:
         # Each sample uses monotonic elapsed time. Never catch up after a stall.
         for t in self.job["trials"]:
             self.trial = t["uuid"]
-            reviewed = self.job["schema"] == rig.POINT_PID and t.get("operator_review") is True
+            reviewed = self.reviewed
+            if reviewed:
+                self.stationary.clear()
             sample = float(t["start"])
             sampled_at = None
             final = t["stop"] - 1
@@ -244,6 +254,8 @@ class Playback:
                     # profiles advance only by time since the last command,
                     # so phase reporting delays cannot compress the next ramp.
                     dt = (now - (self.last if reviewed else sampled_at)) * 1e-9
+                    if reviewed and dt > 2 / rig.RATE:
+                        dt = 1 / rig.RATE
                     sample = min(final, sample + dt * rig.RATE)
                 sampled_at = now
                 i = int(sample)

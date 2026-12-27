@@ -458,7 +458,14 @@ slopes to the native force PID. Shared settings come from root `pins.json`.
 There is no learned policy, online replanning or image-based feedback.
 The checked shape may differ in the physical experiment.
 
-The controller requires fresh load readings, stable preload within 0.03 kgf,
+For operator-reviewed single point trials, preflight requires a fresh,
+stationary tip and stable preload within 0.03 kgf. The measured start can
+differ from the plan. After preflight, mocap records independently. Cylinder
+motion and tracking gaps do not interrupt playback. Release checks use
+preload alone, so visually confirm release. A delayed command pauses profile
+progress instead of skipping ahead. The command watchdog is 250 ms.
+
+Automatic batches require fresh load readings, stable preload within 0.03 kgf,
 a clear predicted return, and initial marker agreement within 6 mm. The
 fixed cylinder must stay within 3 mm and 3° of the planned pose. At each
 return, marker drift must be under 4 mm and loads back at preload for at

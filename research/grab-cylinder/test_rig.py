@@ -215,6 +215,47 @@ class TestRig(unittest.TestCase):
             self.runner.execute()
         self.assertEqual(self.ctrl.sent, 0)
 
+    def reviewed_runner(self, delay):
+        import cylinder_r20
+
+        cfg = self.job["config"]
+        cfg.update(cylinder_r20.registration([[0, 0, 106], [-27, 0, -53], [27, 0, -53]], 8))
+        cfg.update(point_tip=True, marker_links={"arm_tip": 19}, marker_offsets_mm={},
+                   target_limit_kgf=rig.POINT_TARGET, trip_kgf=rig.pins()["max_force_kgf"],
+                   slew_kgf_s=1, speed=1, goals=[[1, -60, 90]])
+        bodies = dict(arm_base=[0, 0, 0, 0, 0, 0, 1], arm_tip=[0, 0, -.25],
+                      arm_cyl_r20=[.1, 0, -.2, 0, 0, 0, 1])
+        geom = rig.geometry(bodies, cfg)
+        self.job.update(schema=rig.POINT_PID, snapshot=dict(bodies=bodies), geometry=geom,
+                        tip_reference_mm=[[0, 0, -250]] * len(self.job["targets"]))
+        self.job["trials"][0].update(operator_review=True, goal=cfg["goals"][0])
+        for row in self.job["targets"]:
+            row[0] = rig.PRELOAD + (row[0] - rig.PRELOAD) / 2
+
+        def pose():
+            if self.ctrl.sent:
+                raise RuntimeError("Mocap offline")
+            return dict(geom, center_mm=[120, 0, -200], axis=[1, 0, 0],
+                        markers_mm={"arm_tip": [12, 0, -250]})
+
+        def action():
+            if self.ctrl.sent == 15:
+                self.clock.sleep(delay)
+
+        return Playback(self.job, self.ctrl, pose, action, self.clock)
+
+    def test_reviewed_shift_dropout_and_short_stall(self):
+        runner = self.reviewed_runner(.21)
+        self.assertEqual(runner.execute(), "complete")
+        self.assertAlmostEqual(runner.log[15]["sample"] - runner.log[14]["sample"], 1)
+        self.assertTrue(self.ctrl.stopped)
+
+    def test_reviewed_long_stall(self):
+        with self.assertRaisesRegex(Halt, "250 ms"):
+            self.reviewed_runner(.26).execute()
+        self.assertEqual(self.ctrl.sent, 15)
+        self.assertTrue(self.ctrl.stopped)
+
     def test_forward_path_reports_proximity_and_rejects_invalid_tracking(self):
         geom = dict(r20_balls_mm=[[0, 0, 0], [100, 0, 0], [0, 100, 0]])
         path = [[0, 0, 75], [0, 0, 24.6], [0, 0, 80]]
@@ -408,6 +449,7 @@ class TestRig(unittest.TestCase):
         snap = self.job["snapshot"]
         snap["monotonic_ns"] = time.monotonic_ns()
         mocap = SimpleNamespace(
+            error=None,
             worker=Stub(),
             done=Stub(),
             frames=[snap],

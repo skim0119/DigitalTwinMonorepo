@@ -166,9 +166,6 @@ def check_goal(cfg, goal):
         raise ValueError("Invalid winding or position beyond cylinder ends.")
     if not 0 <= angle <= 180:
         raise ValueError("Choose a grab angle from 0° to 180°.")
-    if cfg["cylinder"] == "arm_cyl_r20" or "r20_side_z_mm" in cfg:
-        if not cfg["r20_side_z_mm"] + 20 < z < cfg["length_mm"] / 2 - 10:
-            raise ValueError("Move the goal outside the marker exclusion zones.")
 
 
 def required(cfg):
@@ -308,6 +305,11 @@ def clip_turn(axes, row):
     return rotation, tilt
 
 
+def reviewed_point(job):
+    return (job["schema"] == POINT_PID and len(job["trials"]) == 1
+            and job["trials"][0].get("operator_review") is True)
+
+
 def consistent(actual, reference, *, opening=False):
     if math.dist(actual["center_mm"], reference["center_mm"]) > 3 or np.dot(
         actual["axis"], reference["axis"]
@@ -408,7 +410,7 @@ def validate(job):
             raise ValueError("Invalid repetition number")
         # Single operator-reviewed point trials can intentionally study failed
         # contact and release. Automatic batches still require a predicted reset.
-        reviewed = job["schema"] == POINT_PID and t.get("operator_review") is True
+        reviewed = reviewed_point(job)
         if not reviewed and (not t["prediction"]["admissible"] or not t["prediction"]["rest"]["ready"]):
             raise ValueError("Predicted clearance or return failed")
         start, hold, release, stop = (

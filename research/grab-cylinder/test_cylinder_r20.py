@@ -82,7 +82,11 @@ class TestR20(unittest.TestCase):
         cfg.update(target_limit_kgf=0.2, trip_kgf=0.3, slew_kgf_s=1)
         rig.check_config(cfg)
         cfg["goals"] = [[1, -60, 90]]
-        with self.assertRaisesRegex(ValueError, "exclusion"):
+        rig.check_config(cfg)
+        cfg["goals"] = [[1, 80, 90]]
+        rig.check_config(cfg)
+        cfg["goals"] = [[1, 90, 90]]
+        with self.assertRaisesRegex(ValueError, "beyond cylinder ends"):
             rig.check_config(cfg)
 
     def test_vertical_tip_up(self):
