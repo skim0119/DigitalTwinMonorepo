@@ -21,8 +21,8 @@ TIP_EXTENSION_MM = 11.8
 CLIP_TOLERANCE = 2.0  # degrees, also included in the clip clearance envelope
 CYLINDER = re.compile(r"arm_cyl_(\d+(?:\.\d+)?)mm$")
 CAMERA = re.compile(r"arm_webcam_[A-Za-z0-9_-]+$")
-# Model-to-marker registration from plasticity-estimation/experiment/pack_range.py
-BASE_YAW = 99.1986309311401
+# Grasp setup override in degrees from arm_base to the model frame.
+BASE_YAW = 90.0
 
 
 def pins():
