@@ -286,8 +286,8 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
 }
 const recentRun=$("recentRun") as HTMLSelectElement
 function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number}[]=[]){
-  $("recentRuns").hidden=!runs.length
-  recentRun.replaceChildren(new Option("Choose a run…",""))
+  $("recentRuns").hidden=false
+  recentRun.replaceChildren(new Option(runs.length?"Open in simulation…":"No cached plans for this setup",""))
   for(const {id,time,goal,speed} of runs){
     const stamp=new Date(time*1000).toLocaleTimeString()
     const target=goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
@@ -298,12 +298,14 @@ recentRun.onchange=()=>{
   const recall=recentRun.value
   recentRun.value=""
   if(!recall||busy||updating)return
-  task("Opening saved run…",async()=>{
-    pause()
-    const data=await api("plan",{recall})
-    clearPlans()
-    showPlans(data)
-  })
+  if(experimentOpen)return restoreWorkspace("goal",recall)
+  task("Opening saved run…",()=>openSavedRun(recall))
+}
+async function openSavedRun(recall:string){
+  pause()
+  const data=await api("plan",{recall})
+  clearPlans()
+  showPlans(data)
 }
 function showPlans(data,index=0){
   if(data.recent){
@@ -610,7 +612,7 @@ function setupMachines(){
 }
 function lock(on){
   busy=on
-  recentRun.disabled=on||updating||!state
+  recentRun.disabled=on||updating||recentRun.options.length<2||!(experimentOpen?previewSession?.scene:state)
   $("deploy").disabled=on||dirty||!result?.plan_id||!trial||(!!trial.nominal&&!trial.verified)||!!state?.moved||experimentOpen
   $("pointPanel").inert=$("forcePanel").inert=on
   $("twin").disabled=(on&&!probing)||updating
@@ -992,7 +994,7 @@ document.body.classList.toggle("lab",hasLab)
 $("experiment").hidden=!hasLab
 let videoIds=consoleMode.cameras
 const sideName=s=>({top:"Top",bottom:"Bottom",left:"Left",right:"Right"})[s]||"Attempt"
-function restoreWorkspace(panel:Panel){
+function restoreWorkspace(panel:Panel,recall?:string){
   task("Restoring the digital twin…",async()=>{
     await api("disarm")
     const prev=previewSession
@@ -1021,6 +1023,7 @@ function restoreWorkspace(panel:Panel){
     }
     tab(panel)
     previewSession=null
+    if(recall)await openSavedRun(recall)
   })
 }
 $("experiment").onclick=()=>enterExperiment(false)

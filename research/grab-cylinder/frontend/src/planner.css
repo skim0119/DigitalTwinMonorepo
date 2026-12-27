@@ -87,7 +87,6 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 356px;max-width:1650px;mar
 #inspect{min-width:0}
 #recentRuns{display:flex;align-items:center;gap:10px;padding:10px 20px;font-size:.9rem}
 #recentRun{min-width:0;flex:1}
-body.point #recentRuns,body.profiling #recentRuns,body.live #recentRuns{display:none}
 aside{border-left:1px solid var(--line);padding:20px 21px;min-height:calc(100vh - 62px)}
 .row,.ends{justify-content:space-between}
 #stage{background:#f2f6f9;position:relative;height:clamp(365px,55vh,740px);isolation:isolate}
@@ -224,7 +223,7 @@ body.review #past{margin-top:9px;padding-top:9px}
   main{grid-template-columns:minmax(0,1fr) clamp(356px,29vw,440px);max-width:none}
   #twin{width:auto;padding-inline:12px}
   body:not(.point) #inspect:has(#timeline[hidden]) .results{display:none}
-  body:not(.point) #inspect:has(#timeline[hidden]) #stage{height:calc(100dvh - 104px)}
+  body:not(.point) #inspect:has(#timeline[hidden]) #stage{height:calc(100dvh - 126px)}
   body:not(.point) #stage{height:clamp(330px,calc(100dvh - 430px),62dvh)}
   body:not(.point) aside{position:sticky;top:62px;align-self:start;max-height:calc(100dvh - 62px);overflow:auto}
   #tabs{justify-content:center;gap:12px}
