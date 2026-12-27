@@ -55,10 +55,11 @@ class Playback:
         loads, steps, rates = np.asarray(status, dtype=float).T
         counts = [self.controller.tightening_steps(i) for i in range(6)]
         self.final_status = status
+        # Keep signed readings in the log. The native PID treats negative
+        # readings as zero tension when computing the control error.
         if (
             len(loads) != 6
             or not np.isfinite(status).all()
-            or loads.min() < -0.03
             # Point trials use the native controller's measured-force trip.
             or (self.job["schema"] != rig.POINT_PID and loads.max() >= self.cfg["trip_kgf"])
             or abs(steps).max() >= self.cap

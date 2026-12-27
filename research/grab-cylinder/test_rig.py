@@ -277,6 +277,35 @@ class TestRig(unittest.TestCase):
         self.assertEqual(self.runner.execute(), "complete")
         self.assertGreater(self.ctrl.sent, 2)
 
+    def test_slack_tendon_retains_negative_reading(self):
+        runner = self.reviewed_runner(0)
+        runner.table[:, 1] = np.interp(np.arange(len(runner.table)), [0, 10, 40, 50],
+                                       [rig.PRELOAD, 0, 0, rig.PRELOAD])
+
+        def inject_offset():
+            if self.ctrl.sent == 20:
+                self.ctrl.loads[1] = -0.030751874220716284
+
+        runner.action = inject_offset
+        self.assertEqual(runner.execute(), "complete")
+        self.assertEqual(runner.log[20]["target_kgf"][1], 0)
+        self.assertEqual(runner.log[20]["measured_kgf"][1], -0.030751874220716284)
+
+    def test_nonfinite_sensor_still_stops_playback(self):
+        runner = self.reviewed_runner(0)
+
+        def inject_fault():
+            if self.ctrl.sent == 20:
+                readings = self.ctrl.status()
+                readings[1] = (-np.inf, 0, 0)
+                self.ctrl.status = lambda: readings
+
+        runner.action = inject_fault
+        with self.assertRaisesRegex(Halt, "Invalid feedback"):
+            runner.execute()
+        self.assertEqual(self.ctrl.sent, 20)
+        self.assertTrue(self.ctrl.stopped)
+
     def test_force_trip(self):
         def action():
             if self.ctrl.sent == 15:
