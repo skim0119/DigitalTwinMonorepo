@@ -15,6 +15,21 @@ import xrkinescope
 
 
 class PointTrialTest(TestCase):
+    def test_recording_sizes(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "mocap.jsonl").write_bytes(b"123")
+            (folder / "controls.jsonl").touch()
+            (folder / "summary.json").write_bytes(b"{}")
+            (folder / "camera").mkdir()
+            (folder / "camera" / "frame").write_bytes(b"1234")
+            (folder / "link").symlink_to(folder / "camera")
+            self.assertEqual(point_replay.recording_sizes(folder),
+                             dict(total=9, mocap=3, controls=0))
+
     def test_profile_edits(self):
         cfg = dict(slew_kgf_s=0.5, speed=1, target_limit_kgf=2.5)
         table, tr = point_trial.tension(cfg, [-98, -40])

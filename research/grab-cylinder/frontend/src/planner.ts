@@ -1116,6 +1116,7 @@ function listRuns(entries,current=""){
     b.target="_blank"
     b.rel="noopener"
     b.textContent=sideName(row.side)+" · "+row.status
+    if(row.bytes)b.textContent+=" · "+formatBytes(row.bytes.total)
     const date=new Date(row.wall_ms)
     time.dateTime=date.toISOString()
     time.textContent=date.toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"})
@@ -1253,6 +1254,12 @@ function showTrial(data){
     $("routeNote").textContent+=" · Near free end · "+p.guard_mm["tip marker"].toFixed(1)+" mm predicted clearance to padded marker mount"
   }
 }
+function formatBytes(bytes:number){
+  const units=["B","kB","MB","GB","TB"]
+  let unit=0
+  while(bytes>=1000&&unit<units.length-1){bytes/=1000;unit++}
+  return bytes.toLocaleString(undefined,{maximumFractionDigits:2})+" "+units[unit]
+}
 async function openRun(id){
   resetRig()
   const data=await api("recording",{id})
@@ -1270,7 +1277,12 @@ async function openRun(id){
   if(!trial.measured)$("tipDelta").textContent=a.status
   const timing=a.command_seconds==null?"":a.command_seconds.toFixed(2)+" s elapsed · "+a.plan_seconds.toFixed(2)+" s into plan"
   const counts=a.matched==null?"":a.matched+" / "+a.commands+" commands paired with mocap"
-  $("runDetails").textContent=[a.status,timing,counts,a.error&&"Controller log · "+a.error,
+  const sizes=consoleMode.recordings.find(row=>row.id===id)?.bytes
+  const streams=sizes&&[["mocap","Mocap"],["controls","Tendons"],["auxiliary","Auxiliary"]]
+    .filter(([key])=>sizes[key]!=null).map(([key,label])=>label+" "+formatBytes(sizes[key])).join(" · ")
+  $("runDetails").textContent=[a.status,timing,counts,
+    sizes&&"Local folder · "+formatBytes(sizes.total)+(a.cameras.length?" (excludes XRKineScope video)":""),
+    streams,a.error&&"Controller log · "+a.error,
     a.record?.mocap===false?"Mocap off":a.valid+" / "+a.frames+" mocap frames",
     a.record?.controls===false&&"Tendon recording off",a.record?.auxiliary===false&&"Auxiliary recording off",
     a.cameras.join(", ")||"No video",a.path].filter(Boolean).join("\n")

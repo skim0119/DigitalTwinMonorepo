@@ -1,11 +1,29 @@
 """Match the measured tip to the predicted ball at the commanded sample."""
 
 import json
+import stat
 import numpy as np
 
 import preview
 import rig
 from point_trial import ball
+
+
+def recording_sizes(folder):
+    """Logical bytes in this recording, excluding links to external files."""
+    streams = {"mocap.jsonl": "mocap", "controls.jsonl": "controls",
+               "auxiliary.jsonl": "auxiliary"}
+    sizes = {"total": 0}
+    try:
+        for path in folder.rglob("*"):
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                sizes["total"] += info.st_size
+                if path.parent == folder and path.name in streams:
+                    sizes[streams[path.name]] = info.st_size
+    except OSError:
+        return None
+    return sizes
 
 
 def recordings(data):
@@ -30,6 +48,7 @@ def recordings(data):
             yield (
                 dict(
                     id=session,
+                    bytes=recording_sizes(folder),
                     side=job["trials"][0]["approach"],
                     status=summary["status"],
                     commands=summary.get("commands", 0) if job.get("record", {}).get("controls", True) else 0,
