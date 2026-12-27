@@ -18,7 +18,7 @@ import trajectory as tr
 
 
 def fixture():
-    planner = Planner(SimpleNamespace(live=True, workers=4), None)
+    planner = Planner(SimpleNamespace(live=True, profile="setup.json", workers=4), None)
     values = dict(
         center=[63.4, 19.5, -72.2],
         yaw=152,

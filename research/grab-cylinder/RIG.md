@@ -11,13 +11,15 @@ map, hardware lock convention and auxiliary recorder.
 An unconfigured checkout cannot issue a grasp. The rehearsal's limits are
 synthetic. Physical tracking, contact and camera timing require a connected check.
 
-## Single tip ball and R20 in the browser
+## Live R20 trials in the browser
 
 On the laptop, run
-`.venv/bin/python research/grab-cylinder/collect_rig.py --live --point-tip`
+`.venv/bin/python research/grab-cylinder/collect_rig.py --live`
 from the repo root. Open the [grasp planner](http://127.0.0.1:17682/).
-Use this mode only with one ball centered on the arm end, the R20 triangle
-described [below](#register-arm_cyl_r20), and the auxiliary sensor connected.
+In **Live rig**, **Auto** prefers the rigid body `arm_tip` when visible.
+Otherwise it tracks a single centered ball. Align the rigid pivot with the
+ball center. Use **Detect** after swapping mounts. Keep the R20 triangle
+described [below](#register-arm_cyl_r20) and the auxiliary sensor connected.
 This test profile assumes the ball center extends 11.8 mm along the final
 link and the cylinder ball extends 8 mm beyond the tip face. It supersedes
 the usual setup profile. Check the estimates against the mounted geometry.
@@ -401,7 +403,7 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    the prepared rig. From the workstation run
 
    ~~~sh
-   grab --live
+   grab --live --profile data/grab-cylinder/setup.json
    ~~~
 
    Optionally add `--video-dir /Volumes/DRIVE/FOLDER` for a second verified

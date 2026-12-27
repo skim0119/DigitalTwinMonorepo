@@ -211,7 +211,7 @@ class MarkerTests(unittest.TestCase):
             folder = collect_rig.DATA / "plans" / self.job["session"]
             folder.mkdir(parents=True)
             np.savez(folder / "prediction.npz", poses=self.poses)
-            ui = Planner(SimpleNamespace(live=True, profile=None, workers=1), collect_rig)
+            ui = Planner(SimpleNamespace(live=True, profile=collect_rig.DEFAULT, workers=1), collect_rig)
             state = ui.refresh()
             data = dict(revision=state["revision"], goals=state["goals"],
                         group=-1, speed=1, rounds=1)

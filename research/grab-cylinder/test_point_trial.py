@@ -291,7 +291,7 @@ class PointTrialTest(TestCase):
     def setUp(self):
         self.ui = Mock()
         args = SimpleNamespace(
-            live=True, point_tip=True, workers=1, video_dir=None, mac_cameras=False
+            live=True, profile=None, workers=1, video_dir=None, mac_cameras=False
         )
         self.p = planner_web.Planner(args, self.ui)
         self.p.snap = {"setup": True}
@@ -345,6 +345,21 @@ class PointTrialTest(TestCase):
         self.assertEqual(executed["targets"], job["targets"])
         self.assertEqual(executed["tip_source"], "rigid")
         self.assertEqual(executed["xrkinescope"], cameras.return_value)
+
+    def test_live_launcher_defaults_to_r20(self):
+        import collect_rig
+
+        for flags, expected in [(["--live"], True), (["--gui"], False),
+                                (["--live", "--profile", "setup.json"], False),
+                                (["--live", "--mac-cameras"], False)]:
+            with self.subTest(flags=flags), patch("sys.argv", ["grab", *flags]), \
+                    patch("planner_web.serve") as serve:
+                collect_rig.main()
+                planner = planner_web.Planner(*serve.call_args.args)
+                self.assertEqual(planner.point, expected)
+                if expected:
+                    self.assertFalse(planner.preview.args.live)
+                    self.assertEqual(planner.preview.args.profile, collect_rig.DEFAULT)
 
     def test_recording_options_checked_before_run(self):
         record = dict(mocap=True, controls=False, auxiliary=False)

@@ -38,7 +38,7 @@ class Planner:
         self.verified = {}
         self.recent = deque(maxlen=10)
         self.progress = ""
-        self.point = args.live and getattr(args, "point_tip", False)
+        self.point = args.live and args.profile is None
         self.video_ids = []
         self.checked_record = None
         self.checked_tip = None
@@ -49,7 +49,8 @@ class Planner:
         self.physical_preview = False
         if self.point:
             args_sim = deepcopy(args)
-            args_sim.live = args_sim.point_tip = False
+            args_sim.live = False
+            args_sim.profile = ui.DEFAULT
             self.preview = Planner(args_sim, ui)
             self.preview.physical_preview = True
 

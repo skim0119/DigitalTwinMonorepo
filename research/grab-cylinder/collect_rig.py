@@ -467,7 +467,7 @@ def main():
         "plan": "Plan from a live snapshot without opening the controller",
         "check": "Plan and check equipment at rest without sending commands",
         "gui": "Open the simulation planner without physical control",
-        "live": "Open the physical experiment planner",
+        "live": "Open the live R20 planner with automatic tip detection and optional XRKineScope",
     }.items():
         mode.add_argument("--" + flag, action="store_true", help=help_text)
     mode.add_argument(
@@ -476,8 +476,7 @@ def main():
     p.add_argument(
         "--profile",
         type=Path,
-        default=DEFAULT,
-        help="Setup JSON, default data/grab-cylinder/setup.json",
+        help="Setup JSON. With --live, select the profile-based planner instead of R20.",
     )
     p.add_argument(
         "--video-dir",
@@ -488,11 +487,6 @@ def main():
         "--mac-cameras", action="store_true", help="Use the laptop camera service"
     )
     p.add_argument("--workers", type=int, default=6)
-    p.add_argument(
-        "--point-tip",
-        action="store_true",
-        help="Live R20 trials with one centered tip ball and optional local XRKineScope",
-    )
     p.add_argument("--port", type=int, default=17682)
     p.add_argument(
         "--clip-demo",
@@ -501,8 +495,8 @@ def main():
         help="Rehearse two grabs with four R2 clips, by winding",
     )
     args = p.parse_args()
-    if args.point_tip and (not args.live or args.mac_cameras):
-        p.error("Use --live --point-tip without the legacy laptop service")
+    if args.profile is None and (not args.live or args.mac_cameras):
+        args.profile = DEFAULT
     if args.clip_demo is not None and not args.rehearse:
         p.error("--clip-demo requires --rehearse")
     if args.video_dir and not args.video_dir.is_dir():
