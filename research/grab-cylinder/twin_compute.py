@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCES = """
 twin_compute.py worker_service.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
-rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py posture.py
+rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py posture.py path_rollout.py
 """.split()
 SOLVER = ["numeric-rigidlink/"+name for name in """
 simulation.py environment.py scene.py solvers/vfp.py solvers/newton_vfp.py
@@ -40,6 +40,11 @@ def simulate(operation, cfg, geom, workers, progress, **options):
     import mpc
     import preview
     import trajectory
+
+    if operation == "path_rollout":
+        import path_rollout
+
+        return path_rollout.run(cfg, geom, **options)
 
     if operation == "posture":
         import posture

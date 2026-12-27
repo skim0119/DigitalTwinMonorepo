@@ -65,6 +65,67 @@ placement, `holds.csv` with six guide loads in kgf and, for audited pairs,
 `unwrapping.png`. The optional `orbit.mp4` moves only the camera around the
 simulated endpoint poses. Results and renderings stay outside Git.
 
+## Horizontal R16 from hanging rest
+
+[pathway.py](pathway.py) uses both of the audited horizontal poses above as
+objectives. Only the backward search initializes wrapped joints. All forward
+trials start straight with neutral material history and simulate one second
+of preload at 0.10 kgf per tendon. The saved motion starts at that instant.
+This is an offline fixed-cylinder study. It has no hardware output.
+
+```sh
+.venv/bin/python research/grab-cylinder/pathway.py AUDIT --host kole --rounds 4
+.venv/bin/python research/grab-cylinder/pathway.py AUDIT --host kole --polish PATHS --signs 1 -1 --rounds 0
+.venv/bin/python research/grab-cylinder/render_path.py REFINED --video
+```
+
+Use the first printed directory for `PATHS` and the second for `REFINED`.
+The optional second pass changes the upper approach heading and dwell
+around peak contact, and tests lighter closing tensions on the lower
+approach. It screens 32 variants per direction, checks six finalists,
+and replays independently. Every variant starts from rest. Both output
+directories can be rendered with [render_path.py](render_path.py).
+The movie and `final.png` compare
+the two replays at the same elapsed time. The camera zooms during the hold.
+The shorter side freezes when complete. The plot shows the signed arc in
+the requested direction, with a line at 180°. A loaded arc spans the first
+and last loaded side contacts. Links in between can have gaps. The
+`sequence.png` strip looks along the axis, so motion toward the camera
+appears foreshortened. Continuous wrap time in `summary.csv` counts
+consecutive frames ending at the last frame with a loaded arc over
+180° and at least three loaded links. The path check is separate.
+
+1. Open each saved grasp with antagonist pulls and test reclosure. Keep
+   four reference poses from the best branch. Plastic history stays in
+   that branch. The forward planner uses only the geometry as guidance.
+2. Search a two-level tree of motion primitives tailored to the R16
+   fixture. Clockwise routes sweep toward the +X free end and over the
+   barrel. Counterclockwise routes slide underneath. Rank prefixes by
+   elapsed time, separation and estimated distance to the reference
+   poses. Expand the best four with six closures each. This bounded
+   best-first search has no optimality or completeness guarantee.
+3. Use diagonal cross-entropy optimization with local perturbations of
+   elite trajectories. The knots are six guide loads in kgf plus minimum
+   duration in seconds. [path_rollout.py](path_rollout.py) extends each
+   segment for individual slew limits and quantizes the loads at 60 Hz.
+   It interpolates to 240 Hz and directly applies tension to the Newton
+   twin. No motor delay, camera, marker or feedback loop is modeled.
+4. Simulate eight seconds of constant final loads on ten finalists.
+   Replay the winner individually and check sampled endpoints and
+   every contact metric against the batched trajectory. Compare all
+   five initial state arrays across directions. A pass uses the terminal
+   study's final-second criteria and additionally checks penetration
+   and nonlocal separation over the entire forward path.
+
+The per-direction `result` JSON includes guide knots, timing by stage
+and the RMS distance in mm across the twenty final link endpoints from
+the reference grasp. An attempt is saved even when no candidate passes.
+The `motion` NPZ contains the 240 Hz poses, loads, contacts, guide inputs,
+initial state and reference shapes. The local wall time includes SSH,
+worker computation, transfer, scoring and verification. Worker time is
+a subset. Add both passes for end-to-end planning time. Rendering and
+discovery of the terminal targets are separate.
+
 ## Interactive simulation
 
 Build the frontend on the laptop from the repository root with Node 22.12+
