@@ -237,6 +237,15 @@ def reverse_release(study, prefix):
                                 suffix_kgf=path[len(prefix):].tolist(),
                                 rank=[bool(rank[0]), bool(rank[1]), float(cost)], **passes))
             archive[path.tobytes()] = (rank, pop[i].copy(), path)
+        if study.search_preview:
+            batch = [study.preview_start]
+            table, _ = command_table(first["path_kgf"])
+            grasp = append_route(batch, table, first, "Held", None)
+            for row, path in zip(history[-len(paths):], paths, strict=True):
+                commands, _ = command_table(study.timed(path))
+                status = "Attempt" if any(row["rank"][:2]) else "Alternative"
+                append_return(batch, grasp, row, commands, status)
+            study.search_preview(batch, f"Release {generation+1}")
         ranked = sorted(archive.values(), key=lambda item: item[0])
         # Never count a suffix screen as verification. Always replay from preload.
         for rank, _, candidate in ranked:
@@ -302,6 +311,19 @@ def append_route(nodes, table, matches, status, generation):
     return parent
 
 
+def append_return(nodes, grasp, row, commands, status):
+    parent = grasp
+    for index, (seconds, xyz) in enumerate(row["_return_samples"]):
+        stage = nodes[grasp]["stage"] - index - 1
+        tick = (round(seconds*HZ)-1)//SUB
+        nodes.append(dict(parent=parent, stage=stage, xyz=xyz, motor=commands[tick].tolist(),
+                          error=row["return_errors_mm"][index] if stage else None,
+                          status=status, seconds=seconds, generation=row.get("round"),
+                          release=grasp))
+        parent = len(nodes)-1
+    return parent
+
+
 def append_releases(nodes, trial, prefix, study, table):
     """Branch each return from its own held grasp, ending at simulated rest."""
     grasp = trial["waypoint_node"]
@@ -316,15 +338,8 @@ def append_releases(nodes, trial, prefix, study, table):
             commands, _ = command_table(study.timed(path))
             failed = not row["path_ok"] if row["direct"] else any(row["rank"][:2])
             status = "Attempt" if failed else "Alternative"
-        parent = grasp
-        for index, (seconds, xyz) in enumerate(row.pop("_return_samples")):
-            stage = nodes[grasp]["stage"] - index - 1
-            tick = (round(seconds*HZ)-1)//SUB
-            nodes.append(dict(parent=parent, stage=stage, xyz=xyz, motor=commands[tick].tolist(),
-                              error=row["return_errors_mm"][index] if stage else None,
-                              status=status, seconds=seconds, generation=row.get("round"),
-                              release=grasp))
-            parent = len(nodes)-1
+        parent = append_return(nodes, grasp, row, commands, status)
+        del row["_return_samples"]
         if final:
             trial["return_node"] = parent
         elif not row["direct"]:
@@ -340,10 +355,32 @@ def search_views(nodes, points):
     return views
 
 
+def live_projection(points, publish):
+    """Keep the first batch's PCA axes fixed until the full replay is available."""
+    bases = {}
+
+    def update(batch, label):
+        views = {}
+        for key in ("xyz", "motor"):
+            rows = [*batch, *points]
+            x = np.asarray([row[key] for row in rows], dtype=float).reshape(len(rows), -1)
+            x -= x[0].copy()
+            if key not in bases:
+                bases[key] = np.linalg.svd(x-x.mean(0), full_matrices=False)[2][:2].T
+            xy = (x @ bases[key]).round(3).tolist()
+            views[key] = dict(points=xy[:len(batch)], targets=xy[len(batch):])
+        nodes = [{k: n[k] for k in ("parent", "status", "release") if k in n} for n in batch]
+        publish(dict(nodes=nodes, views=views, label=label))
+
+    return update
+
+
 def search(study, points):
     start = perf_counter()
     study.timing = timing = dict(stages=[], first_feasible_s=None, first_verified_s=None)
     rows, targets = waypoints.decode(points, study)
+    if study.search_preview:
+        study.search_preview = live_projection(points, study.search_preview)
     study.waypoint_targets = targets
     study.targets = [targets[-1]]
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
@@ -415,6 +452,13 @@ def search(study, points):
             if not c.rank[0]:
                 for node in nodes[c.end-len(targets)+1:c.end+1]:
                     node["status"] = "Retained"
+        if study.search_preview:
+            study.preview_start = nodes[0]
+            current = nodes[-len(batch)*len(targets):]
+            offset = len(nodes)-len(current)-1
+            preview = [nodes[0], *(dict(n, parent=n["parent"]-offset if n["parent"] else 0)
+                                   for n in current)]
+            study.search_preview(preview, f"Approach {generation}" if generation else "Demonstration")
         if elite:
             population = resample(np.stack([c.vector for c in elite]), rng)
         feasible = [c for c in batch if not any(c.rank[:2]) and

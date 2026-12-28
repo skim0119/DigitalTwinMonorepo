@@ -333,7 +333,8 @@ def preview_waypoint(cfg, geom, server, progress, points, final):
     )
 
 
-def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM, *, checkpoint=lambda: None):
+def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM, *,
+         checkpoint=lambda: None, preview=None):
     """Plan from a fixed scene locally or on selected twins.
 
     cfg holds goals in winding, axial mm and angle degrees. Guided CEM also
@@ -366,6 +367,7 @@ def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM, *, 
         points = cfg.pop("waypoints", None)
         waypoints.limits(cfg)
         study = Search(cfg, geom, server, winding, goal, progress, checkpoint=checkpoint)
+        study.search_preview = preview
         return guided_cem.search(study, points)
 
     def solve(index):

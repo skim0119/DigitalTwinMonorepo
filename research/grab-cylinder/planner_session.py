@@ -53,6 +53,7 @@ class PlannerSession:
         self.pending_plan = None
         self.progress = ""
         self.gpu_readings = {}
+        self.search_preview = None
         self.point = args.live and args.profile is None
         # The experiment and simulator have separate revisions, plans and
         # playback state. A simulation request cannot arm an experiment.
@@ -63,6 +64,9 @@ class PlannerSession:
     def update_progress(self, message):
         self.check_cancelled()
         self.progress = message
+
+    def update_preview(self, preview):
+        self.search_preview = preview
 
     def check_cancelled(self):
         if self.search_id in self.cancelled_searches:
@@ -376,7 +380,7 @@ class PlannerSession:
             # The experiment planner uses the deployed model even for custom scenes.
             cfg["simulation_fit"] = "vfp"
             if data.get("planner") == "pathway":
-                with monitor(data.get("server")) as readings:
+                with monitor(None if guided else data.get("server")) as readings:
                     self.gpu_readings = readings
                     try:
                         result = planning.plan(
@@ -386,6 +390,7 @@ class PlannerSession:
                             self.update_progress,
                             algorithm=algorithm,
                             checkpoint=self.check_cancelled,
+                            **({"preview": self.update_preview} if guided else {}),
                         )
                     finally:
                         self.gpu_readings = {}
@@ -573,6 +578,7 @@ class PlannerSession:
             yield
         finally:
             self.progress = ""
+            self.search_preview = None
             self.search_id = None
             self.phase = ""
             self.lock.release()
@@ -615,7 +621,8 @@ class PlannerSession:
 
     def dispatch(self, path, data):
         if path == "/progress":
-            return dict(message=self.progress, gpus=self.gpu_readings.copy())
+            return dict(message=self.progress, gpus=self.gpu_readings.copy(),
+                        preview=self.search_preview)
         # Cancellation must bypass the operation lock held by the solver.
         if path == "/plan" and not self.args.live and "cancel_search" in data:
             token = data["cancel_search"]

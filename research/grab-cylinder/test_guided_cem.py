@@ -127,7 +127,17 @@ class ContinuousTest(unittest.TestCase):
                 patch.object(planning.preview, "contact_side", return_value="Left"), \
                 patch.object(planning.preview, "frames", return_value=[]), \
                 patch("twin_compute.compute", side_effect=AssertionError("Unexpected host call")):
-            result = planning.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
+            previews = []
+            result = planning.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem",
+                                   preview=previews.append)
+        self.assertEqual(len(previews), len(batches)+len(returns))
+        for preview in previews:
+            nodes = preview["nodes"]
+            self.assertTrue(all(0 <= n["parent"] < i for i, n in enumerate(nodes) if i))
+            for view in preview["views"].values():
+                self.assertEqual(len(view["points"]), len(nodes))
+                self.assertEqual(len(view["targets"]), 3)
+            json.dumps(preview, allow_nan=False)
         self.assertEqual(len(batches), 1+cem.GENERATIONS if fallback else 1)
         self.assertEqual(len(batches[0]), 8)
         for a in batches[1:]:

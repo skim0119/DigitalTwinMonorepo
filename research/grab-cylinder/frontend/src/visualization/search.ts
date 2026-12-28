@@ -11,7 +11,7 @@ type Node = {
   release?: number
   cost?: number
 }
-type Projection = { points: number[][]; variance: number[]; targets?: number[][] }
+type Projection = { points: number[][]; targets?: number[][] }
 export type Graph = { nodes: Node[]; views: { xyz: Projection; motor: Projection } }
 export type Timing = {
   total_s: number
@@ -75,7 +75,7 @@ function playbackFrames(nodes: Node[], winner: number, blocked: number) {
           title: title + " · Sampling",
           ids,
           sampling: true,
-          duration: 650,
+          duration: 350,
           summary: ends.length + " trajectories",
         })
       const costs = ends.map((i) => nodes[i].cost).filter((x) => x != null)
@@ -108,7 +108,7 @@ function playbackFrames(nodes: Node[], winner: number, blocked: number) {
         title: title + " · " + stageName(nodes[path[i]], stages),
         ids: path.slice(0, i + 1),
         summary: errors(path.slice(start, i + 1)),
-        duration: 800,
+        duration: 500,
       })
     }
   }
@@ -132,7 +132,7 @@ function playbackFrames(nodes: Node[], winner: number, blocked: number) {
   return frames
 }
 
-function rejected(node: Node) {
+function rejected(node: Pick<Node, "status">) {
   return node.status === "Blocked" || node.status === "Attempt"
 }
 
@@ -141,86 +141,101 @@ function stageName(node: Node, stages: number) {
   return node.stage === stages ? "Grasp" : "W" + node.stage
 }
 
-// Fit once across the entire search so the axes stay still during playback.
-function chart(view: Projection, svg: HTMLElement, nodes: Node[], stages: number) {
+type Preview = {
+  nodes: Pick<Node, "parent" | "status" | "release">[]
+  views: Graph["views"]
+  label: string
+}
+
+function drawChart(svg: HTMLElement, view: Projection, nodes: Preview["nodes"], frame: Frame) {
   const points = [...view.points, ...(view.targets ?? [])]
-  const range = [0, 1].map((j) => {
+  const ranges = [0, 1].map((j) => {
     const values = points.map((p) => p[j])
     return [Math.min(...values), Math.max(...values)]
   })
-  const scale = Math.min(...range.map(([a, b], j) => (j ? 276 : 446) / Math.max(b - a, 1e-8)))
+  const scale = Math.min(...ranges.map(([a, b], j) => (j ? 102 : 154) / Math.max(b - a, 1e-8)))
   const xy = points.map((p) =>
-    p.map((x, j) => (j ? 166 : 285) + (j ? -1 : 1) * scale * (x - (range[j][0] + range[j][1]) / 2)),
+    p.map((x, j) => (j ? 59 : 85) + (j ? -1 : 1) * scale * (x - (ranges[j][0] + ranges[j][1]) / 2)),
   )
-  const axes = `<path d="M32 8V326H540" fill="none" stroke="#a9b9c6"/>
-    <text x="220" y="350">PC1 · ${view.variance[0]}%</text>
-    <text transform="translate(20 220) rotate(-90)">PC2 · ${view.variance[1]}%</text>`
-  return (frame: Frame, selected: number) => {
-    const color = (i: number) => {
-      const n = nodes[i]
-      if (!i) return "#17384e"
-      if (frame.sampling && n.generation != null) return "#94a7b7"
-      if (rejected(n)) return "#c54640"
-      if (n.status === "Verified") return "#00775d"
-      return n.status === "Retained" ? "#286bc2" : "#94a7b7"
-    }
-    const ids = [...frame.ids].sort(
-      (a, b) => Number(nodes[a].status === "Retained") - Number(nodes[b].status === "Retained"),
+  const ids = [...frame.ids].sort(
+    (a, b) => Number(nodes[a].status === "Retained") - Number(nodes[b].status === "Retained"),
+  )
+  const paths = ids.filter(Boolean).map((i) => {
+    const node = nodes[i]
+    const [x, y] = xy[node.parent],
+      [u, v] = xy[i]
+    const color = frame.sampling
+      ? "#9daebb"
+      : rejected(node)
+        ? "#bb4039"
+        : node.status === "Verified"
+          ? "#00775d"
+          : node.status === "Retained"
+            ? "#286bc2"
+            : "#9daebb"
+    return `<g stroke="${color}" opacity="${color === "#9daebb" ? 0.55 : 0.94}">
+      <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke-width="${node.status === "Verified" ? 2.5 : 1.2}"
+        ${node.release != null ? 'stroke-dasharray="4 2"' : ""}/>
+      <circle cx="${u}" cy="${v}" r="1.6" fill="${color}"/></g>`
+  })
+  const targets = xy
+    .slice(nodes.length)
+    .map(
+      ([x, y]) =>
+        `<path d="M${x} ${y - 4}l4 4 -4 4 -4 -4Z" fill="none" stroke="#863eb0" stroke-width="1.5"/>`,
     )
-    const edges = ids.filter(Boolean).map((i) => {
-      const n = nodes[i]
-      const [x, y] = xy[n.parent],
-        [u, v] = xy[i]
-      return `<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${color(i)}"
-        stroke-width="${n.generation == null ? 3.5 : 1.7}" opacity="${color(i) === "#94a7b7" ? 0.45 : 0.85}"
-        ${n.release != null ? 'stroke-dasharray="6 4"' : ""}/>`
-    })
-    const dots = ids.map((i) => {
-      const [x, y] = xy[i]
-      return `<circle data-i="${i}" cx="${x}" cy="${y}" r="${nodes[i].generation == null ? 6 : 3.5}"
-        fill="${color(i)}" stroke="white"><title>#${i} · ${stageName(nodes[i], stages)}</title></circle>`
-    })
-    const labels: number[][] = []
-    const label = (x: number, y: number, title: string) => {
-      for (const [dx, dy] of [
-        [0, -14],
-        [0, 25],
-        [39, 5],
-        [-39, 5],
-        [0, -34],
-        [0, 44],
-      ]) {
-        const u = x + dx,
-          v = y + dy
-        if (
-          u < 58 ||
-          u > 516 ||
-          v < 15 ||
-          v > 320 ||
-          labels.some(([a, b]) => Math.abs(a - u) < 54 && Math.abs(b - v) < 18)
-        )
-          continue
-        labels.push([u, v])
-        return `<text class="wpLabel" text-anchor="middle" x="${u}" y="${v}">${title}</text>`
-      }
-      return ""
-    }
-    const targets = xy
-      .slice(nodes.length)
-      .map(
-        ([x, y], i) =>
-          `<path d="M${x} ${y - 8}l8 8 -8 8 -8 -8Z" fill="none" stroke="#863eb0" stroke-width="2"/>` +
-          label(x, y, i + 1 === stages ? "Grasp" : "W" + (i + 1)),
-      )
-    const [x, y] = xy[selected]
-    svg.innerHTML =
-      axes +
-      edges.join("") +
-      dots.join("") +
-      `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="#132e43" stroke-width="2"/>` +
-      label(xy[0][0], xy[0][1], "Start") +
-      targets.join("")
+  svg.innerHTML =
+    paths.join("") +
+    targets.join("") +
+    `<circle cx="${xy[0][0]}" cy="${xy[0][1]}" r="3" fill="#17384e"/>`
+}
+
+function drawPair(graph: Pick<Preview, "views" | "nodes">, frame: Frame) {
+  $("searchPca").hidden = false
+  drawChart($("wpGraph"), graph.views.xyz, graph.nodes, frame)
+  drawChart($("wpMotor"), graph.views.motor, graph.nodes, frame)
+  $("wpStats").textContent = frame.summary ?? ""
+}
+
+export function showPreview(preview?: Preview) {
+  if (!preview) return
+  drawPair(preview, {
+    title: preview.label,
+    ids: preview.nodes.map((_, i) => i),
+    summary: preview.label + " · evaluated",
+  })
+}
+
+let timer: number
+export function stopReplay() {
+  window.clearTimeout(timer)
+  if ($("wpClose").hidden) return
+  $("wpClose").hidden = true
+  $("searchPca").hidden = true
+  $("searchProgress").hidden = true
+  $("elapsed").hidden = false
+  $("searchStage").textContent = ""
+}
+
+function replay(graph: Graph, frames: Frame[]) {
+  stopReplay()
+  $("gpuReadings").hidden = true
+  $("elapsed").hidden = true
+  $("wpClose").hidden = false
+  $("searchProgress").hidden = false
+  const meter = $("searchMeter")
+  meter.max = frames.length
+  function advance(index: number) {
+    const frame = frames[index]
+    $("searchStage").textContent = frame.title
+    meter.value = index + 1
+    drawPair(graph, frame)
+    timer =
+      index === frames.length - 1
+        ? window.setTimeout(stopReplay, 2400)
+        : window.setTimeout(() => advance(index + 1), frame.duration ?? 850)
   }
+  advance(0)
 }
 
 export function searchPlot() {
@@ -230,49 +245,15 @@ export function searchPlot() {
   section.innerHTML = `
     <div class="row"><b>Waypoints</b><button id="wpOpen">Replay search</button></div>
     <p id="wpErrors"></p>
-    <p id="wpTiming"></p>
-    <dialog id="wpPlot" aria-labelledby="wpHeading">
-      <div class="row"><h2 id="wpHeading">Trajectory search · PCA</h2><button id="wpClose">Close</button></div>
-      <div class="row"><b id="wpStage"></b><span id="wpStats"></span></div>
-      <div class="wpCharts">
-        <div><b>Posture</b> · Arm centerline<svg id="wpGraph" viewBox="0 0 550 360" aria-label="Posture PCA"></svg></div>
-        <div><b>Actuation</b> · Six tendon commands<svg id="wpMotor" viewBox="0 0 550 360" aria-label="Actuation PCA"></svg></div>
-      </div>
-      <div id="wpLegend">
-        <span id="wpTargets" style="color:#863eb0">◇ Editor reference</span>
-        <span style="color:#637989">━ Sample</span><span style="color:#c54640">━ Rejected</span>
-        <span style="color:#286bc2">━ Retained</span><span style="color:#00775d">━ Verified</span>
-        <span>┄ Release</span>
-      </div>
-      <div class="row"><button id="wpPlay">Play</button>
-        <input type="range" min="0" id="wpSlider" aria-label="Search playback">
-        <span id="wpStep"></span></div>
-      <div class="row"><select id="wpNode" aria-label="Search node"></select><b id="wpError"></b></div>
-      <p id="wpLoads"></p>
-    </dialog>`
+    <p id="wpTiming"></p>`
   $("list").after(section)
-  const dialog = $("wpPlot") as HTMLDialogElement
-  document.body.append(dialog)
-  const list = $("wpNode") as HTMLSelectElement
-  const slider = $("wpSlider") as HTMLInputElement
-  const play = $("wpPlay")
-  let timer: number
-  function pause() {
-    window.clearTimeout(timer)
-    timer = undefined
-    play.textContent = slider.value === slider.max ? "Replay" : "Play"
-  }
-  $("wpClose").onclick = () => dialog.close()
-  dialog.onclose = pause
+  $("wpClose").onclick = stopReplay
   return (graph: Graph, winner: number, errors: number[], blocked = 0) => {
-    pause()
+    stopReplay()
     section.hidden = !graph || winner == null
     if (section.hidden) return
     const nodes = graph.nodes
     const frames = playbackFrames(nodes, winner, blocked)
-    const stages = nodes[winner].stage
-    const posture = chart(graph.views.xyz, $("wpGraph"), nodes, stages)
-    const actuation = chart(graph.views.motor, $("wpMotor"), nodes, stages)
     const passes = route(nodes, winner).slice(1)
     $("wpErrors").textContent = blocked
       ? "No clear route found."
@@ -289,80 +270,8 @@ export function searchPlot() {
             )
           })
           .join(" / ")
-    $("wpTargets").hidden = !graph.views.xyz.targets
-    slider.max = String(frames.length - 1)
-    function inspect(i: number) {
-      const frame = frames[+slider.value]
-      list.value = String(i)
-      const node = nodes[i]
-      $("wpError").textContent = [
-        i ? "From #" + node.parent : "Start",
-        i && node.error != null ? node.error.toFixed(2) + " mm RMS" : "",
-        node.seconds != null ? node.seconds.toFixed(2) + " s" : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-      $("wpLoads").textContent =
-        "M1–M6 · " + node.motor.map((x) => x.toFixed(2)).join(" / ") + " kgf"
-      posture(frame, i)
-      actuation(frame, i)
-    }
-    function draw(index: number) {
-      slider.value = String(index)
-      const frame = frames[index]
-      $("wpStage").textContent = frame.title
-      $("wpStats").textContent = frame.summary ?? ""
-      $("wpStep").textContent = index + 1 + " / " + frames.length
-      list.replaceChildren(
-        ...frame.ids.map(
-          (i) =>
-            new Option(
-              "#" +
-                i +
-                " · " +
-                stageName(nodes[i], stages) +
-                " · " +
-                (frame.sampling && nodes[i].generation != null ? "Sample" : nodes[i].status),
-              String(i),
-            ),
-        ),
-      )
-      const focus = [...frame.ids]
-        .reverse()
-        .find((i) => nodes[i].status === "Retained" && !frame.sampling)
-      inspect(focus ?? frame.ids.at(-1))
-    }
-    function advance(index: number) {
-      draw(index)
-      if (index === frames.length - 1) return pause()
-      play.textContent = "Pause"
-      timer = window.setTimeout(() => advance(index + 1), frames[index].duration ?? 1450)
-    }
-    for (const svg of [$("wpGraph"), $("wpMotor")]) {
-      svg.onclick = (e) => {
-        const id = (e.target as SVGElement).dataset.i
-        if (id == null) return
-        pause()
-        inspect(+id)
-      }
-    }
-    list.onchange = () => {
-      pause()
-      inspect(+list.value)
-    }
-    slider.oninput = () => {
-      pause()
-      draw(+slider.value)
-    }
-    play.onclick = () => {
-      if (timer != null) pause()
-      else advance(slider.value === slider.max ? 0 : +slider.value)
-    }
-    $("wpOpen").onclick = () => {
-      pause()
-      dialog.showModal()
-      advance(0)
-    }
-    if (blocked) $("wpOpen").click()
+
+    $("wpOpen").onclick = () => replay(graph, frames)
+    if (blocked) replay(graph, frames)
   }
 }

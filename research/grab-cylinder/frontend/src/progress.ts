@@ -1,13 +1,14 @@
 import { api, pool } from "./api"
 import { $ } from "./dom"
 import { app } from "./session"
+import { stopReplay, showPreview } from "./visualization/search"
 
 function showStage(message: string) {
   if ($("searchStage").textContent === message) return
   $("searchStage").textContent = message
   const meter = $("searchMeter")
   // Only measured counts in the twin's “N of M” messages fill the bar.
-  const counts = message.match(/ · (\d+(?:\.\d+)?) of (\d+(?:\.\d+)?)(?: s)?$/)
+  const counts = message.match(/ · (\d+(?:\.\d+)?) of (\d+(?:\.\d+)?)(?: s| · \d+ simulations)?$/)
   if (counts && +counts[2] > 0) {
     meter.max = +counts[2]
     meter.value = +counts[1]
@@ -51,6 +52,7 @@ function showGPUs(readings: Record<string, { gpu: number; total: number; planner
   }
 }
 export async function withProgress(path: string, args: Record<string, unknown>) {
+  stopReplay()
   const started = performance.now()
   const probe = path === "twin"
   const endpoint = path === "simulation/refine" ? "simulation/progress" : "progress"
@@ -74,8 +76,11 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
     if (probe || polling) return
     polling = true
     try {
-      const { message, gpus } = await api(endpoint)
-      if (!finished && path === "plan") showGPUs(gpus)
+      const { message, gpus, preview } = await api(endpoint)
+      if (!finished && path === "plan") {
+        if (args.algorithm === "guided_cem") showPreview(preview)
+        else showGPUs(gpus)
+      }
       if (message && !finished && !cancelling) showStage(message)
     } catch {
     } finally {
@@ -115,6 +120,7 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
     cancel.onclick = null
     cancel.hidden = true
     clearInterval(timer)
+    $("searchPca").hidden = true
     $("searchProgress").hidden = true
   }
 }

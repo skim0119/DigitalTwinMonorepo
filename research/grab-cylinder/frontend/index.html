@@ -65,9 +65,18 @@
     <div id="searchProgress" hidden>
       <div class="row"><strong id="searchStage" role="status"></strong><span id="elapsed"></span>
         <button type="button" id="cancelSearch" hidden>Cancel</button>
+        <button type="button" id="wpClose" hidden>Close</button>
       </div>
       <progress id="searchMeter" aria-labelledby="searchStage"></progress>
       <div id="gpuReadings" hidden aria-label="GPU utilization"></div>
+      <div id="searchPca" hidden>
+        <div class="wpCharts">
+          <div>Posture PCA<svg id="wpGraph" viewBox="0 0 170 118" aria-label="Posture PCA"></svg></div>
+          <div>Actuation PCA<svg id="wpMotor" viewBox="0 0 170 118" aria-label="Actuation PCA"></svg></div>
+        </div>
+        <div id="wpLegend"><span>◇ Target</span><span>━ Retained</span><span>━ Rejected</span><span>━ Verified</span></div>
+        <div id="wpStats"></div>
+      </div>
     </div>
   </div>
   <div id="timeline" hidden>

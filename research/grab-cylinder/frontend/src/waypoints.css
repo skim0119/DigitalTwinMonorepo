@@ -3,7 +3,7 @@
 #waypointEditor .row{flex-wrap:wrap;gap:5px}
 #waypointEditor,#wpSearch{border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
 #waypointEditor{display:grid;gap:9px;min-width:0}
-#waypointEditor button,#wpSearch button,#wpPlot button{font-size:.86rem;padding:6px 9px}
+#waypointEditor button,#wpSearch button{font-size:.86rem;padding:6px 9px}
 #wpInputs{display:grid;gap:4px}
 #wpInputs label{display:grid;align-items:center;grid-template-columns:32px minmax(55px,1fr) 74px;gap:7px}
 #wpInputs svg{width:32px;height:32px}
@@ -32,21 +32,13 @@
 .wpBars{margin-left:auto;display:flex;gap:2px;align-items:end;height:22px}
 .wpBars i{width:4px;border-radius:2px}
 #wpQueue [aria-pressed=true],#wpAdd{color:#075e52;background:#e0f5ef;border-color:#168777}
-#wpStatus,#wpErrors,#wpLegend{font-size:.86rem;line-height:1.4;color:#425d70}
-#wpPlot{width:min(1170px,96vw);max-height:94dvh;color:inherit;border:none;border-radius:14px;padding:22px}
-#wpPlot::backdrop{background:#102d4766}
-#wpPlot .row{margin:8px 0;flex-wrap:wrap;gap:8px}
-#wpPlot .row{justify-content:space-between}
-.wpCharts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 10px}
-.wpCharts svg{width:100%;display:block;margin-top:6px;background:#f5f8fb;border-radius:8px;fill:#425d70}
-.wpCharts circle[data-i]{cursor:pointer}
-.wpCharts circle:hover{stroke:#132e43}
-.wpCharts path,.wpCharts circle:not([data-i]),.wpCharts text{pointer-events:none}
-.wpCharts .wpLabel{font-size:15px;font-weight:650;fill:#164842;stroke:#f5f8fb;stroke-width:4px;paint-order:stroke}
-#wpLegend{display:flex;flex-wrap:wrap;gap:4px 16px;font-weight:600}
-#wpPlay{min-width:76px}
-#wpStats,#wpStep{font-variant-numeric:tabular-nums;color:#425d70}
-#wpLoads{margin-bottom:0}
-@media(max-width:660px){.wpCharts{grid-template-columns:1fr}#wpPlot{padding:12px}}
-#wpSlider{flex:1;width:auto}
-#wpLoads{font-variant-numeric:tabular-nums}
+#wpStatus,#wpErrors{font-size:.86rem;line-height:1.4;color:#425d70}
+#searchPca{margin-top:10px;border-top:1px solid var(--line);padding-top:8px;font-size:.8rem;text-align:center}
+.wpCharts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wpCharts svg{width:100%;display:block;margin-top:4px;background:#f5f8fb;border-radius:4px}
+#wpLegend{display:flex;flex-wrap:wrap;gap:2px 10px;justify-content:center;margin-top:6px;font-size:.75rem}
+#wpLegend span:nth-child(1){color:#863eb0}
+#wpLegend span:nth-child(2){color:#286bc2}
+#wpLegend span:nth-child(3){color:#bb4039}
+#wpLegend span:nth-child(4){color:#00775d}
+#wpStats{margin-top:4px;color:#425d70;min-height:1.4em}
