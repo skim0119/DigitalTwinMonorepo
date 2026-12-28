@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import pathway_web
+import planning
 import rrt
 from path_rollout import HZ, POINT_TARGET, controls, pack
 
@@ -13,7 +13,7 @@ from path_rollout import HZ, POINT_TARGET, controls, pack
 def study(sign=1, speed=1):
     cfg = dict(cylinder="arm_cyl_16mm", length_mm=180, speed=speed)
     geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
-    return pathway_web.Search(cfg, geom, None, sign, [sign, 0, 90], Mock())
+    return planning.Search(cfg, geom, None, sign, [sign, 0, 90], Mock())
 
 
 def rollout(path, sign, turn):

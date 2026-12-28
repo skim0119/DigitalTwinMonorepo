@@ -1,13 +1,17 @@
 """Generate a reproducible cylinder study or summarize offline_pool JSONL logs."""
 import argparse
-from collections import defaultdict
 import json
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
-from offline_pool import dumps, initial_clearance, twin
-
+import free_grasp
+import motion
+import path_rollout
+import planning
+import rig
+from offline_pool import dumps, initial_clearance, scene, twin
 
 ELEVATIONS = (-90, -75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 74, 76, 90)
 DEPTHS = {20: (105, 135), 40: (83, 111), 60: (70, 94)}
@@ -74,7 +78,6 @@ def controls():
 def from_plan(path):
     """Use only cylinder placement. No recorded motion or feedback is replayed."""
     job = json.loads(path.read_text())
-    import rig
     geom = job["geometry"]
     x, y, z = geom["axis"]
     return [dict(id=f"{job['session']}_s{sign}", radius=rig.radius(job["config"]["cylinder"]),
@@ -172,17 +175,13 @@ def free_summary(rows, partial=False):
 
 def replay_family(row):
     """Rebuild quantized commands and verify each path from a fresh preload."""
-    import free_grasp
-    import path_rollout
-    import pathway_web
-    from offline_pool import scene
 
     case, result = row["case"], row["result"]
     cfg, geom = scene(case)
     accepted = []
     for i, sol in enumerate(result.get("solutions", [])):
         path_rollout._worker.__dict__.clear()
-        study = pathway_web.Search(cfg, geom, None, case["sign"], None, lambda _: None)
+        study = planning.Search(cfg, geom, None, case["sign"], None, lambda _: None)
         study.load_refs = result["references"]
         trial = study.evaluate([np.array(sol["path_kgf"])], release_knot=sol["profile"]["release"])
         if not trial["path_ok"]:
@@ -190,7 +189,7 @@ def replay_family(row):
         diff = [free_grasp.compare(cfg, prev, trial) for prev in accepted]
         if not all(d["distinct_hold"] or d["distinct_approach"] for d in diff):
             raise ValueError(f"{case['id']} path {i} lost diversity on replay")
-        table, _ = pathway_web.motor_table(cfg, trial)
+        table, _ = motion.motor_table(cfg, trial)
         trial.pop("frames")
         trial.update(differences=diff, motor_kgf=table.tolist())
         accepted.append(trial)

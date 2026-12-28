@@ -5,8 +5,9 @@ from unittest.mock import patch
 import numpy as np
 
 import free_grasp
+import motion
 import offline_sweep
-import pathway_web
+import planning
 import posture
 import rrt
 
@@ -45,7 +46,7 @@ class FreeGraspTests(unittest.TestCase):
                  hold_xyz_mm=[[0, 0, 0]], profile=dict(ticks=[0, 60, 120], release=2),
                  release=120, table=np.zeros((200, 6)))
         b = dict(a, table=a["table"].copy())
-        with patch.object(pathway_web, "motor_table", side_effect=lambda cfg, x: (x["table"], {})):
+        with patch.object(motion, "motor_table", side_effect=lambda cfg, x: (x["table"], {})):
             b["table"][121:] = 1
             self.assertEqual(free_grasp.compare({}, a, b)["hold_rms_kgf"], 0)
             b["table"][:61] = .3
@@ -68,13 +69,13 @@ class FreeGraspTests(unittest.TestCase):
             return row
         def init(study, cfg, geom, host, sign, goal, progress):
             study.goal, study.sign = goal, sign
-        with patch.object(pathway_web.Search, "__init__", init), patch.object(
-                pathway_web.Search, "search", solve):
-            result = pathway_web.plan(dict(speed=1, goals=[[1, 10, 90]]), {}, None, None, "rrt_free")
+        with patch.object(planning.Search, "__init__", init), patch.object(
+                planning.Search, "search", solve):
+            result = planning.plan(dict(speed=1, goals=[[1, 10, 90]]), {}, None, None, "rrt_free")
             self.assertEqual(result["free_winding"], 0)
             for sign in (-1, 1):
                 cfg = dict(speed=1, goals=[[-sign, 10, 90]], free_winding=sign)
-                fixed = pathway_web.plan(cfg, {}, None, None, "rrt_free")
+                fixed = planning.plan(cfg, {}, None, None, "rrt_free")
                 self.assertEqual(fixed["free_winding"], sign)
                 self.assertEqual([x["prediction"]["min_turn_deg"] for x in fixed["trials"]],
                                  [200+sign]*2)
@@ -82,16 +83,16 @@ class FreeGraspTests(unittest.TestCase):
                          [201, 201, 199, 199])
 
     def test_no_opposite_winding_fallback(self):
-        with patch.object(pathway_web, "Search") as search:
+        with patch.object(planning, "Search") as search:
             search.return_value.search.side_effect = ValueError("No clear approach")
             cfg = dict(speed=1, goals=[], free_winding=-1)
             with self.assertRaisesRegex(ValueError, "No clear approach"):
-                pathway_web.plan(cfg, {}, ["kole", "gulam"], None, "rrt_free")
+                planning.plan(cfg, {}, ["kole", "gulam"], None, "rrt_free")
             search.assert_called_once()
             self.assertEqual(search.call_args.args[2:5], (["kole", "gulam"], -1, None))
             for invalid in (True, 2, "1", None):
                 with self.assertRaisesRegex(ValueError, "clockwise"):
-                    pathway_web.plan(dict(cfg, free_winding=invalid), {}, None, None, "rrt_free")
+                    planning.plan(dict(cfg, free_winding=invalid), {}, None, None, "rrt_free")
 
     def test_count_placement_once(self):
         cases = offline_sweep.free_cases([dict(id="a", radius=40, goal=[1, 0, 90])])

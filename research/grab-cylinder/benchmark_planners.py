@@ -6,7 +6,7 @@ from time import perf_counter
 
 import numpy as np
 
-from pathway_web import OFFLINE_ALGORITHMS, Search
+from planning import AUTONOMOUS, Search
 from rrt import action_cost
 
 
@@ -31,8 +31,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--algorithm", choices=[k for k, (_, solve) in OFFLINE_ALGORITHMS.items()
-                                                if solve is not None], required=True)
+    parser.add_argument("--algorithm", choices=AUTONOMOUS, required=True)
     parser.add_argument("--goal", type=int, default=0)
     parser.add_argument("--host", action="append")
     parser.add_argument("--blocks", action="store_true",

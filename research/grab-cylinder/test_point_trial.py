@@ -1,23 +1,25 @@
 """Offline tests for the one-ball browser workflow. No hardware or cameras."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import numpy as np
 
+import collect_rig
 import planner_web
 import point_profile
-import point_trial
 import point_replay
+import point_trial
+import preview
 import rig
 import xrkinescope
 
 
 class PointTrialTest(TestCase):
     def test_recording_sizes(self):
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
 
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -65,7 +67,6 @@ class PointTrialTest(TestCase):
         self.assertLessEqual(rate, 0.375)
 
     def test_preview_uses_tip_extension_and_all_frames(self):
-        import preview
 
         poses = np.zeros((3, 20, 3))
         poses[:, -2, 0] = -preview.LENGTHS[-1]
@@ -347,7 +348,6 @@ class PointTrialTest(TestCase):
         self.assertEqual(executed["xrkinescope"], cameras.return_value)
 
     def test_live_launcher_defaults_to_r20(self):
-        import collect_rig
 
         for flags, expected in [(["--live"], True), (["--gui"], False),
                                 (["--live", "--profile", "setup.json"], False),

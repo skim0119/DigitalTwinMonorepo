@@ -5,39 +5,44 @@ from unittest.mock import patch
 
 import numpy as np
 
-from path_rollout import HZ, REST, STEP, SUB, controls, run, unpack
+import preview
+from goals import WARM, forces
+from motion import edited_path, motor_table, profile, return_rank
+from path_rollout import HZ, REST, STEP, SUB, command_table, controls, run, unpack
 from pathway import cylinder_cost, measure, primitives, route_cost
-from plant import COEFFICIENTS
+from planning import Search
+from plant import COEFFICIENTS, Arm
 from posture import held
+from release_cem import suffix
 from rig import POINT_SLEW, POINT_TARGET, RATE
+from rig_plan import motor_forces, scene, warm_start
 
 
 class PathTest(unittest.TestCase):
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_release_checkpoint_preserves_delayed_commands_and_state(self):
-        import pathway_web
         cfg = dict(speed=1, length_mm=180, cylinder="arm_cyl_16mm")
         geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
-        study = pathway_web.Search(cfg, geom, None, 1, None, lambda _: None)
+        study = Search(cfg, geom, None, 1, None, lambda _: None)
         path = np.array([[.32,.16,.1,.1,.1,.1,.35], [*REST,.35], [*REST,.2]])
         cold, = study.run("cold", [path], full=True)
-        study.freeze_knot = 1
-        direct, = study.run("freeze", [path], full=True)
-        study.freeze_knot = None
+        direct, = study.run("freeze", [path], full=True, freeze_knot=1)
         np.testing.assert_array_equal(direct["poses"], cold["poses"])
-        study.return_origin = study.held_origin
-        resumed, = study.run("return", [path], full=True)
+        checkpoint = direct["held_origin"]
+        resumed, = study.run("return", [path], full=True, resume=checkpoint)
         cut = cold["ends"][0]
         for field in ("poses", "normal", "ticks", "kgf"):
             np.testing.assert_array_equal(resumed[field], cold[field][cut:])
         self.assertEqual(study.log[-1]["saved_ticks"], cut)
         path[0,0] += .01
         with self.assertRaisesRegex(ValueError, "prefix"):
-            study.run("mismatch", [path])
+            study.run("mismatch", [path], resume=checkpoint)
+        path[0,0] -= .01
+        replay, = study.run("from preload", [path], full=True)
+        np.testing.assert_array_equal(replay["poses"], cold["poses"])
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_resume_different_length_knots_with_motor_delay(self):
-        from path_rollout import command_table
         cfg = dict(cylinder="arm_cyl_16mm", length_mm=180)
         geom = dict(center_mm=[10, 66, -105], axis=[1, 0, 0])
         origin = run(cfg, geom, [])
@@ -55,9 +60,6 @@ class PathTest(unittest.TestCase):
                 np.testing.assert_array_equal(actual[field], expected[field])
 
     def test_cem_release_preserves_hold_and_editor_timing(self):
-        from pathway_web import Search, command_table, profile, edited_path
-        from release_cem import suffix
-        from rig_plan import motor_forces
 
         prefix = np.array([[1., .2, .1, 0., .5, .2, t] for t in (1, 8)])
         for speed in (1., .75):
@@ -83,7 +85,6 @@ class PathTest(unittest.TestCase):
             np.testing.assert_array_equal(actual, table)
 
     def test_return_prefers_clear_then_close_then_fast(self):
-        from pathway_web import return_rank
 
         def grade(ready, shape, tip, duration, clear=True):
             rest = dict(ready=ready, return_rms_mm=shape, return_tip_mm=tip)
@@ -96,7 +97,6 @@ class PathTest(unittest.TestCase):
         self.assertLess(grade(True, 10, 25, 700), grade(True, 10, 25, 900))
 
     def test_direct_return_preserves_all_commands_through_hold(self):
-        from pathway_web import Search, command_table
 
         cfg = dict(length_mm=180, speed=.75)
         geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
@@ -214,10 +214,6 @@ class PathTest(unittest.TestCase):
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_motor_table_replay_from_curved_rest(self):
-        from pathway_web import motor_table
-        from rig_plan import scene, warm_start
-        from plant import Arm
-        from goals import WARM, forces
 
         bends = np.zeros((19,3))
         bends[:,0] = .004
@@ -236,10 +232,6 @@ class PathTest(unittest.TestCase):
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_web_ghost_and_frames_share_motor_timeline(self):
-        import preview
-        from pathway_web import Search, motor_table
-        from rig_plan import scene, warm_start, motor_forces
-        from plant import Arm
 
         cfg = dict(cylinder="arm_cyl_16mm",length_mm=180,simulation_fit="vfp",
                    target_limit_kgf=POINT_TARGET,slew_kgf_s=POINT_SLEW,speed=1)

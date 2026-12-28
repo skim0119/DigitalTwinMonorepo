@@ -2,12 +2,15 @@
 import itertools
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 import guided_cem as cem
-import pathway_web as web
+import planning
+import planning_record
 from path_rollout import HZ, RATE, REST, STEP, SUB, command_table
 
 
@@ -78,19 +81,20 @@ class ContinuousTest(unittest.TestCase):
         returns = []
         full_paths = []
 
-        def run(study, label, paths, backward=False, full=False):
+        checkpoint = object()
+
+        def run(study, label, paths, backward=False, full=False, *, freeze_knot=None, resume=None):
             self.assertEqual(study.host, hosts)
             self.assertFalse(backward)
             study.start = np.zeros((20, 7))
             if label.startswith("Reverse"):
-                self.assertIs(study.return_origin, study.held_origin)
+                self.assertIs(resume, checkpoint)
                 returns.append(paths)
             elif not full:
                 batches.append(paths)
             else:
                 full_paths.extend(paths)
-                if getattr(study, "freeze_knot", None):
-                    study.held_origin = object()
+                self.assertIsNone(resume)
             traces = []
             for path in paths:
                 table, ends = command_table(path)
@@ -107,6 +111,8 @@ class ContinuousTest(unittest.TestCase):
                     grasp=np.array([50. if fallback and not full else 14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
                     turn=np.full(n, -200.), links=np.full(n, 4),
                     poses=None, normal=None))
+            if freeze_knot is not None:
+                traces[0]["held_origin"] = checkpoint
             return traces
 
         def observe(*args):
@@ -116,12 +122,12 @@ class ContinuousTest(unittest.TestCase):
             return dict(wrapped=True, matched=True, admissible=True, approach_gap_mm=5.,
                         rest=dict(ready=not fallback or len(full_paths)>1), success=True)
 
-        with patch.object(web.Search, "run", run), patch.object(web, "Arm", return_value=Mock(fit="vfp")), \
-                patch.object(web, "observe_trace", observe), patch.object(web, "outcome", outcome), \
-                patch.object(web.preview, "contact_side", return_value="Left"), \
-                patch.object(web.preview, "frames", return_value=[]), \
+        with patch.object(planning.Search, "run", run), patch.object(planning, "Arm", return_value=Mock(fit="vfp")), \
+                patch.object(planning, "observe_trace", observe), patch.object(planning, "outcome", outcome), \
+                patch.object(planning.preview, "contact_side", return_value="Left"), \
+                patch.object(planning.preview, "frames", return_value=[]), \
                 patch("twin_compute.compute", side_effect=AssertionError("Unexpected host call")):
-            result = web.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
+            result = planning.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
         self.assertEqual(len(batches), 1+cem.GENERATIONS if fallback else 1)
         self.assertEqual(len(batches[0]), 8)
         for a in batches[1:]:
@@ -151,7 +157,6 @@ class ContinuousTest(unittest.TestCase):
         self.assertEqual(trial["waypoint_errors_mm"], [0., 0., 0.])
         np.testing.assert_allclose(np.array(trial["waypoint_times_s"][:2])*HZ, [40, 80])
         self.assertEqual(result["algorithm"], "guided_cem")
-        import planning_record
         search = planning_record.snapshot(result, cfg, scene(), hosts)
         job = dict(trials=[{}])
         planning_record.attach(job, search, 0)
@@ -167,8 +172,6 @@ class ContinuousTest(unittest.TestCase):
         shapes.clear()
         self.assertEqual(len(saved["waypoints"]), 3)
         json.dumps(job, allow_nan=False)
-        from tempfile import TemporaryDirectory
-        from pathlib import Path
         job.update(session="test")
         job["trials"][0]["source"] = dict(plan_id="test")
         planning_record.require_metadata(job)

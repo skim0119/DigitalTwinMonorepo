@@ -31,6 +31,33 @@ and camera-only captures do not create one.
   Use `controls.jsonl` for measured loads when enabled. Planned guide ramps
   use `guide_to_motor` to map each guide to its zero-based motor column.
 
+## Planning from Python
+
+Run from `research/grab-cylinder/` with the repository environment. Both the
+browser and offline studies use [planning.py](planning.py). Given a simulation
+configuration and geometry from an existing scene, plan one goal locally.
+
+```python
+import motion
+import planning
+
+cfg = dict(cfg, goals=[[-1, 0, 90]])  # winding, axial position (mm), angle (degrees)
+result = planning.plan(cfg, geom)
+for trial in result["trials"]:
+    if trial["path_ok"] and trial["prediction"]["success"]:
+        commands, boundaries = motion.motor_table(cfg, trial)
+```
+
+For guided CEM, call `planning.compute_grasp` for the final posture and
+`planning.preview_waypoint` for intermediate shapes. Pass the ordered shapes
+with the final grasp last in `cfg["waypoints"]`, then call
+`planning.plan(cfg, geom, algorithm="guided_cem")`. Supply `server` for remote
+twins and `progress` for status updates. These calls only simulate.
+
+[Motion utilities](motion.py) validate and convert guide loads to motor order.
+[The browser adapter](planner_web.py) owns requests, sessions, cancellation
+and deployment. Recording requires the separate live workflow.
+
 ## Guided waypoints
 
 In simulation, choose **Guided trajectory CEM**. Set **Position along axis**,
@@ -497,14 +524,15 @@ simulation or repeat it for multiple twin hosts. Compare elapsed time,
 verified wrap, goal match, release readiness and action cost together.
 Saved ticks measure skipped integration work, not elapsed time.
 
-To add another strategy, register its label and callable in
-[`pathway_web.ALGORITHMS`](pathway_web.py). Use `study.run` to simulate
+Register autonomous searches in [`planning.AUTONOMOUS`](planning.py).
+The [browser menu](planner_web.py) lists interactive options separately.
+Use `study.run` to simulate
 batches of guide-load knots and `study.release` to evaluate the selected
 path including its final hold. The browser reads the choices from `/info`.
 
 1. **Refresh** captures the placement. Select **Plan both directions** or
    set position, directed angle, winding and speed and use **Plan this goal**.
-2. [The browser planner](pathway_web.py) searches a fresh terminal posture,
+2. [The planner](planning.py) searches a fresh terminal posture,
    uses it for guidance, then runs the forward
    motion search and refinement described above. The R16 primitive headings
    rotate with the barrel bearing. Other placements and material fits need

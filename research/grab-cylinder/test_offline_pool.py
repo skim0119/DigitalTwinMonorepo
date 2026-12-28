@@ -1,5 +1,7 @@
 """Offline benchmark validation without SSH, CUDA or arm access."""
+import os
 import unittest
+from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 from io import StringIO
 
@@ -25,6 +27,17 @@ def results():
 
 
 class OfflineTests(unittest.TestCase):
+    def test_spawn_pins_device_and_restores_parent_after_failure(self):
+        def start():
+            self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "GPU-child")
+            raise OSError("spawn failed")
+
+        worker = Mock(start=start)
+        with patch.dict(os.environ, CUDA_VISIBLE_DEVICES="GPU-parent"):
+            with self.assertRaisesRegex(OSError, "spawn failed"):
+                pool.start_on_device(worker, "GPU-child")
+            self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "GPU-parent")
+
     def test_select_each_device_independently(self):
         self.assertEqual(pool.select(results()), [1, 2])
 

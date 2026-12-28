@@ -5,6 +5,7 @@ from time import perf_counter
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
+import motion
 import pathway
 import rig
 import rrt
@@ -162,21 +163,15 @@ def guided_paths(rows, elite, peak, slew, rng):
 
 def reverse_release(study, prefix):
     """Optimize the return from the held state, keeping the entire approach fixed."""
-    from pathway_web import return_rank
-
     # Full verification first. Splitting the replay at the exact held state
     # also gives the recovery search a shared checkpoint if unloading fails.
     boundary = len(prefix)
     loads = np.vstack((prefix[-3::-1, :6], REST))
     tail = np.column_stack((loads, prefix[-2::-1, 6]))
     direct = np.vstack((prefix, tail, [*REST, 3.]))
-    study.freeze_knot = boundary
-    study.held_origin = None
-    try:
-        first = stage(study, "direct_verification", 1, study.evaluate,
-                      [study.timed(direct)], release_knot=boundary)
-    finally:
-        study.freeze_knot = None
+    first, checkpoint = stage(
+        study, "direct_verification", 1, study.check_direct_return, study.timed(direct), boundary
+    )
     report = first["prediction"]
     history = [dict(round=0, direct=True, suffix_kgf=direct[boundary:].tolist(),
                     path_ok=first["path_ok"], note=first["path_note"],
@@ -218,12 +213,10 @@ def reverse_release(study, prefix):
             loads = np.vstack((ramps[-2::-1, :6], REST))
             tail = np.column_stack((loads, ramps[::-1, 6]))
             paths.append(np.vstack((prefix, tail, [*REST, 3.])))
-        study.return_origin = study.held_origin
-        try:
-            traces = stage(study, "release_cem", len(paths), study.run,
-                           f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths)
-        finally:
-            study.return_origin = None
+        traces = stage(
+            study, "release_cem", len(paths), study.run,
+            f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths, resume=checkpoint
+        )
         for i, (path, trace) in enumerate(zip(paths, traces, strict=True)):
             passes = return_passes(trace, study.waypoint_targets, len(prefix))
             gap = trace["gap"][-HZ//2:].min()
@@ -259,7 +252,7 @@ def reverse_release(study, prefix):
         if len(checked)>=2:
             break
         pop = resample(np.stack([v for _, v, _ in ranked[:4]]), rng, RETURN_BATCH)
-    return finish(min(verified, key=return_rank))
+    return finish(min(verified, key=motion.return_rank))
 
 
 @dataclass
@@ -306,8 +299,6 @@ def append_route(nodes, table, matches, status, generation):
 
 
 def search(study, points):
-    from pathway_web import motor_table
-
     start = perf_counter()
     study.timing = timing = dict(stages=[], first_feasible_s=None, first_verified_s=None)
     rows, targets = waypoints.decode(points, study)
@@ -328,7 +319,7 @@ def search(study, points):
             trial = study.release(prefix)
         else:
             trial = stage(study, "direct_verification", 1, study.release, prefix)
-        table, _ = motor_table(study.cfg, trial)
+        table, _ = motion.motor_table(study.cfg, trial)
         status = "Verified" if trial["path_ok"] else "Attempt"
         trial["waypoint_node"] = append_route(nodes, table, trial, status, None)
         trial["screen_node"] = c.end

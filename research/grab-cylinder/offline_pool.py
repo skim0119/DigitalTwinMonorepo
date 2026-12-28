@@ -4,20 +4,32 @@ Use 'tune' to measure synchronized waves on each GPU. 'run' takes a JSON
 array of cases and fixed per-GPU widths. Results stream to local JSONL.
 """
 import argparse
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import json
-from multiprocessing import get_context
 import os
-from pathlib import Path
-from queue import Empty
 import shlex
 import subprocess
 import time
 import traceback
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from multiprocessing import get_context
+from pathlib import Path
+from queue import Empty
 
+import numpy as np
+import warp as wp
+
+import cylinder_r20
+import motion
+import path_rollout
+import planning
+import plant
+import preview
+import rig
 import twin_compute as twin
+from goals import Goal
+from plant import LENGTHS, RADII
 
 
 def dumps(obj):
@@ -25,10 +37,6 @@ def dumps(obj):
 
 
 def scene(case):
-    import numpy as np
-    import rig
-    from goals import Goal
-
     radius = case["radius"]
     if (radius not in (20, 40, 60) or abs(case["elevation"]) > 90
             or not np.isfinite([case["azimuth"], case["elevation"]]).all()
@@ -51,10 +59,6 @@ def scene(case):
 
 def initial_clearance(case):
     """Apply this checkout's route guards to the hanging arm."""
-    import numpy as np
-    import cylinder_r20
-    from plant import LENGTHS, RADII
-
     cfg, geom = scene(case)
     poses = np.zeros((1, len(LENGTHS), 3))
     poses[0, :, 2] = -np.cumsum(LENGTHS)
@@ -62,11 +66,9 @@ def initial_clearance(case):
 
 
 def solve(case):
-    import pathway_web
-
     cfg, geom = scene(case)
     goal = case.get("goal")
-    study = pathway_web.Search(cfg, geom, None, goal[0] if goal else case["sign"], goal, lambda _: None)
+    study = planning.Search(cfg, geom, None, goal[0] if goal else case["sign"], goal, lambda _: None)
     try:
         trial = study.search(case.get("algorithm", "rrt_cem"))
     except ValueError as exc:
@@ -75,12 +77,12 @@ def solve(case):
         return dict(note=str(exc), path_ok=False, success=False, batches=study.log,
                     terminal=study.ref.get("audit", {}).get("hold"))
     p = trial["prediction"]
-    pathway_web.motor_table(cfg, trial)
+    motion.motor_table(cfg, trial)
     if not goal:
         valid = []
         for row in study.solutions:
             if row["path_ok"]:
-                pathway_web.motor_table(cfg, row)
+                motion.motor_table(cfg, row)
                 valid.append({k: row[k] for k in ("path_kgf", "prediction", "hold_xyz_mm",
                               "hold_motor_kgf", "release", "speed", "profile", "path_ok",
                               "hold", "stop", "differences") if k in row})
@@ -97,13 +99,8 @@ def solve(case):
                 terminal=study.ref["audit"]["hold"], release=trial.get("release_search"))
 
 
-def lane(device, index, tasks, events):
-    """Pin before importing any module that might initialize CUDA."""
-    os.environ["CUDA_VISIBLE_DEVICES"] = device
-    import warp as wp
+def lane(index, tasks, events):
     wp.config.enable_backward = False
-    import pathway_web  # noqa: F401
-    import path_rollout
 
     twin.warmup()
     events.put((index, None))
@@ -141,6 +138,19 @@ def reserve_tail(widths, gpu, remaining, busy):
     return remaining <= (active+1)//2
 
 
+def start_on_device(process, device):
+    """Spawn inherits the device selection before importing the simulator."""
+    previous = os.environ.get("CUDA_VISIBLE_DEVICES")
+    os.environ["CUDA_VISIBLE_DEVICES"] = device
+    try:
+        process.start()
+    finally:
+        if previous is None:
+            del os.environ["CUDA_VISIBLE_DEVICES"]
+        else:
+            os.environ["CUDA_VISIBLE_DEVICES"] = previous
+
+
 def dispatch(devices, waves):
     ctx = get_context("spawn")
     events = ctx.Queue()
@@ -165,8 +175,8 @@ def dispatch(devices, waves):
                     slot = gpu, i
                     if slot not in workers:
                         tasks[slot] = ctx.Queue()
-                        proc = ctx.Process(target=lane, args=(devices[gpu], slot, tasks[slot], events))
-                        proc.start()
+                        proc = ctx.Process(target=lane, args=(slot, tasks[slot], events))
+                        start_on_device(proc, devices[gpu])
                         workers[slot] = proc
                         waiting.add(slot)
             while waiting:
@@ -269,13 +279,12 @@ exec docker run --rm -i --name "spirob-offline-$(id -u)" --network none --read-o
 
 
 def remote(host, waves, output, devices=None):
-    import preview
     twin.check_host(host)
-    extra = ["offline_pool.py", "pathway.py", "pathway_web.py", "rrt.py", "free_grasp.py"]
+    extra = ["offline_pool.py", "pathway.py", "planning.py", "motion.py",
+             "rrt.py", "free_grasp.py", "guided_cem.py", "waypoints.py"]
     files = {"research/grab-cylinder/"+f: (twin.HERE/f).read_text()
              for f in twin.SOURCES + extra}
     files.update({f: (twin.ROOT/f).read_text() for f in twin.SOLVER})
-    import plant
     for path in (plant.TRANSMISSION, plant.PROFILE):
         if path.is_file():
             files[str(path.relative_to(twin.ROOT))] = path.read_text()
@@ -328,8 +337,6 @@ def tune(widths, gpus):
 
 def select(events):
     """Only compare complete waves solving the same problems reproducibly."""
-    from collections import Counter
-
     reference = {}
     rates = {}
     if not events or events[-1]["event"] != "done":

@@ -1,27 +1,40 @@
 """Loopback browser interface. Preview and physical jobs never share a plan."""
 
-from copy import deepcopy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
-from collections import deque
-from pathlib import Path
 import threading
 import time
+from collections import deque
+from concurrent.futures import CancelledError
+from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
 
-import planning_record
 import cylinder_r20 as r20
+import motion
 import mpc
+import planning
+import planning_record
+import point_profile
+import point_replay
+import point_trial
 import preview
 import rig
 import twin_compute
+import waypoints
+import xrkinescope
+from trajectory import Motion
 
 HERE = Path(__file__).parent
 PHYSICAL_OPTIMIZE = False
 DIST = HERE / "frontend" / "dist"
+ALGORITHMS = {
+    "rrt_cem": "Kinodynamic RRT + CEM",
+    "guided_cem": "Guided trajectory CEM",
+}
 
 
 class Planner:
@@ -66,8 +79,6 @@ class Planner:
         self.custom = self.checked = False
         self.job = self.snap = self.revision = None
         if self.point:
-            import point_trial
-
             cfg, snap = point_trial.snapshot(self.ui, source)
             self.geom = rig.geometry(snap["bodies"], cfg)
             self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
@@ -139,7 +150,6 @@ class Planner:
 
     def optimize_physical(self, data, index, selected):
         """Called under the preview lock. No executable session is armed here."""
-        import point_trial
 
         self.verified.pop(index, None)
         speed = float(data.get("speed", self.simulation["speed"]))
@@ -161,8 +171,6 @@ class Planner:
 
     def direct_motion(self, selected, plan_id, index, speed):
         """Check one retimed route at measured rest without searching alternatives."""
-        import point_trial
-        from trajectory import Motion
 
         start = time.perf_counter()
         cfg = dict(self.cfg, speed=speed)
@@ -171,8 +179,7 @@ class Planner:
         search.goal = selected.get("goal") or [p["winding"], p["axial_mm"], p["angle_deg"]]
         rig.check_goal(cfg, search.goal)
         if "path_kgf" in selected:
-            from pathway_web import motor_table
-            table, tr = motor_table(cfg, selected)
+            table, tr = motion.motor_table(cfg, selected)
         else:
             table, tr = point_trial.retime(cfg, Motion.from_trial(selected))
         tr.update(prepare_ticks=0, source=dict(plan_id=plan_id, index=index, direct=True))
@@ -185,8 +192,6 @@ class Planner:
         return search.pid_job(table, tr, poses, start)
 
     def deploy(self, data):
-        import point_replay
-
         self.job = None
         self.checked = False
         workspace = self.preview
@@ -242,9 +247,6 @@ class Planner:
         return view
 
     def adapt(self, data):
-        import point_replay
-        import point_trial
-
         self.job = None
         self.checked = False
         for entry, folder in point_replay.recordings(self.ui.DATA):
@@ -275,7 +277,6 @@ class Planner:
 
     def profile_demo(self, session):
         """Open a local archive as an isolated simulation on a --gui server."""
-        import point_replay
 
         session = rig.identity(session)
         for entry, folder in point_replay.recordings(self.ui.DATA):
@@ -293,9 +294,6 @@ class Planner:
         return dict(view, scene=review.describe(job["config"], job["snapshot"], True))
 
     def edit_profile(self, data, demo=False):
-        import point_profile
-        import point_replay
-
         source = self.demo_job if demo else self.job
         if not source or source["session"] != data.get("session"):
             raise ValueError("This profile has changed. Reopen the plan.")
@@ -311,8 +309,6 @@ class Planner:
         return view
 
     def history(self):
-        import point_replay
-
         return [entry for entry, _ in point_replay.recordings(self.ui.DATA)]
 
     def custom_scene(self, values):
@@ -407,13 +403,11 @@ class Planner:
             return self.recall(data["recall"])
         guided = False
         if data.get("planner") == "pathway":
-            from pathway_web import ALGORITHMS
-            algorithm = data.get("algorithm", "rrt_cem")
+            algorithm = data.get("algorithm", planning.DEFAULT_ALGORITHM)
             if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
                 raise ValueError("Choose an available planning algorithm.")
             guided = algorithm == "guided_cem"
         if guided:
-            import waypoints
             if self.args.live:
                 raise ValueError("Define waypoints in simulation.")
             goals = data.get("goals")
@@ -426,7 +420,7 @@ class Planner:
                 speed = float(data["speed"])
                 if not .1 <= speed <= 1:
                     raise ValueError("Choose 10–100% speed.")
-                return waypoints.preview(dict(self.cfg, speed=speed, simulation_fit="vfp"),
+                return planning.preview_waypoint(dict(self.cfg, speed=speed, simulation_fit="vfp"),
                                          self.geom, data.get("server"), self.update_progress,
                                          data.get("waypoints"), data.get("final") is True)
         self.verified.clear()
@@ -460,8 +454,7 @@ class Planner:
                     "This material fit is unavailable on this workstation."
                 )
             if data.get("planner") == "pathway":
-                from pathway_web import plan
-                result = plan(cfg, self.geom, data.get("server"), self.update_progress,
+                result = planning.plan(cfg, self.geom, data.get("server"), self.update_progress,
                               algorithm=algorithm)
             else:
                 result = twin_compute.compute(
@@ -478,7 +471,7 @@ class Planner:
                     for index, (job, _, _) in self.prepared.items():
                         planning_record.attach(job, search, index)
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
-                            algorithm=result.get("algorithm", "rrt_cem"),
+                            algorithm=result.get("algorithm", planning.DEFAULT_ALGORITHM),
                             goal=next(iter(cfg["goals"]), None))
                 saved = result, self.path_settings, getattr(self, "prepared", {})
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
@@ -579,12 +572,9 @@ class Planner:
                     self.lock.release()
             return self.preview.dispatch(route, data)
         if path == "/info":
-            from pathway_web import ALGORITHMS
-            from waypoints import MAX_POINTS
-
             return dict(
-                algorithms={key: label for key, (label, _) in ALGORITHMS.items()},
-                waypoint_limits=dict(count=MAX_POINTS, peak=rig.POINT_TARGET, preload=rig.PRELOAD),
+                algorithms=ALGORITHMS.copy(),
+                waypoint_limits=dict(count=waypoints.MAX_POINTS, peak=rig.POINT_TARGET, preload=rig.PRELOAD),
                 point=self.point,
                 point_protocol=rig.POINT_PID if self.point else None,
                 physical_optimize=self.point and PHYSICAL_OPTIMIZE,
@@ -598,8 +588,6 @@ class Planner:
         if path == "/progress":
             return dict(message=self.progress)
         if self.point and path == "/recording":
-            import point_replay
-
             # Archived files and an independent scene need no live operations lock.
             job, view = point_replay.replay(self.ui.DATA, data["id"])
             review = Planner(self.args, self.ui)
@@ -627,7 +615,6 @@ class Planner:
                 and data.get("algorithm") == "guided_cem"):
             # Only the snapshot needs the session lock. Foreground previews
             # own the progress display and can run throughout the solve.
-            import waypoints
             with self.lock:
                 if not self.revision or data.get("revision") != self.revision:
                     raise ValueError("Setup changed. Refresh the snapshot.")
@@ -639,7 +626,6 @@ class Planner:
                 raise ValueError("Choose one grasp goal.")
             rig.check_goal(cfg, goals[0])
             cfg.update(speed=1., simulation_fit="vfp")
-            from concurrent.futures import CancelledError
             token = data.get("grasp_id")
 
             def checkpoint():
@@ -648,8 +634,9 @@ class Planner:
 
             try:
                 checkpoint()
-                result = waypoints.endpoints(cfg, geom, data.get("server"), lambda _: None,
-                                             goals[0], checkpoint=checkpoint)
+                result = planning.compute_grasp(
+                    cfg, geom, data.get("server"), None, goals[0], checkpoint=checkpoint
+                )
                 checkpoint()
                 return result
             except CancelledError:
@@ -667,16 +654,12 @@ class Planner:
                     self.checked = False
                 return {}
             if self.point and path == "/video":
-                import xrkinescope
-
                 self.checked = False
                 self.video_ids = []
                 if data.get("enabled") is True:
                     self.video_ids = xrkinescope.available()
                 return dict(cameras=self.video_ids)
             if self.point and path == "/tip-source":
-                import point_trial
-
                 self.checked = False
                 cfg, snap = point_trial.snapshot(self.ui, data.get("tip_source", "auto"))
                 rig.geometry(snap["bodies"], cfg)
@@ -720,8 +703,6 @@ class Planner:
             if path in ("/check", "/run"):
                 planning_record.require_metadata(job)
             if self.point:
-                import xrkinescope
-
                 if data.get("cameras") != self.video_ids:
                     raise ValueError("Video setting changed. Check equipment again.")
                 if self.video_ids and self.video_ids != xrkinescope.available():

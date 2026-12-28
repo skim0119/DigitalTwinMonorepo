@@ -4,9 +4,11 @@ from time import perf_counter
 import numpy as np
 
 import pathway
+import posture
 import rig
 import rrt
-from path_rollout import HZ, MAPPING, REST
+import twin_compute
+from path_rollout import MAPPING
 
 MAX_POINTS = 6
 FINAL_MM = 5.
@@ -56,7 +58,6 @@ def with_hold(path, speed):
 
 def ideal_posture(cfg, geom, requested):
     """Fit alternative entry links without motor commands or dynamics."""
-    import posture
     rig.check_goal(cfg, requested)
     sign, station, angle = requested
     target = posture.scene(cfg, geom)
@@ -86,7 +87,6 @@ def ideal_posture(cfg, geom, requested):
 
 def tension_seeds(target, ideal, peak):
     """Rotate patterns in circumferential tendon order, before motor mapping."""
-    import posture
     q = np.array(ideal["q"])
     inverse = posture.inverse_load(target, q, ideal["first"])
     x, y, _ = q[10:18].mean(0)
@@ -102,8 +102,6 @@ def tension_seeds(target, ideal, peak):
 
 def optimize_hold(cfg, geom, server, progress, requested, ideal, *, checkpoint=lambda: None):
     """Every trial starts in the same geometric shape with fresh material state."""
-    import posture
-    import twin_compute
     peak = limits(cfg)*posture.NEWTONS_PER_KGF
     target = posture.scene(cfg, geom)
     wanted = np.array(ideal["xyz"])
@@ -163,56 +161,6 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal, *, checkpoint=l
     finalists = list(dict.fromkeys(tuple(row["force_n"]) for row in archive))[:8]
     best = min(evaluate(finalists, True), key=lambda row: row["rank"])
     return dict(best, stages=stages)
-
-
-def endpoints(cfg, geom, server, progress, requested, *, checkpoint=lambda: None):
-    """Solve the supported posture independently of the route from preload."""
-    from pathway_web import Search
-    from policy import NEWTONS_PER_KGF
-
-    rig.check_goal(cfg, requested)
-    winding = int(requested[0])
-    limits(cfg)
-    study = Search(cfg, geom, server, winding, requested, progress)
-    study.knot_cache = True
-    checkpoint()
-    start = perf_counter()
-    study.run("Loading preload posture", [np.array([[*REST, 0.]])])
-    loaded = perf_counter()
-    checkpoint()
-
-    ideal = ideal_posture(cfg, geom, requested)
-    fitted = perf_counter()
-    checkpoint()
-    ref = optimize_hold(cfg, geom, server, study.progress, requested, ideal, checkpoint=checkpoint)
-    solved = perf_counter()
-    measured = [ref["report"][key] for key in ("axial_mm", "angle_deg")]
-    matched = all(x is not None and abs(x-y) <= 5 for x, y in zip(measured, requested[1:]))
-    motor = np.empty(6)
-    motor[list(MAPPING)] = np.asarray(ref["force_n"]) / NEWTONS_PER_KGF
-    goal = dict(motor=motor.tolist(), final=True,
-                grasp_timing=dict(preload_s=loaded-start, geometry_s=fitted-loaded,
-                                  actuation_s=solved-fitted, total_s=solved-start,
-                                  stages=ref.get("stages", [])),
-                xyz=(np.asarray(ref["pose"])[:, :3]*1000).tolist(),
-                held=bool(ref["held"]), matched=bool(matched), measured=measured,
-                ideal=ideal["xyz"], rms=ref["rms"])
-    decode([goal], study)
-    return dict(start=(np.asarray(study.start)[:, :3]*1000).tolist(), goal=goal)
-
-
-def preview(cfg, geom, server, progress, points, final):
-    from pathway_web import Search
-
-    study = Search(cfg, geom, server, 1, None, progress)
-    study.knot_cache = True
-    path, _ = decode(points, study, preview=True)
-    if final:
-        path = with_hold(path, cfg["speed"])
-    trace, = study.run("Previewing linear motor ramps", [path])
-    valid = rrt.reachable(study, path, trace) is not None
-    return dict(xyz=trace["xyz"][-1].round(3).tolist(), clear=valid,
-                turn=float(trace["turn"][-1]), elapsed=len(trace["turn"])/HZ)
 
 
 def projections(nodes):

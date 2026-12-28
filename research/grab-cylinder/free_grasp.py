@@ -1,15 +1,15 @@
 """Goal-free, verified grasp families. No hardware access."""
 import numpy as np
 
+import motion
 import pathway
-from path_rollout import NEWTONS_PER_KGF, RATE
 import rrt
+from path_rollout import NEWTONS_PER_KGF, RATE
 
 
 def signature(cfg, trial):
     """Use actual quantized motor order. Exclude the entire release."""
-    from pathway_web import motor_table
-    table, _ = motor_table(cfg, trial)
+    table, _ = motion.motor_table(cfg, trial)
     end = trial["release"]
     hold = table[end-RATE+1:end+1].mean(axis=0)
     end_approach = trial["profile"]["ticks"][trial["profile"]["release"]-1]

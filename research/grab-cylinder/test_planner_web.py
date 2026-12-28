@@ -1,17 +1,20 @@
 """Exercise the browser contract offline. No network connections or drives."""
 
-from types import SimpleNamespace
 import json
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
 
+import motion
 import planner_web
 import rig
+import trajectory
 import twin_compute
+from policy import MAPPING
 from rig_plan import fixture
 
 
@@ -22,7 +25,7 @@ class PlannerTest(unittest.TestCase):
                       radius=16, length=180, pair=30, tip=8)
         scene = p.dispatch("/custom", dict(values=values))
         request = dict(revision=scene["revision"], planner="pathway", rounds=1, speed=1)
-        with patch("pathway_web.plan") as search:
+        with patch("planning.plan") as search:
             for i in range(11):
                 search.return_value = dict(trials=[dict(index=i)], speed=1)
                 result = p.dispatch("/plan", dict(request, goals=[[-1,i,90]]))
@@ -45,16 +48,6 @@ class PlannerTest(unittest.TestCase):
             p.dispatch("/plan", dict(revision=changed["revision"], recall=key))
         self.assertEqual(len(p.dispatch("/custom", dict(values=values))["recent"]), 10)
 
-    def test_single_winding_receives_every_selected_machine(self):
-        import pathway_web as web
-        cfg = dict(goals=[[-1,0,90]], speed=1)
-        with patch.object(web,"Search") as search:
-            search.return_value.search.return_value = dict(speed=1)
-            web.plan(cfg, {}, ["kole","other",None], Mock())
-        search.assert_called_once()
-        self.assertEqual(search.call_args.args[2], ["kole","other",None])
-        self.assertEqual(search.call_args.args[3], -1)
-
     def test_planner_selection_and_recall(self):
         p = self.planner
         algorithms = p.dispatch("/info", {})["algorithms"]
@@ -66,7 +59,7 @@ class PlannerTest(unittest.TestCase):
             yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
         request = dict(revision=scene["revision"], planner="pathway", rounds=1,
                        speed=1, goals=[[1,0,90]])
-        with patch("pathway_web.Search.search", return_value=dict(speed=1)) as search:
+        with patch("planning.Search.search", return_value=dict(speed=1)) as search:
             default = p.dispatch("/plan", request)
             search.assert_called_once_with("rrt_cem")
             result = p.dispatch("/plan", dict(request, algorithm="rrt_cem"))
@@ -81,47 +74,14 @@ class PlannerTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "planning algorithm"):
                     p.dispatch("/plan", dict(request, algorithm=algorithm))
 
-    def test_pathway_pipeline(self):
-        from pathway_web import Search
-        from path_rollout import controls
-
-        def rollout(label, paths, backward=False, full=False):
-            runs = []
-            for path in paths:
-                kgf, ends = controls(path)
-                ticks = np.arange(1, len(kgf)+1)
-                runs.append(dict(ticks=ticks, ends=np.array(ends),
-                                 turn=np.full(len(ticks), -200.), links=np.full(len(ticks), 4),
-                                 gap=np.full(len(ticks), 2.), sep=np.ones(len(ticks)),
-                                 xyz=np.zeros((len(ticks),20,3)), grasp=np.array([0,90])))
-            return runs
-
-        geom = dict(center_mm=[10,66,-105], axis=[1.,0.,0.])
-        search = Search(dict(speed=1, length_mm=180, cylinder="arm_cyl_16mm"),geom,None,-1,[-1,0,90],Mock())
-        search.start = np.zeros((20, 7))
-        ref = dict(pose=np.zeros((20,7)), q=[], force_n=[0]*6, report=dict(turn=200))
-        reply = dict(choices=[[ref, dict(ref, pose=np.ones((20,7)))]])
-        with patch("twin_compute.compute",return_value=reply) as compute, patch.object(
-            search,"run",side_effect=rollout
-        ), patch.object(search, "release", return_value=dict(
-                path_ok=True, prediction=dict(success=True))) as release:
-            search.search()
-            result = release.call_args.args[0]
-        self.assertEqual(compute.call_args.kwargs["requests"], [[-1,0,90]])
-        self.assertEqual(len(search.targets), 2)
-        self.assertEqual(result[-1,6], 8)
-        np.testing.assert_array_equal(result[-1,:6],result[-2,:6])
-
     def test_pathway_compare_and_absolute_tensions(self):
-        from pathway_web import motor_table
-        from policy import MAPPING
         p = self.planner
         scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
             yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
         request = dict(planner="pathway",revision=scene["revision"],goals=[],speed=1,rounds=1)
         row = dict(speed=1,hold=60,release=120,path_kgf=[
             [0,.2,.3,.4,.5,.6,1], [0,.2,.3,.4,.5,.6,1], [.1]*6+[2]])
-        with patch("pathway_web.Search.search",return_value=row) as solve:
+        with patch("planning.Search.search",return_value=row) as solve:
             result = p.dispatch("/plan", request)
             self.assertEqual(solve.call_count, 2)
             self.assertIsNone(p.job)
@@ -130,11 +90,11 @@ class PlannerTest(unittest.TestCase):
             p.dispatch("/plan",dict(request,goals=[[-1,0,90]]))
             self.assertEqual(solve.call_count, 3)
         cfg = dict(speed=1,target_limit_kgf=2.99,slew_kgf_s=1)
-        table, tr = motor_table(cfg,row)
+        table, tr = motion.motor_table(cfg,row)
         np.testing.assert_allclose(table[60,MAPPING], row["path_kgf"][0][:6])
         self.assertEqual(tr["stop"], len(table))
         with self.assertRaises(ValueError):
-            motor_table(dict(cfg,speed=.5),row)
+            motion.motor_table(dict(cfg,speed=.5),row)
 
     def setUp(self):
         self.cfg, snap = fixture()
@@ -519,7 +479,6 @@ class PlannerTest(unittest.TestCase):
 
     @patch("trajectory.search")
     def test_seed_with_no_solution_does_not_hide_another_hosts_grasp(self, search):
-        import trajectory
 
         def optimize(*args, seed, **kwargs):
             if seed == 19:
