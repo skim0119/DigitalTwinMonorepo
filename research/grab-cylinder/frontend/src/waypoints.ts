@@ -56,7 +56,9 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div id="wpFit" role="status"></div>
     <div id="wpQuality" role="status"></div>
     <button id="wpRetry" disabled>Compute grasp</button>
-    <div id="wpQueue"></div>
+    <div class="row"><b>Planning order</b><small id="wpHint">Start → Simulated</small></div>
+    <div id="wpQueue" aria-label="Intermediate waypoints"></div>
+    <div id="wpOrderStatus" role="status"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
     <div id="wpInputs"></div>
     <div class="wpActions"><button id="wpPreview">Preview shape</button><button id="wpAdd">Add waypoint</button><button id="wpFrame">Use timeline frame</button></div>
@@ -97,15 +99,71 @@ export function waypointEditor(limits:Limits, callbacks:{
   function reset(){
     selected=-1
     capture=null
+    $("wpOrderStatus").textContent=""
     render()
+  }
+  function move(from:number,to:number){
+    if(from===to||!poses[to]||poses[to].final||poses[from]?.final)return
+    const editing=poses[selected]
+    const [point]=poses.splice(from,1)
+    poses.splice(to,0,point)
+    selected=poses.indexOf(editing)
+    // Saved shapes are targets. A draft preview depends on the old prefix.
+    capture=null
+    callbacks.changed()
+    callbacks.display((editing??point).xyz)
+    render()
+    $("wpOrderStatus").textContent="Moved waypoint "+(from+1)+" to position "+(to+1)+"."
+    status("Plan through poses to test this order.")
+    $("wpQueue").querySelectorAll<HTMLButtonElement>(".wpSelect")[to].focus({preventScroll:true})
+  }
+  function draggable(row:HTMLElement,choose:HTMLButtonElement,index:number){
+    choose.onpointerdown=e=>{
+      if(!e.isPrimary||e.button!==0)return
+      const rows=Array.from($("wpQueue").querySelectorAll<HTMLElement>(".wpItem"))
+      if(rows.length<2)return
+      const centers=rows.map(r=>{const b=r.getBoundingClientRect();return b.top+b.height/2})
+      const origin=e.clientY
+      let target=index,dragging=false
+      choose.setPointerCapture(e.pointerId)
+      choose.onpointermove=p=>{
+        if(p.pointerId!==e.pointerId)return
+        const dy=p.clientY-origin
+        if(!dragging&&Math.abs(dy)<5)return
+        dragging=true
+        row.classList.add("moving")
+        row.style.transform="translateY("+dy+"px)"
+        const y=centers[index]+dy
+        target=centers.reduce((best,c,i)=>Math.abs(y-c)<Math.abs(y-centers[best])?i:best,index)
+        rows.forEach((r,i)=>{
+          if(i===index)return
+          const shift=i>index&&i<=target?-1:i<index&&i>=target?1:0
+          r.style.transform="translateY("+(centers[i+shift]-centers[i])+"px)"
+        })
+      }
+      choose.onlostpointercapture=()=>{
+        choose.onpointermove=null
+        rows.forEach(r=>{r.classList.remove("moving");r.style.transform=""})
+      }
+      choose.onpointerup=p=>{
+        if(!dragging||p.pointerId!==e.pointerId)return
+        choose.releasePointerCapture(e.pointerId)
+        const b=$("wpQueue").getBoundingClientRect()
+        if(p.clientX>=b.left&&p.clientX<=b.right)move(index,target)
+      }
+    }
   }
   function render(){
     const queue=$("wpQueue")
     queue.replaceChildren()
+    const count=poses.filter(p=>!p.final).length
+    $("wpHint").textContent=count>1?"Drag to reorder":"Start → Simulated"
+    if(count)queue.append("Start")
     poses.forEach((point,i)=>{
       const row=document.createElement("div")
       if(point.final)return
       const label="Waypoint "+(i+1)
+      row.className="wpItem"
       const choose=button(label,()=>{
         selected=i
         capture=point.xyz
@@ -114,6 +172,19 @@ export function waypointEditor(limits:Limits, callbacks:{
         render()
         status("Adjust the shape or choose New pose.")
       })
+      choose.className="wpSelect"
+      choose.setAttribute("aria-label",label)
+      const bars=document.createElement("span")
+      bars.className="wpBars"
+      bars.setAttribute("aria-hidden","true")
+      point.motor.forEach((force,j)=>{
+        const bar=document.createElement("i")
+        bar.style.background=tendonColors[j]
+        bar.style.height=Math.max(2,22*force/limits.peak)+"px"
+        bars.append(bar)
+      })
+      choose.append(bars)
+      draggable(row,choose,i)
       choose.setAttribute("aria-pressed",String(selected===i))
       const remove=button("×",()=>{
         poses.splice(i,1)
@@ -122,9 +193,20 @@ export function waypointEditor(limits:Limits, callbacks:{
         status("Removed "+label.toLowerCase()+".")
       })
       remove.setAttribute("aria-label","Remove "+label)
-      row.append(choose,remove)
+      row.append(choose)
+      if(count>1){
+        for(const delta of [-1,1]){
+          const arrow=button(delta<0?"↑":"↓",()=>move(i,i+delta))
+          arrow.disabled=i+delta<0||i+delta>=count
+          arrow.title="Move "+label+(delta<0?" up":" down")
+          arrow.setAttribute("aria-label",arrow.title)
+          row.append(arrow)
+        }
+      }
+      row.append(remove)
       queue.append(row)
     })
+    if(count)queue.append("Simulated")
     if(selected>=0)queue.append(button("+ New pose",()=>{reset();status("Next waypoint goes before the grasp.")}))
     $("wpTitle").textContent=selected<0?"Intermediate pose":"Edit waypoint "+(selected+1)
     $("wpAdd").textContent=selected<0?"Add waypoint":"Update waypoint"

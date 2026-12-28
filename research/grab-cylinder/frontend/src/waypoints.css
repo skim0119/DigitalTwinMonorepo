@@ -18,10 +18,19 @@
 #waypointEditor #wpRetry{background:#086458;color:white;font-weight:650;padding:9px}
 #wpQuality:empty{display:none}
 #wpQuality{font-size:.86rem}
-#wpQueue,.wpActions{display:flex;gap:5px;flex-wrap:wrap}
-#wpQueue>div{display:flex}
-#wpQueue>div button:first-child{border-radius:6px 0 0 6px}
-#wpQueue>div button:last-child{border-radius:0 6px 6px 0;border-left:0}
+.wpActions{display:flex;gap:5px;flex-wrap:wrap}
+#wpQueue{display:grid;gap:5px;color:#425d70;font-size:.84rem}
+#wpQueue:empty,#wpOrderStatus:empty{display:none}
+#wpOrderStatus{font-size:.85rem;color:#086458}
+.wpItem{display:flex;gap:4px;background:white;position:relative;transition:transform .12s}
+.wpItem.moving{z-index:2;transition:none;box-shadow:0 4px 12px #132e4333;border-radius:6px}
+.wpSelect{flex:1;display:flex;gap:8px;align-items:center;touch-action:none;user-select:none}
+#wpHint{color:#526778}
+#wpQueue:has(.wpItem + .wpItem) .wpSelect{cursor:grab}
+#wpQueue:has(.wpItem + .wpItem) .wpSelect:before{content:"";width:10px;height:16px;background:radial-gradient(circle,#687b8c 1.3px,transparent 1.5px) 0 0/5px 5px}
+#wpQueue .moving .wpSelect{cursor:grabbing}
+.wpBars{margin-left:auto;display:flex;gap:2px;align-items:end;height:22px}
+.wpBars i{width:4px;border-radius:2px}
 #wpQueue [aria-pressed=true],#wpAdd{color:#075e52;background:#e0f5ef;border-color:#168777}
 #wpStatus,#wpErrors,#wpLegend{font-size:.86rem;line-height:1.4;color:#425d70}
 #wpPlot{width:min(710px,95vw);color:inherit;border:none;border-radius:14px;padding:22px}
