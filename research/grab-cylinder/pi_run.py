@@ -343,6 +343,8 @@ def report_progress(playback):
 
 
 def run_capture(job, mocap, action, folder, mode, progress=None):
+    import planning_record
+    planning_record.require_metadata(job)
     cfg = job["config"]
     report = dict(
         mode=mode,
@@ -504,7 +506,6 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             report["tip_source"] = mocap.frames[-1]["tip_source"]
         report.update(closed_ns=time.monotonic_ns(), mocap_frames=len(mocap.frames))
         if mode == "execute":
-            import planning_record
             try:
                 planning_record.write(folder, job, report["status"], playback.log if playback else [])
             except (OSError, ValueError, TypeError) as exc:

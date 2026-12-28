@@ -14,6 +14,28 @@ from rig import POINT_SLEW, POINT_TARGET, RATE
 
 class PathTest(unittest.TestCase):
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
+    def test_release_checkpoint_preserves_delayed_commands_and_state(self):
+        import pathway_web
+        cfg = dict(speed=1, length_mm=180, cylinder="arm_cyl_16mm")
+        geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
+        study = pathway_web.Search(cfg, geom, None, 1, None, lambda _: None)
+        path = np.array([[.32,.16,.1,.1,.1,.1,.35], [*REST,.35], [*REST,.2]])
+        cold, = study.run("cold", [path], full=True)
+        study.freeze_knot = 1
+        direct, = study.run("freeze", [path], full=True)
+        study.freeze_knot = None
+        np.testing.assert_array_equal(direct["poses"], cold["poses"])
+        study.return_origin = study.held_origin
+        resumed, = study.run("return", [path], full=True)
+        cut = cold["ends"][0]
+        for field in ("poses", "normal", "ticks", "kgf"):
+            np.testing.assert_array_equal(resumed[field], cold[field][cut:])
+        self.assertEqual(study.log[-1]["saved_ticks"], cut)
+        path[0,0] += .01
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            study.run("mismatch", [path])
+
+    @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_resume_different_length_knots_with_motor_delay(self):
         from path_rollout import command_table
         cfg = dict(cylinder="arm_cyl_16mm", length_mm=180)

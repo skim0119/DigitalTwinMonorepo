@@ -72,21 +72,40 @@ class Study:
                     self._origins[backward] = {k: state[k] for k in ("state", "start_pose")}
                     break
             shared["origin"] = self._origins[backward]
+        resume = getattr(self, "return_origin", None)
+        freeze = getattr(self, "freeze_knot", None)
+        if resume:
+            shared.update(origin=resume["origin"], checkpoints=resume["seam"])
+        elif freeze:
+            shared["checkpoints"] = dict(knot=freeze)
         result = twin_compute.compute(
             self.host, "path_rollout", self.ref["cfg"], self.ref["geom"], 1,
             lambda s: print(s, flush=True) if "Loading" in s else None,
             paths=[np.asarray(p).tolist() for p in paths], backward=request, full=full,
             replay=replay, **shared)
-        if not replay and not backward:
+        if not replay and not backward and not resume:
             self._preload = {k: result[k] for k in ("state", "start_pose")}
-        self.state = unpack(result["state"])
-        self.start = result["start_pose"]
+        if not resume:
+            self.state = unpack(result["state"])
+            self.start = result["start_pose"]
         runs = [unpack(trace) for trace in result["traces"]]
+        if freeze:
+            trace, = runs
+            self.held_origin = dict(
+                origin=dict(state=trace.pop("held_state").item(), start_pose=self.start),
+                seam=dict(knot=freeze, ticks=int(trace["ends"][freeze-1]),
+                          digest=trace.pop("held_digest").item()))
         elapsed = perf_counter()-t
         self.log.append(dict(label=label, count=len(paths), worker_s=result["seconds"],
                              device_rows=result.get("device_rows", {}),
                              wall_s=elapsed, device=result["device"],
                              saved_ticks=result["saved_ticks"], total_ticks=result["total_ticks"]))
+        if freeze:
+            self.log[-1].update(approach_hold_s=float(trace["hold_seconds"]),
+                                direct_return_s=float(trace["return_seconds"]))
+        shards = result.get("shards", [])
+        self.log[-1]["shards"] = shards
+        self.log[-1]["overhead_s"] = elapsed-result["seconds"]
         reuse = result["saved_ticks"]/result["total_ticks"]
         print(f"{self.sign:+} {label} {len(paths)} in {elapsed:.1f} s · reused {reuse:.1%}", flush=True)
         return runs

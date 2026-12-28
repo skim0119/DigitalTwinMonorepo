@@ -117,7 +117,10 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal):
         if host is not None:
             twin_compute.check_host(host)
 
+    stages = []
+
     def evaluate(loads, final):
+        started = perf_counter()
         batch = np.unique([posture.quantized(np.clip(f, 0, peak)) for f in loads], axis=0)
         batch = np.minimum(batch, np.floor(peak/posture.STEP)*posture.STEP)
         args = dict(rows=[(ideal["q"], f.tolist()) for f in batch],
@@ -141,6 +144,8 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal):
             held = posture.held(r)
             results.append(dict(force_n=f.tolist(), pose=pose, report=r, held=held,
                                 rms=rms, rank=(not (held and matched), not held, loss)))
+        stages.append(dict(stage="hold_verification" if final else "hold_screen",
+                           count=len(batch), seconds=perf_counter()-started))
         return results
 
     pool = list(tension_seeds(target, ideal, peak))
@@ -154,7 +159,8 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal):
         pool = [elite.mean(0), *rng.normal(elite.mean(0), sigma, (11, 6))]
     progress("Verifying eight-second holds")
     finalists = list(dict.fromkeys(tuple(row["force_n"]) for row in archive))[:8]
-    return min(evaluate(finalists, True), key=lambda row: row["rank"])
+    best = min(evaluate(finalists, True), key=lambda row: row["rank"])
+    return dict(best, stages=stages)
 
 
 def endpoints(cfg, geom, server, progress, requested):
@@ -167,15 +173,22 @@ def endpoints(cfg, geom, server, progress, requested):
     limits(cfg)
     study = Search(cfg, geom, server, winding, requested, progress)
     study.knot_cache = True
+    start = perf_counter()
     study.run("Loading preload posture", [np.array([[*REST, 0.]])])
+    loaded = perf_counter()
 
     ideal = ideal_posture(cfg, geom, requested)
+    fitted = perf_counter()
     ref = optimize_hold(cfg, geom, server, study.progress, requested, ideal)
+    solved = perf_counter()
     measured = [ref["report"][key] for key in ("axial_mm", "angle_deg")]
     matched = all(x is not None and abs(x-y) <= 5 for x, y in zip(measured, requested[1:]))
     motor = np.empty(6)
     motor[list(MAPPING)] = np.asarray(ref["force_n"]) / NEWTONS_PER_KGF
     goal = dict(motor=motor.tolist(), final=True,
+                grasp_timing=dict(preload_s=loaded-start, geometry_s=fitted-loaded,
+                                  actuation_s=solved-fitted, total_s=solved-start,
+                                  stages=ref.get("stages", [])),
                 xyz=(np.asarray(ref["pose"])[:, :3]*1000).tolist(),
                 held=bool(ref["held"]), matched=bool(matched), measured=measured,
                 ideal=ideal["xyz"], rms=ref["rms"])

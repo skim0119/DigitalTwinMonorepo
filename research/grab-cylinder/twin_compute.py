@@ -456,6 +456,8 @@ def distribute_rows(hosts, operation, cfg, geom, progress, options, counts=None)
         for device, count in part["device_rows"].items():
             counts[part["compute"]+"/"+device] += count
     result.update(traces=[t for p in parts for t in p["traces"]],
+                  shards=[dict(host=p["compute"], worker_s=p.get("seconds"),
+                               count=len(p["traces"])) for p in parts],
                   seconds=perf_counter()-start, device="distributed", device_rows=dict(counts))
     for k in ("saved_ticks", "total_ticks"):
         result[k] = sum(p[k] for p in parts)

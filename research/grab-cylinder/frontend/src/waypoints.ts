@@ -368,6 +368,7 @@ export function waypointEditor(limits:Limits, callbacks:{
       const graph:Graph=result.graph
       const end=graph.nodes.length-1
       plot(graph,end,[],result.blocked)
+      showTiming(result.timing)
       ;($("wpPlot") as HTMLDialogElement).showModal()
     },
     show(result,trial){
@@ -382,12 +383,25 @@ export function waypointEditor(limits:Limits, callbacks:{
         status("Saved poses loaded. Select one to adjust it.")
       }
       plot(result?.graph,trial?.waypoint_node,trial?.waypoint_errors_mm)
+      showTiming(result?.timing)
       if(trial?.return_errors_mm?.length){
         $("wpErrors").textContent+=" · Release · "+trial.return_errors_mm.map((e:number,i:number)=>
           "W"+(trial.return_errors_mm.length-i)+" "+e.toFixed(1)+" mm at "+trial.return_times_s[i].toFixed(2)+" s").join(" / ")
       }
     }
   }
+}
+
+function showTiming(t?:{total_s:number,forward_evaluations:number,first_verified_s:number|null,
+    stages:{stage:string,seconds:number}[]}) {
+  const line=$("wpTiming")
+  line.textContent=""
+  if(!t) return
+  const totals=new Map<string,number>()
+  for(const s of t.stages) totals.set(s.stage,(totals.get(s.stage)??0)+s.seconds)
+  line.textContent=[`Planning ${t.total_s.toFixed(1)} s`,`${t.forward_evaluations} approaches`,
+    t.first_verified_s==null?"No verified path":`First verified at ${t.first_verified_s.toFixed(1)} s`,
+    ...Array.from(totals,([key,s])=>key.replace(/_/g," ")+" "+s.toFixed(1)+" s")].join(" · ")
 }
 
 function searchPlot(){
@@ -397,6 +411,7 @@ function searchPlot(){
   section.innerHTML=`
     <div class="row"><b>Waypoint search · PCA</b><button id="wpOpen">Explore search</button></div>
     <p id="wpErrors"></p>
+    <p id="wpTiming"></p>
     <dialog id="wpPlot">
       <div class="row"><h2>Search branches</h2><button id="wpClose">Close</button></div>
       <div class="row"><select id="wpMode" aria-label="PCA projection">

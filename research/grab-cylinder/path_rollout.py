@@ -196,6 +196,9 @@ def checkpointed(arm, commands):
 
 def batch(arm, paths, initial, full, replay=False, checkpoints=True):
     cmds = []
+    seam = checkpoints if isinstance(checkpoints, dict) else {}
+    skip = seam.get("ticks", 0)
+    extra = {}
     for path in paths:
         if initial is not None:
             # Backward unwrapping is a geometric guide, never a deployable path.
@@ -203,10 +206,27 @@ def batch(arm, paths, initial, full, replay=False, checkpoints=True):
             cmds.append((kgf * NEWTONS_PER_KGF, ends))
         else:
             table, ends = (path, [len(path)*SUB]) if replay else command_table(path)
-            cmds.append((motor_forces(table), ends))
+            # Expand delayed commands before slicing. Check both the motor
+            # history and the boundary before reusing a held material state.
+            if skip and (skip != ends[seam["knot"]-1] or
+                         sha256(table[:skip//SUB].tobytes()).hexdigest() != seam["digest"]):
+                raise ValueError("Release prefix differs from the held checkpoint")
+            cmds.append((motor_forces(table)[skip:], ends))
     commands = [f for f, _ in cmds]
-    saved = 0
-    if checkpoints and initial is None and not replay:
+    saved = skip*len(commands)
+    if seam and not skip:
+        (forces, ends), = cmds
+        boundary = int(ends[seam["knot"]-1])
+        start = perf_counter()
+        before = arm.advance(forces[:boundary])
+        extra.update(hold_seconds=perf_counter()-start,
+                     held_state=pack(**{f"field{i}": x for i, x in enumerate(arm.state)}),
+                     held_digest=sha256(table[:boundary//SUB].tobytes()).hexdigest())
+        start = perf_counter()
+        after = arm.advance(forces[boundary:])
+        extra["return_seconds"] = perf_counter()-start
+        runs = [tuple(np.concatenate(pair) for pair in zip(before, after, strict=True))]
+    elif checkpoints and not skip and initial is None and not replay:
         if checkpoints == "knots":
             runs, saved = knot_runs(arm, cmds)
         else:
@@ -218,8 +238,9 @@ def batch(arm, paths, initial, full, replay=False, checkpoints=True):
         hits = arm.surface(p)
         sim = observe(arm.target, p, n, hits)
         step = 1 if full else HZ // 10
-        ids = np.unique(np.r_[np.arange(step-1, len(p), step), np.array(ends)-1])
-        fields = dict(ticks=ids+1, ends=ends, xyz=p[ids, :, :3]*1000,
+        boundaries = np.asarray(ends)-skip
+        ids = np.unique(np.r_[np.arange(step-1, len(p), step), boundaries[boundaries>0]-1])
+        fields = dict(ticks=ids+1+skip, ends=ends, xyz=p[ids, :, :3]*1000, **extra,
                       turn=sim["turn_deg"], links=sim["active"].sum(1).astype("u1"),
                       gap=sim["gap_mm"].min(1), sep=sim["separation_mm"])
         if len(p) >= HZ:
@@ -229,7 +250,7 @@ def batch(arm, paths, initial, full, replay=False, checkpoints=True):
         if full:
             fields.update(poses=p, normal=n, kgf=f/NEWTONS_PER_KGF, active=sim["active"])
         output.append(pack(**fields))
-    return output, saved, sum(map(len, commands))
+    return output, saved, sum(map(len, commands))+skip*len(commands)
 
 
 def _batch_rows(paths, arm, initial, full, checkpoints):

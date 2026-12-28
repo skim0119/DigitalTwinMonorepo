@@ -64,6 +64,12 @@ class ContinuousTest(unittest.TestCase):
             self.assertLessEqual(np.abs(np.diff(table, axis=0)).max()*RATE, .65+1e-7)
 
     def test_full_population_and_replay(self):
+        self.exercise(True)
+
+    def test_direct_verification(self):
+        self.exercise(False)
+
+    def exercise(self, fallback):
         hosts = ["kole", "gulam"]
         cfg = dict(speed=1., length_mm=180, cylinder="arm_cyl_r20", simulation_fit="vfp",
                    goals=[[-1, 14, 101]])
@@ -77,11 +83,14 @@ class ContinuousTest(unittest.TestCase):
             self.assertFalse(backward)
             study.start = np.zeros((20, 7))
             if label.startswith("Reverse"):
+                self.assertIs(study.return_origin, study.held_origin)
                 returns.append(paths)
             elif not full:
                 batches.append(paths)
             else:
                 full_paths.extend(paths)
+                if getattr(study, "freeze_knot", None):
+                    study.held_origin = object()
             traces = []
             for path in paths:
                 table, ends = command_table(path)
@@ -95,7 +104,7 @@ class ContinuousTest(unittest.TestCase):
                     after = ticks > held
                     xyz[after, :, 0] = np.maximum(0., 30.-(ticks[after, None]-held)/4.)
                 traces.append(dict(ticks=ticks, ends=ends, xyz=xyz, kgf=table,
-                    grasp=np.array([14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
+                    grasp=np.array([50. if fallback and not full else 14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
                     turn=np.full(n, -200.), links=np.full(n, 4),
                     poses=None, normal=None))
             return traces
@@ -105,7 +114,7 @@ class ContinuousTest(unittest.TestCase):
 
         def outcome(*args):
             return dict(wrapped=True, matched=True, admissible=True, approach_gap_mm=5.,
-                        rest=dict(ready=True), success=True)
+                        rest=dict(ready=not fallback or len(full_paths)>1), success=True)
 
         with patch.object(web.Search, "run", run), patch.object(web, "Arm", return_value=Mock(fit="vfp")), \
                 patch.object(web, "observe_trace", observe), patch.object(web, "outcome", outcome), \
@@ -113,19 +122,20 @@ class ContinuousTest(unittest.TestCase):
                 patch.object(web.preview, "frames", return_value=[]), \
                 patch("twin_compute.compute", side_effect=AssertionError("Unexpected host call")):
             result = web.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
-        self.assertEqual(len(batches), cem.GENERATIONS)
-        for a in batches:
+        self.assertEqual(len(batches), 1+cem.GENERATIONS if fallback else 1)
+        self.assertEqual(len(batches[0]), 8)
+        for a in batches[1:]:
             self.assertEqual(len(a), cem.POPULATION)
             np.testing.assert_allclose([p[-1,6] for p in a], cem.SCREEN_HOLD)
         demo = batches[0][-cem.GUIDED_BATCH]
         expected = np.array([[load]*6+[0.] for load in (.2,.9,1.5)])
         np.testing.assert_array_equal(command_table(demo[:-1])[0], command_table(expected)[0])
-        for i in (0,1,2):
+        for i in range(3 if fallback else 0):
             self.assertGreater(np.std([p[i,0] for p in batches[1][-cem.GUIDED_BATCH:]]), 0)
-        self.assertEqual(len(returns), cem.RETURN_ROUNDS)
-        self.assertEqual(len(full_paths), 2)
+        self.assertEqual(len(returns), cem.RETURN_ROUNDS if fallback else 0)
+        self.assertEqual(len(full_paths), 2 if fallback else 1)
         boundary = np.flatnonzero(full_paths[0][:,6]==8)[0]+1
-        flipped = returns[0][-1]
+        flipped = full_paths[0]
         np.testing.assert_array_equal(flipped[boundary:-2,:6], flipped[boundary-3::-1,:6])
         self.assertEqual(full_paths[0][boundary-1, 6], 8.)
         for batch in returns:
@@ -146,14 +156,29 @@ class ContinuousTest(unittest.TestCase):
         job = dict(trials=[{}])
         planning_record.attach(job, search, 0)
         saved = job["trials"][0]["planning"]["search"]
-        self.assertEqual(len(saved["search_history"]), cem.POPULATION*cem.GENERATIONS)
+        self.assertEqual(len(saved["search_history"]), sum(map(len, batches)))
+        self.assertEqual(saved["timing"]["stopped_early"], not fallback)
+        self.assertIsNotNone(saved["timing"]["first_verified_s"])
         self.assertEqual(len(saved["candidates"][0]["release_search"]["history"]),
-                         cem.RETURN_ROUNDS*cem.RETURN_BATCH+1)
+                         len(returns)*cem.RETURN_BATCH+1)
         self.assertEqual(saved["waypoints"], shapes)
         self.assertEqual(saved["candidates"][0]["path_kgf"], trial["path_kgf"])
         self.assertNotIn("frames", saved["candidates"][0])
         shapes.clear()
         self.assertEqual(len(saved["waypoints"]), 3)
         json.dumps(job, allow_nan=False)
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        job.update(session="test")
+        job["trials"][0]["source"] = dict(plan_id="test")
+        planning_record.require_metadata(job)
+        with TemporaryDirectory() as folder:
+            planning_record.write(Path(folder), job, "complete", [dict(target_kgf=[.1]*6)])
+            record = json.loads((Path(folder)/"planning.json").read_text())
+            self.assertEqual(record["trials"][0]["planning"]["search"]["timing"], result["timing"])
+            self.assertEqual(record["commands"][0]["target_kgf"], [.1]*6)
+        del job["trials"][0]["planning"]
+        with self.assertRaisesRegex(ValueError, "Missing planning snapshot"):
+            planning_record.require_metadata(job)
         self.assertEqual(result["graph"]["nodes"][trial["waypoint_node"]]["status"], "Verified")
         json.dumps(result, allow_nan=False)

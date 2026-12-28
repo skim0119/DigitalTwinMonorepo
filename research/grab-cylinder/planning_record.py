@@ -3,6 +3,25 @@ from copy import deepcopy
 import json
 import subprocess
 from pathlib import Path
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Settings:
+    cfg: dict
+    server: object
+    search: dict
+
+    def __iter__(self):
+        yield self.cfg
+        yield self.server
+
+
+def require_metadata(job):
+    for trial in job.get("trials", []):
+        source = trial.get("source") or {}
+        if source.get("plan_id") and not (trial.get("planning") or {}).get("search"):
+            raise ValueError("Missing planning snapshot. Restart the planner, replan and deploy again.")
 
 
 def revision():
@@ -18,7 +37,7 @@ def snapshot(result, cfg, geom, server):
     """Keep the search graph and evaluated profiles without duplicating animations."""
     search = {k: result[k] for k in (
         "plan_id", "algorithm", "speed", "elapsed_s", "free_winding", "waypoints",
-        "graph", "search_settings", "search_history") if k in result}
+        "graph", "search_settings", "search_history", "timing") if k in result}
     search.update(revision=revision(), server=server, geometry=geom,
                   inputs={k: cfg[k] for k in (
                       "cylinder", "length_mm", "goals", "simulation_fit", "rest_bends",

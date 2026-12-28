@@ -69,10 +69,13 @@ intermediate shapes. Changing the cylinder clears them.
   timings. Scoring uses the resulting shapes. The search finds
   the lowest total shape error over strictly ordered passage times before
   the hold. It also scores duration, smoothness and early contact. There is
-  no required pause or exact intermediate match. Each of five rounds
+  no required pause or exact intermediate match. With waypoints the planner
+  first checks eight ramps including the demonstration. It stops after a
+  verified replay within 10 mm RMS of every forward intermediate shape.
+  Each of up to five additional rounds
   distributes 24 trajectories across the selected twins from a shared
   preload. Six spline elites and three ramp elites update their respective
-  distributions. The closest clear approach gets a finalist slot.
+  distributions. The search reserves one replay for the final shortlist.
   Screening uses a 1.5 s
   hold. Up to three finalists get an eight-second hold and release replay.
 - [Guided waypoints · beam search](waypoints.py) keeps two competing histories
@@ -82,11 +85,13 @@ Both use the dynamic material model with contact enabled. The full replay
 checks the signed wrap, stability, route, release and final shape within
 5 mm RMS. A missed grasp remains labeled as an attempt.
 
-Both guided planners keep the approach and hold fixed. Release CEM starts
-from the optimized approach in reverse and adjusts the six tensions and
-timing to pass near the intermediate shapes in reverse order. Three rounds
-of 12 trajectories and one direct reversal prioritize a clear, settled release. The best two get
-full replay checks. The panel reports the return times and shape errors.
+Both guided planners first check a direct reversal with waypoints. If the
+grasp passes but unloading fails, release CEM resumes from the held state
+for up to three rounds of 12 returns. It favors passing near the intermediate
+shapes in reverse order. Up to two alternatives get full replays from preload.
+Guided CEM saves stage times, first feasible and verified times, worker batches
+and evaluation counts under `trials[].planning.search.timing` in `planning.json`.
+Grasp computation is timed separately from trajectory planning.
 Without intermediate shapes, all six tendons ramp directly to preload.
 Every planned return ends at 0.10 kgf per tendon with time to settle.
 

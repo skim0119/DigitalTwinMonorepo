@@ -23,6 +23,15 @@ RETURN_BATCH = 12
 GUIDED_BATCH = 8
 APPROACH_SEED = 42
 RETURN_SEED = 71
+VIA_MM = 10.
+
+
+def stage(study, label, count, function, *args, **kwargs):
+    start = perf_counter()
+    result = function(*args, **kwargs)
+    if hasattr(study, "timing"):
+        study.timing["stages"].append(dict(stage=label, count=count, seconds=perf_counter()-start))
+    return result
 
 
 def passages(xyz, targets):
@@ -142,7 +151,6 @@ def guided_paths(rows, elite, peak, slew, rng):
         # First try the exact preview prefix, varying only the closing pull.
         for path, offset in zip(population[1:6], (1, -1, 2, -2, 3), strict=True):
             path[-1, :6] = np.roll(rows[-1, :6], offset)
-        population[6:, :, :6] += rng.normal(0, .2, population[6:, :, :6].shape)
     for path in population:
         steps = np.clip(np.rint(path[:, :6]/STEP), 0, np.floor(peak/STEP))
         delta = np.diff(np.vstack((np.rint(REST/STEP), steps)), axis=0)
@@ -154,6 +162,36 @@ def guided_paths(rows, elite, peak, slew, rng):
 
 def reverse_release(study, prefix):
     """Optimize the return from the held state, keeping the entire approach fixed."""
+    from pathway_web import return_rank
+
+    # Full verification first. Splitting the replay at the exact held state
+    # also gives the recovery search a shared checkpoint if unloading fails.
+    boundary = len(prefix)
+    loads = np.vstack((prefix[-3::-1, :6], REST))
+    tail = np.column_stack((loads, prefix[-2::-1, 6]))
+    direct = np.vstack((prefix, tail, [*REST, 3.]))
+    study.freeze_knot = boundary
+    study.held_origin = None
+    try:
+        first = stage(study, "direct_verification", 1, study.evaluate,
+                      [study.timed(direct)], release_knot=boundary)
+    finally:
+        study.freeze_knot = None
+    report = first["prediction"]
+    history = [dict(round=0, direct=True, suffix_kgf=direct[boundary:].tolist(),
+                    path_ok=first["path_ok"], note=first["path_note"],
+                    return_errors_mm=first["return_errors_mm"], return_times_s=first["return_times_s"])]
+    def finish(trial):
+        trial["release_search"] = dict(seed=RETURN_SEED, rounds=history[-1]["round"],
+                                       batch=RETURN_BATCH, history=history)
+        return trial
+
+    # A suffix cannot repair a missed grasp. A successful direct release
+    # needs no refinement even when the reverse pose errors are large.
+    if (first["path_ok"] or not report["wrapped"] or not report["matched"]
+            or report["hold_drift_mm"] > 2 or first["terminal_rms_mm"] > waypoints.FINAL_MM
+            or report["approach_gap_mm"] <= 3):
+        return finish(first)
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
     slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
     # Parameterize in approach order so that reversing the ramps locks both
@@ -162,13 +200,13 @@ def reverse_release(study, prefix):
     seed = PchipInterpolator(np.linspace(0, 1, len(knots)), knots)(
         np.linspace(0, 1, KNOTS+1)[1:])
     rng = np.random.default_rng(RETURN_SEED)
-    history = []
     center = np.r_[seed.ravel(), 4., .4]
     pop = rng.normal(center, np.r_[np.full(6*KNOTS, .32), .8, .08],
                      (RETURN_BATCH, len(center)))
     pop[0] = center
     archive = {}
-    reverse = None
+    verified = [first]
+    checked = set()
     for generation in range(RETURN_ROUNDS):
         pop[:, :-2] = np.clip(pop[:, :-2], 0, peak)
         pop[:, -8:-2] = prefix[-1, :6]
@@ -180,18 +218,17 @@ def reverse_release(study, prefix):
             loads = np.vstack((ramps[-2::-1, :6], REST))
             tail = np.column_stack((loads, ramps[::-1, 6]))
             paths.append(np.vstack((prefix, tail, [*REST, 3.])))
-        if generation == 0:
-            # Include the exact reversed ramps even when the spline would
-            # round a corner. Simulate forward from the actual held state.
-            loads = np.vstack((prefix[-3::-1, :6], REST))
-            tail = np.column_stack((loads, prefix[-2::-1, 6]))
-            paths.append(np.vstack((prefix, tail, [*REST, 3.])))
-        traces = study.run(f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths)
+        study.return_origin = study.held_origin
+        try:
+            traces = stage(study, "release_cem", len(paths), study.run,
+                           f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths)
+        finally:
+            study.return_origin = None
         for i, (path, trace) in enumerate(zip(paths, traces, strict=True)):
             passes = return_passes(trace, study.waypoint_targets, len(prefix))
             gap = trace["gap"][-HZ//2:].min()
             xyz = trace["xyz"]
-            drift = np.linalg.norm(xyz[trace["ticks"] > len(trace["gap"])-HZ//4]-xyz[-1],
+            drift = np.linalg.norm(xyz[trace["ticks"] > trace["ends"][-1]-HZ//4]-xyz[-1],
                                    axis=-1).max()
             clear = rrt.reachable(study, path, trace) is not None
             free = gap > 5 and not trace["links"][-HZ//2:].any() and drift <= 4
@@ -199,22 +236,30 @@ def reverse_release(study, prefix):
             cost = (shape_cost(passes["return_errors_mm"]) + .4*duration +
                     4*max(0., 5-gap) + 5*max(0., drift-4))
             rank = (not clear, not free, cost)
-            history.append(dict(round=generation+1, direct=i == len(pop),
+            history.append(dict(round=generation+1, direct=False,
                                 suffix_kgf=path[len(prefix):].tolist(),
                                 rank=[bool(rank[0]), bool(rank[1]), float(cost)], **passes))
-            if i == len(pop):
-                reverse = (rank, None, path)
-            else:
-                archive[path.tobytes()] = (rank, pop[i].copy(), path)
+            archive[path.tobytes()] = (rank, pop[i].copy(), path)
         ranked = sorted(archive.values(), key=lambda item: item[0])
+        # Never count a suffix screen as verification. Always replay from preload.
+        for rank, _, candidate in ranked:
+            key = candidate.tobytes()
+            if key in checked or len(checked)>=2:
+                continue
+            if any(rank[:2]) and generation+1 < RETURN_ROUNDS:
+                break
+            checked.add(key)
+            trial = stage(study, "release_verification", 1, study.evaluate,
+                          [study.timed(candidate)], release_knot=boundary)
+            verified.append(trial)
+            if trial["path_ok"]:
+                return finish(trial)
+            if generation+1 < RETURN_ROUNDS:
+                break
+        if len(checked)>=2:
+            break
         pop = resample(np.stack([v for _, v, _ in ranked[:4]]), rng, RETURN_BATCH)
-    # Recheck the best two from preload with full contact and clearance checks.
-    if reverse[2].tobytes() not in archive:
-        ranked = sorted([reverse, *ranked], key=lambda item: item[0])
-    trial = study.evaluate([study.timed(p) for _, _, p in ranked[:2]], release_knot=len(prefix))
-    trial["release_search"] = dict(seed=RETURN_SEED, rounds=RETURN_ROUNDS,
-                                   batch=RETURN_BATCH, history=history)
-    return trial
+    return finish(min(verified, key=return_rank))
 
 
 @dataclass
@@ -264,6 +309,7 @@ def search(study, points):
     from pathway_web import motor_table
 
     start = perf_counter()
+    study.timing = timing = dict(stages=[], first_feasible_s=None, first_verified_s=None)
     rows, targets = waypoints.decode(points, study)
     study.waypoint_targets = targets
     study.targets = [targets[-1]]
@@ -274,20 +320,49 @@ def search(study, points):
     population = initial(study, rows[-1, :6], rng)
     local_elite = []
     nodes, archive, history = [], {}, []
-    for generation in range(1, GENERATIONS+1):
+    trials, tried = [], set()
+
+    def verify(c):
+        tried.add(c.path.tobytes())
+        prefix = waypoints.with_hold(c.path, study.cfg["speed"])
+        if len(rows)>1:
+            trial = study.release(prefix)
+        else:
+            trial = stage(study, "direct_verification", 1, study.release, prefix)
+        table, _ = motor_table(study.cfg, trial)
+        status = "Verified" if trial["path_ok"] else "Attempt"
+        trial["waypoint_node"] = append_route(nodes, table, trial, status, None)
+        trial["screen_node"] = c.end
+        trials.append(trial)
+        if trial["path_ok"] and timing["first_verified_s"] is None:
+            timing["first_verified_s"] = perf_counter()-start
+        return trial["path_ok"] and max(trial["waypoint_errors_mm"][:-1], default=0.) <= VIA_MM
+
+    done = False
+    for generation in range(0 if len(rows)>1 else 1, GENERATIONS+1):
         population[:, :-2] = np.clip(population[:, :-2], 0, peak)
         population[:, -2] = np.clip(population[:, -2], 2., 12.)
         population[:, -1] = np.clip(population[:, -1], .18, .7)
-        paths = [approach(v, peak, slew) for v in population]
-        if len(rows)>1:
+        if generation == 0:
+            paths = guided_paths(rows, [], peak, slew, rng)
+            # Keep the demonstration and five closures. Also try a slower
+            # approach and a slower closing ramp before broad exploration.
+            for path, section in zip(paths[-2:], (slice(None,-1), -1), strict=True):
+                path[:] = paths[0]
+                path[section,6] = np.minimum(30*study.cfg["speed"], 1.3*path[section,6])
+        else:
+            paths = [approach(v, peak, slew) for v in population]
+        if generation and len(rows)>1:
             paths[-GUIDED_BATCH:] = guided_paths(rows, local_elite, peak, slew, rng)
         short = [np.vstack((p, [*p[-1, :6], SCREEN_HOLD*study.cfg["speed"]])) for p in paths]
-        traces = study.run(f"Trajectory CEM · {generation} of {GENERATIONS}", short)
+        label = f"Trajectory CEM · {generation} of {GENERATIONS}" if generation else "Checking demonstrated route"
+        traces = stage(study, "forward_cem" if generation else "demonstration",
+                       len(short), study.run, label, short)
         if not nodes:
             nodes.append(dict(parent=None, stage=0, motor=REST.tolist(), status="Preload",
                               xyz=(np.asarray(study.start)[:, :3]*1000).tolist(), error=0.))
         batch = []
-        for v, p, screened, trace in zip(population, paths, short, traces, strict=True):
+        for v, p, screened, trace in zip(population[:len(paths)], paths, short, traces, strict=True):
             matches = match(trace, targets, -1, len(trace["turn"]))
             rank = score(study, p, trace, matches)
             table, _ = command_table(study.timed(screened))
@@ -306,36 +381,46 @@ def search(study, points):
             if not c.rank[0]:
                 for node in nodes[c.end-len(targets)+1:c.end+1]:
                     node["status"] = "Retained"
-        population = resample(np.stack([c.vector for c in elite]), rng)
+        if elite:
+            population = resample(np.stack([c.vector for c in elite]), rng)
+        feasible = [c for c in batch if not any(c.rank[:2]) and
+                    max((n["error"] for n in nodes[c.end-len(targets)+1:c.end]), default=0.) <= VIA_MM
+                    and c.path.tobytes() not in tried]
+        if feasible and timing["first_feasible_s"] is None:
+            timing["first_feasible_s"] = perf_counter()-start
+        if feasible and len(tried)<FINALISTS-1:
+            done = verify(min(feasible, key=lambda c:c.rank))
+            if done:
+                break
 
-    trials = []
     clear = sorted((c for c in archive.values() if not c.rank[0]), key=lambda c:c.rank)
-    finalists = clear[:FINALISTS]
-    if len(rows)>1 and clear:
+    remaining = [c for c in clear if c.path.tobytes() not in tried]
+    finalists = remaining[:FINALISTS-len(trials)]
+    if len(rows)>1 and finalists and len(finalists)>1:
         closest = min(clear, key=lambda c:(c.via, c.rank))
-        if all(c is not closest for c in finalists):
+        if closest.path.tobytes() not in tried and all(c is not closest for c in finalists):
             finalists[-1] = closest
     for c in finalists:
-        # Forward replay from preload, including the long hold and release.
-        trial = study.release(waypoints.with_hold(c.path, study.cfg["speed"]))
-        table, _ = motor_table(study.cfg, trial)
-        status = "Verified" if trial["path_ok"] else "Attempt"
-        trial["waypoint_node"] = append_route(nodes, table, trial, status, None)
-        trials.append(trial)
-        errors = trial["waypoint_errors_mm"] + trial.get("return_errors_mm", [])
-        if trial["path_ok"] and max(errors) <= waypoints.FINAL_MM:
+        if done or verify(c):
             break
     trials.sort(key=lambda t: (not t["path_ok"], shape_cost(t["waypoint_errors_mm"])
                                + .5*shape_cost(t.get("return_errors_mm", []))))
-    result = dict(trials=trials, algorithm="guided_cem", speed=study.cfg["speed"],
+    views = stage(study, "pca", len(nodes), waypoints.projections, nodes)
+    elapsed = perf_counter()-start
+    timing.update(total_s=elapsed, grasp=points[-1].get("grasp_timing"),
+                  batches=study.log, forward_evaluations=len(history),
+                  other_s=elapsed-sum(s["seconds"] for s in timing["stages"]),
+                  stopped_early=generation<GENERATIONS, completed_rounds=generation,
+                  previous_forward_budget=POPULATION*GENERATIONS)
+    result = dict(trials=trials, algorithm="guided_cem", speed=study.cfg["speed"], timing=timing,
                   search_history=history,
                   search_settings=dict(seed=APPROACH_SEED, rounds=GENERATIONS,
                                        population=POPULATION, elites=ELITES, knots=KNOTS,
                                        subdivisions=SUBDIVISIONS, screen_hold_s=SCREEN_HOLD,
                                        guided_batch=GUIDED_BATCH if len(rows)>1 else 0,
-                                       finalists=FINALISTS, final_rms_mm=waypoints.FINAL_MM),
-                  waypoints=points, elapsed_s=perf_counter()-start,
-                  graph=dict(nodes=nodes, views=waypoints.projections(nodes), continuous=True))
+                                       early_waypoint_mm=VIA_MM, finalists=FINALISTS, final_rms_mm=waypoints.FINAL_MM),
+                  waypoints=points, elapsed_s=elapsed,
+                  graph=dict(nodes=nodes, views=views, continuous=True))
     if not trials:
         result["blocked"] = len(targets)
     return result
