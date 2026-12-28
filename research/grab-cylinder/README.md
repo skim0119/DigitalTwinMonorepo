@@ -40,12 +40,17 @@ intermediate shapes. Changing the cylinder clears them.
 - [Guided trajectory CEM](guided_cem.py) optimizes one continuous approach
   from preload through closure. Five six-tendon spline knots, duration and
   closure fraction are free. The simulated grasp seeds the final pull.
-  Intermediate commands only define shapes in the editor. The search finds
+  With intermediate poses, eight of the 24 candidates use a separate
+  distribution initialized from the preview ramps. One reproduces the
+  entered sequence, and others vary closure and then all six loads and
+  timings. Scoring uses the resulting shapes. The search finds
   the lowest total shape error over strictly ordered passage times before
   the hold. It also scores duration, smoothness and early contact. There is
   no required pause or exact intermediate match. Each of five rounds
   distributes 24 trajectories across the selected twins from a shared
-  preload. The six elites update the distribution. Screening uses a 1.5 s
+  preload. Six spline elites and three ramp elites update their respective
+  distributions. The closest clear approach gets a finalist slot.
+  Screening uses a 1.5 s
   hold. Up to three finalists get an eight-second hold and release replay.
 - [Guided waypoints · beam search](waypoints.py) keeps two competing histories
   per stage and tests each entered pull at two timings and nearby loads.
@@ -57,7 +62,7 @@ checks the signed wrap, stability, route, release and final shape within
 Both guided planners keep the approach and hold fixed. Release CEM starts
 from the optimized approach in reverse and adjusts the six tensions and
 timing to pass near the intermediate shapes in reverse order. Three rounds
-of 12 trajectories prioritize a clear, settled release. The best two get
+of 12 trajectories and one direct reversal prioritize a clear, settled release. The best two get
 full replay checks. The panel reports the return times and shape errors.
 Without intermediate shapes, all six tendons ramp directly to preload.
 Every planned return ends at 0.10 kgf per tendon with time to settle.

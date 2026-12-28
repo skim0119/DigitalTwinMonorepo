@@ -20,6 +20,7 @@ FINALISTS = 3
 SCREEN_HOLD = 1.5
 RETURN_ROUNDS = 3
 RETURN_BATCH = 12
+GUIDED_BATCH = 8
 
 
 def passages(xyz, targets):
@@ -122,6 +123,33 @@ def return_passes(trace, targets, boundary):
                 return_errors_mm=errors.tolist())
 
 
+def shape_cost(errors):
+    """Keep one badly missed pose from disappearing in the average."""
+    return float(np.mean(errors) + max(errors)) if len(errors) else 0.
+
+
+def guided_paths(rows, elite, peak, slew, rng):
+    """Search a second family of continuous ramps around the editor demonstration."""
+    if elite:
+        mean = np.mean(elite, axis=0)
+        sigma = np.maximum(np.std(elite, axis=0), [.08]*6+[.12])
+        population = rng.normal(mean, sigma, (GUIDED_BATCH, *rows.shape))
+        population[0] = elite[0]
+    else:
+        population = np.tile(rows, (GUIDED_BATCH, 1, 1))
+        # First try the exact preview prefix, varying only the closing pull.
+        for path, offset in zip(population[1:6], (1, -1, 2, -2, 3), strict=True):
+            path[-1, :6] = np.roll(rows[-1, :6], offset)
+        population[6:, :, :6] += rng.normal(0, .2, population[6:, :, :6].shape)
+    for path in population:
+        steps = np.clip(np.rint(path[:, :6]/STEP), 0, np.floor(peak/STEP))
+        delta = np.diff(np.vstack((np.rint(REST/STEP), steps)), axis=0)
+        minimum = np.ceil(abs(delta).max(axis=1)/int(slew/RATE/STEP))/RATE
+        path[:, :6] = steps*STEP
+        path[:, 6] = np.maximum(minimum, np.clip(path[:, 6], 0, 3))
+    return list(population)
+
+
 def reverse_release(study, prefix):
     """Optimize the return from the held state, keeping the entire approach fixed."""
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
@@ -137,6 +165,7 @@ def reverse_release(study, prefix):
                      (RETURN_BATCH, len(center)))
     pop[0] = center
     archive = {}
+    reverse = None
     for generation in range(RETURN_ROUNDS):
         pop[:, :-2] = np.clip(pop[:, :-2], 0, peak)
         pop[:, -8:-2] = prefix[-1, :6]
@@ -148,8 +177,14 @@ def reverse_release(study, prefix):
             loads = np.vstack((ramps[-2::-1, :6], REST))
             tail = np.column_stack((loads, ramps[::-1, 6]))
             paths.append(np.vstack((prefix, tail, [*REST, 3.])))
+        if generation == 0:
+            # Include the exact reversed ramps even when the spline would
+            # round a corner. Simulate forward from the actual held state.
+            loads = np.vstack((prefix[-3::-1, :6], REST))
+            tail = np.column_stack((loads, prefix[-2::-1, 6]))
+            paths.append(np.vstack((prefix, tail, [*REST, 3.])))
         traces = study.run(f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths)
-        for vector, path, trace in zip(pop, paths, traces, strict=True):
+        for i, (path, trace) in enumerate(zip(paths, traces, strict=True)):
             passes = return_passes(trace, study.waypoint_targets, len(prefix))
             gap = trace["gap"][-HZ//2:].min()
             xyz = trace["xyz"]
@@ -158,12 +193,18 @@ def reverse_release(study, prefix):
             clear = rrt.reachable(study, path, trace) is not None
             free = gap > 5 and not trace["links"][-HZ//2:].any() and drift <= 4
             duration = (trace["ends"][-1]-trace["ends"][len(prefix)-1])/HZ
-            cost = (np.mean(passes["return_errors_mm"]) + .4*duration +
+            cost = (shape_cost(passes["return_errors_mm"]) + .4*duration +
                     4*max(0., 5-gap) + 5*max(0., drift-4))
-            archive[path.tobytes()] = ((not clear, not free, cost), vector.copy(), path)
+            rank = (not clear, not free, cost)
+            if i == len(pop):
+                reverse = (rank, None, path)
+            else:
+                archive[path.tobytes()] = (rank, pop[i].copy(), path)
         ranked = sorted(archive.values(), key=lambda item: item[0])
         pop = resample(np.stack([v for _, v, _ in ranked[:4]]), rng, RETURN_BATCH)
     # Recheck the best two from preload with full contact and clearance checks.
+    if reverse[2].tobytes() not in archive:
+        ranked = sorted([reverse, *ranked], key=lambda item: item[0])
     return study.evaluate([study.timed(p) for _, _, p in ranked[:2]], release_knot=len(prefix))
 
 
@@ -173,6 +214,7 @@ class Candidate:
     path: np.ndarray
     rank: tuple
     end: int
+    via: float
 
 
 def score(study, path, trace, matches):
@@ -181,14 +223,14 @@ def score(study, path, trace, matches):
     clear = rrt.reachable(study, path, trace) is not None
     valid = study.accepts(report, trace) and report["rms_mm"] <= waypoints.FINAL_MM
     errors = matches["waypoint_errors_mm"]
-    via = np.mean(errors[:-1]) if len(errors) > 1 else 0.
-    # The first three spline intervals are the nominal free-space approach.
-    closing = int(trace["ends"][3*SUBDIVISIONS-1])
+    via = shape_cost(errors[:-1])
+    closing = int(trace["ends"][3*SUBDIVISIONS-1 if len(path)==KNOTS*SUBDIVISIONS else -3])
     early = np.count_nonzero(trace["links"][:closing])/HZ
     clearance = max(0., 3.-float(trace["gap"][:round(.9*HZ)].min()))
-    slope = np.diff(np.vstack((REST, path[:, :6])), axis=0)/path[:, 6, None]
+    durations = np.diff(np.r_[SUB, trace["ends"][:-1]])/HZ
+    slope = np.diff(np.vstack((REST, path[:, :6])), axis=0)/durations[:, None]
     roughness = np.mean(np.square(np.diff(slope, axis=0)))
-    loss = (via + 2*report["rms_mm"] + .6*study.goal_cost(trace)
+    loss = (2*via + 2*report["rms_mm"] + .6*study.goal_cost(trace)
             + .25*max(0., 185-report["turn"]) + 6*max(0, 3-report["links"])
             + 3*report["drift_mm"] + 5*early + 15*clearance
             + 50*report["overlap_mm"] + 100*max(0., -report["nonlocal_gap_mm"])
@@ -221,12 +263,15 @@ def search(study, points):
     slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
     rng = np.random.default_rng(42)
     population = initial(study, rows[-1, :6], rng)
+    local_elite = []
     nodes, archive = [], {}
     for generation in range(1, GENERATIONS+1):
         population[:, :-2] = np.clip(population[:, :-2], 0, peak)
         population[:, -2] = np.clip(population[:, -2], 2., 12.)
         population[:, -1] = np.clip(population[:, -1], .18, .7)
         paths = [approach(v, peak, slew) for v in population]
+        if len(rows)>1:
+            paths[-GUIDED_BATCH:] = guided_paths(rows, local_elite, peak, slew, rng)
         short = [np.vstack((p, [*p[-1, :6], SCREEN_HOLD*study.cfg["speed"]])) for p in paths]
         traces = study.run(f"Trajectory CEM · {generation} of {GENERATIONS}", short)
         if not nodes:
@@ -239,30 +284,38 @@ def search(study, points):
             table, _ = command_table(study.timed(screened))
             end = append_route(nodes, table, matches,
                                "Blocked" if rank[0] else "Alternative", generation)
-            candidate = Candidate(v.copy(), p, rank, end)
+            candidate = Candidate(v.copy(), p, rank, end, shape_cost(matches["waypoint_errors_mm"][:-1]))
             batch.append(candidate)
             archive[p.tobytes()] = candidate
-        elite = sorted(batch, key=lambda c: c.rank)[:ELITES]
-        for c in elite:
+        split = len(batch)-GUIDED_BATCH if len(rows)>1 else len(batch)
+        elite = sorted(batch[:split], key=lambda c: c.rank)[:ELITES]
+        local = sorted(batch[split:], key=lambda c: c.rank)[:3]
+        local_elite = [c.path for c in local]
+        for c in elite+local:
             if not c.rank[0]:
                 for node in nodes[c.end-len(targets)+1:c.end+1]:
                     node["status"] = "Retained"
         population = resample(np.stack([c.vector for c in elite]), rng)
 
     trials = []
-    for c in sorted(archive.values(), key=lambda item: item.rank)[:FINALISTS]:
-        if c.rank[0]:
-            break
+    clear = sorted((c for c in archive.values() if not c.rank[0]), key=lambda c:c.rank)
+    finalists = clear[:FINALISTS]
+    if len(rows)>1 and clear:
+        closest = min(clear, key=lambda c:(c.via, c.rank))
+        if all(c is not closest for c in finalists):
+            finalists[-1] = closest
+    for c in finalists:
         # Forward replay from preload, including the long hold and release.
         trial = study.release(waypoints.with_hold(c.path, study.cfg["speed"]))
         table, _ = motor_table(study.cfg, trial)
         status = "Verified" if trial["path_ok"] else "Attempt"
         trial["waypoint_node"] = append_route(nodes, table, trial, status, None)
         trials.append(trial)
-        if trial["path_ok"]:
+        errors = trial["waypoint_errors_mm"] + trial.get("return_errors_mm", [])
+        if trial["path_ok"] and max(errors) <= waypoints.FINAL_MM:
             break
-    trials.sort(key=lambda t: (not t["path_ok"], t["terminal_rms_mm"],
-                               sum(t["waypoint_errors_mm"])))
+    trials.sort(key=lambda t: (not t["path_ok"], shape_cost(t["waypoint_errors_mm"])
+                               + .5*shape_cost(t.get("return_errors_mm", []))))
     result = dict(trials=trials, algorithm="guided_cem", speed=study.cfg["speed"],
                   waypoints=points, elapsed_s=perf_counter()-start,
                   graph=dict(nodes=nodes, views=waypoints.projections(nodes), continuous=True))

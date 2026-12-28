@@ -77,9 +77,9 @@ class ContinuousTest(unittest.TestCase):
             self.assertFalse(backward)
             study.start = np.zeros((20, 7))
             if label.startswith("Reverse"):
-                returns.append(np.stack(paths))
+                returns.append(paths)
             elif not full:
-                batches.append(np.stack(paths))
+                batches.append(paths)
             else:
                 full_paths.extend(paths)
             traces = []
@@ -91,8 +91,9 @@ class ContinuousTest(unittest.TestCase):
                 xyz = np.zeros((len(ticks), 20, 3))
                 xyz[:, :, 0] = np.minimum(30., ticks[:, None]/4.)
                 if full or label.startswith("Reverse"):
-                    after = ticks > ends[15]
-                    xyz[after, :, 0] = np.maximum(0., 30.-(ticks[after, None]-ends[15])/4.)
+                    held = ends[np.flatnonzero(path[:,6]==8)[0]]
+                    after = ticks > held
+                    xyz[after, :, 0] = np.maximum(0., 30.-(ticks[after, None]-held)/4.)
                 traces.append(dict(ticks=ticks, ends=ends, xyz=xyz, kgf=table,
                     grasp=np.array([14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
                     turn=np.full(n, -200.), links=np.full(n, 4),
@@ -112,22 +113,24 @@ class ContinuousTest(unittest.TestCase):
                 patch.object(web.preview, "frames", return_value=[]), \
                 patch("twin_compute.compute", side_effect=AssertionError("Unexpected host call")):
             result = web.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
-            # Editing waypoint load metadata alone cannot change any candidate.
-            alternate = [point(10, 2.8), point(20, .1), shapes[-1]]
-            web.plan(dict(cfg, waypoints=alternate), scene(), hosts, Mock(), "guided_cem")
-        self.assertEqual(len(batches), 2*cem.GENERATIONS)
-        for a, b in zip(batches[:cem.GENERATIONS], batches[cem.GENERATIONS:], strict=True):
-            np.testing.assert_array_equal(a, b)
+        self.assertEqual(len(batches), cem.GENERATIONS)
+        for a in batches:
             self.assertEqual(len(a), cem.POPULATION)
-            np.testing.assert_allclose(a[:, -1, 6], cem.SCREEN_HOLD)
-        self.assertGreater(np.std(batches[1][:, 0, :6]), 0)
-        self.assertGreater(np.std(batches[1][:, -1, :6]), 0)
-        self.assertEqual(len(returns), 2*cem.RETURN_ROUNDS)
-        self.assertEqual(len(full_paths), 4)
-        self.assertEqual(full_paths[0][15, 6], 8.)
+            np.testing.assert_allclose([p[-1,6] for p in a], cem.SCREEN_HOLD)
+        demo = batches[0][-cem.GUIDED_BATCH]
+        expected = np.array([[load]*6+[0.] for load in (.2,.9,1.5)])
+        np.testing.assert_array_equal(command_table(demo[:-1])[0], command_table(expected)[0])
+        for i in (0,1,2):
+            self.assertGreater(np.std([p[i,0] for p in batches[1][-cem.GUIDED_BATCH:]]), 0)
+        self.assertEqual(len(returns), cem.RETURN_ROUNDS)
+        self.assertEqual(len(full_paths), 2)
+        boundary = np.flatnonzero(full_paths[0][:,6]==8)[0]+1
+        flipped = returns[0][-1]
+        np.testing.assert_array_equal(flipped[boundary:-2,:6], flipped[boundary-3::-1,:6])
+        self.assertEqual(full_paths[0][boundary-1, 6], 8.)
         for batch in returns:
             for path in batch:
-                np.testing.assert_array_equal(path[:16], full_paths[0][:16])
+                np.testing.assert_array_equal(path[:boundary], full_paths[0][:boundary])
                 np.testing.assert_allclose(path[-2:, :6], np.tile(REST, (2, 1)))
         np.testing.assert_allclose(full_paths[0][-2:, :6], np.tile(REST, (2, 1)))
         trial, = result["trials"]
