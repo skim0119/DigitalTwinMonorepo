@@ -16,6 +16,29 @@ def point(final=True):
 
 
 class GuidedTest(unittest.TestCase):
+    def test_background_grasp_allows_preview_and_isolates_scene(self):
+        from planner_web import Planner
+        planner = Planner(SimpleNamespace(live=False), None)
+        planner.revision = "scene"
+        planner.custom = True
+        planner.cfg, planner.geom = {}, {"axis": [1, 0, 0]}
+        request = dict(revision="scene", planner="pathway", algorithm="waypoints",
+                       goals=[[1, 0, 90]], waypoint_goal=True)
+
+        def solve(cfg, geom, server, progress, goal):
+            self.assertFalse(planner.lock.locked())
+            planner.geom["axis"][0] = 0
+            self.assertEqual(geom["axis"][0], 1)
+            with patch.object(wp, "preview", return_value="preview"):
+                self.assertEqual(planner.dispatch("/plan", dict(request, waypoint_goal=False,
+                                 preview_waypoint=True, speed=1.)), "preview")
+            return "solved"
+
+        with patch("rig.check_goal"), patch.object(wp, "endpoints", side_effect=solve):
+            self.assertEqual(planner.dispatch("/plan", request), "solved")
+            with self.assertRaisesRegex(ValueError, "Setup changed"):
+                planner.dispatch("/plan", dict(request, revision="old"))
+
     def setUp(self):
         self.study = SimpleNamespace(cfg=dict(speed=1.), start=np.zeros((20, 3)))
 

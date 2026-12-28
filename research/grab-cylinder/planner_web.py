@@ -415,10 +415,6 @@ class Planner:
             rig.check_goal(self.cfg, goals[0])
             if data.get("geometric_preview"):
                 return waypoints.ideal_posture(self.cfg, self.geom, goals[0])
-            if data.get("waypoint_goal"):
-                return waypoints.endpoints(dict(self.cfg, speed=1., simulation_fit="vfp"),
-                                           self.geom, data.get("server"), self.update_progress,
-                                           goals[0])
             if data.get("preview_waypoint"):
                 speed = float(data["speed"])
                 if not .1 <= speed <= 1:
@@ -617,6 +613,24 @@ class Planner:
                 self.command = b"r"
             self.last = time.monotonic()
             return dict(phase=self.phase, elapsed=self.elapsed)
+        if (path == "/plan" and not self.args.live and data.get("waypoint_goal")
+                and data.get("planner") == "pathway"
+                and data.get("algorithm") in ("waypoints", "guided_cem")):
+            # Only the snapshot needs the session lock. Foreground previews
+            # own the progress display and can run throughout the solve.
+            import waypoints
+            with self.lock:
+                if not self.revision or data.get("revision") != self.revision:
+                    raise ValueError("Setup changed. Refresh the snapshot.")
+                if not self.custom and not self.snap:
+                    raise ValueError("Refresh the snapshot.")
+                cfg, geom = deepcopy((self.cfg, self.geom))
+            goals = data.get("goals")
+            if not isinstance(goals, list) or len(goals) != 1:
+                raise ValueError("Choose one grasp goal.")
+            rig.check_goal(cfg, goals[0])
+            cfg.update(speed=1., simulation_fit="vfp")
+            return waypoints.endpoints(cfg, geom, data.get("server"), lambda _: None, goals[0])
         if not self.lock.acquire(False):
             raise ValueError("Another operation is in progress.")
         try:

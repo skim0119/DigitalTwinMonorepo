@@ -41,7 +41,10 @@ arc estimates winding between link centers, not verified contact. Open
 `/?custom&guided_cem` for an upright R20 example or `/?guided_cem` for the
 usual scene source. Select the desired machines in **Digital twin**.
 
-**Compute grasp** starts every candidate in the displayed geometry and
+The simulated grasp updates automatically after the geometry changes.
+You can preview, save and reorder waypoints while it runs. The purple
+outline appears without replacing your current pose. If simulation fails,
+select **Retry grasp**. The solver starts each candidate in the displayed geometry and
 varies the six constant tensions. It screens rotated inverse-static loads
 and directional pulls, refines elite loads and checks up to eight finalists
 for eight seconds each. It scores all 20 endpoint errors, contact position,

@@ -1060,13 +1060,8 @@ const waypoints=waypointEditor(consoleMode.waypoint_limits,{
     return state.rest??state.lengths.map(length=>[0,0,z-=length])
   },
   ready:()=>!busy&&!updating,
-  endpoints:async()=>{
-    lock(true)
-    pause()
-    try{
-      return await withProgress("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true})
-    }finally{lock(false)}
-  },
+  endpoints:()=>api("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true,
+    goals:[currentGoal()]}),
   display:xyz=>{
     pause()
     setPose(xyz)

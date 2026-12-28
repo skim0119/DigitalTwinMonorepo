@@ -54,7 +54,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div id="wpEndpoints"><button id="wpStart">Start</button><button id="wpIdeal">Geometry</button><button id="wpGoal" disabled>Simulated</button></div>
     <div id="wpFit" role="status"></div>
     <div id="wpQuality" role="status"></div>
-    <button id="wpRetry" disabled>Compute grasp</button>
+    <button id="wpRetry" hidden>Retry grasp</button>
     <div class="row"><b>Planning order</b><small id="wpHint">Start → Simulated</small></div>
     <small id="wpCemNote" hidden>One continuous motion. The planner chooses when to pass near each shape.</small>
     <div id="wpQueue" aria-label="Intermediate waypoints"></div>
@@ -284,8 +284,8 @@ export function waypointEditor(limits:Limits, callbacks:{
           const warning=g.overlap>.6?" · Possible overlap":g.outside>0?" · Beyond cylinder end":
             g.turn<=180?" · Short of 180° wrap":""
           $("wpFit").textContent="Geometry · "+Math.round(g.turn)+"° arc · "+g.fit.toFixed(1)+" mm fit error"+warning
-          computeButton.disabled=false
           drawReferences()
+          scheduleGrasp(token)
         }catch(e){
           if(token===generation)$("wpFit").textContent=e instanceof Error?e.message:"Geometry unavailable."
         }
@@ -294,7 +294,7 @@ export function waypointEditor(limits:Limits, callbacks:{
   }
   function previewGeometry(){
     ideal=null
-    computeButton.disabled=true
+    computeButton.hidden=true
     $("wpFit").textContent="Fitting geometry…"
     $("wpQuality").textContent=""
     start??=callbacks.rest()
@@ -310,13 +310,22 @@ export function waypointEditor(limits:Limits, callbacks:{
       goal.matched===false?"Provisional · Outside goal tolerance":
       goal.held?"Grasp passed the hold check":"Saved grasp")+contact+
       (goal.rms==null?"":" · "+goal.rms.toFixed(1)+" mm RMS from geometry")
-    computeButton.disabled=false
+    computeButton.hidden=true
+  }
+  let timer:number, solving=false, queued:number|null=null
+  function scheduleGrasp(token:number){
+    window.clearTimeout(timer)
+    $("wpQuality").textContent="Finding simulated grasp… You can add waypoints now."
+    timer=window.setTimeout(()=>compute(token),300)
   }
   async function compute(token:number){
-    if(token!==generation||panel.hidden)return
-    if(!callbacks.ready()){setTimeout(()=>compute(token),100);return}
-    computeButton.disabled=true
-    $("wpQuality").textContent="Optimizing six tensions…"
+    if(token!==generation)return
+    if(panel.hidden){ideal=null;return}
+    if(solving){queued=token;return}
+    if(!callbacks.ready()){timer=window.setTimeout(()=>compute(token),100);return}
+    solving=true
+    computeButton.hidden=true
+    $("wpQuality").textContent="Optimizing six tensions… You can add waypoints now."
     try{
       const result=await callbacks.endpoints()
       if(token!==generation)return
@@ -324,12 +333,17 @@ export function waypointEditor(limits:Limits, callbacks:{
       poses=poses.filter(p=>!p.final)
       poses.push(result.goal)
       references(result.goal)
-      callbacks.display(result.goal.xyz)
-      render()
+      // Keep the current preview, motor inputs and any drag in progress.
+      drawReferences()
     }catch(e){
       if(token!==generation)return
       $("wpQuality").textContent=e instanceof Error?e.message:"No grasp found."
-      computeButton.disabled=false
+      computeButton.hidden=false
+    }finally{
+      solving=false
+      const next=queued
+      queued=null
+      if(next!==null)void compute(next)
     }
   }
   $("wpRetry").onclick=()=>compute(++generation)
@@ -361,7 +375,8 @@ export function waypointEditor(limits:Limits, callbacks:{
       if(visible&&!poses.at(-1)?.final&&!ideal)previewGeometry()
     },
     request(){
-      if(!poses.at(-1)?.final)throw Error("Compute a final grasp before planning.")
+      if(!poses.at(-1)?.final)throw Error(computeButton.hidden?
+        "Wait for the simulated grasp before planning.":"Retry the simulated grasp before planning.")
       return poses
     },
     blocked(result){
