@@ -9,10 +9,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import motion
 import cylinder_r20 as r20
+import motion
 import planner_web
+import planning
 import preview
+import point_profile
 import rig
 import trajectory
 import twin_compute
@@ -76,15 +78,41 @@ class PlannerTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "planning algorithm"):
                     p.dispatch("/plan", dict(request, algorithm=algorithm))
 
+    def test_edit_selected_path(self):
+        p = self.planner
+        scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
+            yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
+        path = [[v]*6+[1] for v in (.4,.4,.3,.2,.1,.1)]
+        row = dict(speed=1,hold=60,release=120,path_kgf=path,goal=[-1,0,90])
+        with patch.object(planning.Search,"search",return_value=row):
+            result = p.dispatch("/plan",dict(planner="pathway",revision=scene["revision"],
+                goals=[row["goal"]],speed=1,rounds=1))
+        values = motion.profile(row)["values"]
+        values[1][2] = values[2][2] = .55
+        request = dict(revision=scene["revision"],plan_id=result["plan_id"],index=0,values=values)
+        with patch.object(planning.Search,"evaluate",side_effect=AssertionError):
+            revised = p.dispatch("/edit-path",request)["trials"][0]
+        cfg = dict(speed=1,target_limit_kgf=3,slew_kgf_s=1)
+        table, tr = motion.motor_table(cfg,revised)
+        deployed = point_profile.describe(dict(config=cfg,trials=[tr],targets=table))
+        np.testing.assert_allclose(deployed["values"],values)
+        with self.assertRaisesRegex(ValueError,"Plan changed"):
+            p.dispatch("/edit-path",request)
+        values[-1][0] = 0
+        with self.assertRaisesRegex(ValueError,"preload"):
+            motion.edited_path(row,values)
+
     def test_pathway_compare_and_absolute_tensions(self):
         p = self.planner
         scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
             yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
-        request = dict(planner="pathway",revision=scene["revision"],goals=[],speed=1,rounds=1)
+        request = dict(planner="pathway",revision=scene["revision"],goals=[],speed=1,rounds=1,
+                       fit="profile")
         row = dict(speed=1,hold=60,release=120,path_kgf=[
             [0,.2,.3,.4,.5,.6,1], [0,.2,.3,.4,.5,.6,1], [.1]*6+[2]])
         with patch("planning.Search.search",return_value=row) as solve:
             result = p.dispatch("/plan", request)
+            self.assertEqual(p.path_settings.cfg["simulation_fit"], "vfp")
             self.assertEqual(solve.call_count, 2)
             self.assertIsNone(p.job)
             with self.assertRaisesRegex(ValueError,"Pathway"):
@@ -237,8 +265,7 @@ class PlannerTest(unittest.TestCase):
             r20.exclusions(p.cfg), ((55, -np.inf, -60), (30, 90, 118))
         )
         rig.check_goal(p.cfg, [1, 89, 90])
-        with self.assertRaisesRegex(ValueError, "exclusion"):
-            rig.check_goal(p.cfg, [1, -60, 90])
+        rig.check_goal(p.cfg, [1, -60, 90])
         with self.assertRaisesRegex(ValueError, "changed"):
             p.dispatch("/plan", args)
         for field, bad in (

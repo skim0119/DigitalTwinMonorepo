@@ -24,16 +24,28 @@ This test profile assumes the ball center extends 11.8 mm along the final
 link and the cylinder ball extends 8 mm beyond the tip face. It supersedes
 the usual setup profile. Check the estimates against the mounted geometry.
 
+**To run without a twin**, open **Live rig** (or **Experiment** on a narrow
+screen). **New force profile** opens a 13 s table at preload. Edit the pulls
+before starting. **Use profile** copies the exact targets from a recording
+into a new trial for review. Both read a fresh measured setup and work when
+the rest fit or simulation fails. Continue at step 5.
+
 1. Leave **Offline** off and press **Refresh**. In **Adjust goal** set
-   speed and choose **Plan both directions** or specify position, angle
+   speed, position, angle
    and winding and press **Plan this goal**. Optimization runs during
    planning. Select a row in **Compare plans** and inspect the approach,
    hold and release. **Attempt** flags a missed criterion. A missed grasp
    can be recorded if the physical checks pass. Offline and 10% plans
    stay simulation only.
-2. **Deploy** opens **Experiment**, checks the placement and rest again,
-   and prepares the selected targets without commanding motors.
-   If the setup changed, refresh and replan. The ball must be the
+2. **Deploy** opens **Experiment** with the measured plan's saved targets
+   and any available prediction. No new mocap reading, physics replay or motor command
+   occurs here. For a manually selected point PID trial, predicted contact,
+   overlap, self-contact and incomplete release are advisory. Inspect the
+   trajectory and adjust the forces before confirming motion. An invalid
+   command table or missing measured start still prevents execution.
+   A placement change warns on screen. Deploy keeps the selected forces.
+   Refresh and replan if you want a new motion for the new placement.
+   The ball must be the
    unique free point between 90 and 290 mm from the base after excluding
    the R20 markers. One point leaves the rest shape and material history
    uncertain. Deploy uses the selected absolute guide tensions including
@@ -49,21 +61,42 @@ the usual setup profile. Check the estimates against the mounted geometry.
    frame timing there. This switch controls participation in future trials.
    It does not shut down an independent XRScope process.
 4. Inspect the timeline and the side of first contact. A partial attempt
-   can lose contact before the hold. Changing **Ramp speed** repeats
-   timing and clearance checks. These cover
-   approach, hold and release with nominal and ±1% friction and separate
-   checks at the two approach speed limits. Search and optimization penalize
+   can lose contact before the hold. The planned speed stays fixed.
+   Planning checks the selected motion and release at the nominal friction.
+   Search and optimization penalize
    predicted tip-to-marker distances below 55 mm, center to center.
-   Marker proximity alone does not block single-tip playback. A previous
-   pass near 28 mm lost tracking. Missing or ambiguous tracking can still
-   interrupt recording and motion, as can apparent cylinder movement.
-5. **Adjust actuation profile** shows all six motor targets in kgf. Drag
+   Marker proximity, cylinder movement and mocap gaps during single-tip
+   playback can affect the recorded data. They do not stop the force table.
+5. **Edit force profile** shows all six motor targets in kgf. Drag
    a circle vertically or focus it and press ↑ or ↓ for 0.01 kgf steps.
    Click the graph to seek. The shaded hold has linked endpoints. Gray
    points protect preload. Dashed lines show the previous targets.
-   **Undo** or **Reset** discards edits. **Re-simulate** verifies the
-   draft in the twin before replacing the prepared plan. Select **Done**
-   to return. Changing ramp speed replans and replaces manual edits.
+   **Gain ×** scales one tendon's active targets across the profile.
+   For example, 0.80 reduces a 2 kgf pull to 1.6 kgf. Timing and start
+   and return preload stay fixed. **Apply** stores the adjusted targets
+   and resets the multipliers to 1.00 for the next edit.
+   **Undo** or **Reset** discards edits. **Apply** updates the selected
+   motor targets without simulating them. The preview and clearance estimates
+   still describe the original motion. **Simulate** requests a fresh
+   prediction. You can skip it or continue if it fails.
+   Select **Done** to return. Replanning replaces manual edits.
+
+   **Motion control** defaults to **Feedforward**. For a closed-loop run,
+   choose **Tip tracking** and **Prepare tip tracking**. The selected twin
+   simulates the current motor table, including edits. Scrub the green
+   reference before starting. Prepare again after changing settings or forces.
+   The Pi needs live markers at startup in this mode. During playback, missing
+   frames and samples older than 80 ms fade corrections toward zero.
+   The auxiliary sensor remains for labeling only.
+
+   **Gain** scales the damped tip correction. **Max ± kgf** bounds each
+   motor's correction. **Wrap ×** multiplies the gain as the last second
+   of approach ends. Corrections fade out over the final second before release.
+   The defaults are 0.45, 0.15 kgf and 0.30 respectively. These are twin
+   test settings. A single marker cannot observe the full wrap.
+   The job stores the reference and Jacobians. For each tracked command,
+   `controls.jsonl` includes `nominal_kgf`, `correction_kgf`, `tip_error_mm`
+   and `tip_age_s`. Missing feedback has null error and age.
 
    **Start** checks the controller after confirmation. For reviewed fixed
    profiles, verify the arm and cylinder placement yourself. Missing or
@@ -74,8 +107,9 @@ the usual setup profile. Check the estimates against the mounted geometry.
    take the native measured-force trip from `max_force_kgf` in root `pins.json`.
    Saved jobs retain their recorded trip. The rig ceiling does not establish
    a safe working load for the arm.
-   The editor limits each adjustment using both adjacent ramps, up to
-   1 kgf/s at full speed. Start and return stay at
+   Manually edited single-tip targets retain their timing even above the
+   planner's 1 kgf/s ramp rate. Review the resulting slopes before starting.
+   Automatic batches retain their ramp limits. Start and return stay at
    0.10 kgf. The force PID follows a fixed 60 Hz target table.
    Mocap records motion when available. It never changes the targets
    or the clock. The auxiliary sensor supplies labels only.
@@ -85,7 +119,8 @@ the usual setup profile. Check the estimates against the mounted geometry.
    plan progress. **Release** requests a ramp to preload. **Stop** stops
    command renewal. The Pi also stops on loss of the operator heartbeat.
    Check the final readings and controller status before touching the arm.
-7. **Recordings** pairs each archived run with its prediction. Scrub to see
+7. **Recordings** shows measured runs even without a prediction. When a
+   matching prediction is available, scrub to see
    the measured pink ball and blue predicted ball. Hold error is mean 3D
    distance, motion error is RMS at aligned command samples. The timeline
    shows progress in the plan. An interrupted replay opens near the closest
@@ -94,18 +129,11 @@ the usual setup profile. Check the estimates against the mounted geometry.
    **Back to live** measures a new start. Each trial uses a fresh plan and
    session.
 
-8. Select **Adapt & repeat** beside the previous recording in **Experiment**.
-   Keep the cylinder in place. This reads the current rest and prepares a
-   new trial with the same goal and approach side. Review the prediction,
-   then confirm Start for the automatic equipment check. No motion starts
-   automatically. A stopped trial needs at least 30 usable rising ramp samples.
-
-   The median target minus measured tension on rising tendons estimates lag.
-   Each 0.01 kgf above 0.03 kgf adds 1% to approach duration, capped at 25%
-   per round and 50% over the original. This provisional rule preserves
-   preparation, hold and release. It never raises the peak target. The twin
-   checks the new table before it can be started. The job stores parent IDs,
-   lag, sample count and added ticks. A failed check requires a new plan.
+8. In **Experiment → Recordings**, open **•••** beside a recording and
+   select **Use profile**. The planner reads the current rest and opens
+   the saved force targets with their original timing. Keep the cylinder
+   in place for a matched repeat. Review or edit the profile, then select
+   **Done** and confirm **Start** when ready.
 
 ## Four one-sided R2 marker clips
 
@@ -292,8 +320,9 @@ current setting when feasible, checks every 240 Hz predicted frame against
 the finite cylinder and other link envelopes, then tests clip pairs jointly.
 The geometric screen covers the rim, ribs, posts and reflectors with spheres,
 including ±2° clock error. It requires at least 15 mm nominal center spacing
-and uses a configurable model clearance (0.5 mm minimum). It can reject
-feasible motions. It cannot guarantee physical clearance between samples or
+and uses a configurable model clearance (0.5 mm minimum). When it finds no
+common setting, the sheet warns and retains the measured mounting directions
+for verification. It cannot guarantee physical clearance between samples or
 account for model error, printing tolerances, clip slip, added mass, cables,
 the tripod, other apparatus markers or camera occlusion. Verify the fit,
 tracked motion and actual margins on the apparatus. Keep normal stops active.
@@ -468,8 +497,9 @@ motion and tracking gaps do not interrupt playback. Release checks use
 preload alone, so visually confirm release. A delayed command pauses profile
 progress instead of skipping ahead. The command watchdog is 250 ms.
 
-Automatic batches require fresh load readings, stable preload within 0.03 kgf,
-a clear predicted return, and initial marker agreement within 6 mm. The
+Predicted clearance, contact and release guide batch ranking and review.
+Automatic batches require fresh load readings, stable preload within 0.03 kgf
+and initial marker agreement within 6 mm. The
 fixed cylinder must stay within 3 mm and 3° of the planned pose. At each
 return, marker drift must be under 4 mm and loads back at preload for at
 least 250 ms. A timeout, missing feedback, force or travel fault, overdue
@@ -480,6 +510,12 @@ cannot prove that the physical cylinder has been released.
 
 ## Recordings and recovery
 
+Open `data/grasp-planner/recordings.csv` for a chronological list of physical
+attempts, newest first. Each folder in `recordings/` contains a working copy
+of the raw files and the derived tables. Names include UTC start time, status
+and session UUID. Equipment checks go in `checks/` and camera-only runs go
+in `captures/`. External XRKineScope takes stay in their recording location.
+
 The Pi writes under `data/staging/grab-UUID/`. After closing the streams,
 the workstation uses [archive_staging.py](../../scripts/archive_staging.py)
 to copy to a unique `data/archives/` folder, verify SHA-256 and remove only
@@ -489,7 +525,7 @@ session key printed at launch, including its `grab-` prefix.
 
 ~~~sh
 python3 scripts/archive_staging.py grab-UUID
-.venv/bin/python research/grab-cylinder/index_session.py PATH_TO_ARCHIVED_GRAB_FOLDER
+.venv/bin/python research/grab-cylinder/index_session.py --import-archives
 ~~~
 
 The archive includes the setup, 60 Hz target table, Pi settings, command
@@ -499,10 +535,10 @@ boundaries, final readings and errors. `trials.jsonl` distinguishes completed,
 partial and unstarted trials. A completed command sequence leaves the actual
 grasp outcome unlabeled. Never treat tendon tension as measured contact force.
 
-The workstation keeps predictions in `data/grab-cylinder/plans/` and derives
-`trials.csv` and `alignment.csv` in `data/grab-cylinder/index/SESSION/`.
+The workstation keeps profiles and predictions in `data/grasp-planner/plans/`
+and derives `trials.csv` and `alignment.csv` inside each recording folder.
 Alignment uses zero-based nearest rows and signed stream-minus-control time
 differences in ms. Inspect large offsets and any missing readings before
 labeling. Tension RMSE compares the sampled load at command issue to that
 target and includes tracking delay. Offline test records stay under
-`data/grab-cylinder/rehearsals/`.
+`data/grasp-planner/rehearsals/`.

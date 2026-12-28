@@ -318,22 +318,28 @@ renderer can still display saved motions.
 
 [pathway.py](pathway.py) uses both of the audited horizontal poses above as
 objectives. Only the backward search initializes wrapped joints. All forward
-trials start straight with neutral material history and simulate one second
-of preload at 0.10 kgf per tendon. The saved motion starts at that instant.
+trials start straight with neutral material history and simulate the
+90-command preload sequence ending at 0.10 kgf per tendon. The saved motion
+starts at that instant.
 This is an offline fixed-cylinder study. It has no hardware output.
 
 ```sh
 .venv/bin/python research/grab-cylinder/pathway.py AUDIT --host kole --rounds 4
 .venv/bin/python research/grab-cylinder/pathway.py AUDIT --host kole --polish PATHS --signs 1 -1 --rounds 0
-.venv/bin/python research/grab-cylinder/render_path.py REFINED --video
+.venv/bin/python research/grab-cylinder/render_path.py REFINED --video --compare PREVIOUS_REFINED
 ```
 
 Use the first printed directory for `PATHS` and the second for `REFINED`.
 The optional second pass changes the upper approach heading and dwell
-around peak contact, and tests lighter closing tensions on the lower
-approach. It screens 32 variants per direction, checks six finalists,
+around peak contact. If overlap peaks during closure or hold, it varies
+the sliding and holding loads independently while preserving the entry.
+For the lower approach it tests lighter closing tensions.
+It screens 32 variants per direction, checks six finalists,
 and replays independently. Every variant starts from rest. Both output
 directories can be rendered with [render_path.py](render_path.py).
+Omit `--compare PREVIOUS_REFINED` for a standalone run. The optional
+comparison checks the start and target and writes a matched-view PNG
+and a CSV including both passes. Keep the first-pass directories accessible.
 The movie and `final.png` compare
 the two replays at the same elapsed time. The camera zooms during the hold.
 The shorter side freezes when complete. The plot shows the signed arc in
@@ -351,17 +357,26 @@ consecutive frames ending at the last frame with a loaded arc over
    fixture. Clockwise routes sweep toward the +X free end and over the
    barrel. Counterclockwise routes slide underneath. Rank prefixes by
    elapsed time, separation and estimated distance to the reference
-   poses. Expand the best four with six closures each. This bounded
+   poses. At first loaded contact in the chosen winding, 90° and 180°,
+   compare axial location, radial distance and shortest circumferential
+   arc to each target link. The weights emphasize near-surface links and
+   increase toward closure, allowing sliding past the free end. Unreached
+   stages use the last frame and a winding deficit. Expand the best four
+   with six closures each. This bounded
    best-first search has no optimality or completeness guarantee.
 3. Use diagonal cross-entropy optimization with local perturbations of
    elite trajectories. The knots are six guide loads in kgf plus minimum
    duration in seconds. [path_rollout.py](path_rollout.py) extends each
    segment for individual slew limits and quantizes the loads at 60 Hz.
-   It interpolates to 240 Hz and directly applies tension to the Newton
-   twin. No motor delay, camera, marker or feedback loop is modeled.
+   It applies the delayed motor model at 240 Hz for forward trials.
+   Each worker caches up to 160 blocks of 640 ticks, including all five
+   material and joint state arrays, poses and loads. Keys cover the scene,
+   fit, initial state and full prefix of applied loads. Each branch expands
+   its own command history before reuse, so pending motor commands remain
+   specific to that branch. A new scene or initial state clears the cache.
 4. Simulate eight seconds of constant final loads on ten finalists.
-   Replay the winner individually and check sampled endpoints and
-   every contact metric against the batched trajectory. Compare all
+   Replay the winner from the motor table without checkpoints. Compare
+   sampled endpoints and contact metrics with the batched trajectory and all
    five initial state arrays across directions. A pass uses the terminal
    study's final-second criteria and additionally checks penetration
    and nonlocal separation over the entire forward path.
@@ -372,7 +387,9 @@ the reference grasp. An attempt is saved even when no candidate passes.
 The `motion` NPZ contains the 240 Hz poses, loads, contacts, guide inputs,
 initial state and reference shapes. The local wall time includes SSH,
 worker computation, transfer, scoring and verification. Worker time is
-a subset. Add both passes for end-to-end planning time. Rendering and
+a subset. The log's `saved_ticks` counts skipped candidate steps before
+batch padding. This fraction is not a wall-clock speedup. Add both passes
+for end-to-end planning time. Rendering and
 discovery of the terminal targets are separate.
 
 ## Interactive simulation
@@ -407,10 +424,23 @@ tests `kole`. In Offline mode you can test hosts directly. To add a trusted host
 ready and red means the last check failed. The browser remembers tested
 addresses. Tests send planner code and calibration fits over SSH.
 
-**Plan this goal** uses the first enabled machine. **Plan both directions**
-can use a second machine for the other winding. Each remote worker can
-split large batches between its two GPUs. The laptop ranks candidates.
-A single machine runs the directions sequentially. Allow several minutes
+**Plan this goal** shares the selected winding across all enabled machines.
+The coordinator queues groups of posture candidates, then groups of paths
+including the extended holds and releases. Each host takes another group as
+soon as it finishes. A disconnected host's work returns to the queue.
+Inside each worker, two persistent GPU processes can pull groups from the
+same population. Even small finalist sets use both devices. A single
+trajectory stays on one device. Candidates keep their original order for
+ranking. Each optimization generation waits for its own scores before
+choosing the next population. For a two-direction request, the machines
+are divided between directions.
+
+During a search the progress panel shows total GPU utilization and, when
+available, planner process SM activity sampled by [gpu_monitor.py](gpu_monitor.py)
+using NVIDIA's process monitor. The total includes the viewer and other
+programs. The two percentages have different sampling windows. Missing
+telemetry does not stop the search. Local CPU workers have no GPU readout.
+Allow several minutes
 per direction on kole. CPU-only searches can take considerably longer.
 For a new host, start the same [digital twin](../../digital-twin/README.md)
 with matching solver files, model, geometry and calibration inputs. Test each
@@ -463,7 +493,7 @@ on reload too. Experiment checks and runs never substitute simulated data.
   The side balls are modeled opposite each other 7 mm beyond the surface.
   Roll changes their appearance. Clearance uses the entire mounting band,
   with a radial guard 25 mm beyond the surface. Camera visibility is not modeled.
-- Select **Plan both directions** to simulate. Editing the geometry clears
+- Choose a winding and select **Plan this goal**. Editing the geometry clears
   the candidates. Offline mode
   disables Refresh and physical actions, including on a live server.
   Turn it off and press **Refresh** for a new measured snapshot.
@@ -530,8 +560,24 @@ Use `study.run` to simulate
 batches of guide-load knots and `study.release` to evaluate the selected
 path including its final hold. The browser reads the choices from `/info`.
 
-1. **Refresh** captures the placement. Select **Plan both directions** or
-   set position, directed angle, winding and speed and use **Plan this goal**.
+**Target posture** toggles a translucent purple arm at the preferred
+tendon-supported endpoint. Blue shows the forward simulation. The green
+ring is the requested grasp. A stable endpoint found in isolation can be
+unreachable from the chosen rest.
+
+Forward search and verification both apply the 60 Hz motor-order table
+through the delayed 240 Hz force model after the same preload history.
+Live previews use deployed VFP and a tip-fitted rest when available.
+**Setup & tracking** identifies nominal fallback. Physical playback needs
+a measured plan. A single tip does not uniquely determine internal curvature.
+
+For a horizontal R16 study, run `replay_check.py FOLDER` on the output of
+`pathway.py`. Each replay JSON distinguishes the final target error from
+the full-trajectory motor replay error and CPU versus GPU differences.
+RMS distances use all 20 link endpoints in millimetres.
+
+1. **Refresh** captures the placement. Set position, directed angle,
+   winding and speed and use **Plan this goal**.
 2. [The planner](planning.py) searches a fresh terminal posture,
    uses it for guidance, then runs the forward
    motion search and refinement described above. The R16 primitive headings
@@ -542,11 +588,15 @@ path including its final hold. The browser reads the choices from `/info`.
    requested wrap or a clearance, overlap or release check. A simulated
    wrap requires over 180° and three loaded links throughout the last
    second of the hold. It need not match the requested location and angle.
-4. For a measured scene select a row and use **Deploy**. The server takes
-   its own saved absolute guide targets, maps them to motor order and checks
-   the motion from the measured rest with the physical controller model.
-   Speed changes require a new search. Custom placements cannot deploy.
-   Equipment checks and explicit Start remain separate.
+4. Select a measured row and use **Deploy**. Planning already prepared the
+   motor-order table and checked its 240 Hz prediction, including release.
+   Deploy opens that selection in memory without another simulation or
+   hardware request. A failed physical check opens an editable draft.
+   **Apply** updates the selected commands without another simulation.
+   The preview shows the original motion. A draft stays a draft.
+   **Start** saves the selected prediction and checks the live rig against the
+   planned setup before playback. Speed changes require a new search.
+   Custom placements cannot deploy.
 
 The older discovery, refinement and MPC functions remain available to
 benchmark scripts and legacy API clients. The browser includes optimization
@@ -1000,6 +1050,7 @@ positions, velocities, plastic references, friction and routing history.
 Shorter motions are trimmed before scoring. The original candidate order
 breaks ties. Sequential feedback updates still run in time order.
 
+The legacy discovery and MPC searches have a separate batching policy.
 One request can use both GPUs. The helper starts when a second batch is
 available. For long searches the primary can run two batches of 16 while
 the helper runs one alongside the viewer. For a generation of 32 candidates

@@ -36,6 +36,31 @@ class MarkerTests(unittest.TestCase):
         self.poses[:, :, 2] = -LENGTHS.cumsum()
         self.poses[:, :, 6] = 1
 
+    def test_batch_keeps_measured_mounts_when_all_predictions_fail(self):
+        import rig_plan as rp
+
+        table = np.asarray(self.job["targets"])
+        timeline = np.vstack([rp.WARM, table / rp.MOTOR["force_kgf_per_step"]])
+        trial = {key: self.job["trials"][0][key] + len(rp.WARM)
+                 for key in ("start", "hold", "release", "stop")}
+        sim = dict(poses=np.zeros_like(self.poses), gap_mm=np.array([-1]),
+                   separation_mm=np.array([-1]))
+        report = dict(admissible=False, rest=dict(ready=False))
+        with patch.object(rp, "Arm"), patch.object(rp, "trace", return_value=sim), \
+             patch.object(rp, "plan", return_value=(timeline, [trial])), \
+             patch.object(rp.Program, "check_route", side_effect=ValueError("Blocked route")), \
+             patch.object(rp, "outcome", return_value=report), \
+             patch.object(rp, "compare", return_value=np.zeros((1, 1))), \
+             patch("marker_plan.solve", return_value={"blocked":"arm_tip"}):
+            job, _ = rp.prepare(self.cfg, self.job["snapshot"])
+        np.testing.assert_allclose(rig.validate(job), table)
+        self.assertNotIn("min_ball_spacing_mm", job)
+        for message in ("contact", "differs", "Blocked route", "release", "overlap", "clip"):
+            self.assertIn(message, trial["path_note"])
+        for name, (front, up) in self.geom["clip_axes"].items():
+            target = job["geometry"]["clip_targets"][name]
+            self.assertEqual((target["front"], target["up"]), (front, up))
+
     def test_geometry_and_partial_visibility(self):
         for offset in (0, 1, 1.5):
             shapes = []

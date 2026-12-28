@@ -58,6 +58,107 @@ def make_job():
 
 
 class TestRig(unittest.TestCase):
+    def test_recording_failure_and_missing_workspace(self):
+        job = make_job()
+        job["config"]["cameras"] = []
+        with TemporaryDirectory() as tmp, patch.object(collect_rig, "WORKSPACE", Path(tmp) / "USB"), \
+             patch.object(collect_rig, "exchange", side_effect=RuntimeError("connection lost")) as exchange:
+            with self.assertRaisesRegex(ValueError, "disconnected"):
+                collect_rig.collect("execute", job, None)
+            exchange.assert_not_called()
+            collect_rig.WORKSPACE.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "connection lost"):
+                collect_rig.collect("execute", job, None)
+            folder, = (collect_rig.WORKSPACE / "recordings").iterdir()
+            self.assertEqual(json.loads((folder / "session.json").read_text())["status"], "failed")
+
+    def test_recording_workspace(self):
+        import point_replay
+        job = make_job()
+        job.update(xrkinescope=["usb"])
+        job["config"].update(cameras=[], point_tip=True)
+        uid = job["session"]
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "USB disk"
+            data.mkdir()
+            raw = Path(tmp) / "archives" / "grab-archive" / ("grab-" + uid)
+            raw.mkdir(parents=True)
+
+            def exchange(mode, request):
+                folder, = (data / "recordings").iterdir()
+                self.assertEqual(json.loads((folder / "session.json").read_text())["status"], "recording")
+                self.assertIn((("start", "usb", folder / "video"), {}), api.call_args_list)
+                (folder / "video" / "sample.mp4").write_bytes(b"clip")
+                report = dict(session=uid, wall_ns=1, closed_ns=2, status="stopped",
+                              mode=mode, simulation=False, mocap_frames=0)
+                (raw / "job.json").write_text(json.dumps(request))
+                (raw / "summary.json").write_text(json.dumps(report))
+                (raw.parent / "SHA256SUMS").write_text("".join(
+                    f"{collect_rig.archive_staging.digest(f)}  {raw.name}/{f.name}\n" for f in raw.iterdir()))
+                return report
+
+            with patch.object(collect_rig, "WORKSPACE", data), \
+                 patch.object(collect_rig, "exchange", exchange), \
+                 patch.object(collect_rig.archive_staging, "archive", return_value=raw.parent), \
+                 patch("xrkinescope.request") as api:
+                api.side_effect = [
+                    dict(cameras=[dict(id="usb", recording=False)]),
+                    dict(changed=True, serverDate=1, customDestination=True),
+                    dict(cameras=[dict(id="usb", recording=True, takeId="a")]),
+                    dict(takeId="a"), dict(changed=True)]
+                collect_rig.collect("execute", job, None)
+            folder, = (data / "recordings").iterdir()
+            self.assertNotIn("stopped", folder.name)
+            self.assertEqual((folder / "video" / "sample.mp4").read_bytes(), b"clip")
+            meta = json.loads((folder / "session.json").read_text())
+            self.assertEqual((meta["status"], meta["archive"]), ("stopped", "verified"))
+            self.assertEqual([p for _, p in point_replay.recordings(data)], [folder])
+            self.assertFalse(list(point_replay.recordings(data.parent / "grasp-planner")))
+
+    def test_grasp_folders_and_archive_recovery(self):
+        import point_replay
+        from index_session import catalog, move_recording, organize
+
+        with TemporaryDirectory() as tmp:
+            data = Path(tmp) / "grasp-planner"
+            for mode in ("check", "execute"):
+                job = make_job()
+                job["config"]["point_tip"] = True
+                uid = job["session"]
+                folder = data.parent / "archives" / ("grab-" + uid + "-test") / ("grab-" + uid)
+                folder.mkdir(parents=True)
+                summary = dict(session=uid, wall_ns=1, status="stopped", mode=mode, simulation=False)
+                (folder / "summary.json").write_text(json.dumps(summary))
+                (folder / "job.json").write_text(json.dumps(job))
+                (folder / "controls.jsonl").touch()
+                manifest = folder.parent / "SHA256SUMS"
+                manifest.write_text("".join(
+                    f"{collect_rig.archive_staging.digest(f)}  {folder.name}/{f.name}\n"
+                    for f in folder.iterdir()))
+                target = organize(folder, data)
+                self.assertEqual(organize(folder, data), target)
+                self.assertEqual(target.parent.name, "checks" if mode == "check" else "recordings")
+                self.assertFalse((folder / "alignment.csv").exists())
+            catalog(data)
+            self.assertEqual(len((data / "recordings.csv").read_text().splitlines()), 2)
+            self.assertTrue((target / "alignment.csv").exists())
+            self.assertEqual([p for _, p in point_replay.recordings(data)], [target])
+            with self.assertRaises(ValueError):
+                move_recording(data, "../checks")
+            with patch("index_session.catalog", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    move_recording(data, uid)
+            self.assertTrue(target.is_dir())
+            move_recording(data, uid)
+            self.assertFalse(target.exists())
+            self.assertTrue((folder / "summary.json").is_file())
+            self.assertEqual(organize(folder, data), data / "trash" / target.name)
+            self.assertEqual(list(point_replay.recordings(data)), [])
+            self.assertNotIn(uid, (data / "recordings.csv").read_text())
+            move_recording(data, uid, restore=True)
+            self.assertEqual([p for _, p in point_replay.recordings(data)], [target])
+            self.assertIn(uid, (data / "recordings.csv").read_text())
+
     def test_laptop_video(self):
         job = make_job()
         job["config"]["cameras"] = []
@@ -84,6 +185,7 @@ class TestRig(unittest.TestCase):
                     collect_rig, "camera_clock", return_value={"pi_minus_mac_ns": 42}
                 ),
                 patch.object(collect_rig.archive_staging, "archive", return_value=root),
+                patch.object(collect_rig, "organize", return_value=archive),
                 patch.object(collect_rig, "exchange") as exchange,
                 redirect_stdout(StringIO()),
             ):
@@ -121,8 +223,8 @@ class TestRig(unittest.TestCase):
         np.testing.assert_allclose(geom["center_mm"], [50, 65, -100], atol=1e-9)
         np.testing.assert_allclose(axis(scene(cfg, geom)), [0, 1, 0], atol=1e-8)
         geom["markers_mm"]["arm_tip"] = [25, 8, -267]
-        with self.assertRaisesRegex(ValueError, "Rest fit"):
-            rest_fit(cfg, geom)
+        _, residual = rest_fit(cfg, geom)
+        self.assertGreater(residual, 5)
         geom["markers_mm"]["arm_tip"] = [25, 8, -258]
         angles, error = rest_fit(cfg, geom)
         self.assertGreater(abs(angles).max(), 0.001)

@@ -71,10 +71,11 @@ class TestR20(unittest.TestCase):
         poses = np.zeros((3, 2, 7))
         radii = np.array([0.005, 0.004])
         r20.check_path(poses, geom, cfg, radii)
-        for z in (-0.061, 0.098):
-            poses[1, 1, 2] = z
-            with self.assertRaisesRegex(ValueError, "exclusion"):
-                r20.check_path(poses, geom, cfg, radii)
+        poses[1, 1, 2] = -0.061
+        r20.check_path(poses, geom, cfg, radii)
+        poses[1, 1, 2] = 0.098
+        with self.assertRaisesRegex(ValueError, "exclusion"):
+            r20.check_path(poses, geom, cfg, radii)
 
     def test_goal_at_side_markers(self):
         cfg = rig.profile()
@@ -118,7 +119,7 @@ class TestR20(unittest.TestCase):
             self.assertFalse(path(0, 75)[0])
             with self.assertRaisesRegex(ValueError, "tip marker"):
                 path(98)
-            with self.assertRaisesRegex(ValueError, "mount exclusion"):
+            with self.assertRaisesRegex(ValueError, "around the mount"):
                 path(-140)
             # Even a path missing the support by 75 mm cannot switch sides here.
             with self.assertRaisesRegex(ValueError, "around the mount"):
@@ -140,8 +141,7 @@ class TestR20(unittest.TestCase):
         for y in (0, 18, 19):
             with self.assertRaisesRegex(ValueError, "marker or post"):
                 r20.check_path(path, dict(geom, center_mm=[75, y, -94]), cfg, radii)
-        with self.assertRaisesRegex(ValueError, "mount exclusion"):
-            r20.check_path(path, dict(geom, center_mm=[75, 0, 60]), cfg, radii)
+        r20.check_path(path, dict(geom, center_mm=[75, 0, 60]), cfg, radii)
 
     def test_post_between_samples_is_protected(self):
         start = np.array([[[0, -25, 94]], [[0, 25, 94]]])

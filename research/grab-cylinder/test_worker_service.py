@@ -115,6 +115,15 @@ class WorkerServiceTest(unittest.TestCase):
                                           sign=-1, requests=[[-1,0,90]], rounds=3)
         self.assertEqual(result, list(range(19)))
 
+    @patch("gpu_monitor.subprocess.run")
+    def test_telemetry_excludes_viewer_activity(self, run):
+        import gpu_monitor
+        run.return_value.stdout = ("0, 96\n1, 55\nPROCESSES\nPID\n24\n"
+                                   "ACTIVITY\n0 24 C 19 0\n0 81 C 77 0\n1 - - - -\n")
+        self.assertEqual(gpu_monitor.sample("kole"), [
+            dict(host="kole",gpu=0,total=96,planner=19),
+            dict(host="kole",gpu=1,total=55,planner=None)])
+
     @patch("twin_compute.remote", return_value={})
     def test_rest_bends_reach_worker(self, remote):
         bends = np.full((19, 3), .001).tolist()
@@ -309,6 +318,60 @@ class WorkerServiceTest(unittest.TestCase):
                 self.assertEqual(args[args.index("--gpus") + 1], devices)
                 self.assertIn("CUDA_VISIBLE_DEVICES=" + primary, args)
                 self.assertIn("SPIROB_HELPER_GPU=" + helper, args)
+
+    def test_worker_replacement_waits_for_auto_removal(self):
+        shell = """
+        flock() { :; }
+        sleep() { remaining=$((remaining-1)); }
+        docker() {
+            case "$1" in
+                ps) echo viewer ;;
+                inspect)
+                    if [ "$2" != --type ]; then
+                        echo /repo/numeric-rigidlink
+                    elif [ "$4" = -f ]; then
+                        case "$scenario" in
+                            current) echo "existing $uid true:viewer:$version" ;;
+                            unmanaged) echo "existing other true:viewer:old" ;;
+                            exiting) echo "existing $uid false:viewer:old" ;;
+                            *) echo "existing $uid true:viewer:old" ;;
+                        esac
+                    else
+                        [ "$remaining" -gt 0 ]
+                    fi ;;
+                stop) echo "stop $4" >&2 ;;
+                run)
+                    [ "$remaining" -eq 0 ] || return 1
+                    echo replacement ;;
+                exec) echo "relay $3" ;;
+            esac
+        }
+        """ + twin_compute.command("new", "").replace(
+            "nvidia-smi --query-gpu=uuid --format=csv,noheader", "echo GPU-A"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for scenario, remaining, expected in [
+                ("current", 2, "relay existing"),
+                ("upgrade", 2, "relay replacement"),
+                ("exiting", 2, "relay replacement"),
+                ("stuck", 100, "Timed out waiting"),
+                ("unmanaged", 2, "Unmanaged container"),
+            ]:
+                with self.subTest(scenario=scenario):
+                    result = subprocess.run(
+                        ["sh", "-c", shell], text=True, capture_output=True, timeout=5,
+                        env=dict(os.environ, XDG_RUNTIME_DIR=tmp, scenario=scenario,
+                                 remaining=str(remaining)),
+                    )
+                    stops = [line for line in result.stderr.splitlines() if line.startswith("stop ")]
+                    self.assertEqual(stops, ["stop existing"] if scenario in ("upgrade", "stuck") else [])
+                    if expected.startswith("relay"):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), expected)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(expected, result.stderr)
+                        self.assertEqual(result.stdout, "")
 
     def test_reuse_across_probe_error_and_goals(self):
         listener = Mock()
