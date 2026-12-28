@@ -1049,7 +1049,7 @@ $("restore").onclick=()=>{
 const consoleMode=await api("info")
 const waypoints=waypointEditor(consoleMode.waypoint_limits,{
   changed:edit,
-  draw,scene,
+  draw,scene,orbit,
   geometry:()=>api("plan",{planner:"pathway",algorithm:"waypoints",geometric_preview:true,
     goals:[currentGoal()]}),
   rest:()=>{

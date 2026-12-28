@@ -1,6 +1,7 @@
 import { $ } from "./dom"
 import * as T from "three"
-import { tendonColors } from "./tendons"
+import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
+import { orientTendons, tendonColors, tendonGuide } from "./tendons"
 import "./waypoints.css"
 
 type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean,matched?:boolean,measured?:number[],ideal?:number[][],rms?:number}
@@ -17,7 +18,7 @@ const button=(label:string,action:()=>void)=>{
 }
 
 export function waypointEditor(limits:Limits, callbacks:{
-  scene:T.Scene, draw:()=>void, ready:()=>boolean,
+  scene:T.Scene, orbit:OrbitControls, draw:()=>void, ready:()=>boolean,
   geometry:()=>Promise<Geometry>,rest:()=>number[][],
   endpoints:()=>Promise<{start:number[][],goal:Pose}>,
   preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
@@ -61,10 +62,14 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div class="wpActions"><button id="wpPreview">Preview shape</button><button id="wpAdd">Add waypoint</button><button id="wpFrame">Use timeline frame</button></div>
     <div id="wpStatus" role="status"></div>`
   $("algorithmRow").after(panel)
+  const guides2D:ReturnType<typeof tendonGuide>[]=[]
+  const orient=()=>orientTendons(callbacks.orbit.object.quaternion,guides2D)
+  callbacks.orbit.addEventListener("change",orient)
   const inputs=tendonColors.map((color,i)=>{
     const label=document.createElement("label")
-    label.style.color=color
-    label.textContent="M"+(i+1)
+    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg")
+    icon.setAttribute("viewBox","-16 -16 32 32")
+    guides2D.push(tendonGuide(icon,i))
     const range=document.createElement("input"),value=document.createElement("input")
     range.type="range"
     range.style.accentColor=color
@@ -80,10 +85,11 @@ export function waypointEditor(limits:Limits, callbacks:{
         status("Preview the shape or save it directly.")
       }
     }
-    label.append(range,value)
+    label.append(icon,range,value)
     $("wpInputs").append(label)
     return {range,value}
   })
+  orient()
   const status=(message:string)=>{$("wpStatus").textContent=message}
   function fill(motor:number[]){
     inputs.forEach(({range,value},i)=>{range.value=value.value=String(+motor[i].toFixed(3))})

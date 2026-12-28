@@ -1,7 +1,6 @@
 import { $ } from "./dom"
-import { Vector3 } from "three"
+import { orientTendons, tendonGuide, tendonColors as colors } from "./tendons"
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
-import { guideDegrees, guideDirections, tendonColors as colors } from "./tendons"
 import { adjustmentRange } from "./adjustment"
 // Each row is one motor. Only knot values are sent to the planner.
 type Profile = {
@@ -24,18 +23,10 @@ export function profileEditor(orbit:OrbitControls,{pause,seek,apply}:{
     return el
   }
   const points=(rows,i)=>rows.map((r,k)=>X(p.ticks[k])+","+Y(i,r[i])).join(" ")
-  const guides:{rim:SVGElement,dot:SVGElement}[]=[]
+  const guides:ReturnType<typeof tendonGuide>[]=[]
   function orientGuides(){
     if(panel.hidden)return
-    // The Z-up orbit camera keeps the projected mount's long axis horizontal.
-    const toView=orbit.object.quaternion.clone().invert()
-    const tilt=Math.abs(new Vector3(0,0,1).applyQuaternion(toView).z)
-    guides.forEach(({rim,dot},i)=>{
-      const {x,y}=guideDirections[i].clone().applyQuaternion(toView)
-      rim.setAttribute("ry",String(Math.max(1,14*tilt)))
-      dot.setAttribute("cx",String(8.5*x))
-      dot.setAttribute("cy",String(-8.5*y))
-    })
+    orientTendons(orbit.object.quaternion,guides)
   }
   orbit.addEventListener("change",orientGuides)
   function draw(){
@@ -56,12 +47,8 @@ export function profileEditor(orbit:OrbitControls,{pause,seek,apply}:{
       const y=top+i*height
       svg("line",{x1:0,x2:width,y1:y,y2:y,stroke:"#e1e8ee"})
       const cx=25,cy=y+height/2-8
-      const name="Tendon "+(i+1)+" · "+guideDegrees[i]+"° from local +X"
-      const icon=svg("g",{role:"img","aria-label":name,transform:`translate(${cx} ${cy})`,cursor:"default"})
-      svg("title",{},name,icon)
-      const rim=svg("ellipse",{rx:14,fill:"transparent",stroke:"#8798aa","stroke-width":1.5},null,icon)
-      const dot=svg("circle",{r:4,fill:colors[i]},null,icon)
-      guides.push({rim,dot})
+      const icon=svg("g",{transform:`translate(${cx} ${cy})`,cursor:"default"})
+      guides.push(tendonGuide(icon,i))
       labels.push(svg("text",{x:cx,y:cy+28,"text-anchor":"middle"},""))
       if(p.measured?.length)svg("path",{d:p.measured.map(([t,...row],j)=>
         (!j||t-p.measured[j-1][0]>6?"M":"L")+X(t)+","+Y(i,Math.max(p.floor,Math.min(p.peak,row[i])))
