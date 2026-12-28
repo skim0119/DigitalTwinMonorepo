@@ -10,9 +10,11 @@ from PIL import Image, ImageDraw
 
 from path_rollout import HZ
 from posture import CASES
-from render_batch import BG, Renderer, native, render
+from render_batch import BG, Renderer, native, render, surfaces
+from plant import RADII
 from render_posture import INK, SLATE, RULE, TEAL, text
 from rig_plan import scene
+from target import ROOT
 
 
 class Panel:
@@ -20,6 +22,10 @@ class Panel:
         self.sign = sign
         self.name = "Clockwise" if sign == -1 else "Counterclockwise"
         with np.load(path / f"motion-{sign:+}.npz") as f:
+            target = f["target"]
+            self.ghost = surfaces(np.vstack(([0,0,0],target[:-1])), target,
+                                  np.r_[RADII[0],RADII[:-1]]*1000, RADII*1000,
+                                  [134,85,204])
             self.pose = np.concatenate((f["start_pose"][None], f["poses"]))
             self.arc = np.r_[0, sign*f["turn"]]
             self.links = np.r_[0, f["links"]]
@@ -28,6 +34,7 @@ class Panel:
         self.stop = len(self.pose)-1
         result = json.loads((path / f"result-{sign:+}.json").read_text())
         self.time = result["wall_s"]
+        self.log = result["log"]
         self.replay = result["log"][-1]["wall_s"]
         self.report = result["report"]
         self.accepted = result["held"]
@@ -49,18 +56,22 @@ class Panel:
         self.close = (close.max(0)+close.min(0))/2
         self.zoom = min([568, 664]/(np.ptp(close, axis=0)+60))
 
+    def overlay(self, i, ss, *args):
+        geom = self.model.geometry(i)
+        base = self.model.view(geom, *args, ss, True)
+        combined = self.model.view(np.vstack((geom,self.ghost)), *args, ss, True)
+        return Image.blend(base, combined, .44)
+
     def paint(self, image, off, tick, ss):
         i = min(self.stop, tick)
-        geom = self.model.geometry(i)
         u = np.clip((i-self.hold)/(2*HZ), 0, 1)
         u = u*u*(3-2*u)
         center = self.center + u*(self.close-self.center)
         scale = self.scale + u*(self.zoom-self.scale)
-        view = self.model.view(geom, self.tilt, self.yaw, center, scale,
-                               (592, 694), ss, True)
+        view = self.overlay(i, ss, self.tilt, self.yaw, center, scale, (592, 694))
         image.paste(view, (off+3, 168))
         # Looking along the cylinder from its positive X end.
-        end = self.model.view(geom, 90, 0, (0, 0), 2.48, (326, 326), ss, True)
+        end = self.overlay(i, ss, 90, 0, (0, 0), 2.48, (326, 326))
         image.paste(end, (off+606, 344))
         d = ImageDraw.Draw(image)
         d.rectangle((off+606, 344, off+932, 670), outline=RULE, width=2)
@@ -106,7 +117,7 @@ class Pair:
         d = ImageDraw.Draw(im)
         d.rectangle((0,0,1920,82), fill=INK)
         text(im,(40,42),"Horizontal cylinder    /    Ø32 × 180 mm", 33, True, "white")
-        text(im,(1880,42),"Newton / Warp     ·     VFP     ·     240 Hz", 27, color="white", anchor="rm")
+        text(im,(1880,42),"Blue   Motion       /       Purple   Target posture       ·       240 Hz", 27, color="white", anchor="rm")
         d.line((960,105,960,1050), fill=RULE, width=2)
         for j, panel in enumerate(self.panels):
             panel.paint(im, j*960, k, factor)
@@ -148,14 +159,79 @@ class Pair:
                          color=TEAL if good[i] else SLATE,anchor="mm")
         image.save(folder/"sequence.png")
 
+    def compare(self, folder, baseline):
+        """Match scale across runs and include the first pass in timings."""
+        old = Pair(baseline)
+        image = Image.new("RGB", (1760, 1260), BG)
+        draw = ImageDraw.Draw(image)
+        text(image,(40,50),"Horizontal R16   /   End of hold",40,True)
+        text(image,(1715,50),"Blue   Simulated arm       Purple   Target posture",26,
+             color=SLATE,anchor="rm")
+        rows = []
+        for j,(a,b) in enumerate(zip(old.panels,self.panels,strict=True)):
+            np.testing.assert_array_equal(a.ghost,b.ghost)
+            np.testing.assert_array_equal(a.pose[0],b.pose[0])
+            for old_field, new_field in zip(a.state, b.state, strict=True):
+                np.testing.assert_array_equal(old_field, new_field)
+            y = 112+j*535
+            draw.line((40,y,1720,y),fill=RULE,width=2)
+            text(image,(40,y+40),a.name,31,True)
+            for k,(panel,path,label) in enumerate(((a,baseline,"Previous"),(b,folder,"Updated"))):
+                settings = json.loads((path/"settings.json").read_text())
+                elapsed = panel.time
+                log = list(panel.log)
+                if settings["polish"]:
+                    source = ROOT/settings["polish"]/f"result-{panel.sign:+}.json"
+                    first = json.loads(source.read_text())
+                    elapsed += first["wall_s"]
+                    log += first["log"]
+                r = panel.report
+                x = 30+k*515
+                text(image,(x+232,y+86),label,25,True,SLATE,"mm")
+                view = panel.overlay(panel.stop,3,70,-32,(-28,-44),2.03,(470,414))
+                image.paste(view,(x,y+108))
+                diff = panel.pose[-1,:,:3]*1000-panel.ghost[:,3:6]
+                axial = float(np.sqrt(np.mean(diff[:,0]**2)))
+                saved = sum(v.get("saved_ticks",0) for v in log)
+                ticks = sum(v.get("total_ticks",0) for v in log)
+                rows.append(dict(winding=panel.name,version=label,wall_s=elapsed,
+                                 worker_s=sum(v["worker_s"] for v in log),
+                                 saved_ticks=saved,total_ticks=ticks or None,
+                                 axial_rms_mm=axial,passed=panel.accepted,**r))
+                right = 1490+k*215
+                text(image,(right,y+86),label,24,True,SLATE,"rm")
+                for m,(name,value) in enumerate([
+                    ("Minimum wrap",f'{r["turn"]:.1f}°'),
+                    ("Posture RMS",f'{r["rms_mm"]:.1f} mm'),
+                    ("Axial RMS",f'{axial:.1f} mm'),
+                    ("Tip error",f'{r["tip_error_mm"]:.1f} mm'),
+                    ("Final drift",f'{r["drift_mm"]:.2f} mm'),
+                    ("Peak overlap",f'{r["overlap_mm"]:.3f} mm'),
+                    ("Compute time",f'{elapsed:.1f} s'),
+                    ("Path check","Pass" if panel.accepted else "Attempt"),
+                ]):
+                    line = y+146+m*46
+                    if k == 0:
+                        text(image,(1050,line),name,24,color=SLATE)
+                    text(image,(right,line),value,26,True,TEAL if k else INK,"rm")
+        text(image,(40,1210),"Wrap and drift cover the last second. Time includes all search passes and independent replay on kole.",24,color=SLATE)
+        image.save(folder/"comparison.png")
+        with (folder/"comparison.csv").open("w", newline="") as out:
+            writer = csv.DictWriter(out,fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--video", action="store_true")
+    parser.add_argument("--compare",type=Path,help="Prior R16 study with the same targets")
     args = parser.parse_args()
     pair = Pair(args.folder)
     pair.summary(args.folder)
+    if args.compare:
+        pair.compare(args.folder,args.compare)
     pair.frame(max(p.stop for p in pair.panels), 2).save(args.folder/"final.png")
     if args.video:
         render(pair, args.folder/"approach.mp4", 4, fps=30)

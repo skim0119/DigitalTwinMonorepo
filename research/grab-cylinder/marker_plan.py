@@ -286,7 +286,10 @@ def guide(job, folder, measured):
     title = f"{label}   /   {cfg['cylinder']}   /   {winding} grasp   /   {len(job['trials'])} trials   /   {tip} tip   /   {job['session'][:8]}"
     print(f"\n{title}  •  Top view from base to tip. Motor 0 at 12 o’clock.")
     print("Adjust with drives off. Point the upright peg toward the base.")
-    print(f"Minimum predicted ball spacing {job['min_ball_spacing_mm']:.1f} mm")
+    if "min_ball_spacing_mm" in job:
+        print(f"Minimum predicted ball spacing {job['min_ball_spacing_mm']:.1f} mm")
+    else:
+        print("No predicted clearance. Check the registered clip positions before running.")
     print("Link   Clip     Body          Target     Turn middle spoke")
     svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="518" viewBox="0 0 1060 518">',

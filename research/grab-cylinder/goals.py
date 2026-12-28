@@ -398,14 +398,25 @@ def search(pool, models, history, previous, goal, seed, rounds=5, program=None):
     elite = []
     arm = models[0]
 
+    def evaluate(sim, hz, model):
+        loss, allowed = cost(sim, hz, model.target, goal, grab)
+        if program is not None:
+            try:
+                program.check_route(sim)
+            except ValueError:
+                allowed = False
+            # Rank predicted misses behind clear candidates for physical
+            # trials. A finite miss is still useful for system identification.
+            if not allowed:
+                loss += 10_000
+        return loss, allowed
+
     def screen(row):
         try:
             steps = build(previous, row, goal is None)
             f = forces(steps, history)
             sim = trace(arm.fork(), f, HZ // FPS)
-            if program is not None:
-                program.check_route(sim)
-            return cost(sim, FPS, arm.target, goal, grab)
+            return evaluate(sim, FPS, arm)
         except (ValueError, RuntimeError):
             return np.inf, False
 
@@ -434,18 +445,14 @@ def search(pool, models, history, previous, goal, seed, rounds=5, program=None):
         scores = []
         for model in models:
             sim = trace(model.fork(), f)
-            if program is not None:
-                try:
-                    program.check_route(sim)
-                except ValueError:
-                    return np.inf
-            loss, allowed = cost(sim, HZ, model.target, goal, grab)
-            if not allowed:
+            loss, allowed = evaluate(sim, HZ, model)
+            if program is None and not allowed:
                 return np.inf
             scores.append(loss)
         return float(0.7 * scores[0] + 0.3 * max(scores))
 
-    finalists = [row for (_, ok), row in elite if ok][:keep]
+    finalists = [row for (score, ok), row in elite
+                 if ok or (program is not None and np.isfinite(score))][:keep]
     ranked = sorted(
         zip(pool.map(refine, finalists), finalists), key=lambda pair: pair[0]
     )
@@ -497,7 +504,7 @@ def plan(target, goals, pool, seed=8, program=None):
             if matched or (program is not None and program.stretch >= 3):
                 break
         if not options:
-            raise RuntimeError("No clear return to preload within the search budget")
+            raise RuntimeError("Search produced no finite motion candidate")
         # Retain a feasible attempt if none meets every posture tolerance.
         _, score, step, row = min(options, key=lambda o: (not o[0], o[1]))
         search_info = dict(candidates=count, cost=score)

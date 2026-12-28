@@ -413,7 +413,9 @@ def continuation(f, bias):
     for level in (0.8, 0.6, 0.4, 0.2, 0.0):
         load = quantized(f * (level + bias * level * (1 - level)))
         # Include a settling plateau after every change. No hardware playback.
-        n = int(np.ceil(MAXIMUM / (POINT_SLEW * NEWTONS_PER_KGF) * HZ * 0.32))
+        change = np.max(np.abs(previous - load))
+        # Strictly below the slew cap even with interpolation roundoff.
+        n = int(change * HZ / (POINT_SLEW * NEWTONS_PER_KGF)) + 1
         commands.append(np.linspace(previous, load, n + 1)[1:])
         commands.append(np.tile(load, (384 - n, 1)))
         previous = load

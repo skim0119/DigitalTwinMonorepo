@@ -61,7 +61,8 @@ def rest_fit(cfg, geom):
         residual, np.zeros(n * 2), bounds=(-0.35, 0.35), max_nfev=250
     )
     err = np.linalg.norm(result.fun[: 3 * len(rows)].reshape(-1, 3), axis=1).max()
-    if not result.success or err > 5:
+    # The rigid links cannot account for axial stretch. Record the residual.
+    if not np.isfinite(err) or not np.isfinite(result.x).all():
         raise ValueError(
             f"Rest fit error {err:.1f} mm. Check arm markers and registration."
         )
@@ -104,10 +105,7 @@ class Program:
         return int(np.ceil(dt * FPS * self.stretch))
 
     def initialize(self, arm):
-        arm.reset_curved(self.bends)
-        sim = trace(arm, inputs(WARM, MOTOR, HZ))
-        self.check_route(sim)
-        return sim
+        return warm_start(arm, self.bends)
 
     def check_route(self, sim):
         if self.cfg["cylinder"] == cylinder_r20.NAME:
@@ -147,17 +145,14 @@ def prepare(cfg, snapshot, workers=6, seed=8):
     program = Program(cfg, geom)
     nominal = Arm(target)
     initial = program.initialize(nominal)
+    notes = []
     if initial["gap_mm"].min() < 1 or initial["separation_mm"].min() <= 0:
-        raise ValueError(
-            "Cylinder or links obstruct the fitted start. Reposition and refresh."
-        )
+        notes.append("Twin predicts contact at the start")
     indices = list(cfg["marker_links"].values())
     pts = np.array([geom["markers_mm"][k] for k in cfg["marker_links"]])
     bias = np.linalg.norm(initial["poses"][-1, indices, :3] * 1000 - pts, axis=1).max()
     if bias > 6:
-        raise ValueError(
-            f"Settled twin differs from observed start by {bias:.1f} mm. Check marker offsets."
-        )
+        notes.append(f"Settled twin differs from measured start by {bias:.1f} mm")
     goals = [Goal(*row) for row in cfg["goals"]] * cfg["rounds"]
     print(
         f"Planning {len(goals)} trials at {1 / program.stretch:.2f}× ramp speed, rest error {bias:.2f} mm",
@@ -167,7 +162,11 @@ def prepare(cfg, snapshot, workers=6, seed=8):
         timeline, trials = plan(target, goals, pool, seed, program)
     steps = timeline[len(WARM) :]
     sim = trace(nominal, forces(steps, WARM))
-    via = program.check_route(sim)
+    try:
+        via = program.check_route(sim)
+    except ValueError as exc:
+        notes.append(str(exc))
+        via = None
     ids = {g: str(uuid4()) for g in goals}
     for i, (t, g) in enumerate(zip(trials, goals, strict=True)):
         for key in ("start", "hold", "release", "stop"):
@@ -175,14 +174,18 @@ def prepare(cfg, snapshot, workers=6, seed=8):
         report = outcome(target, sim, t, g)
         if via is not None:
             report["via_tip"] = bool(via[t["start"] * 4 : t["hold"] * 4].any())
-        if not report["rest"]["ready"] or not report["admissible"]:
-            raise ValueError("Predicted release or clearance failed final check")
+        issues = list(notes)
+        if not report["rest"]["ready"]:
+            issues.append("Twin predicts incomplete release")
+        if not report["admissible"]:
+            issues.append("Twin predicts overlap")
         t.update(
             uuid=str(uuid4()),
             goal_id=ids[g],
             goal=[g.winding, g.axial_mm, g.angle_deg],
             repetition=goals[: i + 1].count(g),
             prediction=report,
+            path_note=" · ".join(issues),
         )
     job = dict(
         schema="grab-cylinder/1",
@@ -210,12 +213,18 @@ def prepare(cfg, snapshot, workers=6, seed=8):
 
         result = solve(sim["poses"], geom, cfg)
         if "blocked" in result:
-            raise ValueError(
-                f"No common clip setting for {result['blocked']}. "
-                "Plan one winding or one repetition at a time, or reposition the cylinder."
-            )
-        geom["clip_targets"] = result["mounts"]
-        job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
+            # No recommendation. Preserve and recheck the registered mounting
+            # directions instead of inventing a simulated clearance.
+            geom["clip_targets"] = {
+                name: dict(link=cfg["marker_links"][name]+1, front=front, up=up)
+                for name, (front, up) in geom["clip_axes"].items()
+            }
+            for trial in trials:
+                warning = f"No predicted clip clearance for {result['blocked']}. Check mounts."
+                trial["path_note"] = " · ".join(filter(None, (trial["path_note"], warning)))
+        else:
+            geom["clip_targets"] = result["mounts"]
+            job["min_ball_spacing_mm"] = result["min_ball_spacing_mm"]
         job["planning_s"] = perf_counter() - start
     rig.validate(job)
     return job, sim["poses"]

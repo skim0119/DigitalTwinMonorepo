@@ -159,6 +159,9 @@ class Search(pathway.Study):
         if best is None:
             raise ValueError("Provide at least one trajectory for verification.")
         _, selected, trace = best
+        if self.cfg.get("point_tip"):
+            # Internal only. Planner consumes this before serializing the browser response.
+            selected["_trace"] = trace
         return selected
 
     def _check_motion(self, trial, trace, prediction, release):
@@ -225,7 +228,7 @@ class Search(pathway.Study):
             goal = [self.sign, prediction["axial_mm"], prediction["angle_deg"]]
         if not self.goal and "r20_side_z_mm" in self.cfg:
             goal[1] = float(
-                np.clip(goal[1], self.cfg["r20_side_z_mm"] + 21, self.cfg["length_mm"] / 2 - 11)
+                np.clip(goal[1], -self.cfg["length_mm"] / 2 + 1, self.cfg["length_mm"] / 2 - 11)
             )
         if getattr(self, "targets", None):
             target = self.targets[0]

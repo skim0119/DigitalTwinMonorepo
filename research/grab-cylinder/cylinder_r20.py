@@ -154,29 +154,23 @@ def check_path(poses, geom, cfg, radii, *, margins=None):
     axial = mid @ z
     offset = mid - axial[..., None] * z
     radial = np.linalg.norm(offset, axis=2)
-    # The support continues indefinitely. The free end stops at the ball.
-    guards = exclusions(cfg)
-    for name, (radius, lo, hi) in zip(("mount", "tip marker"), guards, strict=True):
-        if name == "tip marker" and cfg.get("point_tip") and cfg["cylinder"] == NAME:
-            clearance = tip_clearance(start, end, z, cfg, link_radius)
-            if not np.isfinite(clearance) or clearance <= 0:
-                raise ValueError("Insufficient clearance to the R20 tip marker or post.")
-            if margins is not None:
-                margins[name] = clearance
-                axial_gap = np.maximum(lo - axial, axial - hi)
-                margins["tip band"] = float(
-                    (np.maximum(radial - radius, axial_gap) - bound).min()
-                )
-            continue
+    # The mount envelope is only for clip placement. Arm contact is allowed.
+    radius, lo, hi = exclusions(cfg)[1]
+    axial_gap = np.maximum(lo - axial, axial - hi)
+    if cfg.get("point_tip") and cfg["cylinder"] == NAME:
+        clearance = tip_clearance(start, end, z, cfg, link_radius)
+        if not np.isfinite(clearance) or clearance <= 0:
+            raise ValueError("Insufficient clearance to the R20 tip marker or post.")
         if margins is not None:
-            # Conservative separation of the existing link bounds from each
-            # expanded guard. A positive margin does not relax the crossing rule.
-            axial_gap = np.maximum(lo - axial, axial - hi)
-            margins[name] = float((np.maximum(radial - radius, axial_gap) - bound).min())
+            margins["tip marker"] = clearance
+            margins["tip band"] = float((np.maximum(radial - radius, axial_gap) - bound).min())
+    else:
+        if margins is not None:
+            margins["tip marker"] = float((np.maximum(radial - radius, axial_gap) - bound).min())
         if np.any(
             (axial + bound >= lo) & (axial - bound <= hi) & (radial <= radius + bound)
         ):
-            raise ValueError(f"Predicted arm path enters the R20 {name} exclusion zone.")
+            raise ValueError("Predicted arm path enters the R20 tip marker exclusion zone.")
 
     # A wide detour can miss the support and still go around the wrong end.
     # Cut the near/far dividing plane beyond the two-marker face. Include
@@ -200,7 +194,7 @@ def check_path(poses, geom, cfg, radii, *, margins=None):
         raise ValueError("Route around the single-marker tip, never around the mount.")
     # Label actual centerline crossings, not just a nearby bounding sphere.
     crosses = (start @ normal) * (end @ normal) <= 0
-    return ((axial - bound > guards[1][2]) & crosses).any(axis=1)
+    return ((axial - bound > hi) & crosses).any(axis=1)
 
 
 def read_spirob():
