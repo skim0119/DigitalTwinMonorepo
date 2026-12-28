@@ -14,6 +14,7 @@ type Machine = {
   test: (initial?: boolean) => Promise<void>
 }
 const machines: Machine[] = []
+let probes = 0
 const maxMachines = 8
 const local = $("localTwin")
 export function searchServers() {
@@ -32,6 +33,7 @@ function updateSearchPool() {
   for (const m of machines) m.toggle.disabled = !m.host || (!m.toggle.checked && count >= maxMachines)
   $("twin").title = "Digital twin · " + name + (count > 1 ? " + " + (count - 1) : "")
   $("twinName").textContent = name + (count > 1 ? " + " + (count - 1) : "")
+  if (probes && !active.length) $("twinName").textContent = "Checking machines…"
   $("twin").setAttribute("aria-label", $("twin").title)
   const gpus = active.reduce((total, m) => total + m.gpus, 0)
   const devices = gpus ? " · " + gpus + (gpus === 1 ? " GPU" : " GPUs") : ""
@@ -80,12 +82,13 @@ function addMachine(value = "") {
     updateSearchPool()
   }
   m.test = async (initial = false) => {
-    if (app.probing || (!initial && (app.busy || app.updating))) return
+    if (!initial && (app.probing || app.busy || app.updating)) return
     const host = address.value.trim().toLowerCase()
     if (machines.some((other) => other !== m && other.address.value.trim().toLowerCase() === host)) {
       light("failed", "Duplicate", "This machine already has a row.")
       return
     }
+    probes++
     app.probing = true
     if (!initial) lock(true)
     $("machineList").inert = true
@@ -110,8 +113,9 @@ function addMachine(value = "") {
       light("failed", "Test failed", errorMessage(err))
     } finally {
       button.textContent = "Test"
-      app.probing = false
-      $("machineList").inert = false
+      probes--
+      app.probing = probes > 0
+      $("machineList").inert = app.probing
       updateSearchPool()
       if (!initial) lock(false)
     }
@@ -126,14 +130,16 @@ function addMachine(value = "") {
 local.onchange = updateSearchPool
 $("addTwin").onclick = () => addMachine().address.focus()
 export function setupMachines() {
-  addMachine("kole")
+  const hosts = new Set(["kole", "gulam"])
   try {
     for (const host of new Set(JSON.parse(localStorage.getItem("grasp.hosts") || "[]"))) {
-      if (typeof host === "string" && host.toLowerCase() !== "kole") addMachine(host)
+      if (typeof host === "string" && host.trim()) hosts.add(host.trim().toLowerCase())
     }
   } catch {}
+  for (const host of hosts) addMachine(host)
+  // Discovery must also run when mocap is unavailable or the scene is saved.
+  pool.discovery = Promise.all(machines.map(machine => machine.test(true))).then(() => {
+    pool.discovery = null
+  })
   updateSearchPool()
-}
-export async function testInitialMachines() {
-  for (const machine of machines) await machine.test(true)
 }

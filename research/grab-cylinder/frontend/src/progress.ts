@@ -1,5 +1,6 @@
-import { api } from "./api"
+import { api, pool } from "./api"
 import { $ } from "./dom"
+import { app } from "./session"
 
 function showStage(message: string) {
   if ($("searchStage").textContent === message) return
@@ -53,6 +54,12 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
   const started = performance.now()
   const probe = path === "twin"
   const endpoint = path === "simulation/refine" ? "simulation/progress" : "progress"
+  const searchable = ["plan", "refine", "simulation/refine", "mpc"].includes(path)
+  const searchId = searchable && !app.scene?.live ? crypto.randomUUID() : null
+  const cancel = $("cancelSearch") as HTMLButtonElement
+  cancel.hidden = !searchId
+  cancel.disabled = false
+  let cancelling = false
   let finished = false,
     polling = false
   showStage(
@@ -69,7 +76,7 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
     try {
       const { message, gpus } = await api(endpoint)
       if (!finished && path === "plan") showGPUs(gpus)
-      if (message && !finished) showStage(message)
+      if (message && !finished && !cancelling) showStage(message)
     } catch {
     } finally {
       // The main request reports errors.
@@ -77,9 +84,36 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
     }
   }, 500)
   try {
-    return await api(path, args)
+    if (searchId && pool.discovery) {
+      showStage("Checking machines…")
+      const stop = new Promise<void>((resolve) => {
+        cancel.onclick = () => {
+          cancelling = true
+          resolve()
+        }
+      })
+      await Promise.race([pool.discovery, stop])
+      if (cancelling) throw Error("Search cancelled.")
+      showStage("Preparing simulation…")
+    }
+    cancel.onclick = async () => {
+      cancelling = cancel.disabled = true
+      showStage("Cancelling after the current batch…")
+      try {
+        await api(path === "simulation/refine" ? "simulation/plan" : "plan", { cancel_search: searchId })
+      } catch {
+        if (finished) return
+        cancelling = cancel.disabled = false
+        showStage("Cancellation failed. Try again.")
+      }
+    }
+    const result = await api(path, searchId ? { ...args, search_id: searchId } : args)
+    if (result.cancelled) throw Error("Search cancelled.")
+    return result
   } finally {
     finished = true
+    cancel.onclick = null
+    cancel.hidden = true
     clearInterval(timer)
     $("searchProgress").hidden = true
   }

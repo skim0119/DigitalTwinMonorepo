@@ -1,4 +1,5 @@
 import { $ } from "../dom"
+import { pool } from "../api"
 import type { Geometry, Pose } from "../types"
 
 type GraspRequests = {
@@ -20,6 +21,12 @@ export function backgroundGrasp(
     pending = false,
     fetching = false
   const computeButton = $("wpRetry") as HTMLButtonElement
+  const cancelButton = $("wpCancel")
+  cancelButton.onclick = () => {
+    invalidate()
+    $("wpQuality").textContent = "Grasp cancelled."
+    computeButton.hidden = false
+  }
   async function refreshGeometry() {
     pending = true
     if (fetching) return
@@ -63,6 +70,7 @@ export function backgroundGrasp(
     queued: number | null = null
   let cancelling = false
   function invalidate() {
+    cancelButton.hidden = true
     generation++
     window.clearTimeout(timer)
     queued = null
@@ -72,6 +80,7 @@ export function backgroundGrasp(
     }
   }
   function scheduleGrasp(token: number) {
+    cancelButton.hidden = false
     window.clearTimeout(timer)
     if (active) {
       queued = token
@@ -83,6 +92,8 @@ export function backgroundGrasp(
   }
   async function compute(token: number) {
     if (token !== generation) return
+    cancelButton.hidden = false
+    computeButton.hidden = true
     if (panel.hidden) {
       onGeometry(null)
       return
@@ -91,12 +102,12 @@ export function backgroundGrasp(
       queued = token
       return
     }
-    if (!callbacks.ready()) {
+    if (pool.discovery || !callbacks.ready()) {
+      if (pool.discovery) $("wpQuality").textContent = "Checking machines…"
       timer = window.setTimeout(() => compute(token), 100)
       return
     }
     active = crypto.randomUUID()
-    computeButton.hidden = true
     $("wpQuality").textContent = "Optimizing grasp…"
     try {
       const result = await callbacks.endpoints(active)
@@ -107,6 +118,7 @@ export function backgroundGrasp(
       $("wpQuality").textContent = e instanceof Error ? e.message : "No grasp found."
       computeButton.hidden = false
     } finally {
+      if (token === generation) cancelButton.hidden = true
       active = null
       cancelling = false
       const next = queued

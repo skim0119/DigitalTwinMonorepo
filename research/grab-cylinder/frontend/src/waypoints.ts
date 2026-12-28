@@ -88,6 +88,7 @@ export function waypointEditor(
     <div id="wpEndpoints"><button id="wpStart">Start</button><button id="wpIdeal">Geometry</button><button id="wpGoal" disabled>Simulated</button></div>
     <div id="wpFit" role="status"></div>
     <div id="wpQuality" role="status"></div>
+    <button type="button" id="wpCancel" hidden>Cancel grasp</button>
     <button id="wpRetry" hidden>Retry grasp</button>
     <div id="wpQueue" aria-label="Planning order"></div>
     <small id="wpReturn"></small>

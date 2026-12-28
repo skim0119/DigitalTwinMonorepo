@@ -35,7 +35,8 @@ AUTONOMOUS = {
 class Search(pathway.Study):
     """One direction in a fixed scene. Each instance owns its simulation history."""
 
-    def __init__(self, cfg, geom, host, sign, goal, progress):
+    def __init__(self, cfg, geom, host, sign, goal, progress, *, checkpoint=lambda: None):
+        self.checkpoint = checkpoint
         self.host, self.sign, self.goal = host, sign, goal
         self.cfg, self.geom = cfg, geom
         self.log = []
@@ -83,7 +84,8 @@ class Search(pathway.Study):
         self.progress(f"{label} · {len(paths)} simulations")
         if not backward and not full:
             paths = [self.timed(path) for path in paths]
-        return super().run(label, paths, backward, full, freeze_knot=freeze_knot, resume=resume)
+        return super().run(label, paths, backward, full, freeze_knot=freeze_knot,
+                           resume=resume, checkpoint=self.checkpoint)
 
     def accepts(self, report, trace):
         return (
@@ -110,6 +112,7 @@ class Search(pathway.Study):
             self.geom,
             1,
             self.progress,
+            checkpoint=self.checkpoint,
             sign=self.sign,
             rounds=3,
             requests=[self.goal] if self.goal else None,
@@ -331,7 +334,7 @@ def preview_waypoint(cfg, geom, server, progress, points, final):
     )
 
 
-def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM):
+def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM, *, checkpoint=lambda: None):
     """Plan from a fixed scene locally or on selected twins.
 
     cfg holds goals in winding, axial mm and angle degrees. Guided CEM also
@@ -363,14 +366,14 @@ def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM):
         cfg = dict(cfg)
         points = cfg.pop("waypoints", None)
         waypoints.limits(cfg)
-        study = Search(cfg, geom, server, winding, goal, progress)
+        study = Search(cfg, geom, server, winding, goal, progress, checkpoint=checkpoint)
         return guided_cem.search(study, points)
 
     def solve(index):
         try:
             workers = hosts[index :: len(signs)] or hosts[:1]
             host = workers if len(workers) > 1 else workers[0]
-            study = Search(cfg, geom, host, signs[index], goal, progress)
+            study = Search(cfg, geom, host, signs[index], goal, progress, checkpoint=checkpoint)
             trial = study.search(algorithm)
             return study.solutions if algorithm == "rrt_free" else [trial]
         except ValueError as exc:

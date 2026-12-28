@@ -13,9 +13,9 @@ import {
 } from "./experiment/experiment"
 import { sideName } from "./ui"
 import { app, params } from "./session"
-import { setupMachines, testInitialMachines } from "./simulation/machines"
+import { setupMachines } from "./simulation/machines"
 import { algorithm, algorithms, tab } from "./simulation/planning"
-import { defaults, initialRefresh, saved, switchSource } from "./simulation/scene"
+import { defaults, refresh, saved, switchSource } from "./simulation/scene"
 import { task } from "./tasks"
 
 if (params.has("profile")) {
@@ -65,7 +65,6 @@ if (params.has("profile")) {
     : null
   if (selection) receivePlan(selection)
   else liveRefresh()
-  void testInitialMachines()
 } else {
   $("custom").disabled = $("refresh").disabled = true
   setupMachines()
@@ -82,6 +81,6 @@ if (params.has("profile")) {
       )
   } else if (saved.on && !app.hasLab) switchSource(true)
   else {
-    initialRefresh()
+    refresh()
   }
 }

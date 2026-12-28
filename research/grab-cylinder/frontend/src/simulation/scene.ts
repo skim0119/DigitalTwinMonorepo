@@ -5,7 +5,6 @@ import { app } from "../session"
 import { lock, task } from "../tasks"
 import { errorMessage, status } from "../ui"
 import { V, draw, model } from "../visualization/viewer"
-import { testInitialMachines } from "./machines"
 import { clearPlans, describe, plan, tab, waypoints } from "./planning"
 
 // Only the cylinder editor persists. Never restore a tracked snapshot or a job.
@@ -246,11 +245,6 @@ export function refresh() {
       switchSource(true, null, errorMessage(err) || "No mocap snapshot")
       return
     }
-    // Force profiles and recordings are available while the GPU connects.
-    if (checkMachinesOnRefresh) {
-      checkMachinesOnRefresh = false
-      void testInitialMachines()
-    }
     measured = fromSnapshot(app.scene)
     useMeasured = true
     model.visible = true
@@ -265,10 +259,4 @@ $("refresh").onclick = refresh
 $("custom").onclick = () => {
   switchSource(!app.custom)
   if (!app.custom) refresh()
-}
-
-let checkMachinesOnRefresh = false
-export function initialRefresh() {
-  checkMachinesOnRefresh = true
-  refresh()
 }

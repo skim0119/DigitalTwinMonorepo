@@ -38,6 +38,8 @@ class PlannerSession:
         self.lock = threading.Lock()
         # Remember early cancellation even if the solve request arrives later.
         self.cancelled_grasps = deque(maxlen=128)
+        self.cancelled_searches = deque(maxlen=128)
+        self.search_id = None
         self.snap = self.job = self.cfg = None
         self.phase = ""
         self.revision = None
@@ -59,7 +61,12 @@ class PlannerSession:
         self.deployed_bends = None
 
     def update_progress(self, message):
+        self.check_cancelled()
         self.progress = message
+
+    def check_cancelled(self):
+        if self.search_id in self.cancelled_searches:
+            raise CancelledError()
 
     def refresh(self, source="auto"):
         self.verified.clear()
@@ -341,7 +348,7 @@ class PlannerSession:
                 speed = float(data["speed"])
                 if not 0.1 <= speed <= 1:
                     raise ValueError("Choose 10–100% speed.")
-                return planning.preview_waypoint(
+                preview_result = planning.preview_waypoint(
                     dict(self.cfg, speed=speed, simulation_fit="vfp"),
                     self.geom,
                     data.get("server"),
@@ -349,6 +356,8 @@ class PlannerSession:
                     data.get("waypoints"),
                     data.get("final") is True,
                 )
+                self.check_cancelled()
+                return preview_result
         self.verified.clear()
         self.prepared.clear()
         self.simulation = None
@@ -376,9 +385,11 @@ class PlannerSession:
                             data.get("server"),
                             self.update_progress,
                             algorithm=algorithm,
+                            checkpoint=self.check_cancelled,
                         )
                     finally:
                         self.gpu_readings = {}
+                self.check_cancelled()
                 self.path_settings = cfg, data.get("server")
                 for index, row in enumerate(result["trials"]):
                     self.prepare_path(index, row)
@@ -392,6 +403,7 @@ class PlannerSession:
                     self.update_progress,
                     goal=next(iter(cfg["goals"]), None),
                 )
+            self.check_cancelled()
             result["plan_id"] = str(uuid4())
             self.simulation = result
             if data.get("planner") == "pathway" and not self.args.live and result["trials"]:
@@ -544,6 +556,7 @@ class PlannerSession:
             trial=rows[i],
             **options,
         )
+        self.check_cancelled()
         if refine:
             self.verified.clear()
             # Keep the refined feedforward knots separate from simulation feedback.
@@ -560,6 +573,7 @@ class PlannerSession:
             yield
         finally:
             self.progress = ""
+            self.search_id = None
             self.phase = ""
             self.lock.release()
 
@@ -602,6 +616,13 @@ class PlannerSession:
     def dispatch(self, path, data):
         if path == "/progress":
             return dict(message=self.progress, gpus=self.gpu_readings.copy())
+        # Cancellation must bypass the operation lock held by the solver.
+        if path == "/plan" and not self.args.live and "cancel_search" in data:
+            token = data["cancel_search"]
+            if not isinstance(token, str) or not 1 <= len(token) <= 64:
+                raise ValueError("Invalid search request.")
+            self.cancelled_searches.append(token)
+            return dict(cancelled=True)
         if path == "/plan" and not self.args.live and "cancel_grasp" in data:
             token = data["cancel_grasp"]
             if not isinstance(token, str) or not 1 <= len(token) <= 64:
@@ -629,9 +650,14 @@ class PlannerSession:
                 return self.edit_path(data)
             if self.point and path == "/plan":
                 raise ValueError("Select a motion in Compare plans and click Deploy.")
-            if path == "/plan":
-                return self.plan(data)
-            if path in ("/refine", "/mpc"):
-                # Older tabs sent Optimize to /mpc with an explicit refine flag.
-                return self.compare(data, refine=path == "/refine" or data.get("refine") is True)
+            if path in ("/plan", "/refine", "/mpc"):
+                if not self.args.live:
+                    self.search_id = data.get("search_id")
+                try:
+                    self.check_cancelled()
+                    if path == "/plan":
+                        return self.plan(data)
+                    return self.compare(data, refine=path == "/refine" or data.get("refine") is True)
+                except CancelledError:
+                    return dict(cancelled=True)
             raise ValueError("Simulation only.")

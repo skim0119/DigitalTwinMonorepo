@@ -27,7 +27,7 @@ def rms(p, q):
 
 class Study:
     def run(self, label, paths, backward=False, full=False, replay=False, *,
-            freeze_knot=None, resume=None):
+            freeze_knot=None, resume=None, checkpoint=lambda: None):
         """Simulate from preload unless a release checkpoint is supplied."""
         if freeze_knot is not None and (
             len(paths) != 1 or not 0 < freeze_knot < len(paths[0]) or resume is not None
@@ -62,11 +62,14 @@ class Study:
             shared.update(origin=resume["origin"], checkpoints=resume["seam"])
         elif freeze_knot is not None:
             shared["checkpoints"] = dict(knot=freeze_knot)
+        checkpoint()
         result = twin_compute.compute(
             self.host, "path_rollout", self.ref["cfg"], self.ref["geom"], 1,
             lambda s: print(s, flush=True) if "Loading" in s else None,
+            checkpoint=checkpoint,
             paths=[np.asarray(p).tolist() for p in paths], backward=request, full=full,
             replay=replay, **shared)
+        checkpoint()
         if not replay and not backward and resume is None:
             self._preload = {k: result[k] for k in ("state", "start_pose")}
         if resume is None:

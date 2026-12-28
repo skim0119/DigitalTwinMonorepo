@@ -22,6 +22,29 @@ def point(final=True):
 
 
 class GuidedTest(unittest.TestCase):
+    def test_cancel_plan_discards_finished_batch_and_allows_retry(self):
+        planner = Planner(SimpleNamespace(live=False), None)
+        planner.revision, planner.custom = "scene", True
+        planner.cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
+        planner.geom = {}
+        request = dict(revision="scene", planner="pathway", algorithm="rrt_cem",
+                       goals=[[1, 0, 90]], speed=1, rounds=1, search_id="old")
+
+        def solve(cfg, geom, server, progress, algorithm, *, checkpoint):
+            progress("First batch")
+            planner.dispatch("/plan", dict(cancel_search="old"))
+            checkpoint()
+            self.fail("Cancelled search started another batch")
+
+        with patch.object(planning, "plan", side_effect=solve):
+            self.assertEqual(planner.dispatch("/plan", request), dict(cancelled=True))
+        self.assertIsNone(planner.simulation)
+        self.assertFalse(planner.lock.locked())
+        with patch.object(planning, "plan", return_value=dict(trials=[])) as retry:
+            self.assertTrue(planner.dispatch("/plan", request)["cancelled"])
+            self.assertIn("plan_id", planner.dispatch("/plan", dict(request, search_id="new")))
+            retry.assert_called_once()
+
     def test_cancel_grasp_during_batch(self):
         planner = Planner(SimpleNamespace(live=False), None)
         planner.revision, planner.custom = "scene", True

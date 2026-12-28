@@ -512,7 +512,7 @@ def distributed_release(hosts, cfg, geom, progress, options):
     return result
 
 
-def compute(host, operation, cfg, geom, workers, progress, **options):
+def compute(host, operation, cfg, geom, workers, progress, *, checkpoint=lambda: None, **options):
     if isinstance(host, list):
         if not 1 <= len(host) <= 8:
             raise ValueError("Select one to eight search machines.")
@@ -524,14 +524,16 @@ def compute(host, operation, cfg, geom, workers, progress, **options):
         if len(host) > 1 and operation == "release_cem":
             return distributed_release(list(host), cfg, geom, progress, options)
         if len(host) > 1 and operation == "path_rollout" and len(options["paths"]) > 1:
-            return distribute_rows(list(host), operation, cfg, geom, progress, options)
+            return distribute_rows(list(host), operation, cfg, geom, progress, options,
+                                   checkpoint=checkpoint)
         if len(host) > 1 and operation == "posture" and options.get("requests"):
             import posture
             arm = posture.Arm(posture.scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
             def dispatch(rows, final):
                 payload = dict(rows=[(q.tolist(), f.tolist()) for q,f in rows],
                                sign=options["sign"], final=final)
-                return distribute_rows(list(host), "posture_rows", cfg, geom, progress, payload)
+                return distribute_rows(list(host), "posture_rows", cfg, geom, progress, payload,
+                                       checkpoint=checkpoint)
             return posture.conditioned(arm, progress=progress, dispatch=dispatch, **options)
         if len(host) > 1 and operation in ("discover", "optimize", "refine"):
             return distributed(

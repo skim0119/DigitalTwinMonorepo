@@ -2,7 +2,11 @@ import { app } from "./session"
 import { PlannerInfo } from "./types"
 
 // A single host handles MPC. Planning may use the entire selected pool.
-export const pool = { primary: null as string | null, selected: null as string | string[] | null }
+export const pool = {
+  primary: null as string | null,
+  selected: null as string | string[] | null,
+  discovery: null as Promise<void> | null,
+}
 export async function api(path: string, fields: Record<string, unknown> = {}) {
   const simulate =
     app.hasLab &&

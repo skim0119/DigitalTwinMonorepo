@@ -63,7 +63,9 @@
     </label>
     <div id="waiting" role="status">Reading mocap…</div>
     <div id="searchProgress" hidden>
-      <div class="row"><strong id="searchStage" role="status"></strong><span id="elapsed"></span></div>
+      <div class="row"><strong id="searchStage" role="status"></strong><span id="elapsed"></span>
+        <button type="button" id="cancelSearch" hidden>Cancel</button>
+      </div>
       <progress id="searchMeter" aria-labelledby="searchStage"></progress>
       <div id="gpuReadings" hidden aria-label="GPU utilization"></div>
     </div>
