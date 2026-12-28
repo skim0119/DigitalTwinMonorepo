@@ -19,6 +19,14 @@ class GuidedTest(unittest.TestCase):
     def setUp(self):
         self.study = SimpleNamespace(cfg=dict(speed=1.), start=np.zeros((20, 3)))
 
+    def test_unset_measured_limits(self):
+        cfg = dict(target_limit_kgf=None, slew_kgf_s=None)
+        self.assertEqual(wp.limits(cfg), wp.rig.POINT_TARGET)
+        self.assertEqual(cfg["slew_kgf_s"], wp.rig.POINT_SLEW)
+        cfg.update(target_limit_kgf=.5, slew_kgf_s=.25)
+        self.assertEqual(wp.limits(cfg), .5)
+        self.assertEqual(cfg["slew_kgf_s"], .25)
+
     def test_computed_endpoints(self):
         from policy import NEWTONS_PER_KGF
         self.study.run = lambda *_: None

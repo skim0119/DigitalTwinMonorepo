@@ -14,8 +14,11 @@ FINAL_MM = 5.
 
 
 def limits(cfg):
-    cfg.setdefault("target_limit_kgf", rig.POINT_TARGET)
-    cfg.setdefault("slew_kgf_s", rig.POINT_SLEW)
+    # Measured profiles can include explicit nulls for unset point limits.
+    if cfg.get("target_limit_kgf") is None:
+        cfg["target_limit_kgf"] = rig.POINT_TARGET
+    if cfg.get("slew_kgf_s") is None:
+        cfg["slew_kgf_s"] = rig.POINT_SLEW
     return min(cfg["target_limit_kgf"], rig.POINT_TARGET)
 
 
