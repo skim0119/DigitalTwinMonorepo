@@ -44,6 +44,27 @@ export function waypointEditor(
   let ideal: number[][]
   const guides = new T.Group()
   callbacks.scene.add(guides)
+  // Keep visibility out of planner payloads. Waypoint keys follow drag-and-drop.
+  const hiddenLines = new WeakSet<Pose | HTMLElement>()
+  function bindLineToggle(control: HTMLElement, key: Pose | HTMLElement = control) {
+    function updateLabel() {
+      const hidden = hiddenLines.has(key)
+      control.classList.toggle("lineHidden", hidden)
+      control.title = hidden ? "Middle-click to show line" : "Middle-click to hide line"
+      control.setAttribute("aria-description", control.title)
+    }
+    control.onmousedown = (event) => {
+      if (event.button === 1) event.preventDefault()
+    }
+    control.onauxclick = (event) => {
+      if (event.button !== 1) return
+      event.preventDefault()
+      if (!hiddenLines.delete(key)) hiddenLines.add(key)
+      updateLabel()
+      drawReferences()
+    }
+    updateLabel()
+  }
   function outline(
     points: number[][],
     color: T.ColorRepresentation,
@@ -229,6 +250,7 @@ export function waypointEditor(
         status("")
       })
       choose.className = "wpSelect"
+      bindLineToggle(choose, point)
       choose.style.borderLeft = "5px solid " + waypointColors[i]
       choose.setAttribute("aria-label", label)
       const bars = document.createElement("span")
@@ -304,6 +326,7 @@ export function waypointEditor(
       status("Preview only." + message)
       return
     }
+    if (selected >= 0 && hiddenLines.has(poses[index])) hiddenLines.add(point)
     poses.splice(index, selected >= 0 ? 1 : 0, point)
     callbacks.changed()
     callbacks.display(point.xyz)
@@ -321,15 +344,16 @@ export function waypointEditor(
   $("wpGoal").onclick = () => {
     if (poses.at(-1)?.final) callbacks.display(poses.at(-1).xyz)
   }
+  for (const id of ["wpStart", "wpIdeal", "wpGoal"]) bindLineToggle($(id))
   const computeButton = $("wpRetry") as HTMLButtonElement
   function drawReferences() {
     clearGuides()
-    if (start) outline(start, 0x2072b4)
-    if (ideal) outline(ideal, 0x00965f)
+    if (start && !hiddenLines.has($("wpStart"))) outline(start, 0x2072b4)
+    if (ideal && !hiddenLines.has($("wpIdeal"))) outline(ideal, 0x00965f)
     const goal = poses.at(-1)
-    if (goal?.final) outline(goal.xyz, 0x8952be)
+    if (goal?.final && !hiddenLines.has($("wpGoal"))) outline(goal.xyz, 0x8952be)
     poses.forEach((point, i) => {
-      if (point.final) return
+      if (point.final || hiddenLines.has(point)) return
       const active = i === selected
       const opacity = active ? 1 : selected < 0 ? 0.78 : 0.45
       outline(point.xyz, waypointColors[i], active ? 2.6 : 1.6, opacity, active ? 12 : 11)
@@ -427,7 +451,11 @@ export function waypointEditor(
     show(result: PlanResult, trial: Trial) {
       if (result?.waypoints) {
         invalidate()
+        const previous = poses
         poses = structuredClone(result.waypoints)
+        poses.forEach((point, i) => {
+          if (!point.final && hiddenLines.has(previous[i])) hiddenLines.add(point)
+        })
         $("wpFit").textContent = ""
         start = result.graph?.nodes[0].xyz
         references(poses.at(-1))

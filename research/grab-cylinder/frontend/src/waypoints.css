@@ -14,6 +14,7 @@
 #wpEndpoints button{font-weight:650;border-left:5px solid #2072b4}
 #wpEndpoints #wpGoal{border-color:#8952be}
 #wpEndpoints #wpIdeal{border-color:#00965f}
+#waypointEditor button.lineHidden{border-left-style:dashed;opacity:.65}
 #wpFit{color:#066448;font-size:.86rem;line-height:1.4}
 #waypointEditor #wpRetry{background:#086458;color:white;font-weight:650;padding:9px}
 #wpQuality:empty{display:none}
