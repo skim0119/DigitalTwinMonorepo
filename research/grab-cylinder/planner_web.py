@@ -28,6 +28,8 @@ class Planner:
     def __init__(self, args, ui):
         self.args, self.ui = args, ui
         self.lock = threading.Lock()
+        # Remember early cancellation even if the solve request arrives later.
+        self.cancelled_grasps = deque(maxlen=128)
         self.snap = self.job = self.cfg = None
         self.command = b"."
         self.phase = ""
@@ -613,6 +615,12 @@ class Planner:
                 self.command = b"r"
             self.last = time.monotonic()
             return dict(phase=self.phase, elapsed=self.elapsed)
+        if path == "/plan" and not self.args.live and "cancel_grasp" in data:
+            token = data["cancel_grasp"]
+            if not isinstance(token, str) or not 1 <= len(token) <= 64:
+                raise ValueError("Invalid grasp request.")
+            self.cancelled_grasps.append(token)
+            return dict(cancelled=True)
         if (path == "/plan" and not self.args.live and data.get("waypoint_goal")
                 and data.get("planner") == "pathway"
                 and data.get("algorithm") in ("waypoints", "guided_cem")):
@@ -630,7 +638,21 @@ class Planner:
                 raise ValueError("Choose one grasp goal.")
             rig.check_goal(cfg, goals[0])
             cfg.update(speed=1., simulation_fit="vfp")
-            return waypoints.endpoints(cfg, geom, data.get("server"), lambda _: None, goals[0])
+            from concurrent.futures import CancelledError
+            token = data.get("grasp_id")
+
+            def checkpoint():
+                if self.revision != data["revision"] or token in self.cancelled_grasps:
+                    raise CancelledError()
+
+            try:
+                checkpoint()
+                result = waypoints.endpoints(cfg, geom, data.get("server"), lambda _: None,
+                                             goals[0], checkpoint=checkpoint)
+                checkpoint()
+                return result
+            except CancelledError:
+                return dict(cancelled=True)
         if not self.lock.acquire(False):
             raise ValueError("Another operation is in progress.")
         try:

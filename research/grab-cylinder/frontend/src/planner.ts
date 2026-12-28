@@ -949,6 +949,7 @@ function setControls(values){
   changeScene(!!beforeExample)
 }
 function changeScene(temporary=false){
+  waypoints.invalidate()
   tab("cylinder")
   const revision=++version
   pending=null
@@ -1060,7 +1061,8 @@ const waypoints=waypointEditor(consoleMode.waypoint_limits,{
     return state.rest??state.lengths.map(length=>[0,0,z-=length])
   },
   ready:()=>!busy&&!updating,
-  endpoints:()=>api("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true,
+  cancelGrasp:id=>api(hasLab?"simulation/plan":"plan",{cancel_grasp:id}),
+  endpoints:id=>api("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true,grasp_id:id,
     goals:[currentGoal()]}),
   display:xyz=>{
     pause()

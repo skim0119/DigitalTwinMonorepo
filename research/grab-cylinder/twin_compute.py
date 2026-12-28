@@ -278,7 +278,7 @@ def remote(host, request=None, progress=lambda message: None):
         return result["result"]
 
 
-def _schedule(hosts, jobs, run, progress):
+def _schedule(hosts, jobs, run, progress, *, checkpoint=lambda: None):
     """Keep one request per host in flight. Return results in job order."""
     ready = deque(hosts)
     queued = deque(range(len(jobs)))
@@ -288,6 +288,8 @@ def _schedule(hosts, jobs, run, progress):
     with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
         while queued or running:
             while ready and queued:
+                # Exiting the executor drains running workers without dispatching more.
+                checkpoint()
                 host, index = ready.popleft(), queued.popleft()
                 assigned.setdefault(index, host or "Local")
                 if index in errors:
@@ -427,7 +429,7 @@ def distributed(hosts, operation, cfg, geom, workers, progress, **options):
     return result
 
 
-def distribute_rows(hosts, operation, cfg, geom, progress, options, counts=None):
+def distribute_rows(hosts, operation, cfg, geom, progress, options, counts=None, *, checkpoint=lambda: None):
     """One ordered population, with a work queue shared across selected hosts."""
     start = perf_counter()
     key = "paths" if operation == "path_rollout" else "rows"
@@ -442,7 +444,7 @@ def distribute_rows(hosts, operation, cfg, geom, progress, options, counts=None)
             raise ValueError("Incomplete batch from twin worker")
         return result
 
-    parts = _schedule(hosts, jobs, run, progress)
+    parts = _schedule(hosts, jobs, run, progress, checkpoint=checkpoint)
     if operation in ("posture_rows", "release_rows"):
         if counts is not None:
             for part in parts:

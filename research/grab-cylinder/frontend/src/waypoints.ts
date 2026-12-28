@@ -21,7 +21,8 @@ const button=(label:string,action:()=>void)=>{
 export function waypointEditor(limits:Limits, callbacks:{
   scene:T.Scene, orbit:OrbitControls, draw:()=>void, ready:()=>boolean,
   geometry:()=>Promise<Geometry>,rest:()=>number[][],
-  endpoints:()=>Promise<{start:number[][],goal:Pose}>,
+  endpoints:(id:string)=>Promise<{start:number[][],goal:Pose,cancelled?:boolean}>,
+  cancelGrasp:(id:string)=>Promise<unknown>,
   preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
   display:(xyz:number[][])=>void, changed:()=>void,
 }){
@@ -312,23 +313,38 @@ export function waypointEditor(limits:Limits, callbacks:{
       (goal.rms==null?"":" · "+goal.rms.toFixed(1)+" mm RMS from geometry")
     computeButton.hidden=true
   }
-  let timer:number, solving=false, queued:number|null=null
+  let timer:number, active:string|null=null, queued:number|null=null
+  let cancelling=false
+  function invalidate(){
+    generation++
+    window.clearTimeout(timer)
+    queued=null
+    if(active&&!cancelling){
+      cancelling=true
+      void callbacks.cancelGrasp(active).catch(e=>console.warn("Grasp cancellation failed",e))
+    }
+  }
   function scheduleGrasp(token:number){
     window.clearTimeout(timer)
-    $("wpQuality").textContent="Finding simulated grasp… You can add waypoints now."
-    timer=window.setTimeout(()=>compute(token),300)
+    if(active){
+      queued=token
+      $("wpQuality").textContent="Finishing the current batch, then updating the grasp…"
+    }else{
+      $("wpQuality").textContent="Finding simulated grasp… You can add waypoints now."
+      timer=window.setTimeout(()=>compute(token),300)
+    }
   }
   async function compute(token:number){
     if(token!==generation)return
     if(panel.hidden){ideal=null;return}
-    if(solving){queued=token;return}
+    if(active){queued=token;return}
     if(!callbacks.ready()){timer=window.setTimeout(()=>compute(token),100);return}
-    solving=true
+    active=crypto.randomUUID()
     computeButton.hidden=true
     $("wpQuality").textContent="Optimizing six tensions… You can add waypoints now."
     try{
-      const result=await callbacks.endpoints()
-      if(token!==generation)return
+      const result=await callbacks.endpoints(active)
+      if(token!==generation||result.cancelled)return
       start=result.start
       poses=poses.filter(p=>!p.final)
       poses.push(result.goal)
@@ -340,7 +356,8 @@ export function waypointEditor(limits:Limits, callbacks:{
       $("wpQuality").textContent=e instanceof Error?e.message:"No grasp found."
       computeButton.hidden=false
     }finally{
-      solving=false
+      active=null
+      cancelling=false
       const next=queued
       queued=null
       if(next!==null)void compute(next)
@@ -349,10 +366,11 @@ export function waypointEditor(limits:Limits, callbacks:{
   $("wpRetry").onclick=()=>compute(++generation)
   const plot=searchPlot()
   return {
+    invalidate,
     editGoal(key:string){
       if(goalKey===key)return
       goalKey=key
-      generation++
+      invalidate()
       poses=poses.filter(p=>!p.final)
       previewGeometry()
       render()
@@ -362,7 +380,7 @@ export function waypointEditor(limits:Limits, callbacks:{
       guides.visible=visible
       $("editor").classList.toggle("guided",visible)
       if(id!==revision||goalKey!==key){
-        generation++
+        invalidate()
         goalKey=key
         poses=id!==revision?[]:poses.filter(p=>!p.final)
         revision=id
@@ -388,7 +406,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     },
     show(result,trial){
       if(result?.waypoints){
-        generation++
+        invalidate()
         poses=structuredClone(result.waypoints)
         $("wpFit").textContent=""
         start=result.graph?.nodes[0].xyz

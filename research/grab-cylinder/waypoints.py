@@ -101,7 +101,7 @@ def tension_seeds(target, ideal, peak):
         yield peak*weights/weights.max()
 
 
-def optimize_hold(cfg, geom, server, progress, requested, ideal):
+def optimize_hold(cfg, geom, server, progress, requested, ideal, *, checkpoint=lambda: None):
     """Every trial starts in the same geometric shape with fresh material state."""
     import posture
     import twin_compute
@@ -125,11 +125,14 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal):
         batch = np.minimum(batch, np.floor(peak/posture.STEP)*posture.STEP)
         args = dict(rows=[(ideal["q"], f.tolist()) for f in batch],
                     sign=sign, final=final, shapes=True)
+        checkpoint()
         if len(hosts) > 1:
-            runs = twin_compute.distribute_rows(hosts, "posture_rows", cfg, geom, progress, args)
+            runs = twin_compute.distribute_rows(hosts, "posture_rows", cfg, geom, progress, args,
+                                                checkpoint=checkpoint)
         else:
             runs = twin_compute.compute(hosts[0], "posture_rows", cfg, geom, 1,
                                         progress, **args)["reports"]
+        checkpoint()
         results = []
         for f, (r, pose) in zip(batch, runs, strict=True):
             xyz = np.array(pose)[:, :3]*1000
@@ -163,7 +166,7 @@ def optimize_hold(cfg, geom, server, progress, requested, ideal):
     return dict(best, stages=stages)
 
 
-def endpoints(cfg, geom, server, progress, requested):
+def endpoints(cfg, geom, server, progress, requested, *, checkpoint=lambda: None):
     """Solve the supported posture independently of the route from preload."""
     from pathway_web import Search
     from policy import NEWTONS_PER_KGF
@@ -173,13 +176,16 @@ def endpoints(cfg, geom, server, progress, requested):
     limits(cfg)
     study = Search(cfg, geom, server, winding, requested, progress)
     study.knot_cache = True
+    checkpoint()
     start = perf_counter()
     study.run("Loading preload posture", [np.array([[*REST, 0.]])])
     loaded = perf_counter()
+    checkpoint()
 
     ideal = ideal_posture(cfg, geom, requested)
     fitted = perf_counter()
-    ref = optimize_hold(cfg, geom, server, study.progress, requested, ideal)
+    checkpoint()
+    ref = optimize_hold(cfg, geom, server, study.progress, requested, ideal, checkpoint=checkpoint)
     solved = perf_counter()
     measured = [ref["report"][key] for key in ("axial_mm", "angle_deg")]
     matched = all(x is not None and abs(x-y) <= 5 for x, y in zip(measured, requested[1:]))

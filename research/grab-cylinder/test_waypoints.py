@@ -16,6 +16,59 @@ def point(final=True):
 
 
 class GuidedTest(unittest.TestCase):
+    def test_cancel_grasp_during_batch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from planner_web import Planner
+        planner = Planner(SimpleNamespace(live=False), None)
+        planner.revision, planner.custom = "scene", True
+        planner.cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
+        planner.geom = dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
+        request = dict(revision="scene", planner="pathway", algorithm="waypoints",
+                       goals=[[1, 0, 90]], waypoint_goal=True, grasp_id="old")
+        entered, finish = Event(), Event()
+
+        def batch(*args, **kwargs):
+            entered.set()
+            self.assertTrue(finish.wait(5))
+            return dict(reports=[])
+
+        with patch.object(pathway_web, "Search"), patch("twin_compute.compute", side_effect=batch) as run:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                old = pool.submit(planner.dispatch, "/plan", request)
+                self.assertTrue(entered.wait(5))
+                planner.dispatch("/plan", dict(cancel_grasp="old"))
+                self.assertFalse(old.done())
+                finish.set()
+                self.assertEqual(old.result(timeout=5), dict(cancelled=True))
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse(run.call_args.kwargs["final"])
+        with patch.object(wp, "endpoints", return_value="new result") as solve:
+            self.assertEqual(planner.dispatch("/plan", request), dict(cancelled=True))
+            self.assertEqual(planner.dispatch("/plan", dict(request, grasp_id="new")), "new result")
+            solve.assert_called_once()
+
+    def test_cancel_drains_active_hosts_without_scheduling_more(self):
+        from concurrent.futures import CancelledError
+        from threading import Barrier, Event
+        from twin_compute import _schedule
+        started, finished = Barrier(2, timeout=5), Event()
+        completed = []
+
+        def run(host, job):
+            started.wait()
+            finished.set()
+            completed.append(job)
+            return {}
+
+        def checkpoint():
+            if finished.is_set():
+                raise CancelledError()
+
+        with self.assertRaises(CancelledError):
+            _schedule(["a", "b"], list(range(8)), run, lambda _: None, checkpoint=checkpoint)
+        self.assertCountEqual(completed, [0, 1])
+
     def test_background_grasp_allows_preview_and_isolates_scene(self):
         from planner_web import Planner
         planner = Planner(SimpleNamespace(live=False), None)
@@ -25,7 +78,7 @@ class GuidedTest(unittest.TestCase):
         request = dict(revision="scene", planner="pathway", algorithm="waypoints",
                        goals=[[1, 0, 90]], waypoint_goal=True)
 
-        def solve(cfg, geom, server, progress, goal):
+        def solve(cfg, geom, server, progress, goal, *, checkpoint):
             self.assertFalse(planner.lock.locked())
             planner.geom["axis"][0] = 0
             self.assertEqual(geom["axis"][0], 1)

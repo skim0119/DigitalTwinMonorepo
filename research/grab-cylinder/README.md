@@ -42,6 +42,8 @@ arc estimates winding between link centers, not verified contact. Open
 usual scene source. Select the desired machines in **Digital twin**.
 
 The simulated grasp updates automatically after the geometry changes.
+Changing the goal lets active simulation batches finish, skips the remaining
+work for the old goal and keeps only the latest geometry for the next solve.
 You can preview, save and reorder waypoints while it runs. The purple
 outline appears without replacing your current pose. If simulation fails,
 select **Retry grasp**. The solver starts each candidate in the displayed geometry and
