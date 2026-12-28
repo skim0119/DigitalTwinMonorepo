@@ -219,15 +219,22 @@ class PointTrialTest(TestCase):
 
     def test_retime_preserves_guide_ratios_and_slew_headroom(self):
         cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=0.5, speed=0.75)
-        pull = [10, 30, 0, 0, 0, 0]
-        zero = [0] * 6
-        motion = SimpleNamespace(ticks=np.array([0, 20, 95, 105, 225]),
-                                 release=2, effort=np.array([zero, pull, pull, zero, zero]))
-        table, tr = point_trial.retime(cfg, motion)
-        peak = table[tr["hold"], point_trial.MAPPING]
-        np.testing.assert_allclose(peak, [rig.POINT_TARGET/3, rig.POINT_TARGET, 0, 0, 0, 0])
-        self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.375)
-        np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
+        limit = cfg["target_limit_kgf"]
+        for requested, expected in ((0.75 * limit, 0.75 * limit), (1.05 * limit, limit)):
+            with self.subTest(requested_kgf=requested):
+                peak_n = requested * point_trial.NEWTONS_PER_KGF
+                pull = [peak_n / 3, peak_n, 0, 0, 0, 0]
+                zero = [0] * 6
+                motion = SimpleNamespace(
+                    ticks=np.array([0, 20, 95, 105, 225]),
+                    release=2,
+                    effort=np.array([zero, pull, pull, zero, zero]),
+                )
+                table, tr = point_trial.retime(cfg, motion)
+                peak = table[tr["hold"], point_trial.MAPPING]
+                np.testing.assert_allclose(peak, [expected / 3, expected, 0, 0, 0, 0])
+                self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 0.375)
+                np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
 
     def test_tension_and_release(self):
         cfg = dict(target_limit_kgf=rig.POINT_TARGET, slew_kgf_s=1, speed=1)
