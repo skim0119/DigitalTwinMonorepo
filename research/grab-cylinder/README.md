@@ -33,8 +33,7 @@ and camera-only captures do not create one.
 
 ## Guided waypoints
 
-In simulation, choose **Guided trajectory CEM** or **Guided waypoints · beam search**.
-Both use the same saved shapes. Set **Position along axis**,
+In simulation, choose **Guided trajectory CEM**. Set **Position along axis**,
 **Grab angle** and winding as viewed from the cylinder tip. The green line
 updates from a geometric fit without simulating motor loads. The displayed
 arc estimates winding between link centers, not verified contact. Open
@@ -63,34 +62,32 @@ the color of its row. Select a row to highlight its shape and edit it.
 Editing the goal clears the old grasp and keeps the
 intermediate shapes. Changing the cylinder clears them.
 
-**Plan through poses** uses the chosen algorithm and winding.
+**Plan through poses** uses the selected winding.
 
-- [Guided trajectory CEM](guided_cem.py) optimizes one continuous approach
-  from preload through closure. Five six-tendon spline knots, duration and
-  closure fraction are free. The simulated grasp seeds the final pull.
-  With intermediate poses, eight of the 24 candidates use a separate
-  distribution initialized from the preview ramps. One reproduces the
-  entered sequence, and others vary closure and then all six loads and
-  timings. Scoring uses the resulting shapes. The search finds
-  the lowest total shape error over strictly ordered passage times before
-  the hold. It also scores duration, smoothness and early contact. There is
-  no required pause or exact intermediate match. With waypoints the planner
-  first checks eight ramps including the demonstration. It stops after a
-  verified replay within 10 mm RMS of every forward intermediate shape.
-  Each of up to five additional rounds
-  distributes 24 trajectories across the selected twins from a shared
-  preload. Six spline elites and three ramp elites update their respective
-  distributions. The search reserves one replay for the final shortlist.
-  Screening uses a 1.5 s
-  hold. Up to three finalists get an eight-second hold and release replay.
-- [Guided waypoints · beam search](waypoints.py) keeps two competing histories
-  per stage and tests each entered pull at two timings and nearby loads.
+[Guided trajectory CEM](guided_cem.py) optimizes one continuous approach
+from preload through closure. Five six-tendon spline knots, duration and
+closure fraction are free. The simulated grasp seeds the final pull.
+With intermediate poses, eight of the 24 candidates use a separate
+distribution initialized from the preview ramps. One reproduces the
+entered sequence, and others vary closure and then all six loads and
+timings. Scoring uses the resulting shapes. The search finds
+the lowest total shape error over strictly ordered passage times before
+the hold. It also scores duration, smoothness and early contact. There is
+no required pause or exact intermediate match. With waypoints the planner
+first checks eight ramps including the demonstration. It stops after a
+verified replay within 10 mm RMS of every forward intermediate shape.
+Each of up to five additional rounds
+distributes 24 trajectories across the selected twins from a shared
+preload. Six spline elites and three ramp elites update their respective
+distributions. The search reserves one replay for the final shortlist.
+Screening uses a 1.5 s
+hold. Up to three finalists get an eight-second hold and release replay.
 
-Both use the dynamic material model with contact enabled. The full replay
+CEM uses the dynamic material model with contact enabled. The full replay
 checks the signed wrap, stability, route, release and final shape within
 5 mm RMS. A missed grasp remains labeled as an attempt.
 
-Both guided planners first check a direct reversal with waypoints. If the
+With waypoints, CEM first checks a direct reversal. If the
 grasp passes but unloading fails, release CEM resumes from the held state
 for up to three rounds of 12 returns. It favors passing near the intermediate
 shapes in reverse order. Up to two alternatives get full replays from preload.

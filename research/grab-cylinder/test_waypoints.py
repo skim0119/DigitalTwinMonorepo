@@ -24,7 +24,7 @@ class GuidedTest(unittest.TestCase):
         planner.revision, planner.custom = "scene", True
         planner.cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
         planner.geom = dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
-        request = dict(revision="scene", planner="pathway", algorithm="waypoints",
+        request = dict(revision="scene", planner="pathway", algorithm="guided_cem",
                        goals=[[1, 0, 90]], waypoint_goal=True, grasp_id="old")
         entered, finish = Event(), Event()
 
@@ -75,7 +75,7 @@ class GuidedTest(unittest.TestCase):
         planner.revision = "scene"
         planner.custom = True
         planner.cfg, planner.geom = {}, {"axis": [1, 0, 0]}
-        request = dict(revision="scene", planner="pathway", algorithm="waypoints",
+        request = dict(revision="scene", planner="pathway", algorithm="guided_cem",
                        goals=[[1, 0, 90]], waypoint_goal=True)
 
         def solve(cfg, geom, server, progress, goal, *, checkpoint):
@@ -171,10 +171,11 @@ class GuidedTest(unittest.TestCase):
     def test_guided_route_keeps_goal(self):
         goal = [-1, 12, 75]
         cfg = dict(length_mm=180, goals=[goal], waypoints=[point()])
-        with patch.object(pathway_web, "Search") as study, patch.object(wp, "search") as run:
-            pathway_web.plan(cfg, {}, None, None, "waypoints")
+        self.assertNotIn("waypoints", pathway_web.ALGORITHMS)
+        with patch.object(pathway_web, "Search") as study, patch("guided_cem.search") as run:
+            pathway_web.plan(cfg, {}, None, None, "guided_cem")
             self.assertEqual(study.call_args.args[3:5], (-1, goal))
-            self.assertEqual(run.call_args.args[-1], -1)
+            run.assert_called_once_with(study.return_value, cfg["waypoints"])
 
     def test_order_and_bounds(self):
         rows, _ = wp.decode([point(False), point()], self.study)
@@ -199,42 +200,9 @@ class GuidedTest(unittest.TestCase):
             self.assertFalse(result["clear"])
             self.assertEqual(result["elapsed"], 2)
 
-    def test_blocked_stage_retains_graph(self):
-        self.study.run = lambda label, paths: [
-            dict(xyz=np.zeros((1, 20, 3)), turn=np.zeros(1)) for _ in paths]
-        with patch.object(wp.rrt, "reachable", return_value=None):
-            result = wp.search(self.study, [point(False), point()], -1)
-        self.assertEqual(result["blocked"], 1)
-        self.assertFalse(result["trials"])
-        self.assertEqual(result["graph"]["views"]["xyz"]["variance"], [0., 0.])
-        self.assertTrue(all(n["status"] == "Blocked" for n in result["graph"]["nodes"][1:]))
-
-    def test_branches_retain_history_and_respect_winding(self):
-        for winding in (-1, 0, 1):
-            shapes = []
-
-            def run(label, paths):
-                shapes.append([p.copy() for p in paths])
-                return [dict(xyz=np.zeros((1, 20, 3)), turn=np.full(HZ, -190.)) for p in paths]
-
-            def release(path):
-                return dict(path_ok=self.study.sign == -1, terminal_rms_mm=0.)
-
-            self.study.run, self.study.release = run, release
-            with patch.object(wp.rrt, "reachable"), patch.object(wp.pathway, "measure"), \
-                    patch.object(wp.pathway, "held", return_value=True), patch.object(
-                        pathway_web, "motor_table"):
-                result = wp.search(self.study, [point(False), point()], winding)
-            nodes = result["graph"]["nodes"]
-            self.assertEqual(len(nodes), 13)
-            self.assertEqual(len(shapes[1]), 8)
-            self.assertGreater(shapes[0][1][0, 6], shapes[0][0][0, 6])
-            for p, n in zip(shapes[1], nodes[5:], strict=True):
-                np.testing.assert_array_equal(p[:1], shapes[0][n["parent"]-1])
-                self.assertEqual(p[-1, 6], 8.)
-            self.assertEqual(self.study.sign, winding or -1)
-            self.assertEqual(len(result["trials"]), 2 if winding == 1 else 1)
-            self.assertEqual(result["trials"][0]["path_ok"], winding != 1)
+    def test_identical_postures_have_zero_projection_variance(self):
+        nodes = [dict(xyz=point()["xyz"], motor=point()["motor"])] * 2
+        self.assertEqual(wp.projections(nodes)["xyz"]["variance"], [0., 0.])
 
     def test_guided_release_never_expands_on_miss(self):
         study = SimpleNamespace(vertical=True, waypoint_targets=[point()], timed=lambda path: path)

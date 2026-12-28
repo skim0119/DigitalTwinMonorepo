@@ -406,7 +406,7 @@ class Planner:
         if not self.args.live and "recall" in data:
             return self.recall(data["recall"])
         guided = (data.get("planner") == "pathway"
-                  and data.get("algorithm") in ("waypoints", "guided_cem"))
+                  and data.get("algorithm") == "guided_cem")
         if guided:
             import waypoints
             if self.args.live:
@@ -623,7 +623,7 @@ class Planner:
             return dict(cancelled=True)
         if (path == "/plan" and not self.args.live and data.get("waypoint_goal")
                 and data.get("planner") == "pathway"
-                and data.get("algorithm") in ("waypoints", "guided_cem")):
+                and data.get("algorithm") == "guided_cem"):
             # Only the snapshot needs the session lock. Foreground previews
             # own the progress display and can run throughout the solve.
             import waypoints

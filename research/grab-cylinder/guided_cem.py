@@ -313,7 +313,6 @@ def search(study, points):
     rows, targets = waypoints.decode(points, study)
     study.waypoint_targets = targets
     study.targets = [targets[-1]]
-    study.pass_through = True
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
     slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
     rng = np.random.default_rng(APPROACH_SEED)

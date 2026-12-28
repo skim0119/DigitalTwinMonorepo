@@ -290,7 +290,7 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
 }
 const recentRun=$("recentRun") as HTMLSelectElement
 const algorithm=$("algorithm") as HTMLSelectElement
-const isGuided=(value:string)=>value==="waypoints"||value==="guided_cem"
+const isGuided=(value:string)=>value==="guided_cem"
 const freeWinding=$("freeWinding") as HTMLSelectElement
 freeWinding.onchange=()=>{
   if(+freeWinding.value)sign=+freeWinding.value
@@ -302,7 +302,7 @@ function updateGraspMode(){
   const free=!state.live&&algorithm.value==="rrt_free"
   if(free&&!+freeWinding.value)freeWinding.value=String(sign===-1?-1:1)
   waypoints.mode(guided,state.revision,currentGoal().join(","))
-  $("wpCemNote").hidden=!guided||algorithm.value!=="guided_cem"
+  $("wpCemNote").hidden=!guided
   if(goal)goal.visible=true
   $("diagram").hidden=false
   for(const control of [$("position"),$("angle")])control.disabled=free
@@ -338,8 +338,7 @@ async function openSavedRun(recall:string){
 function showPlans(data,index=0){
   if(data.blocked){
     waypoints.blocked(data)
-    if(data.algorithm==="guided_cem")throw Error("No clear trajectory found. Adjust the approach or grasp.")
-    throw Error("All routes blocked at pose "+data.blocked+". Adjust the pose or its approach.")
+    throw Error("No clear trajectory found. Adjust the approach or grasp.")
   }
   if(data.recent){
     state.recent=data.recent
@@ -1054,7 +1053,7 @@ const consoleMode=await api("info")
 const waypoints=waypointEditor(consoleMode.waypoint_limits,{
   changed:edit,
   draw,scene,orbit,
-  geometry:()=>api("plan",{planner:"pathway",algorithm:"waypoints",geometric_preview:true,
+  geometry:()=>api("plan",{planner:"pathway",algorithm:"guided_cem",geometric_preview:true,
     goals:[currentGoal()]}),
   rest:()=>{
     let z=0
@@ -1062,7 +1061,7 @@ const waypoints=waypointEditor(consoleMode.waypoint_limits,{
   },
   ready:()=>!busy&&!updating,
   cancelGrasp:id=>api(hasLab?"simulation/plan":"plan",{cancel_grasp:id}),
-  endpoints:id=>api("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true,grasp_id:id,
+  endpoints:id=>api("plan",{planner:"pathway",algorithm:"guided_cem",waypoint_goal:true,grasp_id:id,
     goals:[currentGoal()]}),
   display:xyz=>{
     pause()
@@ -1073,7 +1072,7 @@ const waypoints=waypointEditor(consoleMode.waypoint_limits,{
     lock(true)
     pause()
     try{
-      return await withProgress("plan",{planner:"pathway",algorithm:"waypoints",preview_waypoint:true,
+      return await withProgress("plan",{planner:"pathway",algorithm:"guided_cem",preview_waypoint:true,
         waypoints:points,final,rounds:1,speed:+$("speed").value})
     }finally{lock(false)}
   }
@@ -1539,10 +1538,10 @@ if(params.has("profile")){
 }else{
   $("custom").disabled=$("refresh").disabled=true
   setupMachines()
-  if(params.has("guided_cem")&&algorithms.guided_cem)algorithm.value="guided_cem"
+  const guided=params.has("guided")||params.has("guided_cem")
+  if(guided&&algorithms.guided_cem)algorithm.value="guided_cem"
   if(params.has("custom")){
-    if(params.has("guided")||params.has("guided_cem")){
-      if(algorithm.value!=="guided_cem")algorithm.value="waypoints"
+    if(guided){
       switchSource(true,{...defaults,center:[0,-56,-110],elevation:90})
       tab("goal")
     }else switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
