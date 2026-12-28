@@ -290,6 +290,7 @@ function modelComparison(p:{winding:number, model_check?:Record<string,{
 }
 const recentRun=$("recentRun") as HTMLSelectElement
 const algorithm=$("algorithm") as HTMLSelectElement
+const isGuided=(value:string)=>value==="waypoints"||value==="guided_cem"
 const freeWinding=$("freeWinding") as HTMLSelectElement
 freeWinding.onchange=()=>{
   if(+freeWinding.value)sign=+freeWinding.value
@@ -297,10 +298,11 @@ freeWinding.onchange=()=>{
   updateGraspMode()
 }
 function updateGraspMode(){
-  const guided=!state.live&&algorithm.value==="waypoints"
+  const guided=!state.live&&isGuided(algorithm.value)
   const free=!state.live&&algorithm.value==="rrt_free"
   if(free&&!+freeWinding.value)freeWinding.value=String(sign===-1?-1:1)
   waypoints.mode(guided,state.revision,currentGoal().join(","))
+  $("wpCemNote").hidden=!guided||algorithm.value!=="guided_cem"
   if(goal)goal.visible=true
   $("diagram").hidden=false
   for(const control of [$("position"),$("angle")])control.disabled=free
@@ -336,6 +338,7 @@ async function openSavedRun(recall:string){
 function showPlans(data,index=0){
   if(data.blocked){
     waypoints.blocked(data)
+    if(data.algorithm==="guided_cem")throw Error("No clear trajectory found. Adjust the approach or grasp.")
     throw Error("All routes blocked at pose "+data.blocked+". Adjust the pose or its approach.")
   }
   if(data.recent){
@@ -503,7 +506,7 @@ function edit(){
   $("deploy").disabled=true
   dirty=true
   updateGoal()
-  if(!state.live&&algorithm.value==="waypoints")waypoints.editGoal(currentGoal().join(","))
+  if(!state.live&&isGuided(algorithm.value))waypoints.editGoal(currentGoal().join(","))
   $("ringKey").textContent="New goal"
   $("optimize").disabled=true
   $("hardware").hidden=true
@@ -749,8 +752,8 @@ function showStage(message:string){
   }else meter.removeAttribute("value")
 }
 async function withProgress(path:string,args){
-  if(path==="plan"&&(args.algorithm==="rrt_free"||args.algorithm==="waypoints")){
-    if(args.algorithm==="waypoints"){
+  if(path==="plan"&&(args.algorithm==="rrt_free"||isGuided(args.algorithm))){
+    if(isGuided(args.algorithm)){
       args.goals=[currentGoal()]
       args.speed=1
       if(!args.preview_waypoint&&!args.waypoint_goal)args.waypoints=waypoints.request()
@@ -786,7 +789,7 @@ async function withProgress(path:string,args){
 }
 async function plan(auto){
   pause()
-  if(!state.live&&algorithm.value==="waypoints")waypoints.request()
+  if(!state.live&&isGuided(algorithm.value))waypoints.request()
   $("hardware").hidden=true
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
@@ -1549,9 +1552,10 @@ if(params.has("profile")){
 }else{
   $("custom").disabled=$("refresh").disabled=true
   setupMachines()
+  if(params.has("guided_cem")&&algorithms.guided_cem)algorithm.value="guided_cem"
   if(params.has("custom")){
-    if(params.has("guided")){
-      algorithm.value="waypoints"
+    if(params.has("guided")||params.has("guided_cem")){
+      if(algorithm.value!=="guided_cem")algorithm.value="waypoints"
       switchSource(true,{...defaults,center:[0,-56,-110],elevation:90})
       tab("goal")
     }else switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)

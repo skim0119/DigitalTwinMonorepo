@@ -399,7 +399,8 @@ class Planner:
     def plan(self, data):
         if not self.args.live and "recall" in data:
             return self.recall(data["recall"])
-        guided = data.get("planner") == "pathway" and data.get("algorithm") == "waypoints"
+        guided = (data.get("planner") == "pathway"
+                  and data.get("algorithm") in ("waypoints", "guided_cem"))
         if guided:
             import waypoints
             if self.args.live:

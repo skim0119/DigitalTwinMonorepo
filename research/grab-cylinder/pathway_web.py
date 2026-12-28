@@ -124,7 +124,7 @@ class Search(pathway.Study):
                 and np.all(np.abs(trace["grasp"] - self.goal[1:]) <= 5))
 
     def search(self, algorithm="pathway"):
-        if algorithm == "waypoints":
+        if algorithm in ("waypoints", "guided_cem"):
             raise ValueError("Select waypoint poses in the guided planner.")
         if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
             raise ValueError("Choose an available planning algorithm.")
@@ -304,10 +304,15 @@ class Search(pathway.Study):
             if getattr(self, "load_refs", None) or guided:
                 if guided:
                     # Report errors from the full replay, including all material history.
-                    at = [*t["ends"][:len(guided)-1], release*SUB]
-                    trial["waypoint_errors_mm"] = [
-                        float(pathway.rms(t["xyz"][i-1], target))
-                        for i, target in zip(at, guided, strict=True)]
+                    if getattr(self, "pass_through", False):
+                        from guided_cem import match
+                        index = -5 if release_knot is None else release_knot-1
+                        trial.update(match(t, guided, index, release*SUB))
+                    else:
+                        at = [*t["ends"][:len(guided)-1], release*SUB]
+                        trial["waypoint_errors_mm"] = [
+                            float(pathway.rms(t["xyz"][i-1], target))
+                            for i, target in zip(at, guided, strict=True)]
                     from waypoints import FINAL_MM
                     if trial["terminal_rms_mm"] > FINAL_MM:
                         trial["path_ok"] = False
@@ -337,6 +342,7 @@ ALGORITHMS = {
     "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
     "rrt_free": ("RRT + CEM · automatic position and pitch", free_grasp.search),
     "waypoints": ("Guided waypoints · beam search", None),
+    "guided_cem": ("Guided trajectory CEM", None),
 }
 
 
@@ -357,7 +363,7 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
     for host in hosts:
         if host is not None:
             twin_compute.check_host(host)
-    if algorithm == "waypoints":
+    if algorithm in ("waypoints", "guided_cem"):
         import waypoints
         if len(cfg["goals"]) != 1:
             raise ValueError("Choose one grasp goal.")
@@ -366,6 +372,9 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
         cfg = dict(cfg)
         points = cfg.pop("waypoints", None)
         study = Search(cfg, geom, server, winding, goal, progress)
+        if algorithm == "guided_cem":
+            import guided_cem
+            return guided_cem.search(study, points)
         return waypoints.search(study, points, winding)
 
     def solve(i):

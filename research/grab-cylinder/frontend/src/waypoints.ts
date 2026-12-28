@@ -7,9 +7,9 @@ import "./waypoints.css"
 type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean,matched?:boolean,measured?:number[],ideal?:number[][],rms?:number}
 type Geometry={xyz:number[][],turn:number,fit:number,overlap:number,outside:number}
 type Limits={peak:number,preload:number,count:number}
-type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string}
+type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string,seconds?:number,generation?:number}
 type Projection={points:number[][],variance:number[]}
-type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection}}
+type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection},continuous?:boolean}
 const button=(label:string,action:()=>void)=>{
   const b=document.createElement("button")
   b.textContent=label
@@ -57,6 +57,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div id="wpQuality" role="status"></div>
     <button id="wpRetry" disabled>Compute grasp</button>
     <div class="row"><b>Planning order</b><small id="wpHint">Start → Simulated</small></div>
+    <small id="wpCemNote" hidden>One continuous motion. The planner chooses when to pass near each shape.</small>
     <div id="wpQueue" aria-label="Intermediate waypoints"></div>
     <div id="wpOrderStatus" role="status"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
@@ -402,7 +403,7 @@ function searchPlot(){
       <label class="row"><span id="wpStage"></span><input type="range" min="0" id="wpSlider" aria-label="Waypoint stage"></label>
       <div class="row"><select id="wpNode" aria-label="Search node"></select><b id="wpError"></b></div>
       <p id="wpLoads"></p>
-      <small>Each edge extends its parent’s motor history. Overlapping points can represent different paths. The final nodes include the hold. Release is checked separately.</small>
+      <small id="wpExplanation"></small>
     </dialog>`
   $("list").after(section)
   const dialog=$("wpPlot") as HTMLDialogElement
@@ -414,10 +415,15 @@ function searchPlot(){
   return (graph:Graph,winner:number,errors:number[],blocked=0)=>{
     section.hidden=!graph||winner==null
     if(section.hidden)return
-    $("wpErrors").textContent="Shape error · "+errors.map((x,i)=>
-      (i===errors.length-1?"Grasp":"W"+(i+1))+" "+x.toFixed(1)+" mm").join("  /  ")
     const route=new Set<number>(),nodes=graph.nodes
     for(let i=winner;i!=null;i=nodes[i].parent)route.add(i)
+    const passes=[...route].reverse().slice(1).map(i=>nodes[i])
+    $("wpExplanation").textContent=graph.continuous?
+      "Each line connects ordered passes on one continuous motion. The final replay includes the long hold. Release is checked separately.":
+      "Each edge extends its parent’s motor history. Overlapping points can represent different paths. The final nodes include the hold. Release is checked separately."
+    $("wpErrors").textContent=blocked?"No clear route found.":"Shape error · "+errors.map((x,i)=>
+      (i===errors.length-1?"Grasp":"W"+(i+1))+" "+x.toFixed(1)+" mm"+
+      (passes[i]?.seconds!=null?" at "+passes[i].seconds.toFixed(2)+" s":"")).join("  /  ")
     slider.max=String(blocked||errors.length)
     slider.value=slider.max
     let selected=winner
@@ -425,11 +431,13 @@ function searchPlot(){
       const {points,variance}=graph.views[mode.value]
       const stage=+slider.value
       const visible=nodes.map((_,i)=>i).filter(i=>nodes[i].stage<=stage)
-      list.replaceChildren(...visible.map(i=>new Option("#"+i+" · "+nodes[i].status,String(i))))
+      list.replaceChildren(...visible.map(i=>new Option("#"+i+" · "+(nodes[i].generation?
+        "Round "+nodes[i].generation+" · ":"")+nodes[i].status,String(i))))
       list.value=String(selected)
       const node=nodes[selected]
       $("wpStage").textContent=stage===0?"Preload":stage===blocked?"Blocked at "+stage:stage===errors.length?"Grasp":"Waypoint "+stage
-      $("wpError").textContent=selected?"From #"+node.parent+" · "+node.error.toFixed(2)+" mm RMS":"Start"
+      $("wpError").textContent=selected?"From #"+node.parent+" · "+node.error.toFixed(2)+" mm RMS"+
+        (node.seconds!=null?" · "+node.seconds.toFixed(2)+" s":""):"Start"
       $("wpLoads").textContent="M1–M6 · "+node.motor.map(x=>x.toFixed(2)).join(" / ")+" kgf"
       $("wpVariance").textContent="PC1 "+variance[0]+"% · PC2 "+variance[1]+"%"
       const range=[0,1].map(j=>{

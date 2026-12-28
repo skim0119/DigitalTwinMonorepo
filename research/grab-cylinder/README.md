@@ -10,11 +10,13 @@ The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
 ## Guided waypoints
 
-In simulation, choose **Guided waypoints · beam search**. Set **Position along axis**,
+In simulation, choose **Guided trajectory CEM** or **Guided waypoints · beam search**.
+Both use the same saved shapes. Set **Position along axis**,
 **Grab angle** and winding as viewed from the cylinder tip. The green line
 updates from a geometric fit without simulating motor loads. The displayed
 arc estimates winding between link centers, not verified contact. Open
-`/?custom&guided` for an upright R20 example.
+`/?custom&guided_cem` for an upright R20 example or `/?guided_cem` for the
+usual scene source. Select the desired machines in **Digital twin**.
 
 **Compute grasp** starts every candidate in the displayed geometry and
 varies the six constant tensions. It screens rotated inverse-static loads
@@ -32,18 +34,31 @@ loads a displayed approach or hold instead. Save up to five intermediate
 shapes in travel order. Editing the goal clears the old grasp and keeps the
 intermediate shapes. Changing the cylinder clears them.
 
-**Plan through poses** keeps two competing histories per stage, testing
-the entered pull at two timings and nearby loads. Timing is automatic.
-Intermediate link RMS errors
-are soft costs. The final shape must be within 5 mm RMS after the hold.
-The search shares the approach across allowed windings, then checks the
-signed wrap, stability, route and release at full resolution. It stops at
-the first verified result. A missed grasp remains labeled as an attempt.
+**Plan through poses** uses the chosen algorithm and winding.
 
-**Explore search** shows the candidate tree in two principal components
+- [Guided trajectory CEM](guided_cem.py) optimizes one continuous approach
+  from preload through closure. Five six-tendon spline knots, duration and
+  closure fraction are free. The simulated grasp seeds the final pull.
+  Intermediate commands only define shapes in the editor. The search finds
+  the lowest total shape error over strictly ordered passage times before
+  the hold. It also scores duration, smoothness and early contact. There is
+  no required pause or exact intermediate match. Each of five rounds
+  distributes 24 trajectories across the selected twins from a shared
+  preload. The six elites update the distribution. Screening uses a 1.5 s
+  hold. Up to three finalists get an eight-second hold and release replay.
+- [Guided waypoints · beam search](waypoints.py) keeps two competing histories
+  per stage and tests each entered pull at two timings and nearby loads.
+
+Both use the dynamic material model with contact enabled. The full replay
+checks the signed wrap, stability, route, release and final shape within
+5 mm RMS. A missed grasp remains labeled as an attempt.
+
+**Explore search** shows candidate paths in two principal components
 of either the 20 link endpoints or the six quantized motor targets. The
 axes stay fixed while you step through the stages. Use the node menu to
-inspect overlapping candidates. The graph shows the search before release.
+inspect overlapping candidates. For CEM each path links the matched shapes
+from a single rollout. The selected replay reports the passage times and
+shape errors at full resolution. The graph ends before release.
 
 ## Automatic grasp position and pitch
 

@@ -1,0 +1,127 @@
+"""Synthetic traces only. No simulator or SSH sessions are started."""
+import itertools
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+import guided_cem as cem
+import pathway_web as web
+from path_rollout import HZ, RATE, REST, STEP, SUB, command_table
+
+
+def shape(x):
+    xyz = np.zeros((20, 3))
+    xyz[:, 0] = x
+    return xyz
+
+
+def point(x, load, final=False):
+    return dict(xyz=shape(x).tolist(), motor=[load]*6, final=final)
+
+
+def scene():
+    return dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
+
+
+class ContinuousTest(unittest.TestCase):
+    def test_ordered_global_minimum(self):
+        xyz = np.array([shape(x) for x in [0, 9, 6, 1, 4, 2, 3]])
+        # The individually closest visits are in the wrong order.
+        for values in ([], [1], [1, 9], [5, 1, 4], [4, 4, 4, 4, 4]):
+            targets = [shape(x) for x in values]
+            ids, errors = cem.passages(xyz, targets)
+            self.assertTrue(np.all(np.diff(ids) > 0))
+            expected = min(sum(abs(xyz[i, 0, 0]-value) for i, value in zip(indices, values))
+                           for indices in itertools.combinations(range(len(xyz)), len(values)))
+            self.assertAlmostEqual(sum(errors), expected)
+        with self.assertRaises(ValueError):
+            cem.passages(xyz[:1], [shape(0), shape(1)])
+
+    def test_matches_between_knots_and_excludes_hold_and_release(self):
+        ticks = np.arange(1, 121)
+        xyz = np.array([shape(i) for i in ticks])
+        # The exact match at tick 51 is already in the hold.
+        trace = dict(xyz=xyz, ticks=ticks, ends=np.array([20, 44, 84, 90, 100, 110, 120]))
+        match = cem.match(trace, [shape(13), shape(51), shape(80)], -5, 80)
+        np.testing.assert_allclose(np.array(match["waypoint_times_s"])*HZ, [13, 40, 80])
+        np.testing.assert_allclose(match["waypoint_errors_mm"], [0, 11, 0])
+        only = cem.match(trace, [shape(80)], -5, 80)
+        self.assertEqual(only["waypoint_errors_mm"], [0.])
+
+    def test_spline_commands_quantized_and_slew_limited(self):
+        rng = np.random.default_rng(17)
+        for _ in range(12):
+            v = np.r_[rng.uniform(0, 2., (5, 6)).ravel(), rng.uniform(2, 8), rng.uniform(.2, .7)]
+            path = cem.approach(v, 2., .65)
+            table, ends = command_table(path)
+            np.testing.assert_allclose(table[0], REST)
+            np.testing.assert_allclose(table/STEP, np.round(table/STEP), atol=1e-8)
+            self.assertTrue(np.all(np.diff(ends) > 0))
+            self.assertLessEqual(table.max(), 2.)
+            self.assertGreaterEqual(table.min(), 0.)
+            self.assertLessEqual(np.abs(np.diff(table, axis=0)).max()*RATE, .65+1e-7)
+
+    def test_full_population_and_replay(self):
+        hosts = ["kole", "gulam"]
+        cfg = dict(speed=1., length_mm=180, cylinder="arm_cyl_r20", simulation_fit="vfp",
+                   goals=[[-1, 14, 101]])
+        shapes = [point(10, .2), point(20, .9), point(30, 1.5, True)]
+        batches = []
+        full_paths = []
+
+        def run(study, label, paths, backward=False, full=False):
+            self.assertEqual(study.host, hosts)
+            self.assertFalse(backward)
+            study.start = np.zeros((20, 7))
+            if not full:
+                batches.append(np.stack(paths))
+            else:
+                full_paths.extend(paths)
+            traces = []
+            for path in paths:
+                table, ends = command_table(path)
+                n = len(table)*SUB
+                ticks = np.arange(1, n+1) if full else np.unique(
+                    np.r_[np.arange(HZ//10, n+1, HZ//10), ends])
+                xyz = np.zeros((len(ticks), 20, 3))
+                xyz[:, :, 0] = np.minimum(30., ticks[:, None]/4.)
+                traces.append(dict(ticks=ticks, ends=ends, xyz=xyz, kgf=table,
+                    grasp=np.array([14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
+                    turn=np.full(n, -200.), links=np.full(n, 4),
+                    poses=None, normal=None))
+            return traces
+
+        def observe(*args):
+            return dict(turn_deg=np.full(len(args[1])*SUB, -200.))
+
+        def outcome(*args):
+            return dict(wrapped=True, matched=True, admissible=True, approach_gap_mm=5.,
+                        rest=dict(ready=True), success=True)
+
+        with patch.object(web.Search, "run", run), patch.object(web, "Arm", return_value=Mock(fit="vfp")), \
+                patch.object(web, "observe_trace", observe), patch.object(web, "outcome", outcome), \
+                patch.object(web.preview, "contact_side", return_value="Left"), \
+                patch.object(web.preview, "frames", return_value=[]), \
+                patch("twin_compute.compute", side_effect=AssertionError("Unexpected host call")):
+            result = web.plan(dict(cfg, waypoints=shapes), scene(), hosts, Mock(), "guided_cem")
+            # Editing waypoint load metadata alone cannot change any candidate.
+            alternate = [point(10, 2.8), point(20, .1), shapes[-1]]
+            web.plan(dict(cfg, waypoints=alternate), scene(), hosts, Mock(), "guided_cem")
+        self.assertEqual(len(batches), 2*cem.GENERATIONS)
+        for a, b in zip(batches[:cem.GENERATIONS], batches[cem.GENERATIONS:], strict=True):
+            np.testing.assert_array_equal(a, b)
+            self.assertEqual(len(a), cem.POPULATION)
+            np.testing.assert_allclose(a[:, -1, 6], cem.SCREEN_HOLD)
+        self.assertGreater(np.std(batches[1][:, 0, :6]), 0)
+        self.assertGreater(np.std(batches[1][:, -1, :6]), 0)
+        self.assertEqual(len(full_paths), 2)
+        self.assertEqual(full_paths[0][-5, 6], 8.)
+        trial, = result["trials"]
+        self.assertTrue(trial["path_ok"])
+        self.assertEqual(trial["waypoint_errors_mm"], [0., 0., 0.])
+        np.testing.assert_allclose(np.array(trial["waypoint_times_s"][:2])*HZ, [40, 80])
+        self.assertEqual(result["algorithm"], "guided_cem")
+        self.assertEqual(result["graph"]["nodes"][trial["waypoint_node"]]["status"], "Verified")
+        json.dumps(result, allow_nan=False)
