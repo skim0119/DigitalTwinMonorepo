@@ -408,6 +408,8 @@ class Planner:
             if not isinstance(goals, list) or len(goals) != 1:
                 raise ValueError("Choose one grasp goal.")
             rig.check_goal(self.cfg, goals[0])
+            if data.get("geometric_preview"):
+                return waypoints.ideal_posture(self.cfg, self.geom, goals[0])
             if data.get("waypoint_goal"):
                 return waypoints.endpoints(dict(self.cfg, speed=1., simulation_fit="vfp"),
                                            self.geom, data.get("server"), self.update_progress,

@@ -55,9 +55,110 @@ def with_hold(path, speed):
     return np.vstack((path, [*path[-1, :6], 8*speed]))
 
 
+def ideal_posture(cfg, geom, requested):
+    """Fit alternative entry links without motor commands or dynamics."""
+    import posture
+    rig.check_goal(cfg, requested)
+    sign, station, angle = requested
+    target = posture.scene(cfg, geom)
+    slope = np.cos(np.radians(angle))
+    candidates = []
+    for first in (5, 7, 9, 11):
+        q, residual = posture.geometry(target, sign, first, slope, 0,
+                                       station=station, preview=True)
+        xyz = posture.seed_pose(q)[0, :, :3]*1000
+        centers = (xyz + np.vstack((np.zeros(3), xyz[:-1])))/2
+        local = (centers-target.position*1000) @ target.rotation.as_matrix()
+        angles = np.unwrap(np.arctan2(local[:, 1], local[:, 0]))
+        turn = np.degrees(sign*(angles[18]-angles[first]))
+        gap = np.linalg.norm(local[:, :2], axis=1)-target.radius_mm-posture.R
+        i, j = np.triu_indices(20, 3)
+        sep = np.linalg.norm(centers[i]-centers[j], axis=1)-posture.R[i]-posture.R[j]
+        fit = np.linalg.norm(residual[:3*(19-first)])/np.sqrt(19-first)
+        outside = np.maximum(abs(local[first:19, 2])-target.height_mm/2, 0)
+        overlap = max(0., -gap.min(), -sep.min())
+        cost = (np.linalg.norm(residual) + 12*overlap + 4*np.linalg.norm(outside)
+                + .5*max(0., 195-turn))
+        candidates.append((cost, dict(q=q.tolist(), xyz=xyz.tolist(), first=first,
+                                     turn=float(turn), fit=float(fit), overlap=float(overlap),
+                                     outside=float(outside.max()))))
+    return min(candidates, key=lambda pair: pair[0])[1]
+
+
+def tension_seeds(target, ideal, peak):
+    """Rotate patterns in circumferential tendon order, before motor mapping."""
+    import posture
+    q = np.array(ideal["q"])
+    inverse = posture.inverse_load(target, q, ideal["first"])
+    x, y, _ = q[10:18].mean(0)
+    phase = np.arctan2(x, -y)
+    sector = np.arange(6)*np.pi/3
+    yield inverse
+    for k in range(1, 6):
+        yield np.roll(inverse, k)
+    for k in range(12):
+        weights = np.maximum(0, np.cos(sector-phase-k*np.pi/6))
+        yield peak*weights/weights.max()
+
+
+def optimize_hold(cfg, geom, server, progress, requested, ideal):
+    """Every trial starts in the same geometric shape with fresh material state."""
+    import posture
+    import twin_compute
+    peak = limits(cfg)*posture.NEWTONS_PER_KGF
+    target = posture.scene(cfg, geom)
+    wanted = np.array(ideal["xyz"])
+    sign, z, angle = requested
+    rng = np.random.default_rng(42)
+    hosts = server if isinstance(server, list) else [server]
+    if not 1 <= len(hosts) <= 8:
+        raise ValueError("Select one to eight digital twins.")
+    for host in hosts:
+        if host is not None:
+            twin_compute.check_host(host)
+
+    def evaluate(loads, final):
+        batch = np.unique([posture.quantized(np.clip(f, 0, peak)) for f in loads], axis=0)
+        batch = np.minimum(batch, np.floor(peak/posture.STEP)*posture.STEP)
+        args = dict(rows=[(ideal["q"], f.tolist()) for f in batch],
+                    sign=sign, final=final, shapes=True)
+        if len(hosts) > 1:
+            runs = twin_compute.distribute_rows(hosts, "posture_rows", cfg, geom, progress, args)
+        else:
+            runs = twin_compute.compute(hosts[0], "posture_rows", cfg, geom, 1,
+                                        progress, **args)["reports"]
+        results = []
+        for f, (r, pose) in zip(batch, runs, strict=True):
+            xyz = np.array(pose)[:, :3]*1000
+            rms = float(pathway.rms(xyz, wanted))
+            loc, tilt = r["axial_mm"], r["angle_deg"]
+            valid = loc is not None and tilt is not None
+            matched = valid and abs(loc-z) <= 5 and abs(tilt-angle) <= 5
+            contact = abs(loc-z)+.5*abs(tilt-angle) if valid else 60.
+            loss = (rms + contact + .35*max(0, 185-r["turn"]) +
+                    8*max(0, 3-r["links"]) + 2*r["drift_mm"] +
+                    20*r["overlap_mm"] + 20*max(0, -r["nonlocal_gap_mm"]))
+            held = posture.held(r)
+            results.append(dict(force_n=f.tolist(), pose=pose, report=r, held=held,
+                                rms=rms, rank=(not (held and matched), not held, loss)))
+        return results
+
+    pool = list(tension_seeds(target, ideal, peak))
+    archive = []
+    for i in range(3):
+        progress(f"Matching geometric posture · {i+1} of 3")
+        archive.extend(evaluate(pool, False))
+        archive.sort(key=lambda row: row["rank"])
+        elite = np.array([row["force_n"] for row in archive[:5]])
+        sigma = np.maximum(elite.std(0), peak*.06)
+        pool = [elite.mean(0), *rng.normal(elite.mean(0), sigma, (11, 6))]
+    progress("Verifying eight-second holds")
+    finalists = list(dict.fromkeys(tuple(row["force_n"]) for row in archive))[:8]
+    return min(evaluate(finalists, True), key=lambda row: row["rank"])
+
+
 def endpoints(cfg, geom, server, progress, requested):
     """Solve the supported posture independently of the route from preload."""
-    import twin_compute
     from pathway_web import Search
     from policy import NEWTONS_PER_KGF
 
@@ -68,17 +169,16 @@ def endpoints(cfg, geom, server, progress, requested):
     study.knot_cache = True
     study.run("Loading preload posture", [np.array([[*REST, 0.]])])
 
-    study.progress("Finding final grasp")
-    result = twin_compute.compute(server, "posture", cfg, geom, 1, study.progress,
-                                  sign=winding, rounds=3, requests=[requested], compact=True)
-    ref = result["choices"][0][0]
+    ideal = ideal_posture(cfg, geom, requested)
+    ref = optimize_hold(cfg, geom, server, study.progress, requested, ideal)
     measured = [ref["report"][key] for key in ("axial_mm", "angle_deg")]
     matched = all(x is not None and abs(x-y) <= 5 for x, y in zip(measured, requested[1:]))
     motor = np.empty(6)
     motor[list(MAPPING)] = np.asarray(ref["force_n"]) / NEWTONS_PER_KGF
     goal = dict(motor=motor.tolist(), final=True,
                 xyz=(np.asarray(ref["pose"])[:, :3]*1000).tolist(),
-                held=bool(ref["held"]), matched=bool(matched), measured=measured)
+                held=bool(ref["held"]), matched=bool(matched), measured=measured,
+                ideal=ideal["xyz"], rms=ref["rms"])
     decode([goal], study)
     return dict(start=(np.asarray(study.start)[:, :3]*1000).tolist(), goal=goal)
 

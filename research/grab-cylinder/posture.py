@@ -33,7 +33,7 @@ def frames(joints):
     return rot, centers, ends
 
 
-def geometry(target, sign, start, slope, offset, padding=1.0, station=None):
+def geometry(target, sign, start, slope, offset, padding=1.0, station=None, *, preview=False):
     """Fit a tapered helical arc from the tip back to a free entry phase.
 
     Solve for the proximal bridge to the fixed base with soft bending limits.
@@ -81,21 +81,63 @@ def geometry(target, sign, start, slope, offset, padding=1.0, station=None):
         initial[i - 1] = [np.arctan2(y, -w), -np.arcsin(np.clip(x, -1, 1))]
         rot = rot @ Rotation.from_euler("XY", initial[i - 1]).as_matrix()
 
+    clearance = 20 if preview else start
+    gap_weight = 8 if preview else 2
+    boundary = radius[:clearance] - (padding-.4 if preview else 0)
+
     def residual(x):
         q = x[:-2].reshape(19, 2)
         _, centers, _ = frames(Rotation.from_euler("XY", q).as_matrix())
-        rel = centers[:start] - c
-        gap = np.linalg.norm(rel - (rel @ z)[:, None] * z, axis=1) - radius[:start]
+        rel = centers[:clearance] - c
+        gap = np.linalg.norm(rel - (rel @ z)[:, None] * z, axis=1) - boundary
         return np.r_[
             (centers[arc] - target_points(x[-2], x[-1])[arc]).ravel(),
-            np.minimum(gap, 0) * 2,
+            np.minimum(gap, 0) * gap_weight,
             4 * q.ravel(), 6 * np.diff(q, axis=0).ravel(),
             45 * np.maximum(0, np.linalg.norm(q, axis=1) - fold),
-            2 * (x[-2] - phase), 0.14 * (x[-1] - axial),
+            2 * (x[-2] - phase), (4 if preview else 0.14) * (x[-1] - axial),
         ]
 
-    x = least_squares(residual, np.r_[initial.ravel(), phase, axial],
-                      max_nfev=35, ftol=1e-5).x
+    if preview:
+        # Spatial revolute joint Jacobian. Each intrinsic X,Y axis rotates all
+        # subsequent centers about the endpoint of its parent link.
+        eye = np.eye(38)
+        smooth = 6 * (eye[2:] - eye[:-2])
+        downstream = np.arange(20)[:, None] > np.arange(19)
+
+        def jac(x):
+            q = x[:-2].reshape(19, 2)
+            rot, centers, ends = frames(Rotation.from_euler("XY", q).as_matrix())
+            axes = np.stack((rot[:-1, :, 0], rot[1:, :, 1]), axis=1)
+            lever = centers[:, None] - ends[None, :-1]
+            dc = np.cross(axes, lever[:, :, None]) * downstream[:, :, None, None]
+            dc = dc.reshape(20, 38, 3).transpose(0, 2, 1)
+            rel = centers[:clearance] - c
+            radial = rel - (rel @ z)[:, None] * z
+            dist = np.linalg.norm(radial, axis=1)
+            normal = radial / np.maximum(dist[:, None], 1e-9)
+            gap = gap_weight * np.einsum("ij,ijk->ik", normal, dc[:clearance])
+            gap[dist >= boundary] = 0
+            size = np.linalg.norm(q, axis=1)
+            bend = q / np.maximum(size[:, None], 1e-9)
+            bend[size <= fold] = 0
+            joint = np.vstack((dc[arc].reshape(-1, 38), gap, 4*eye, smooth,
+                               45*np.einsum("ij,ijk->ik", bend, eye.reshape(19, 2, 38))))
+            out = np.zeros((len(joint)+2, 40))
+            out[:-2, :38] = joint
+            n = 19-start
+            out[:3*n, -2] = np.cross(target_points(x[-2], x[-1])[arc]-c, z).ravel()
+            out[:3*n, -1] = np.tile(-z, n)
+            out[-2, -2], out[-1, -1] = 2, 4
+            return out
+
+    x = np.r_[initial.ravel(), phase, axial]
+    if preview:
+        # First find the wrapping side, then enforce clearance on the full arc.
+        for gap_weight, steps in ((.5, 12), (8, 9)):
+            x = least_squares(residual, x, jac=jac, max_nfev=steps, ftol=1e-5).x
+        return Rotation.from_euler("XY", x[:-2].reshape(19, 2)).as_rotvec(), residual(x)
+    x = least_squares(residual, x, max_nfev=35, ftol=1e-5).x
     return Rotation.from_euler("XY", x[:-2].reshape(19, 2)).as_rotvec()
 
 
@@ -250,11 +292,11 @@ def goal_rank(report, goal, final=True):
             -distance - .12*r["drift_mm"] + .003*min(300, r["turn"]))
 
 
-def score_rows(arm, rows, sign, final):
+def score_rows(arm, rows, sign, final, shapes=False):
     inputs = [(seeded(arm, np.asarray(q)), np.asarray(f)) for q, f in rows]
     if final:
         return evaluate(arm, inputs, sign, 8*HZ, HZ, 1, True)
-    return evaluate(arm, inputs, sign, 384, 32, 4)
+    return evaluate(arm, inputs, sign, 384, 32, 4, poses=shapes)
 
 
 def conditioned(arm, sign, requests, rounds, progress, dispatch=None, compact=False):

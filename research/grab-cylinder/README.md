@@ -11,11 +11,19 @@ The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 ## Guided waypoints
 
 In simulation, choose **Guided waypoints · beam search**. Set **Position along axis**,
-**Grab angle** and winding as viewed from the cylinder tip, then choose
-**Compute grasp**. Open `/?custom&guided` for an upright R20
-example. The blue line shows the simulated start after preload. The purple
-line shows the computed grasp. Select **Start** or **Final grasp** to inspect
-either shape. A provisional grasp missed the hold check or the requested
+**Grab angle** and winding as viewed from the cylinder tip. The green line
+updates from a geometric fit without simulating motor loads. The displayed
+arc estimates winding between link centers, not verified contact. Open
+`/?custom&guided` for an upright R20 example.
+
+**Compute grasp** starts every candidate in the displayed geometry and
+varies the six constant tensions. It screens rotated inverse-static loads
+and directional pulls, refines elite loads and checks up to eight finalists
+for eight seconds each. It scores all 20 endpoint errors, contact position,
+angle, winding, drift and overlap. Select **Start** (blue), **Geometry**
+(green) or **Simulated** (purple) to inspect each posture. Start uses
+the scene reference until simulation returns the preloaded shape.
+A provisional grasp missed the hold check or the requested
 position or angle. The full replay must match within 5 mm and 5°.
 
 Adjust the six motor targets, choose **Preview shape**, then **Add waypoint**.

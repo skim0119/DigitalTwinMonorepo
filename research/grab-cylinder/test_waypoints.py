@@ -27,22 +27,66 @@ class GuidedTest(unittest.TestCase):
         self.assertEqual(wp.limits(cfg), .5)
         self.assertEqual(cfg["slew_kgf_s"], .25)
 
+    def test_geometry_tracks_controls_without_dynamics(self):
+        import posture
+        cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
+        geom = dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
+        with patch.object(posture, "Arm", side_effect=AssertionError("Dynamics in preview")):
+            poses = [wp.ideal_posture(cfg, geom, goal) for goal in
+                     ([1, 0, 90], [-1, 0, 90], [1, 12, 90], [1, 0, 65])]
+        xyz = np.array(poses[0]["xyz"])
+        for pose in poses:
+            links = np.diff(pose["xyz"], axis=0, prepend=[[0., 0., 0.]])
+            np.testing.assert_allclose(np.linalg.norm(links, axis=1), posture.L)
+        for pose in poses[1:]:
+            self.assertGreater(wp.pathway.rms(xyz, pose["xyz"]), 1.)
+        seeds = list(wp.tension_seeds(posture.scene(cfg, geom), poses[0], posture.MAXIMUM))
+        self.assertEqual(len(seeds), 18)
+        for i in range(6):
+            np.testing.assert_allclose(seeds[i], np.roll(seeds[0], i))
+
+    def test_fixed_shape_search(self):
+        cfg = dict(cylinder="arm_cyl_r20", length_mm=180)
+        geom = dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
+        goal = [1, 0, 90]
+        ideal = wp.ideal_posture(cfg, geom, goal)
+        checks = []
+
+        def evaluate(host, operation, cfg, geom, workers, progress, **args):
+            self.assertEqual(operation, "posture_rows")
+            checks.append(args["final"])
+            runs = []
+            for i, (q, _) in enumerate(args["rows"]):
+                self.assertEqual(q, ideal["q"])
+                pose = np.array(ideal["xyz"])/1000
+                pose[:, 0] += .001*(len(args["rows"])-i)
+                report = dict(axial_mm=0., angle_deg=90., turn=200., links=5,
+                              drift_mm=1., overlap_mm=0., nonlocal_gap_mm=2., admissible=True)
+                runs.append((report, pose))
+            return dict(reports=runs)
+
+        with patch("twin_compute.compute", side_effect=evaluate):
+            best = wp.optimize_hold(cfg, geom, None, lambda _: None, goal, ideal)
+        self.assertEqual(checks, [False, False, False, True])
+        self.assertAlmostEqual(best["rms"], 1.)
+
     def test_computed_endpoints(self):
         from policy import NEWTONS_PER_KGF
         self.study.run = lambda *_: None
         self.study.progress = lambda _: None
         ref = dict(force_n=np.arange(6)*.1*NEWTONS_PER_KGF,
-                   pose=np.full((20, 7), .03), held=False,
+                   pose=np.full((20, 7), .03), held=False, rms=5.,
                    report=dict(axial_mm=1., angle_deg=80.))
-        cfg = dict(length_mm=180)
-        with patch.object(pathway_web, "Search", return_value=self.study), patch(
-                "twin_compute.compute", return_value=dict(choices=[[ref]])) as solve:
+        cfg = dict(length_mm=180, cylinder="arm_cyl_r20")
+        geom = dict(center_mm=[0, -56, -110], axis=[0, 0, 1])
+        with patch.object(pathway_web, "Search", return_value=self.study), patch.object(
+                wp, "optimize_hold", return_value=ref) as solve:
             with self.assertRaises(ValueError):
                 wp.endpoints(cfg, {}, None, None, [0, 0, 90])
-            result = wp.endpoints(cfg, {}, None, None, [-1, 12, 80])
-            self.assertEqual(solve.call_args.kwargs["requests"], [[-1, 12, 80]])
+            result = wp.endpoints(cfg, geom, None, None, [-1, 12, 80])
+            self.assertEqual(solve.call_args.args[4], [-1, 12, 80])
+            self.assertEqual(result["goal"]["ideal"], solve.call_args.args[5]["xyz"])
             self.assertFalse(result["goal"]["matched"])
-            self.assertEqual(solve.call_args.kwargs["sign"], -1)
             rows, targets = wp.decode([result["goal"]], self.study)
             np.testing.assert_allclose(rows[0, :6], np.arange(6)*.1)
             np.testing.assert_allclose(targets[0], 30.)

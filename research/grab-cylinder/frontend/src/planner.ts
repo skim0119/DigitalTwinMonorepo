@@ -1050,6 +1050,12 @@ const consoleMode=await api("info")
 const waypoints=waypointEditor(consoleMode.waypoint_limits,{
   changed:edit,
   draw,scene,
+  geometry:()=>api("plan",{planner:"pathway",algorithm:"waypoints",geometric_preview:true,
+    goals:[currentGoal()]}),
+  rest:()=>{
+    let z=0
+    return state.rest??state.lengths.map(length=>[0,0,z-=length])
+  },
   ready:()=>!busy&&!updating,
   endpoints:async()=>{
     lock(true)

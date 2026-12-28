@@ -3,7 +3,8 @@ import * as T from "three"
 import { tendonColors } from "./tendons"
 import "./waypoints.css"
 
-type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean,matched?:boolean,measured?:number[]}
+type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean,matched?:boolean,measured?:number[],ideal?:number[][],rms?:number}
+type Geometry={xyz:number[][],turn:number,fit:number,overlap:number,outside:number}
 type Limits={peak:number,preload:number,count:number}
 type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string}
 type Projection={points:number[][],variance:number[]}
@@ -17,6 +18,7 @@ const button=(label:string,action:()=>void)=>{
 
 export function waypointEditor(limits:Limits, callbacks:{
   scene:T.Scene, draw:()=>void, ready:()=>boolean,
+  geometry:()=>Promise<Geometry>,rest:()=>number[][],
   endpoints:()=>Promise<{start:number[][],goal:Pose}>,
   preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
   display:(xyz:number[][])=>void, changed:()=>void,
@@ -24,6 +26,7 @@ export function waypointEditor(limits:Limits, callbacks:{
 }){
   let poses:Pose[]=[],selected=-1,revision="",capture:number[][]=null
   let start:number[][], goalKey="", generation=0
+  let ideal:number[][], pending=false, fetching=false
   const guides=new T.Group()
   callbacks.scene.add(guides)
   function outline(points:number[][],color:number){
@@ -48,9 +51,10 @@ export function waypointEditor(limits:Limits, callbacks:{
   panel.id="waypointEditor"
   panel.hidden=true
   panel.innerHTML=`
-    <div id="wpEndpoints"><button id="wpStart">Start</button> → <button id="wpGoal">Final grasp</button></div>
+    <div id="wpEndpoints"><button id="wpStart">Start</button><button id="wpIdeal">Geometry</button><button id="wpGoal" disabled>Simulated</button></div>
+    <div id="wpFit" role="status"></div>
     <div id="wpQuality" role="status"></div>
-    <button id="wpRetry" hidden>Compute grasp</button>
+    <button id="wpRetry" disabled>Compute grasp</button>
     <div id="wpQueue"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
     <div id="wpInputs"></div>
@@ -161,36 +165,81 @@ export function waypointEditor(limits:Limits, callbacks:{
   $("wpAdd").onclick=()=>save(false)
   $("wpPreview").onclick=()=>save(true)
   $("wpStart").onclick=()=>{if(start)callbacks.display(start)}
+  $("wpIdeal").onclick=()=>{if(ideal)callbacks.display(ideal)}
   $("wpGoal").onclick=()=>{if(poses.at(-1)?.final)callbacks.display(poses.at(-1).xyz)}
-  function references(goal:Pose){
+  const computeButton=$("wpRetry") as HTMLButtonElement
+  function drawReferences(){
     clearGuides()
     if(start)outline(start,0x2072b4)
-    outline(goal.xyz,0x8952be)
+    if(ideal)outline(ideal,0x00965f)
+    const goal=poses.at(-1)
+    if(goal?.final)outline(goal.xyz,0x8952be)
+    ;($("wpGoal") as HTMLButtonElement).disabled=!goal?.final
+    ;($("wpIdeal") as HTMLButtonElement).disabled=!ideal
+    callbacks.draw()
+  }
+  async function refreshGeometry(){
+    pending=true
+    if(fetching)return
+    fetching=true
+    try{
+      while(pending&&!panel.hidden){
+        pending=false
+        const token=generation
+        try{
+          const g=await callbacks.geometry()
+          if(token!==generation)continue
+          ideal=g.xyz
+          const warning=g.overlap>.6?" · Possible overlap":g.outside>0?" · Beyond cylinder end":
+            g.turn<=180?" · Short of 180° wrap":""
+          $("wpFit").textContent="Geometry · "+Math.round(g.turn)+"° arc · "+g.fit.toFixed(1)+" mm fit error"+warning
+          computeButton.disabled=false
+          drawReferences()
+        }catch(e){
+          if(token===generation)$("wpFit").textContent=e instanceof Error?e.message:"Geometry unavailable."
+        }
+      }
+    }finally{fetching=false}
+  }
+  function previewGeometry(){
+    ideal=null
+    computeButton.disabled=true
+    $("wpFit").textContent="Fitting geometry…"
+    $("wpQuality").textContent=""
+    start??=callbacks.rest()
+    drawReferences()
+    callbacks.display(start)
+    void refreshGeometry()
+  }
+  function references(goal:Pose){
+    ideal=goal.ideal
+    drawReferences()
     const [z,a]=goal.measured??[]
     const contact=z!=null&&a!=null?" · "+z.toFixed(1)+" mm · "+a.toFixed(1)+"°":""
     $("wpQuality").textContent=(goal.held===false?"Provisional · Hold check failed":
       goal.matched===false?"Provisional · Outside goal tolerance":
-      goal.held?"Grasp passed the hold check":"Saved grasp")+contact
-    $("wpRetry").hidden=true
-    callbacks.draw()
+      goal.held?"Grasp passed the hold check":"Saved grasp")+contact+
+      (goal.rms==null?"":" · "+goal.rms.toFixed(1)+" mm RMS from geometry")
+    computeButton.disabled=false
   }
   async function compute(token:number){
     if(token!==generation||panel.hidden)return
     if(!callbacks.ready()){setTimeout(()=>compute(token),100);return}
-    $("wpRetry").hidden=true
-    $("wpQuality").textContent="Computing final grasp…"
+    computeButton.disabled=true
+    $("wpQuality").textContent="Optimizing six tensions…"
     try{
       const result=await callbacks.endpoints()
       if(token!==generation)return
       start=result.start
+      poses=poses.filter(p=>!p.final)
       poses.push(result.goal)
       references(result.goal)
-      callbacks.display(start)
+      callbacks.display(result.goal.xyz)
       render()
     }catch(e){
       if(token!==generation)return
       $("wpQuality").textContent=e instanceof Error?e.message:"No grasp found."
-      $("wpRetry").hidden=false
+      computeButton.disabled=false
     }
   }
   $("wpRetry").onclick=()=>compute(++generation)
@@ -201,10 +250,7 @@ export function waypointEditor(limits:Limits, callbacks:{
       goalKey=key
       generation++
       poses=poses.filter(p=>!p.final)
-      clearGuides()
-      if(start){outline(start,0x2072b4);callbacks.display(start)}
-      $("wpQuality").textContent="Goal changed. Compute the new grasp."
-      $("wpRetry").hidden=false
+      previewGeometry()
       render()
     },
     mode(visible:boolean,id:string,key:string){
@@ -217,15 +263,13 @@ export function waypointEditor(limits:Limits, callbacks:{
         poses=id!==revision?[]:poses.filter(p=>!p.final)
         revision=id
         start=null
+        ideal=null
         clearGuides()
         fill(Array(6).fill(limits.preload))
         reset()
         status("Add optional poses in order. Timing is automatic.")
       }
-      if(visible&&!poses.at(-1)?.final){
-        const token=++generation
-        setTimeout(()=>compute(token),300)
-      }
+      if(visible&&!poses.at(-1)?.final&&!ideal)previewGeometry()
     },
     request(){
       if(!poses.at(-1)?.final)throw Error("Compute a final grasp before planning.")
@@ -240,7 +284,8 @@ export function waypointEditor(limits:Limits, callbacks:{
     show(result,trial){
       if(result?.waypoints){
         generation++
-        poses=result.waypoints.map(({motor,xyz,final,held,matched,measured})=>({motor,xyz,final,held,matched,measured}))
+        poses=structuredClone(result.waypoints)
+        $("wpFit").textContent=""
         start=result.graph?.nodes[0].xyz
         references(poses.at(-1))
         fill(poses.at(-2)?.motor??Array(6).fill(limits.preload))
