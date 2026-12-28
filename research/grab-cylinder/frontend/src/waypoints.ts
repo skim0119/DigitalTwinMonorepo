@@ -10,6 +10,7 @@ type Limits={peak:number,preload:number,count:number}
 type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string,seconds?:number,generation?:number}
 type Projection={points:number[][],variance:number[]}
 type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection},continuous?:boolean}
+const waypointColors=["#ce4556","#078caa","#aa418a","#b18a00","#5361ce"]
 const button=(label:string,action:()=>void)=>{
   const b=document.createElement("button")
   b.textContent=label
@@ -23,22 +24,21 @@ export function waypointEditor(limits:Limits, callbacks:{
   endpoints:()=>Promise<{start:number[][],goal:Pose}>,
   preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
   display:(xyz:number[][])=>void, changed:()=>void,
-  frame:()=>{xyz:number[][],motor:number[]}
 }){
   let poses:Pose[]=[],selected=-1,revision="",capture:number[][]=null
   let start:number[][], goalKey="", generation=0
   let ideal:number[][], pending=false, fetching=false
   const guides=new T.Group()
   callbacks.scene.add(guides)
-  function outline(points:number[][],color:number){
+  function outline(points:number[][],color:T.ColorRepresentation,radius=2,opacity=.84,order=10){
     let base=new T.Vector3()
     for(const xyz of points){
       const tip=new T.Vector3(...xyz),delta=tip.clone().sub(base)
-      const link=new T.Mesh(new T.CylinderGeometry(2,2,delta.length(),10),
-        new T.MeshBasicMaterial({color,transparent:true,opacity:.84,depthTest:false,depthWrite:false}))
+      const link=new T.Mesh(new T.CylinderGeometry(radius,radius,delta.length(),10),
+        new T.MeshBasicMaterial({color,transparent:true,opacity,depthTest:false,depthWrite:false}))
       link.position.lerpVectors(base,tip,.5)
       link.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize())
-      link.renderOrder=10
+      link.renderOrder=order
       guides.add(link)
       base=tip
     }
@@ -46,7 +46,6 @@ export function waypointEditor(limits:Limits, callbacks:{
   function clearGuides(){
     guides.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose()}})
     guides.clear()
-    callbacks.draw()
   }
   const panel=document.createElement("section")
   panel.id="waypointEditor"
@@ -63,7 +62,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div id="wpOrderStatus" role="status"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
     <div id="wpInputs"></div>
-    <div class="wpActions"><button id="wpPreview">Preview shape</button><button id="wpAdd">Add waypoint</button><button id="wpFrame">Use timeline frame</button></div>
+    <div class="wpActions"><button id="wpPreview">Preview shape</button><button id="wpAdd">Add waypoint</button></div>
     <div id="wpStatus" role="status"></div>`
   $("algorithmRow").after(panel)
   const guides2D:ReturnType<typeof tendonGuide>[]=[]
@@ -156,6 +155,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     }
   }
   function render(){
+    drawReferences()
     const queue=$("wpQueue")
     queue.replaceChildren()
     const count=poses.filter(p=>!p.final).length
@@ -176,6 +176,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         status("Adjust the shape or choose New pose.")
       })
       choose.className="wpSelect"
+      choose.style.borderLeft="5px solid "+waypointColors[i]
       choose.setAttribute("aria-label",label)
       const bars=document.createElement("span")
       bars.className="wpBars"
@@ -192,6 +193,7 @@ export function waypointEditor(limits:Limits, callbacks:{
       const remove=button("×",()=>{
         poses.splice(i,1)
         callbacks.changed()
+        callbacks.display(start??callbacks.rest())
         reset()
         status("Removed "+label.toLowerCase()+".")
       })
@@ -214,14 +216,6 @@ export function waypointEditor(limits:Limits, callbacks:{
     $("wpTitle").textContent=selected<0?"Intermediate pose":"Edit waypoint "+(selected+1)
     $("wpAdd").textContent=selected<0?"Add waypoint":"Update waypoint"
     ;($("wpAdd") as HTMLButtonElement).disabled=selected<0&&poses.filter(p=>!p.final).length>=limits.count-1
-  }
-  $("wpFrame").onclick=()=>{
-    const frame=callbacks.frame()
-    if(!frame){status("Choose a simulated approach or hold on the timeline first.");return}
-    fill(frame.motor)
-    capture=frame.xyz
-    callbacks.display(capture)
-    status("Frame loaded. Save it as an intermediate pose.")
   }
   async function save(previewOnly:boolean){
     const motor=inputs.map(({value})=>value.valueAsNumber)
@@ -265,6 +259,12 @@ export function waypointEditor(limits:Limits, callbacks:{
     if(ideal)outline(ideal,0x00965f)
     const goal=poses.at(-1)
     if(goal?.final)outline(goal.xyz,0x8952be)
+    poses.forEach((point,i)=>{
+      if(point.final)return
+      const active=i===selected
+      const opacity=active ? 1 : selected<0 ? .78 : .45
+      outline(point.xyz,waypointColors[i],active ? 2.6 : 1.6,opacity,active ? 12 : 11)
+    })
     ;($("wpGoal") as HTMLButtonElement).disabled=!goal?.final
     ;($("wpIdeal") as HTMLButtonElement).disabled=!ideal
     callbacks.draw()
@@ -304,7 +304,6 @@ export function waypointEditor(limits:Limits, callbacks:{
   }
   function references(goal:Pose){
     ideal=goal.ideal
-    drawReferences()
     const [z,a]=goal.measured??[]
     const contact=z!=null&&a!=null?" · "+z.toFixed(1)+" mm · "+a.toFixed(1)+"°":""
     $("wpQuality").textContent=(goal.held===false?"Provisional · Hold check failed":
@@ -355,7 +354,6 @@ export function waypointEditor(limits:Limits, callbacks:{
         revision=id
         start=null
         ideal=null
-        clearGuides()
         fill(Array(6).fill(limits.preload))
         reset()
         status("Add optional poses in order. Timing is automatic.")

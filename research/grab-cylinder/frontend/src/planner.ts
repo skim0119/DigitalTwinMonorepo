@@ -1071,16 +1071,6 @@ const waypoints=waypointEditor(consoleMode.waypoint_limits,{
     pause()
     setPose(xyz)
   },
-  frame:()=>{
-    if(!trial?.profile||!trial.frames?.length||trial.profile_edited||trial.trackingFrames)return
-    const t=+$("time").value
-    if(t*60>trial.release)return
-    const {ticks,values}=trial.profile
-    const j=Math.max(1,ticks.findIndex(x=>x>=t*60))
-    const u=(t*60-ticks[j-1])/(ticks[j]-ticks[j-1])
-    const motor=values[j].map((x,k)=>values[j-1][k]*(1-u)+x*u)
-    return {xyz:trial.frames[Math.floor(t*20)],motor}
-  },
   preview:async(points,final)=>{
     if(busy)throw Error("Wait for the current simulation.")
     lock(true)

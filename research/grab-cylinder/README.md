@@ -29,9 +29,10 @@ A provisional grasp missed the hold check or the requested
 position or angle. The full replay must match within 5 mm and 5°.
 
 Adjust the six motor targets, choose **Preview shape**, then **Add waypoint**.
-Each preview simulates the preceding poses from preload. **Use timeline frame**
-loads a displayed approach or hold instead. Save up to five intermediate
-shapes in travel order. Editing the goal clears the old grasp and keeps the
+Each preview simulates the preceding poses from preload. Save up to five
+intermediate shapes in travel order. Each stays visible in the 3D view in
+the color of its row. Select a row to highlight its shape and edit it.
+Editing the goal clears the old grasp and keeps the
 intermediate shapes. Changing the cylinder clears them.
 
 **Plan through poses** uses the chosen algorithm and winding.
