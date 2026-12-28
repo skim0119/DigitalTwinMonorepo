@@ -7,7 +7,6 @@ import numpy as np
 
 import offline_pool as pool
 import offline_sweep
-import rrt
 
 
 def results():
@@ -70,14 +69,6 @@ class OfflineTests(unittest.TestCase):
                 np.testing.assert_allclose(geom["axis"], direction)
                 self.assertIn("r20_side_z_mm", cfg)
                 self.assertNotIn("point_tip", cfg)
-
-    def test_screen_preserves_failed_exits_after_a_real_wrap(self):
-        for wrapped in (True, False):
-            for clear in (True, False):
-                row = dict(path_ok=clear, prediction=dict(wrapped=wrapped))
-                self.assertEqual(rrt.needs_release(row), wrapped and not clear)
-                row["prediction"]["hold_drift_mm"] = 2.01
-                self.assertFalse(rrt.needs_release(row))
 
     def test_grid_is_balanced_and_starts_clear(self):
         grid = offline_sweep.grid()

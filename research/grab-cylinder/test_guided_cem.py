@@ -69,13 +69,16 @@ class ContinuousTest(unittest.TestCase):
                    goals=[[-1, 14, 101]])
         shapes = [point(10, .2), point(20, .9), point(30, 1.5, True)]
         batches = []
+        returns = []
         full_paths = []
 
         def run(study, label, paths, backward=False, full=False):
             self.assertEqual(study.host, hosts)
             self.assertFalse(backward)
             study.start = np.zeros((20, 7))
-            if not full:
+            if label.startswith("Reverse"):
+                returns.append(np.stack(paths))
+            elif not full:
                 batches.append(np.stack(paths))
             else:
                 full_paths.extend(paths)
@@ -87,6 +90,9 @@ class ContinuousTest(unittest.TestCase):
                     np.r_[np.arange(HZ//10, n+1, HZ//10), ends])
                 xyz = np.zeros((len(ticks), 20, 3))
                 xyz[:, :, 0] = np.minimum(30., ticks[:, None]/4.)
+                if full or label.startswith("Reverse"):
+                    after = ticks > ends[15]
+                    xyz[after, :, 0] = np.maximum(0., 30.-(ticks[after, None]-ends[15])/4.)
                 traces.append(dict(ticks=ticks, ends=ends, xyz=xyz, kgf=table,
                     grasp=np.array([14., 101.]), gap=np.full(n, 5.), sep=np.ones(n),
                     turn=np.full(n, -200.), links=np.full(n, 4),
@@ -116,9 +122,18 @@ class ContinuousTest(unittest.TestCase):
             np.testing.assert_allclose(a[:, -1, 6], cem.SCREEN_HOLD)
         self.assertGreater(np.std(batches[1][:, 0, :6]), 0)
         self.assertGreater(np.std(batches[1][:, -1, :6]), 0)
-        self.assertEqual(len(full_paths), 2)
-        self.assertEqual(full_paths[0][-5, 6], 8.)
+        self.assertEqual(len(returns), 2*cem.RETURN_ROUNDS)
+        self.assertEqual(len(full_paths), 4)
+        self.assertEqual(full_paths[0][15, 6], 8.)
+        for batch in returns:
+            for path in batch:
+                np.testing.assert_array_equal(path[:16], full_paths[0][:16])
+                np.testing.assert_allclose(path[-2:, :6], np.tile(REST, (2, 1)))
+        np.testing.assert_allclose(full_paths[0][-2:, :6], np.tile(REST, (2, 1)))
         trial, = result["trials"]
+        self.assertEqual(trial["return_errors_mm"], [0., 0.])
+        np.testing.assert_allclose(np.array(trial["return_times_s"])*HZ,
+                                   (trial["release"]+1)*SUB+np.array([40, 80]))
         self.assertTrue(trial["path_ok"])
         self.assertEqual(trial["waypoint_errors_mm"], [0., 0., 0.])
         np.testing.assert_allclose(np.array(trial["waypoint_times_s"][:2])*HZ, [40, 80])

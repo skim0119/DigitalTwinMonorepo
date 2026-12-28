@@ -160,12 +160,13 @@ class GuidedTest(unittest.TestCase):
             self.assertEqual(len(result["trials"]), 2 if winding == 1 else 1)
             self.assertEqual(result["trials"][0]["path_ok"], winding != 1)
 
-    def test_guided_release_only_expands_on_miss(self):
+    def test_guided_release_never_expands_on_miss(self):
         study = SimpleNamespace(vertical=True, waypoint_targets=[point()], timed=lambda path: path)
         first = dict(path_ok=True)
         calls = []
 
-        def evaluate(paths):
+        def evaluate(paths, *, release_knot):
+            self.assertEqual(release_knot, 2)
             calls.append(len(paths))
             return first
 
@@ -174,6 +175,5 @@ class GuidedTest(unittest.TestCase):
         pathway_web.Search.release(study, path)
         self.assertEqual(calls, [1])
         first.update(path_ok=False, prediction=dict(wrapped=True))
-        with patch.object(pathway_web, "return_rank", return_value=0):
-            pathway_web.Search.release(study, path)
-        self.assertEqual(calls, [1, 1, 2])
+        pathway_web.Search.release(study, path)
+        self.assertEqual(calls, [1, 1])

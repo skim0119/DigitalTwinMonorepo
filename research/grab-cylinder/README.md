@@ -53,6 +53,14 @@ Both use the dynamic material model with contact enabled. The full replay
 checks the signed wrap, stability, route, release and final shape within
 5 mm RMS. A missed grasp remains labeled as an attempt.
 
+Both guided planners keep the approach and hold fixed. Release CEM starts
+from the optimized approach in reverse and adjusts the six tensions and
+timing to pass near the intermediate shapes in reverse order. Three rounds
+of 12 trajectories prioritize a clear, settled release. The best two get
+full replay checks. The panel reports the return times and shape errors.
+Without intermediate shapes, all six tendons ramp directly to preload.
+Every planned return ends at 0.10 kgf per tendon with time to settle.
+
 **Explore search** shows candidate paths in two principal components
 of either the 20 link endpoints or the six quantized motor targets. The
 axes stay fixed while you step through the stages. Use the node menu to
@@ -130,7 +138,7 @@ Measured plans per hour for this workload on the four RTX 3060s
 These are throughput choices for a backlog. At N=16 individual results can
 take much longer. Gulam GPU 0 gained only 2.6% over N=1. Repeat calibration
 after changing hardware or background load. The two benchmark grasps missed
-the wrap, so campaigns with many release searches can behave differently.
+the wrap, so campaigns with many verified holds can behave differently.
 
 [offline_sweep.py](offline_sweep.py) generates 168 candidates across three
 radii, 14 elevations from −90° through +90°, two placements and both
@@ -151,8 +159,8 @@ After a miss it retries from preload with lateral entries, counterbends and
 closing pulls oriented to the barrel. It evaluates the recovery population
 on eight-second holds and reuses those traces for finalist ranking. Within
 20° of vertical, R20 also gets five lateral entries with 10–14 seconds to
-settle. The cylinder bearing defines the direction of a two-stage unwind
-even when the axis has no horizontal projection. For nearby wide barrels
+settle. The cylinder bearing defines the lateral entry direction.
+For nearby wide barrels
 the tree tries a stronger counterbend before closing.
 
 If a valid wrap and release misses the goal by at most 15 mm and 15°,
@@ -161,10 +169,8 @@ Every candidate retains the approach and holds the adjusted closing load.
 Only a full replay passing both the goal and release can replace the
 original motion. Otherwise the result remains marked off target.
 
-Screened sweeps reserve additional release CEM for wraps within the drift
-limit that failed the path checks. Every returned trajectory still gets a
-full 240 Hz motion and release check. `--full-release` includes release
-optimization on every calibration case.
+Sweeps use a direct return to preload and check the full motion and
+release at 240 Hz.
 
 Read the summary from left to right. **Held** tests a posture initialized
 around the cylinder. **Wrap** requires more than 180° in the requested
@@ -411,7 +417,7 @@ shape and a 200° signed wrap. Nearest-node distance combines link RMS,
 tip distance and winding arc length in mm. Each expansion simulates two
 tendon ramps and keeps the closer valid endpoint. Nodes retain their own
 command histories, even when they reach similar shapes. Up to eight
-finalists get an eight-second hold before release selection. A failed search
+finalists get an eight-second hold before release. A failed search
 within this budget does not establish that the goal is unreachable.
 
 **RRT + action cost** penalizes changes in commanded tendon tension during
@@ -421,22 +427,19 @@ holds add no cost. The preset uses `Budget(action_weight=1)`, equivalent to
 1 mm per kgf when choosing extensions and finalists and one score point
 per kgf when ranking holds. Zero retains the original RRT. Goal matches,
 held wraps, admissibility and winding take priority in hold ranking.
-Release selection and the full motion checks stay unchanged.
+The full motion checks stay unchanged.
 
 **RRT + CEM** starts with the same tree as Kinodynamic RRT. It screens the
 eight best approaches with a two-second hold, then draws up to two more
 populations of 16 closing ramps from the four best candidates. Each ramp
 keeps its own approach history. A matching short hold ends refinement early.
 The original top approach stays in the eight-second hold comparison.
-Both CEM planners also optimize the release after choosing a grasp.
+Unguided planners ramp all six tendons directly to preload after the hold.
 
 RRT workers cache the full simulator state at motor knot boundaries.
 A branch can reuse a prefix only when the starting material state, scene,
 solver settings and expanded delayed forces agree. A cold worker replays
-the missing history. Release CEM shares one frozen end-of-hold state across
-the selected machines. Each generation ranks all 32 results in candidate
-order before updating the distribution. The best three releases receive
-full 240 Hz checks against the original release.
+the missing history.
 
 To compare the planners offline, use a saved JSON pair of configuration
 and geometry. From this directory, run each strategy in a fresh process

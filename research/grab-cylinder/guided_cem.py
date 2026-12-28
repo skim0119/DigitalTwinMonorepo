@@ -18,6 +18,8 @@ GENERATIONS = 5
 ELITES = 6
 FINALISTS = 3
 SCREEN_HOLD = 1.5
+RETURN_ROUNDS = 3
+RETURN_BATCH = 12
 
 
 def passages(xyz, targets):
@@ -79,13 +81,13 @@ def initial(study, final, rng):
     return np.array(rows)
 
 
-def resample(elite, rng):
+def resample(elite, rng, count=POPULATION):
     """Regularized CEM, preserving coordination between tendons and across time."""
     mean = elite.mean(axis=0)
     centered = elite-mean
     deviation = np.maximum(elite.std(axis=0), np.r_[np.full(6*KNOTS, .16), .4, .06])
     # Low-rank empirical covariance plus independent exploration in every dimension.
-    population = mean + .8*rng.normal(size=(POPULATION, len(elite))) @ centered/np.sqrt(len(elite))
+    population = mean + .8*rng.normal(size=(count, len(elite))) @ centered/np.sqrt(len(elite))
     population += .6*rng.normal(size=population.shape)*deviation
     population[0] = mean
     population[1] = elite[0]
@@ -108,6 +110,61 @@ def approach(vector, peak, slew):
     minimum = np.ceil(np.abs(np.diff(steps, axis=0)).max(axis=1)/per_tick)
     ticks = np.maximum(minimum, np.maximum(1, np.rint(np.diff(grid)*RATE)))
     return np.column_stack((steps[1:]*STEP, ticks/RATE))
+
+
+def return_passes(trace, targets, boundary):
+    """Match reversed intermediate shapes only between the hold and settling."""
+    ticks = trace["ticks"]
+    moving = np.flatnonzero((ticks > trace["ends"][boundary-1]) &
+                            (ticks <= trace["ends"][-2]))
+    ids, errors = passages(trace["xyz"][moving], targets[-2::-1])
+    return dict(return_times_s=(ticks[moving[ids]]/HZ).tolist(),
+                return_errors_mm=errors.tolist())
+
+
+def reverse_release(study, prefix):
+    """Optimize the return from the held state, keeping the entire approach fixed."""
+    peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
+    slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
+    # Parameterize in approach order so that reversing the ramps locks both
+    # ends. Only the optimized approach seeds the search, never editor loads.
+    knots = np.vstack((REST, prefix[:-1, :6]))
+    seed = PchipInterpolator(np.linspace(0, 1, len(knots)), knots)(
+        np.linspace(0, 1, KNOTS+1)[1:])
+    rng = np.random.default_rng(71)
+    center = np.r_[seed.ravel(), 4., .4]
+    pop = rng.normal(center, np.r_[np.full(6*KNOTS, .32), .8, .08],
+                     (RETURN_BATCH, len(center)))
+    pop[0] = center
+    archive = {}
+    for generation in range(RETURN_ROUNDS):
+        pop[:, :-2] = np.clip(pop[:, :-2], 0, peak)
+        pop[:, -8:-2] = prefix[-1, :6]
+        pop[:, -2] = np.clip(pop[:, -2], 2., 10.)
+        pop[:, -1] = np.clip(pop[:, -1], .18, .7)
+        paths = []
+        for vector in pop:
+            ramps = approach(vector, peak, slew)
+            loads = np.vstack((ramps[-2::-1, :6], REST))
+            tail = np.column_stack((loads, ramps[::-1, 6]))
+            paths.append(np.vstack((prefix, tail, [*REST, 3.])))
+        traces = study.run(f"Reverse waypoints · {generation+1} of {RETURN_ROUNDS}", paths)
+        for vector, path, trace in zip(pop, paths, traces, strict=True):
+            passes = return_passes(trace, study.waypoint_targets, len(prefix))
+            gap = trace["gap"][-HZ//2:].min()
+            xyz = trace["xyz"]
+            drift = np.linalg.norm(xyz[trace["ticks"] > len(trace["gap"])-HZ//4]-xyz[-1],
+                                   axis=-1).max()
+            clear = rrt.reachable(study, path, trace) is not None
+            free = gap > 5 and not trace["links"][-HZ//2:].any() and drift <= 4
+            duration = (trace["ends"][-1]-trace["ends"][len(prefix)-1])/HZ
+            cost = (np.mean(passes["return_errors_mm"]) + .4*duration +
+                    4*max(0., 5-gap) + 5*max(0., drift-4))
+            archive[path.tobytes()] = ((not clear, not free, cost), vector.copy(), path)
+        ranked = sorted(archive.values(), key=lambda item: item[0])
+        pop = resample(np.stack([v for _, v, _ in ranked[:4]]), rng, RETURN_BATCH)
+    # Recheck the best two from preload with full contact and clearance checks.
+    return study.evaluate([study.timed(p) for _, _, p in ranked[:2]], release_knot=len(prefix))
 
 
 @dataclass

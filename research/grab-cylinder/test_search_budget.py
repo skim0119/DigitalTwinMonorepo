@@ -21,7 +21,7 @@ class SearchBudgetTest(unittest.TestCase):
                     patch.object(posture, "seeded", return_value=arm), \
                     patch.object(posture, "metrics", return_value=report):
                 arm.predict_from = lambda *args: [(np.zeros((1, 20, 3)), np.zeros((1, 20)))]*8
-                def score(arm, rows, sign, ticks, *args):
+                def score(arm, rows, sign, ticks, *args, poses=False):
                     if ticks == 8*posture.HZ:
                         return [(report, np.zeros((20, 3)))]*len(rows)
                     return [report]*len(rows)
@@ -48,9 +48,9 @@ class SearchBudgetTest(unittest.TestCase):
                          turn=np.full(6, 210), grasp=np.array([0, 90 if matched else 96]))
             return [trace]*len(paths)
 
-        def release(paths):
+        def release(paths, *, release_knot):
             batches.append(len(paths))
-            ok = release_ok or batches.count(5) == 2
+            ok = release_ok or batches.count(1) == 2
             return dict(path_ok=ok, prediction=dict(success=ok, rest=dict(ready=ok),
                         admissible=True, matched=ok, wrapped=True, min_turn_deg=210))
 
@@ -64,10 +64,10 @@ class SearchBudgetTest(unittest.TestCase):
         return batches
 
     def test_first_pass(self):
-        self.assertEqual(self.simulate(False, True), [9, 16, 16, 16, 16, 16, 6, 16, 5])
+        self.assertEqual(self.simulate(False, True), [9, 16, 16, 16, 16, 16, 6, 16, 1])
 
     def test_early_match_still_checks_hold_and_release(self):
-        self.assertEqual(self.simulate(True, True), [9, 16, 16, 6, 5])
+        self.assertEqual(self.simulate(True, True), [9, 16, 16, 6, 1])
 
     def test_failed_release_expands_only_finalists(self):
-        self.assertEqual(self.simulate(True, False), [9, 16, 16, 6, 5, 4, 5])
+        self.assertEqual(self.simulate(True, False), [9, 16, 16, 6, 1, 4, 1])

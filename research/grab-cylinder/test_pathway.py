@@ -60,28 +60,6 @@ class PathTest(unittest.TestCase):
             np.testing.assert_array_equal(ticks, ends)
             np.testing.assert_array_equal(actual, table)
 
-    def test_cem_rechecks_finalists_and_keeps_better_baseline(self):
-        from pathway_web import Search
-
-        study = Search(dict(length_mm=180), dict(center_mm=[10, 66, -105], axis=[1., 0., 0.]),
-                       None, -1, None, lambda _: None)
-        prefix = [[.1]*6+[1.]]
-        baseline = dict(profile=dict(release=1), path_kgf=prefix+[[.1]*7]*4, stop=600,
-                        path_ok=False, route_clear=True, prediction=dict(admissible=True,
-                        rest=dict(ready=False, return_rms_mm=60, return_tip_mm=80)))
-        candidate = dict(baseline, route_clear=False, prediction=dict(admissible=True,
-                         rest=dict(ready=True, return_rms_mm=10, return_tip_mm=20)))
-        result = dict(paths=[prefix+[[.1]*7]*6], seconds=1., candidates=32)
-        with patch("twin_compute.compute", return_value=result), \
-                patch.object(study, "evaluate", return_value=candidate) as verify:
-            self.assertIs(study.optimize_release(baseline), baseline)
-            self.assertEqual(verify.call_args.kwargs["release_knot"], 1)
-            candidate["route_clear"] = True
-            self.assertIs(study.optimize_release(baseline), candidate)
-            result["paths"][0][0] = [.4]*7
-            with self.assertRaisesRegex(ValueError, "changed the selected grasp"):
-                study.optimize_release(baseline)
-
     def test_return_prefers_clear_then_close_then_fast(self):
         from pathway_web import return_rank
 
@@ -95,7 +73,7 @@ class PathTest(unittest.TestCase):
         self.assertLess(grade(True, 10, 25, 900), grade(True, 30, 55, 700))
         self.assertLess(grade(True, 10, 25, 700), grade(True, 10, 25, 900))
 
-    def test_return_variants_preserve_all_commands_through_hold(self):
+    def test_direct_return_preserves_all_commands_through_hold(self):
         from pathway_web import Search, command_table
 
         cfg = dict(length_mm=180, speed=.75)
@@ -103,12 +81,14 @@ class PathTest(unittest.TestCase):
         study = Search(cfg, geom, None, -1, None, lambda _: None)
         path = np.array([[1., .2, .1, 0., .5, .2, t] for t in (1, 8)])
         expected, _ = command_table(study.timed(path))
-        with patch.object(study, "evaluate", side_effect=lambda paths: paths):
+        with patch.object(study, "evaluate", side_effect=lambda paths, **kw: paths) as verify:
             paths = study.release(path)
-        self.assertEqual(len(paths), 5)
+        self.assertEqual(verify.call_args.kwargs["release_knot"], len(path))
+        self.assertEqual(len(paths), 1)
         for p in paths:
             table, ends = command_table(p)
-            self.assertEqual(ends[-5], len(expected)*SUB)
+            self.assertEqual(ends[-3], len(expected)*SUB)
+            self.assertTrue(np.all(np.diff(abs(table[len(expected)-1:]-REST), axis=0) <= 1e-9))
             np.testing.assert_array_equal(table[:len(expected)], expected)
             np.testing.assert_allclose(table[-RATE:], np.tile(REST, (RATE, 1)))
 
@@ -269,7 +249,7 @@ class PathTest(unittest.TestCase):
         search.targets = [ghost]
         path = np.array([[v]*6+[duration] for v,duration in
                          [(.3,.4),(.3,1.1),(.2,.3),(.15,.2),(.1,.1),(.1,1.2)]])
-        row = search.evaluate([path])
+        row = search.evaluate([path], release_knot=2)
         table, tr = motor_table(cfg,row)
         poses, _ = arm.advance(motor_forces(table))
         np.testing.assert_array_equal(row["terminal_mm"],ghost)

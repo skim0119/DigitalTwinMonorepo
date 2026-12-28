@@ -60,7 +60,7 @@ class RRTTest(unittest.TestCase):
             tree.assert_not_called()
         path, = s.evaluate.call_args.args[0]
         controls(path)
-        self.assertEqual(path[-5, 6], 8.)
+        self.assertEqual(path[-3, 6], 8.)
         self.assertLessEqual(path[:, :6].max(), 3.)
         np.testing.assert_allclose(path[-1, :6], rrt.REST)
 
@@ -99,7 +99,7 @@ class RRTTest(unittest.TestCase):
                 controls(p)
             self.assertTrue(any(len(p) == 3 and p[0, :6].max() == 2.4 for p in near))
 
-    def test_lateral_exits_use_the_barrel_bearing_and_full_verifier(self):
+    def test_lateral_entries_share_direct_release_and_full_verifier(self):
         def verify(sign, up):
             s = study(sign)
             s.cfg["cylinder"] = "arm_cyl_20mm"
@@ -110,20 +110,18 @@ class RRTTest(unittest.TestCase):
             self.assertTrue(row["lateral_hold"])
             s.evaluate.assert_called_once()
             exits = s.evaluate.call_args.args[0]
-            self.assertEqual(len(exits), 3)
+            self.assertEqual(len(exits), 1)
             for path in exits:
                 controls(path)
-                self.assertGreaterEqual(path[-5, 6], 8.)
-                np.testing.assert_allclose(path[:-4], exits[0][:-4])
+                self.assertGreaterEqual(path[-3, 6], 8.)
+                np.testing.assert_allclose(path[-2, :6], rrt.REST)
                 np.testing.assert_allclose(path[-1, :6], rrt.REST)
             return exits[0]
 
         a = verify(1, 1)
         b = verify(-1, 1)
         np.testing.assert_allclose(b, verify(1, -1))
-        axis = np.cos(np.arange(6)*np.pi/3)
-        self.assertLess(a[-4, :6] @ axis, 0)
-        self.assertGreater(b[-4, :6] @ axis, 0)
+        np.testing.assert_allclose(a[-2:], b[-2:])
 
     def test_lateral_hold_rejects_partial_wrap_and_failed_release(self):
         s = study()

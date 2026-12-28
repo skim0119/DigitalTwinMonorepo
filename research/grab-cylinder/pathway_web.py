@@ -24,6 +24,7 @@ def return_rank(trial):
     p = trial["prediction"]
     rest = p["rest"]
     return (not trial["route_clear"], not trial["path_ok"], not p["admissible"], not rest["ready"],
+            sum(trial.get("return_errors_mm", [])),
             rest["return_rms_mm"] + .25 * rest["return_tip_mm"], trial["stop"])
 
 
@@ -147,32 +148,7 @@ class Search(pathway.Study):
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
         _, solve = ALGORITHMS[algorithm]
         self.knot_cache = algorithm != "pathway" and not getattr(self, "block_only", False)
-        trial = solve(self)
-        if algorithm in ("pathway", "rrt_cem") and "path_kgf" in trial:
-            return self.optimize_release(trial)
-        return trial
-
-    def optimize_release(self, baseline):
-        """Freeze the winning approach and hold. Only the suffix can change."""
-        start = perf_counter()
-        boundary = baseline["profile"]["release"]
-        prefix = baseline["path_kgf"][:boundary]
-        self.progress("Optimizing the return to the starting posture")
-        result = twin_compute.compute(self.host, "release_cem", self.cfg, self.geom, 1,
-                                      self.progress, prefix=prefix)
-        # The worker screens at the motor rate. Recheck the entire motion at
-        # 240 Hz, including transitions across the hold and the two end caps.
-        paths = [np.asarray(path) for path in result["paths"]]
-        if any(not np.array_equal(path[:boundary], prefix) for path in paths):
-            raise ValueError("Release search changed the selected grasp")
-        candidate = self.evaluate(paths, release_knot=boundary)
-        selected = min((baseline, candidate), key=return_rank)
-        selected["release_search"] = dict(
-            changed=selected is candidate, seconds=perf_counter()-start,
-            worker_s=result["seconds"], candidates=result["candidates"],
-            machine_rows=result.get("machine_rows", {}),
-            baseline=baseline["prediction"]["rest"])
-        return selected
+        return solve(self)
 
     def shooting(self):
         compact = bool(self.goal)
@@ -220,35 +196,21 @@ class Search(pathway.Study):
         return self.release(path)
 
     def release(self, path):
-        # Compare passive unloading with a counterbend before returning to preload.
-        closing = path[-1,:6] @ np.exp(1j*np.radians(60*np.arange(6)))
-        angle = np.angle(closing, deg=True)+180
-        pulses = [(REST, REST), (pathway.pull(angle, 1.4), REST),
-                  (pathway.pull(angle, 2.4), REST)]
-        if not self.vertical:
-            x, y, _ = self.geom["axis"]
-            tip = np.degrees(np.arctan2(y, x))
-            for offset in (45, 70):
-                heading = tip + (-offset if self.mirror else offset)
-                pulses.append((pathway.pull(heading, 2.5), pathway.pull(tip, 2.4)))
-        paths = [self.timed(np.vstack([path, [*pulse, 0], [*sweep, 0], [*REST, 0], [*REST, 3]]))
-                 for pulse, sweep in pulses]
-        if getattr(self, "waypoint_targets", None):
-            # Test the strong counterbend before spending full rollouts on other exits.
-            first = self.evaluate([paths.pop(2)])
-            if first["path_ok"] or not first["prediction"]["wrapped"]:
-                return first
-            return min((first, self.evaluate(paths)), key=return_rank)
-        return self.evaluate(paths)
+        if len(getattr(self, "waypoint_targets", ())) > 1:
+            from guided_cem import reverse_release
+            return reverse_release(self, path)
+        # One simultaneous slew-limited ramp to preload, then settle.
+        motion = self.timed(np.vstack([path, [*REST, 0.], [*REST, 3.]]))
+        return self.evaluate([motion], release_knot=len(path))
 
-    def evaluate(self, paths, *, release_knot=None):
+    def evaluate(self, paths, *, release_knot):
         traces = self.run("Verifying motion and release", paths, full=True)
         arm = Arm(scene(self.cfg, self.geom), fit=self.cfg["simulation_fit"])
         best = None
         for path, t in zip(paths, traces, strict=True):
             sim = observe_trace(arm, t["kgf"]*NEWTONS_PER_KGF, 1, t["poses"], t["normal"])
             ticks = t["ends"]//SUB
-            release = int(ticks[-5 if release_knot is None else release_knot-1])-1
+            release = int(ticks[release_knot-1])-1
             trial = dict(start=0, hold=release-rig.RATE, release=release, stop=int(ticks[-1]))
             goal = self.goal or [self.sign, 0, 90]
             p = outcome(arm.target, sim, trial, Goal(*goal))
@@ -303,11 +265,13 @@ class Search(pathway.Study):
             guided = getattr(self, "waypoint_targets", None)
             if getattr(self, "load_refs", None) or guided:
                 if guided:
+                    if len(guided) > 1:
+                        from guided_cem import return_passes
+                        trial.update(return_passes(t, guided, release_knot))
                     # Report errors from the full replay, including all material history.
                     if getattr(self, "pass_through", False):
                         from guided_cem import match
-                        index = -5 if release_knot is None else release_knot-1
-                        trial.update(match(t, guided, index, release*SUB))
+                        trial.update(match(t, guided, release_knot-1, release*SUB))
                     else:
                         at = [*t["ends"][:len(guided)-1], release*SUB]
                         trial["waypoint_errors_mm"] = [

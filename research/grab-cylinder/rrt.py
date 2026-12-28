@@ -392,12 +392,8 @@ def early_counterbend(study):
     for peak, entry in entries:
         path = pathway.knots([(yaw+180, peak), (yaw+offset, entry), (yaw, POINT_TARGET)],
                              hold=8*study.cfg["speed"])
-        pulse = pathway.pull(yaw+180, 2.4)
-        path = np.vstack([path, [*pulse, 0], [*REST, 0], [*REST, 0], [*REST, 3]])
-        path[:-3, :6] = np.minimum(path[:-3, :6], limit)
-        # Score one full motion, including unloading. A miss falls through
-        # to the original RRT+CEM and its normal release search.
-        row = study.evaluate([study.timed(path)])
+        path[:, :6] = np.minimum(path[:, :6], limit)
+        row = study.release(path)
         if row["path_ok"]:
             row["wider_approach"] = True
             row["early_counterbend"] = True
@@ -412,8 +408,7 @@ def lateral_hold(study):
     """Check steep R20 seeds that can finish settling after the usual 8 s.
 
     At vertical, the projection of the cylinder axis into XY vanishes.
-    Use the bearing to the barrel for both entry and unloading. Unwind
-    across the entry side before pulling away to avoid catching the mount.
+    Use the bearing to the barrel for entry.
     """
     axis_z = study.geom["axis"][2]
     if rig.radius(study.cfg["cylinder"]) != 20 or abs(axis_z) < np.cos(np.deg2rad(20)):
@@ -442,12 +437,7 @@ def lateral_hold(study):
 
     best = None
     for _, path in sorted(candidates, key=lambda pair: pair[0]):
-        exits = [study.timed(np.vstack([path, [*pull(angle, peak), 0],
-                                       [*pull(150, 2.4), 0], [*REST, 0], [*REST, 3]]))
-                 for angle, peak in ((-75, 3.25), (-115, 2.4), (-115, 3.25))]
-        # Different approaches cannot share a release ranking. Verify each
-        # shortlisted prefix with its own suffixes at the full sample rate.
-        row = study.evaluate(exits)
+        row = study.release(path)
         if row["path_ok"]:
             row["wider_approach"] = True
             row["lateral_hold"] = True
@@ -456,12 +446,6 @@ def lateral_hold(study):
             if best is None:
                 best = row
     return best
-
-
-def needs_release(trial):
-    """A different suffix cannot change a missing wrap or excessive hold drift."""
-    p = trial["prediction"]
-    return p["wrapped"] and p.get("hold_drift_mm", 0.) <= 2 and not trial["path_ok"]
 
 
 def align_hold(study, trial):
@@ -523,8 +507,6 @@ def coverage(study):
             if budget.coverage and not trials:
                 raise
             continue
-        if needs_release(row):
-            row = study.optimize_release(row)
         row["wider_approach"] = budget.coverage
         trials.append(row)
         if row["path_ok"] and (not study.goal or row["prediction"]["success"]):

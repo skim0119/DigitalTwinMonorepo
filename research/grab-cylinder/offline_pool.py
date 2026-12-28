@@ -63,18 +63,10 @@ def initial_clearance(case):
 
 def solve(case):
     import pathway_web
-    import rrt
-
-    class Screen(pathway_web.Search):
-        def optimize_release(self, baseline):
-            if rrt.needs_release(baseline):
-                return super().optimize_release(baseline)
-            return baseline
 
     cfg, geom = scene(case)
     goal = case.get("goal")
-    planner = Screen if case.get("screen") else pathway_web.Search
-    study = planner(cfg, geom, None, goal[0] if goal else case["sign"], goal, lambda _: None)
+    study = pathway_web.Search(cfg, geom, None, goal[0] if goal else case["sign"], goal, lambda _: None)
     try:
         trial = study.search(case.get("algorithm", "rrt_cem"))
     except ValueError as exc:
@@ -316,7 +308,7 @@ def remote(host, waves, output, devices=None):
             raise RuntimeError(f"Incomplete offline run on {host}")
 
 
-def tune(widths, gpus, screen=True):
+def tune(widths, gpus):
     cases = [
         dict(id="horizontal", radius=20, center=[0, 53, -135], azimuth=0,
              elevation=0, goal=[1, 0, 90]),
@@ -331,7 +323,6 @@ def tune(widths, gpus, screen=True):
         cases[1]["center"] = [71, 0, -138]
     for case in cases:
         initial_clearance(case)
-        case["screen"] = screen
     return [dict(widths=[n]*gpus, cases=cases, repeat=max(2, (n+1)//2)) for n in widths]
 
 
@@ -392,8 +383,6 @@ def main():
     pool.add_argument("--tuned", type=Path, help="Use the winning widths and GPU order from a tuning folder")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--tune", nargs="+", type=int)
-    parser.add_argument("--full-release", action="store_true",
-                        help="Run release optimization on every calibration search, including misses")
     mode.add_argument("--run", type=Path)
     mode.add_argument("--select", type=Path, nargs="+", help="Check tuning logs and report widths")
     parser.add_argument("--gpus", type=int, default=2)
@@ -449,7 +438,7 @@ def main():
     with ThreadPoolExecutor(len(hosts)) as pool:
         jobs = []
         for i, (host, widths) in enumerate(hosts.items()):
-            waves = (tune(widths, args.gpus, not args.full_release) if args.tune else
+            waves = (tune(widths, args.gpus) if args.tune else
                      [dict(widths=widths, cases=cases[i::len(hosts)])])
             jobs.append(pool.submit(remote, host, waves, output, devices.get(host)))
         for job in jobs:

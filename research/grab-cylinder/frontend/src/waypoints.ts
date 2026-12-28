@@ -59,6 +59,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div class="row"><b>Planning order</b><small id="wpHint">Start → Simulated</small></div>
     <small id="wpCemNote" hidden>One continuous motion. The planner chooses when to pass near each shape.</small>
     <div id="wpQueue" aria-label="Intermediate waypoints"></div>
+    <small id="wpReturn"></small>
     <div id="wpOrderStatus" role="status"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
     <div id="wpInputs"></div>
@@ -159,6 +160,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     queue.replaceChildren()
     const count=poses.filter(p=>!p.final).length
     $("wpHint").textContent=count>1?"Drag to reorder":"Start → Simulated"
+    $("wpReturn").textContent="Release · "+[...Array(count)].map((_,i)=>"W"+(count-i)+" → ").join("")+limits.preload.toFixed(2)+" kgf"
     if(count)queue.append("Start")
     poses.forEach((point,i)=>{
       const row=document.createElement("div")
@@ -382,6 +384,10 @@ export function waypointEditor(limits:Limits, callbacks:{
         status("Saved poses loaded. Select one to adjust it.")
       }
       plot(result?.graph,trial?.waypoint_node,trial?.waypoint_errors_mm)
+      if(trial?.return_errors_mm?.length){
+        $("wpErrors").textContent+=" · Release · "+trial.return_errors_mm.map((e:number,i:number)=>
+          "W"+(trial.return_errors_mm.length-i)+" "+e.toFixed(1)+" mm at "+trial.return_times_s[i].toFixed(2)+" s").join(" / ")
+      }
     }
   }
 }
