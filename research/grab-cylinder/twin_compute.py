@@ -20,6 +20,7 @@ ROOT = HERE.parents[1]
 SOURCES = """
 twin_compute.py worker_service.py preview.py trajectory.py mpc.py rig_plan.py cylinder_r20.py
 release_cem.py
+tip_feedback.py tip_twin.py
 rig.py batch.py goals.py opposite.py plant.py policy.py target.py task.py posture.py path_rollout.py
 """.split()
 SOLVER = ["numeric-rigidlink/"+name for name in """
@@ -51,6 +52,9 @@ def simulate(operation, cfg, geom, workers, progress, **options):
     if operation == "release_cem":
         import release_cem
         return release_cem.optimize(cfg, geom, progress=progress, **options)
+    if operation == "tip_tracking":
+        import tip_twin
+        return tip_twin.prepare(cfg, geom, **options)
     if operation == "path_rollout":
         import path_rollout
 
@@ -138,18 +142,39 @@ if [ -z "$viewer" ]; then
     exit 1
 fi
 image=$(docker inspect -f '{{.Image}}' "$viewer")
-if docker inspect --type container "$name" >/dev/null 2>&1; then
-    owner=$(docker inspect -f '{{index .Config.Labels "spirob.planner.owner"}}' "$name")
+worker=
+fields='{{.Id}} {{index .Config.Labels "spirob.planner.owner"}} {{.State.Running}}:{{index .Config.Labels "spirob.planner.version"}}'
+if info=$(docker inspect --type container -f "$fields" "$name" 2>/dev/null); then
+    read -r worker owner live <<EOF
+$info
+EOF
     if [ "$owner" != "$uid" ]; then
         echo "Unmanaged container already uses $name" >&2
         exit 1
     fi
-    live=$(docker inspect -f '{{.State.Running}}:{{index .Config.Labels "spirob.planner.version"}}' "$name")
     if [ "$live" != "true:${viewer}:$version" ]; then
-        docker stop -t 5 "$name" >/dev/null
+        if [ "${live%%:*}" = true ] && ! docker stop -t 5 "$worker" >/dev/null; then
+            # It may already have exited between inspection and stop.
+            if docker inspect --type container "$worker" >/dev/null 2>&1; then
+                echo "Could not stop outdated planner $name" >&2
+                exit 1
+            fi
+        fi
+        # --rm can release the name after stop returns. Never relay to
+        # the retiring container or repeat a request that already started.
+        retries=50
+        while docker inspect --type container "$name" >/dev/null 2>&1; do
+            if [ "$retries" -eq 0 ]; then
+                echo "Timed out waiting for Docker to remove $name" >&2
+                exit 1
+            fi
+            retries=$((retries-1))
+            sleep 0.1
+        done
+        worker=
     fi
 fi
-if ! docker inspect --type container "$name" >/dev/null 2>&1; then
+if [ -z "$worker" ]; then
     # Keep kole's second GPU primary. Match Docker and CUDA by UUID.
     gpus=$(nvidia-smi --query-gpu=uuid --format=csv,noheader)
     first=$(printf '%s\n' "$gpus" | awk '/^GPU-/ && ++n == 1')
@@ -167,15 +192,15 @@ if ! docker inspect --type container "$name" >/dev/null 2>&1; then
         primary=$first
         helper=
     fi
-    docker run --rm -d --name "$name" --network none --read-only --cap-drop ALL \
+    worker=$(docker run --rm -d --name "$name" --network none --read-only --cap-drop ALL \
       --label "spirob.planner.owner=$uid" --label "spirob.planner.version=${viewer}:$version" \
       --user "$uid:$(id -g)" --tmpfs /tmp:exec,size=2g -e HOME=/tmp \
       --gpus "$devices" -e CUDA_VISIBLE_DEVICES="$primary" -e SPIROB_HELPER_GPU="$helper" \
       -e SPIROB_PLANNER_DEVICE=cuda:0 -e OPENBLAS_NUM_THREADS=1 \
       -e PLANNER_VERSION="$version" --volumes-from "${viewer}:ro" \
-      --entrypoint python "$image" -Bu -c "$service" serve >/dev/null
+      --entrypoint python "$image" -Bu -c "$service" serve)
 fi
-docker exec -i "$name" python -Bu -c "$service" relay
+docker exec -i "$worker" python -Bu -c "$service" relay
 """
 
 

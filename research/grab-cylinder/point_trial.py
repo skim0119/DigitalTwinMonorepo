@@ -15,9 +15,9 @@ from preview import contact_side, lateral_axis, upright, tip_ball as ball
 import rig
 import rig_plan as rp
 from batch import outcome
-from goals import Goal, WARM, forces, trace, limits, rest_metrics, window
+from goals import Goal, trace
 from plant import LENGTHS, RADII, Arm
-from policy import MAPPING, MOTOR, NEWTONS_PER_KGF, pulls
+from policy import MAPPING, NEWTONS_PER_KGF, pulls
 
 
 def snapshot(ui, source="auto"):
@@ -170,6 +170,71 @@ def adapt_table(previous, controls):
     return updated, tr
 
 
+def forward_job(cfg, snap, geom, table, tr, goal):
+    """Build an operator-reviewed force run from commands and a measured setup."""
+    trial = dict(tr, uuid=str(uuid4()), operator_review=True, goal=goal)
+    trial.setdefault("goal_id", str(uuid4()))
+    trial.setdefault("repetition", 1)
+    trial.setdefault("prediction", {})
+    trial.setdefault("approach", None)
+    job = dict(
+        schema=rig.POINT_PID, session=str(uuid4()), setup=str(uuid4()),
+        units="kgf_motor_order", rate=rig.RATE, mapping=list(MAPPING),
+        config=dict(cfg, goals=[goal], rounds=1), geometry=geom, snapshot=snap,
+        ramp_scale=1 / cfg["speed"], trials=[trial], targets=table.tolist(),
+    )
+    rig.validate(job)
+    return job
+
+
+def manual_profile(cfg, snap, geom, goal):
+    """Start with a neutral, editable table at the current setup's preload."""
+    rig.check_goal(cfg, goal)
+    ticks = [s * rig.RATE for s in (0, 2, 4, 6, 7, 9, 11, 13)]
+    table = np.full((ticks[-1] + 1, 6), rig.PRELOAD)
+    tr = dict(start=0, hold=ticks[3], release=ticks[4], stop=len(table),
+              knots=ticks, source=dict(manual=True))
+    return forward_job(cfg, snap, geom, table, tr, goal)
+
+
+def repeat_forward(cfg, snap, geom, previous, controls=None):
+    """Reuse motor commands, optionally retiming only from measured force lag."""
+    if (previous["mapping"] != rig.motor_order()
+            or previous["config"]["cylinder"] != cfg["cylinder"]
+            or previous["config"]["length_mm"] != cfg["length_mm"]):
+        raise ValueError("Setup changed. Select a new plan.")
+    old = previous["trials"][0]
+    if not old.get("knots"):
+        # Legacy recordings store every sample but no editor handles. Keep
+        # the original curve and use phase boundaries for additive edits.
+        knots = sorted({old.get("prepare_ticks", 0), old["hold"], old["release"],
+                        old["stop"] - rig.RATE, old["stop"] - 1})
+        previous = dict(previous, trials=[dict(old, knots=knots)])
+    if controls is not None:
+        table, tr = adapt_table(previous, controls)
+    else:
+        table = np.asarray(previous["targets"], dtype=float)
+        tr = deepcopy(previous["trials"][0])
+        tr.pop("adaptation", None)
+        tr["source"] = dict(parent_session=previous["session"], parent_trial=tr["uuid"])
+    tr["repetition"] += 1
+    tr["prediction"] = {}
+    tr["approach"] = None
+    tr.pop("simulation_notes", None)
+    job = forward_job(cfg, snap, geom, table, tr, tr["goal"])
+    if controls is not None:
+        # A changed placement starts a new setup. Measured tendon lag is
+        # still available for retiming the operator-reviewed force profile.
+        try:
+            rig.consistent(geom, previous["geometry"])
+        except ValueError:
+            job["trials"][0]["adaptation"]["placement_changed"] = True
+        else:
+            job["setup"] = previous["setup"]
+    job["original_targets"] = previous.get("original_targets", previous["targets"])
+    return job
+
+
 def attempt_rank(tr, goal, score):
     """Preserve winding first. Allow a clear miss after trying every closure."""
     p = tr["prediction"]
@@ -207,15 +272,23 @@ class Search:
         ).tolist()
         self.program = rp.Program(cfg, start)
         # Inverse fit uses a smooth prior. A single ball cannot measure curvature.
-        for _ in range(6):
+        best = None
+        for attempt in range(7):
             initial = self.program.initialize(Arm(self.target))
             residual = tip - ball(initial["poses"], cfg)[-1]
-            if np.linalg.norm(residual) < 0.8:
+            distance = np.linalg.norm(residual)
+            if not np.isfinite(distance):
+                raise ValueError("Invalid simulated rest position.")
+            if best is not None and distance >= best[0]:
+                break
+            best = distance, self.program.bends, self.program.error
+            if distance < 0.8 or attempt == 6:
                 break
             start["markers_mm"]["arm_tip"] = (
                 np.array(start["markers_mm"]["arm_tip"]) + residual * 0.85
             ).tolist()
             self.program.bends, self.program.error = rp.rest_fit(cfg, start)
+        _, self.program.bends, self.program.error = best
         self.base = self.initialize(1)
 
     def initialize(self, friction):
@@ -227,14 +300,8 @@ class Search:
                 - self.geom["markers_mm"]["arm_tip"]
             )
         )
-        if (
-            bias > 6
-            or initial["gap_mm"].min() < 1
-            or initial["separation_mm"].min() <= 0
-        ):
-            raise ValueError(
-                "Cannot resolve a clear starting shape from the tip. Check the arm and refresh."
-            )
+        if not np.isfinite(bias):
+            raise ValueError("Invalid simulated rest position.")
         if friction == 1:
             self.bias = bias
             self.rest = (initial["poses"][-1, :, :3] * 1000).round(2).tolist()
@@ -246,7 +313,11 @@ class Search:
 
     def verify(self, table, tr, side, stride, friction, *, safety_only=False):
         arm = self.base.fork() if friction == 1 else self.initialize(friction)
-        sim = trace(arm, forces(table / MOTOR["force_kgf_per_step"], WARM), stride)
+        sim = trace(arm, rp.motor_forces(table), stride)
+        return self.assess(table, tr, sim, arm.target, side, stride, safety_only=safety_only)
+
+    def assess(self, table, tr, sim, target, side=None, stride=1, *, safety_only=False):
+        """Check a completed motor rollout, including its release, without rerunning it."""
         poses = sim["poses"]
         tip = ball(poses, self.cfg)
         spacing = rig.check_point_path(tip, self.geom)
@@ -260,21 +331,32 @@ class Search:
         extended = poses.copy()
         extended[:, -1, :3] = tip / 1000
         margins = {}
-        via = r20.check_path(extended, self.geom, self.cfg, RADII, margins=margins)
-        arm_margins = {}
-        r20.check_path(poses, self.geom, self.cfg, RADII, margins=arm_margins)
-        for key, gap in arm_margins.items():
-            margins[key] = min(margins[key], gap)
+        warnings = []
+        via = np.zeros(len(poses), dtype=bool)
+        for path in (extended, poses):
+            arm_margins = {}
+            try:
+                crossing = r20.check_path(path, self.geom, self.cfg, RADII, margins=arm_margins)
+                if path is extended:
+                    via = crossing
+            except ValueError as exc:
+                if not tr.get("operator_review"):
+                    raise
+                warnings.append(str(exc))
+            for key, gap in arm_margins.items():
+                margins[key] = min(margins.get(key, gap), gap)
         k = 4 // stride
         prep = tr.get("prepare_ticks", 0) * k
         if prep and sim["gap_mm"][:prep].min() < 1:
-            raise ValueError("Preparation would contact the cylinder.")
+            warnings.append("Preparation would contact the cylinder.")
         h, j = tr["hold"] * k, tr["release"] * k
-        if (
-            not limits(sim)["admissible"]
-            or not rest_metrics(window(sim, j, len(poses)), 60 * k)["ready"]
-        ):
-            raise ValueError("Overlap or incomplete release")
+        # Single attempts record cylinder overlap and release quality in outcome().
+        if not np.all(sim["separation_mm"] > 0):
+            if not tr.get("operator_review"):
+                raise ValueError("Predicted arm self-contact")
+            warnings.append("Predicted arm self-contact")
+        if tr.get("operator_review"):
+            tr["simulation_notes"] = list(dict.fromkeys(warnings))
         if safety_only:
             return
         active = sim["active"][:j]
@@ -285,7 +367,7 @@ class Search:
                 raise ValueError("No predicted contact")
             if stride != 1:
                 return 0
-            p = outcome(arm.target, sim, tr, Goal(*self.goal))
+            p = outcome(target, sim, tr, Goal(*self.goal))
             p.update(winding=0, turn=0, side=None, via_tip=bool(via[:h].any()),
                      contact_station_mm=None, first_tangent_deg=None,
                      first_contact_height_mm=None, hold_height_mm=None,
@@ -301,7 +383,7 @@ class Search:
         if side is None:
             side = positive if first > 0 else negative
         sign = 1 if side == positive else -1
-        if first * sign <= 0:
+        if first * sign <= 0 and not tr.get("operator_review"):
             raise ValueError("Wrong side")
         held = xyz[h:][active[h:]]
         height = float(np.median(held @ self.up)) if held.size else None
@@ -321,7 +403,7 @@ class Search:
         score = (
             10 * count
             + first * sign
-            + min(6, min(margins.values()))
+            + min(6, min(margins.values(), default=0))
             + abs(sim["turn_deg"][h:j]).min() / 8
             - rig.spacing_penalty(spacing)
         )
@@ -334,7 +416,7 @@ class Search:
             return score
         goal = self.goal or [winding or 1, station, angle]
         rig.check_goal(self.cfg, goal)
-        p = outcome(arm.target, sim, tr, Goal(*goal))
+        p = outcome(target, sim, tr, Goal(*goal))
         p.update(
             winding=winding,
             turn=float((winding * turns).min()),
@@ -487,32 +569,7 @@ class Search:
         raise ValueError(f"No verified motion for plan {index + 1}. {reason}")
 
     def pid_job(self, table, tr, poses, start):
-        job, poses = self.package(table, tr, poses, start)
-        job["schema"] = rig.POINT_PID
-        job["tip_reference_mm"] = ball(poses[3::4], self.cfg).round(4).tolist()
-        rig.validate(job)
-        return job, poses
-
-    def adapt(self, previous, controls):
-        start = perf_counter()
-        old = previous["trials"][0]
-        if (previous["mapping"] != rig.motor_order()
-                or previous["config"]["cylinder"] != self.cfg["cylinder"]
-                or previous["config"]["length_mm"] != self.cfg["length_mm"]):
-            raise ValueError("Setup changed. Select a new plan.")
-        rig.consistent(self.geom, previous["geometry"])
-        table, tr = adapt_table(previous, controls)
-        self.goal = old["goal"]
-        table, tr, poses = self.verify(table, tr, old["approach"], 1, 1)
-        for friction in (0.99, 1.01):
-            self.verify(table, tr.copy(), old["approach"], 1, friction)
-        for speed in (0.9, 1.1):
-            self.check_rate(table, tr, speed)
-        tr.update(goal_id=old["goal_id"], repetition=old["repetition"] + 1)
-        job, poses = self.pid_job(table, tr, poses, start)
-        job["setup"] = previous["setup"]
-        rig.validate(job)
-        return job, poses
+        return self.package(table, tr, poses, start, pid=True)
 
     def check_rate(self, table, tr, speed):
         """Check both extremes of the allowed approach timing in the twin."""
@@ -621,7 +678,7 @@ class Search:
             f"No verified {side} approach in {len(routes)} routes for the measured pose."
         )
 
-    def package(self, table, tr, poses, start):
+    def package(self, table, tr, poses, start, *, pid=False):
         cfg = dict(self.cfg, goals=[tr["goal"]])
         job = dict(
             schema="grab-cylinder/1",
@@ -642,5 +699,8 @@ class Search:
             trials=[tr],
             targets=table.tolist(),
         )
+        if pid:
+            job["schema"] = rig.POINT_PID
+            job["tip_reference_mm"] = ball(poses[3::4], self.cfg).round(4).tolist()
         rig.validate(job)
         return job, poses

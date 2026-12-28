@@ -8,10 +8,12 @@ from urllib.parse import urlencode
 from http.client import HTTPConnection
 
 
-def request(action="", camera=None):
+def request(action="", camera=None, savepath=None):
     query = {} if camera is None else {"camera": camera}
     if action == "start":
         query["bake"] = "false"
+        if savepath is not None:
+            query["savepath"] = str(savepath)
     path = "/api/recording" + ("/" + action if action else "") + "?" + urlencode(query)
     conn = HTTPConnection(
         "127.0.0.1", int(os.environ.get("XRK_PORT", "8731")), timeout=2
@@ -43,7 +45,7 @@ def available():
 
 
 @contextmanager
-def record(job):
+def record(job, savepath=None):
     ids = job.get("xrkinescope", [])
     if not ids:
         yield None
@@ -54,10 +56,12 @@ def record(job):
     errors = []
     try:
         for cam in ids:
-            reply = request("start", cam)
+            reply = request("start", cam, savepath) if savepath else request("start", cam)
             if not reply["changed"]:
                 raise RuntimeError(f"{cam} did not start a new recording")
             takes[cam] = dict(requested_ms=reply["serverDate"])
+            if savepath and not reply.get("customDestination"):
+                raise RuntimeError("Restart XRKineScope with recording folder support.")
         end = time.monotonic() + 5
         while True:
             status = {c["id"]: c for c in request()["cameras"]}

@@ -1,30 +1,35 @@
 """Scene revisions, candidate selection and cooperative grasp cancellation."""
 
+import json
 import threading
 import time
 from collections import deque
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from uuid import uuid4
 
 import cylinder_r20 as r20
+import motion
 import mpc
 import numpy as np
 import planning
 import planning_record
+import point_profile
+import point_replay
 import point_trial
 import preview
 import rig
 import twin_compute
 import waypoints
+from gpu_monitor import monitor
 
 ALGORITHMS = {
     "rrt_cem": "Kinodynamic RRT + CEM",
     "guided_cem": "Guided trajectory CEM",
 }
 PHYSICAL_OPTIMIZE = False
-SIMULATION_ROUTES = ("/refresh", "/custom", "/plan", "/refine", "/mpc", "/progress")
+SIMULATION_ROUTES = ("/refresh", "/custom", "/plan", "/edit-path", "/refine", "/mpc", "/progress")
 
 
 class PlannerSession:
@@ -41,17 +46,26 @@ class PlannerSession:
         self.simulation = None
         self.verified = {}
         self.recent = deque(maxlen=10)
+        self.rest_search = None
+        self.prepared = {}
+        self.pending_plan = None
         self.progress = ""
+        self.gpu_readings = {}
         self.point = args.live and args.profile is None
         # The experiment and simulator have separate revisions, plans and
         # playback state. A simulation request cannot arm an experiment.
         self.physical_preview = False
+        self.deployed_path = None
+        self.deployed_bends = None
 
     def update_progress(self, message):
         self.progress = message
 
     def refresh(self, source="auto"):
         self.verified.clear()
+        self.prepared.clear()
+        self.deployed_path = self.deployed_bends = None
+        self.rest_search = self.pending_plan = None
         self.simulation = None
         self.custom = self.checked = False
         self.job = self.snap = self.revision = None
@@ -59,12 +73,35 @@ class PlannerSession:
             cfg, snap = point_trial.snapshot(self.ui, source)
             self.geom = rig.geometry(snap["bodies"], cfg)
             self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
-            scene = self.describe(cfg, snap, True)
+            return self.describe(cfg, snap, True)
+        if self.physical_preview:
             try:
-                scene["rest"] = point_trial.Search(cfg, snap).rest
+                cfg, snap = point_trial.snapshot(self.ui)
             except ValueError as exc:
-                scene["fit_error"] = str(exc)
-            return scene
+                self.update_progress(f"Nominal rest · {exc}")
+            else:
+                self.geom = rig.geometry(snap["bodies"], cfg)
+                self.cfg, self.snap, self.revision = cfg, snap, str(uuid4())
+                scene = self.describe(cfg, snap, True)
+                try:
+                    search = point_trial.Search(cfg, snap)
+                    bends = np.asarray(search.program.bends)
+                    if not np.isfinite(bends).all() or not np.isfinite(search.rest).all():
+                        raise ValueError("Nonfinite rest estimate")
+                except (
+                    ValueError,
+                    RuntimeError,
+                    ArithmeticError,
+                    OSError,
+                    np.linalg.LinAlgError,
+                ) as exc:
+                    # A failed model fit must not discard a real tip measurement.
+                    self.update_progress(f"Using nominal twin rest · {exc}")
+                else:
+                    cfg["rest_bends"] = bends.tolist()
+                    self.rest_search = search
+                    scene["rest"] = search.rest
+                return scene
         if (
             not self.args.live
             and self.args.profile == self.ui.DEFAULT
@@ -93,7 +130,7 @@ class PlannerSession:
             revision=self.revision,
             live=self.args.live,
             point=self.point,
-            fits=preview.fits(),
+            fits={"vfp": "Deployed VFP"} if self.physical_preview else preview.fits(),
             geom=self.geom,
             cylinder=cfg["cylinder"],
             radius=rig.radius(cfg["cylinder"]),
@@ -136,7 +173,6 @@ class PlannerSession:
         if cfg["cylinder"] != self.cfg["cylinder"] or cfg["length_mm"] != self.cfg["length_mm"]:
             raise ValueError("Cylinder changed. Refresh Compare plans.")
         search = point_trial.Search(dict(cfg, speed=speed), snap)
-        rig.consistent(search.geom, self.geom)
         plan_id = self.simulation["plan_id"]
         job, poses = search.optimize(selected, plan_id, index, self.update_progress)
         trial = job["trials"][0]
@@ -151,9 +187,57 @@ class PlannerSession:
         self.verified[index] = (job, poses)
         return dict(plan_id=plan_id, trial=row)
 
+    def prepare_path(self, index, row):
+        """Bind the motor table first. Attach a preview only when available."""
+
+        sim = row.pop("_trace", None)
+        self.prepared.pop(index, None)
+        if not self.physical_preview or self.custom or row["speed"] < 0.25:
+            return
+        if not self.cfg.get("point_tip") or "arm_tip" not in self.geom["markers_mm"]:
+            row["needs_edit"] = "Refresh with the tip marker visible and plan again."
+            return
+        cfg = dict(self.cfg, speed=row["speed"])
+        cfg.pop("rest_bends", None)
+        try:
+            table, tr = motion.motor_table(cfg, row)
+            job = point_trial.forward_job(cfg, self.snap, self.geom, table, tr, row["goal"])
+        except ValueError as exc:
+            row["needs_edit"] = str(exc)
+            return
+        row.pop("needs_edit", None)
+        poses = sim.get("poses") if isinstance(sim, dict) else None
+        if not point_replay.valid_poses(poses, len(table)):
+            poses = None
+        if poses is not None and self.rest_search is not None:
+            search = copy(self.rest_search)
+            search.cfg, search.goal = cfg, row["goal"]
+            try:
+                _, report, _ = search.assess(
+                    table, dict(tr, prepare_ticks=0, operator_review=True), sim, search.target
+                )
+                json.dumps(report, allow_nan=False)
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                IndexError,
+                ArithmeticError,
+                RuntimeError,
+            ) as exc:
+                row["path_note"] = f"Preview metrics unavailable · {exc}"
+            else:
+                for key in ("prediction", "approach", "simulation_notes"):
+                    if key in report:
+                        job["trials"][0][key] = report[key]
+                job.update(rest_fit_mm=search.program.error, rest_bias_mm=search.bias)
+        self.prepared[index] = job, poses, point_replay.view(job, poses)
+
     def custom_scene(self, values):
         """Build a synthetic preview. Never reuse a measured job or snapshot."""
         self.verified.clear()
+        self.prepared.clear()
+        self.rest_search = None
         self.simulation = None
         self.job = self.snap = self.revision = None
         self.custom, self.checked = True, False
@@ -266,6 +350,7 @@ class PlannerSession:
                     data.get("final") is True,
                 )
         self.verified.clear()
+        self.prepared.clear()
         self.simulation = None
         self.job = None
         self.checked = False
@@ -279,13 +364,24 @@ class PlannerSession:
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
         if self.custom or not self.args.live or data.get("auto") or data.get("optimize"):
-            cfg["simulation_fit"] = data.get("fit", "vfp")
-            if cfg["simulation_fit"] not in preview.fits():
-                raise ValueError("This material fit is unavailable on this workstation.")
+            # The experiment planner uses the deployed model even for custom scenes.
+            cfg["simulation_fit"] = "vfp"
             if data.get("planner") == "pathway":
-                result = planning.plan(
-                    cfg, self.geom, data.get("server"), self.update_progress, algorithm=algorithm
-                )
+                with monitor(data.get("server")) as readings:
+                    self.gpu_readings = readings
+                    try:
+                        result = planning.plan(
+                            cfg,
+                            self.geom,
+                            data.get("server"),
+                            self.update_progress,
+                            algorithm=algorithm,
+                        )
+                    finally:
+                        self.gpu_readings = {}
+                self.path_settings = cfg, data.get("server")
+                for index, row in enumerate(result["trials"]):
+                    self.prepare_path(index, row)
             else:
                 result = twin_compute.compute(
                     data.get("server"),
@@ -344,6 +440,71 @@ class PlannerSession:
             speed=1 / job["ramp_scale"],
         )
 
+    def edit_path(self, data):
+        result = self.simulation
+        i = data.get("index")
+        if (
+            not result
+            or data.get("plan_id") != result["plan_id"]
+            or type(i) is not int
+            or not 0 <= i < len(result["trials"])
+        ):
+            raise ValueError("Plan changed. Plan again.")
+        trial = result["trials"][i]
+        if "path_kgf" not in trial:
+            raise ValueError("Select a pathway plan.")
+        if data.get("simulate") is True:
+            cfg, server = self.path_settings
+            goal = trial["goal"]
+            search = planning.Search(
+                cfg,
+                self.geom,
+                server[0] if isinstance(server, list) else server,
+                goal[0],
+                goal,
+                self.update_progress,
+            )
+            if "terminal_mm" in trial:
+                search.targets = [np.asarray(trial["terminal_mm"])]
+            revised = search.evaluate(
+                [np.asarray(trial["path_kgf"])], release_knot=motion.profile(trial)["release"]
+            )
+            prior = self.prepared.get(i)
+            try:
+                self.prepare_path(i, revised)
+                if prior:
+                    if i not in self.prepared:
+                        raise ValueError(revised.get("needs_edit", "Preview unavailable"))
+                    old, new = prior[0], self.prepared[i][0]
+                    if not np.array_equal(old["targets"], new["targets"]):
+                        raise ValueError("Preview changed the applied commands.")
+                    new["original_targets"] = old.get("original_targets", old["targets"])
+            except Exception:
+                if prior:
+                    self.prepared[i] = prior
+                raise
+            result["trials"][i] = revised
+            result["plan_id"] = str(uuid4())
+            self.verified.clear()
+            return result
+        path = motion.edited_path(trial, data.get("values"))
+        revised = dict(
+            trial,
+            path_kgf=path.tolist(),
+            profile_edited=True,
+            path_note="Preview outdated · Forces edited.",
+        )
+        revised["profile"] = motion.profile(revised)
+        if i in self.prepared:
+            source, poses, _ = self.prepared[i]
+            table, _ = motion.profile_table(revised)
+            job = point_profile.apply_targets(source, table)
+            self.prepared[i] = job, poses, point_replay.view(job, poses)
+        result["trials"][i] = revised
+        result["plan_id"] = str(uuid4())
+        self.verified.clear()
+        return result
+
     def compare(self, data, *, refine=False):
         """Accept only the index of a current server-side simulated plan."""
         if not self.simulation or data.get("plan_id") != self.simulation["plan_id"]:
@@ -372,7 +533,7 @@ class PlannerSession:
             if type(seed) is not int or not 0 <= seed <= 999999 or markers not in mpc.LAYOUTS:
                 raise ValueError("Check the marker selection and disturbance seed.")
             options = dict(seed=seed, markers=markers)
-        cfg = dict(self.cfg, speed=self.simulation["speed"], simulation_fit=rows[i]["fit"])
+        cfg = dict(self.cfg, speed=self.simulation["speed"], simulation_fit="vfp")
         result = twin_compute.compute(
             data.get("server"),
             "refine" if refine else "mpc",
@@ -435,12 +596,12 @@ class PlannerSession:
     def check_revision(self, path, data):
         if not self.revision or data.get("revision") != self.revision:
             raise ValueError("Setup changed. Refresh the snapshot.")
-        if self.custom and path not in ("/plan", "/refine", "/mpc"):
+        if self.custom and path not in ("/plan", "/edit-path", "/refine", "/mpc"):
             raise ValueError("Custom geometry is simulation only.")
 
     def dispatch(self, path, data):
         if path == "/progress":
-            return dict(message=self.progress)
+            return dict(message=self.progress, gpus=self.gpu_readings.copy())
         if path == "/plan" and not self.args.live and "cancel_grasp" in data:
             token = data["cancel_grasp"]
             if not isinstance(token, str) or not 1 <= len(token) <= 64:
@@ -464,6 +625,8 @@ class PlannerSession:
             self.check_revision(path, data)
             if not self.custom and not self.snap:
                 raise ValueError("Refresh the snapshot.")
+            if path == "/edit-path" and not self.args.live:
+                return self.edit_path(data)
             if self.point and path == "/plan":
                 raise ValueError("Select a motion in Compare plans and click Deploy.")
             if path == "/plan":

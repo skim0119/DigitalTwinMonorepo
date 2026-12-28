@@ -2,6 +2,7 @@
 
 import json
 import stat
+from zipfile import BadZipFile
 import numpy as np
 
 import preview
@@ -26,20 +27,31 @@ def recording_sizes(folder):
     return sizes
 
 
-def recordings(data):
-    for path in sorted(
-        (data.parent / "archives").glob("grab-*/grab-*/summary.json"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    ):
+def recordings(data, *, trash=False, archives=True):
+    deleted = {path.parent.name.rsplit("_", 1)[-1]: path
+               for path in (data / "trash").glob("*/summary.json")}
+    if trash:
+        paths = deleted
+    else:
+        paths = {path.parent.name.removeprefix("grab-"): path
+                 for path in (data.parent / "archives").glob("grab-*/grab-*/summary.json")} if archives else {}
+        for path in (data / "recordings").glob("*/summary.json"):
+            paths[path.parent.name.rsplit("_", 1)[-1]] = path
+        for uid in deleted:
+            paths.pop(uid, None)
+    for path in sorted(paths.values(), key=lambda p: p.stat().st_mtime, reverse=True):
         folder = path.parent
         summary = json.loads(path.read_text())
         if summary.get("mode") != "execute" or summary.get("simulation", True):
             continue
         session = rig.identity(summary["session"])
-        if not (data / "plans" / session / "prediction.npz").is_file():
+        try:
+            job = json.loads((folder / "job.json").read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            # An incomplete archive cannot supply a profile for reuse.
             continue
-        job = json.loads((folder / "job.json").read_text())
+        if job.get("external_workspace") and folder.name.startswith("grab-"):
+            continue
         if (
             job["session"] == session
             and job["config"].get("point_tip")
@@ -49,7 +61,9 @@ def recordings(data):
                 dict(
                     id=session,
                     bytes=recording_sizes(folder),
-                    side=job["trials"][0]["approach"],
+                    managed=folder.parent == data / "recordings",
+                    tracking=bool(job.get("feedback")),
+                    side=job["trials"][0].get("approach"),
                     status=summary["status"],
                     commands=summary.get("commands", 0) if job.get("record", {}).get("controls", True) else 0,
                     wall_ms=summary["wall_ns"] // 1_000_000,
@@ -70,13 +84,62 @@ def interpolate(query, t, xyz, gap):
     return result
 
 
-def view(job, poses, folder=None):
+def valid_poses(poses, samples):
+    return (isinstance(poses, np.ndarray) and poses.ndim == 3
+            and poses.shape[:2] == (samples * 4, len(preview.LENGTHS))
+            and poses.shape[2] >= 3 and poses.dtype.kind == "f"
+            and np.isfinite(poses).all())
+
+
+def saved_poses(data, job, folder=None):
+    """A missing or damaged comparison file does not invalidate recorded forces."""
+    try:
+        path = data / "plans" / rig.identity(job["session"]) / "prediction.npz"
+        if folder and (folder / "prediction.npz").is_file():
+            path = folder / "prediction.npz"
+        with np.load(path) as plan:
+            poses = plan["poses"]
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile):
+        return None
+    return poses if valid_poses(poses, len(job["targets"])) else None
+
+
+def historical_view(data, job, previous=None):
+    """Display an archived rollout without attaching it to the new rig job."""
+    trial = job["trials"][0]
+    parent = (trial.get("source") or {}).get("parent_session")
+    seen = set()
+    while isinstance(parent, str) and parent not in seen:
+        seen.add(parent)
+        try:
+            folder = data / "plans" / rig.identity(parent)
+            if previous is None:
+                previous = json.loads((folder / "job.json").read_text())
+            old = previous["trials"][0]
+            if (previous["session"] != parent or len(previous["targets"]) != len(job["targets"])
+                    or any(old.get(k) != trial.get(k) for k in ("start", "hold", "release", "stop"))):
+                break
+            poses = saved_poses(data, previous)
+            if poses is not None:
+                result = view(job, poses, reference_config=previous["config"])
+                result["trials"][0]["trajectory_session"] = parent
+                return result
+            parent = (old.get("source") or {}).get("parent_session")
+            previous = None
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+            break
+    return view(job, None)
+
+
+def view(job, poses, folder=None, *, reference_config=None):
     tr = job["trials"][0]
     cfg = job["config"]
-    points = ball(poses, cfg)
-    frames = preview.frames(poses, tr)
+    has_preview = valid_poses(poses, len(job["targets"]))
+    points = ball(poses, reference_config or cfg) if has_preview else None
+    frames = preview.frames(poses, tr) if has_preview else []
     data = dict(
-        trials=[dict(tr, frames=frames, planned=points[3::12].round(2).tolist())],
+        trials=[dict(tr, frames=frames,
+                     planned=points[3::12].round(2).tolist() if has_preview else None)],
         peak=float(np.max(job["targets"])),
         duration=len(job["targets"]) / rig.RATE,
     )
@@ -84,6 +147,12 @@ def view(job, poses, folder=None):
         import point_profile
 
         return dict(data, session=job["session"], profile=point_profile.describe(job))
+
+    feedback = job.get("feedback") or {}
+    reference = feedback.get("reference_mm")
+    if reference is not None:
+        data["trials"][0]["planned"] = reference[::3]
+        data["trials"][0]["frames"] = feedback.get("frames_mm", frames)
 
     def read(name):
         with (folder / (name + ".jsonl")).open() as f:
@@ -103,6 +172,7 @@ def view(job, poses, folder=None):
     info = json.loads((folder / "summary.json").read_text())
     data["recording"] = dict(
         session=job["session"],
+        tracking=reference is not None,
         status=info["status"],
         path=str(folder),
         valid=len(rows),
@@ -138,7 +208,17 @@ def view(job, poses, folder=None):
                 closest_sample=float(np.interp(times[closest], timeline, sample)),
             )
     measured = interpolate(timeline, times, xyz, 50_000_000)
-    predicted = interpolate(sample, np.arange(len(points)) / 4, points, 1)
+    ticks = np.arange(0 if reference is not None else .75, len(job["targets"]), 3)
+    track = interpolate(ticks, sample, measured, 4)
+    data["trials"][0]["measured"] = [
+        p.round(2).tolist() if np.isfinite(p).all() else None for p in track
+    ]
+    if reference is not None:
+        predicted = interpolate(sample, np.arange(len(reference)), np.asarray(reference), 1)
+    elif not has_preview:
+        return data
+    else:
+        predicted = interpolate(sample, np.arange(len(points)) / 4, points, 1)
     errors = np.linalg.norm(predicted - measured, axis=1)
     good = np.isfinite(errors)
     held = good & (sample >= tr["hold"]) & (sample < tr["release"])
@@ -148,17 +228,12 @@ def view(job, poses, folder=None):
             hold_mm=float(errors[held].mean()) if held.any() else None,
             matched=int(good.sum()),
         )
-        track = interpolate(np.arange(len(frames)) * 3 + 0.75, sample, measured, 4)
-        data["trials"][0]["measured"] = [
-            p.round(2).tolist() if np.isfinite(p).all() else None for p in track
-        ]
     return data
 
 
-def replay(data, session):
-    for entry, folder in recordings(data):
+def replay(data, session, *, archives=True):
+    for entry, folder in recordings(data, archives=archives):
         if entry["id"] == session:
             job = json.loads((folder / "job.json").read_text())
-            with np.load(data / "plans" / session / "prediction.npz") as plan:
-                return job, view(job, plan["poses"], folder)
+            return job, view(job, saved_poses(data, job, folder), folder)
     raise ValueError("No verified recording with this session ID.")

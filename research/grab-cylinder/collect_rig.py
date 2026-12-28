@@ -16,7 +16,7 @@ import numpy as np
 
 import rig
 import xrkinescope
-from index_session import index
+from index_session import DATA, catalog, organize
 from playback import Playback, table
 from pi_run import dump, records
 from camera_rig import check
@@ -25,8 +25,7 @@ from mac_control import request as camera_request
 sys.path.insert(0, str(rig.ROOT / "scripts"))
 import archive_staging  # noqa: E402
 
-DATA = rig.ROOT / "data/grab-cylinder"
-DEFAULT = DATA / "setup.json"
+DEFAULT = rig.ROOT / "data/grab-cylinder/setup.json"
 REMOTE = [
     "ssh",
     "-T",
@@ -104,7 +103,13 @@ def save_plan(job, poses, mode):
     folder = DATA / mode / job["session"]
     folder.mkdir(parents=True)
     dump(folder / "job.json", job)
-    np.savez_compressed(folder / "prediction.npz", poses=poses, hz=240)
+    if poses is not None:
+        try:
+            np.savez_compressed(folder / "prediction.npz", poses=poses, hz=240)
+        except (OSError, ValueError, RuntimeError) as exc:
+            if not rig.reviewed_point(job):
+                raise
+            print(f"Force profile saved without twin preview: {exc}", file=sys.stderr)
     if "clip_targets" in job["geometry"]:
         from marker_plan import guide
 
@@ -333,7 +338,52 @@ for line in sys.stdin: print(time.monotonic_ns())'""",
         return dict(pi_minus_mac_ns=delta, round_trip_ns=rtt)
 
 
+WORKSPACE = None
+
+
 def collect(mode, job, dest, mac=False, operator=None):
+    from index_session import recording_name
+
+    if mode != "execute":
+        return _collect(mode, job, dest, mac, operator)
+    data = WORKSPACE or DATA
+    if WORKSPACE and not data.is_dir():
+        raise ValueError("Recording workspace disconnected. Reconnect it or choose another folder.")
+    meta = dict(session=job["session"], wall_ns=time.time_ns(), archive="pending",
+                cameras=job.get("xrkinescope", []))
+    folder = data / "recordings" / recording_name(meta)
+    if folder.parent.is_symlink():
+        raise ValueError("Recording directories cannot be links.")
+    if any(next((data / group).glob("*_" + job["session"]), None)
+           for group in ("recordings", "trash")):
+        raise ValueError("Session already exists. Prepare a new recording.")
+    folder.mkdir(parents=True)
+
+    def update(**fields):
+        meta.update(fields)
+        temp = folder / ".session.tmp"
+        dump(temp, meta)
+        temp.replace(folder / "session.json")
+
+    update(status="preparing")
+    try:
+        job["external_workspace"] = data != DATA
+        prediction = DATA / "plans" / job["session"] / "prediction.npz"
+        if prediction.is_file():
+            shutil.copy2(prediction, folder / "prediction.npz")
+        video = None
+        if meta["cameras"]:
+            video = folder / "video"
+            video.mkdir()
+        return _collect(mode, job, dest, mac, operator, data, video, update)
+    except BaseException as exc:
+        if meta["status"] in ("preparing", "recording"):
+            meta["status"] = "failed"
+        update(error=str(exc))
+        raise
+
+
+def _collect(mode, job, dest, mac, operator, data=None, video=None, update=None):
     key = "grab-" + job["session"]
     if job.get("xrkinescope") and (mac or job["config"]["cameras"]):
         raise ValueError("Choose only one recording service")
@@ -351,7 +401,9 @@ def collect(mode, job, dest, mac=False, operator=None):
     print("Pi staging session", key, flush=True)
     try:
         try:
-            with xrkinescope.record(job if mode == "execute" else {}) as issues:
+            with xrkinescope.record(job if mode == "execute" else {}, video) as issues:
+                if update:
+                    update(status="recording", takes=job.get("xr_takes", {}))
                 summary = (
                     exchange(mode, job, operator) if operator else exchange(mode, job)
                 )
@@ -366,6 +418,9 @@ def collect(mode, job, dest, mac=False, operator=None):
                     recording["error"] = str(exc)
         if summary["session"] != job["session"] or "closed_ns" not in summary:
             raise RuntimeError("Missing Pi session close report")
+        if update:
+            update(status=summary["status"], closed_ns=summary["closed_ns"],
+                   video_interruption=summary.get("video_interruption"), error=summary.get("error"))
         print(
             f"{summary['status']}    {len(summary.get('completed', []))} completed    "
             f"{summary.get('commands', 0)} commands    {summary['mocap_frames']} mocap frames"
@@ -410,11 +465,12 @@ def collect(mode, job, dest, mac=False, operator=None):
             f"After verifying all Pi writers have closed, recover any staged files with\npython3 scripts/archive_staging.py {key}"
         )
         raise
-    print("Session folder", path)
+    print("Session folder", organize(path, data or DATA))
+    if mode == "execute":
+        update(archive="verified")
+        catalog(data)
     if dest and job["config"]["cameras"]:
         export_video(path, dest)
-    if mode == "execute" and (path / "controls.jsonl").exists():
-        print("Experiment and alignment tables", index(path))
     return summary
 
 
