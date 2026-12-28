@@ -1,0 +1,27 @@
+#editor.guided > :nth-child(-n+6){display:none}
+#algorithmRow{flex-wrap:wrap;gap:4px}
+#algorithmRow select{min-width:0;max-width:100%;flex:1 0 230px}
+#waypointEditor .row{flex-wrap:wrap;gap:5px}
+#waypointEditor,#wpSearch{border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+#waypointEditor{display:grid;gap:9px;min-width:0}
+#waypointEditor button,#wpSearch button{font-size:.86rem;padding:6px 9px}
+#wpInputs{display:grid;gap:4px}
+#wpInputs label{display:grid;align-items:center;grid-template-columns:28px minmax(55px,1fr) 74px;gap:7px;font-weight:650}
+#wpInputs input{min-width:0;width:100%;margin:0}
+#wpInputs input[type=number],#wpRamp{padding:4px 6px;min-height:31px}
+#wpRamp{width:74px}
+#wpQueue,.wpActions{display:flex;gap:5px;flex-wrap:wrap}
+#wpQueue>div{display:flex}
+#wpQueue>div button:first-child{border-radius:6px 0 0 6px}
+#wpQueue>div button:last-child{border-radius:0 6px 6px 0;border-left:0}
+#wpQueue [aria-pressed=true],#wpFinal{color:#075e52;background:#e0f5ef;border-color:#168777}
+#wpStatus,#wpErrors,#wpLegend{font-size:.86rem;line-height:1.4;color:#425d70}
+#wpPlot{width:min(710px,95vw);color:inherit;border:none;border-radius:14px;padding:22px}
+#wpPlot::backdrop{background:#102d4766}
+#wpPlot .row{margin:8px 0;flex-wrap:wrap;gap:8px}
+#wpGraph{width:100%;display:block;background:#f5f8fb;border-radius:8px}
+#wpGraph circle{cursor:pointer}
+#wpGraph circle:hover{stroke:#132e43}
+#wpGraph .wpLabel{font-size:14px;font-weight:650;fill:#164842;stroke:#f5f8fb;stroke-width:4px;paint-order:stroke;pointer-events:none}
+#wpSlider{flex:1;width:auto}
+#wpLoads{font-variant-numeric:tabular-nums}

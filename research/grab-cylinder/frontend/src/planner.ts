@@ -4,6 +4,7 @@ import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js"
 import { $ } from "./dom"
 import { guideDirections, tendonColors } from "./tendons"
 import { renderPlans, usePlans } from "./Plans"
+import { waypointEditor } from "./waypoints"
 const V = (...coords) => new T.Vector3(...coords)
 const buttons = id => [...$(id).querySelectorAll("button")]
 const signed = n => (n > 0 ? "+" : "") + Math.round(n)
@@ -136,7 +137,8 @@ $("reset").onclick=()=>{$("view").selectedIndex=0;reset()}
 function updateGoal(){
   if(!goal)return
   const [d,z,angle]=currentGoal()
-  $("diagram").hidden=false
+  $("diagram").hidden=algorithm.value==="waypoints"&&!state.live
+  goal.visible=!$("diagram").hidden
   const x=80+142*z/state.length
   $("point").setAttribute("cx",String(x))
   $("targetLabel").textContent=signed(z)+" mm · "+angle+"°"
@@ -294,19 +296,23 @@ freeWinding.onchange=()=>{
   edit()
 }
 function updateGraspMode(){
-  const free=!state.live&&algorithm.value==="rrt_free"
+  const guided=!state.live&&algorithm.value==="waypoints"
+  const free=!state.live&&(algorithm.value==="rrt_free"||guided)
+  waypoints.mode(guided,state.revision)
+  if(goal)goal.visible=!guided
+  $("diagram").hidden=guided
   for(const control of [$("position"),$("angle")])control.disabled=free
   $("directions").hidden=free
   freeWinding.hidden=!free
-  $("plan").textContent=state.live?"Plan batch":free?"Find grasps":"Plan this goal"
+  $("plan").textContent=state.live?"Plan batch":guided?"Plan through poses":free?"Find grasps":"Plan this goal"
 }
-algorithm.onchange=updateGraspMode
+algorithm.onchange=()=>{updateGraspMode();draw()}
 function listRecentPlans(runs:{id:string,time:number,goal:number[],speed:number,algorithm:string,free_winding?:number}[]=[]){
   $("recentRuns").hidden=false
   recentRun.replaceChildren(new Option(runs.length?"Open in simulation…":"No cached plans for this setup",""))
   for(const {id,time,goal,speed,algorithm,free_winding} of runs){
     const stamp=new Date(time*1000).toLocaleTimeString()
-    const target=algorithm==="rrt_free"?(free_winding===-1?"CW only":free_winding===1?"CCW only":"Either direction"):
+    const target=free_winding!=null?(free_winding===-1?"CW only":free_winding===1?"CCW only":"Either direction"):
       goal?(goal[0]<0?"CW":"CCW")+" · "+signed(goal[1])+" mm · "+goal[2]+"°":"Auto"
     const name=algorithms[algorithm]
     recentRun.add(new Option([stamp,name,target,Math.round(speed*100)+"%"].filter(Boolean).join(" · "),id))
@@ -326,6 +332,10 @@ async function openSavedRun(recall:string){
   showPlans(data)
 }
 function showPlans(data,index=0){
+  if(data.blocked){
+    waypoints.blocked(data)
+    throw Error("All routes blocked at pose "+data.blocked+". Adjust the pose or its approach.")
+  }
   if(data.recent){
     state.recent=data.recent
     listRecentPlans(data.recent)
@@ -378,10 +388,11 @@ function select(i){
   $("plans").textContent=result.session?"Batch prediction":result.trials.length+(result.trials.length===1?" simulated plan":" simulated plans")+(result.elapsed_s?" · "+Math.round(result.elapsed_s)+" s":"")
   if(result.algorithm){
     algorithm.value=result.algorithm
-    if(result.algorithm==="rrt_free")freeWinding.value=String(result.free_winding??0)
+    if(result.free_winding!=null)freeWinding.value=String(result.free_winding)
     updateGraspMode()
     $("plans").textContent=algorithms[result.algorithm]+" · "+$("plans").textContent
   }
+  waypoints.show(result,trial)
   $("ringKey").textContent=trial.goal?"Goal":"Suggested goal"
   if(!result.session)$("speed").value=[...$("speed").options].find(o=>+o.value===(trial.speed??result.speed))?.value||"1"
   seek((trial.hold-trial.start)/60+Math.min(.5,(trial.release-trial.hold)/120))
@@ -517,6 +528,7 @@ function clearPlans(){
   $("timeline").hidden=$("hardware").hidden=true
   $("feedback").hidden=true
   renderPlans([],false,-1,select)
+  waypoints.show(null,null)
   status("transfer","")
   $("optimize").disabled=true
   $("plans").textContent=state?.live?"Batch prediction":"Simulated alternatives"
@@ -734,9 +746,10 @@ function showStage(message:string){
   }else meter.removeAttribute("value")
 }
 async function withProgress(path:string,args){
-  if(path==="plan"&&args.algorithm==="rrt_free"){
+  if(path==="plan"&&(args.algorithm==="rrt_free"||args.algorithm==="waypoints")){
     args.goals=[]
     args.free_winding=+freeWinding.value
+    if(args.algorithm==="waypoints"&&!args.preview_waypoint)args.waypoints=waypoints.request()
   }
   const started=performance.now()
   const probe=path==="twin"
@@ -765,6 +778,7 @@ async function withProgress(path:string,args){
 }
 async function plan(auto){
   pause()
+  if(!state.live&&algorithm.value==="waypoints")waypoints.request()
   $("hardware").hidden=true
   clearPlans()
   status("waiting",auto?"Searching both sides…":"Simulating motion…")
@@ -1025,6 +1039,32 @@ $("restore").onclick=()=>{
   setControls(original)
 }
 const consoleMode=await api("info")
+const waypoints=waypointEditor(consoleMode.waypoint_limits,{
+  changed:edit,
+  display:xyz=>{
+    pause()
+    setPose(xyz)
+  },
+  frame:()=>{
+    if(!trial?.profile||!trial.frames?.length||trial.profile_edited||trial.trackingFrames)return
+    const t=+$("time").value
+    if(t*60>trial.release)return
+    const {ticks,values}=trial.profile
+    const j=Math.max(1,ticks.findIndex(x=>x>=t*60))
+    const u=(t*60-ticks[j-1])/(ticks[j]-ticks[j-1])
+    const motor=values[j].map((x,k)=>values[j-1][k]*(1-u)+x*u)
+    return {xyz:trial.frames[Math.floor(t*20)],motor}
+  },
+  preview:async(points,final)=>{
+    if(busy)throw Error("Wait for the current simulation.")
+    lock(true)
+    pause()
+    try{
+      return await withProgress("plan",{planner:"pathway",algorithm:"waypoints",preview_waypoint:true,
+        waypoints:points,final,rounds:1,speed:+$("speed").value})
+    }finally{lock(false)}
+  }
+})
 const algorithms:Record<string,string>=consoleMode.algorithms??{}
 for(const [id,label] of Object.entries(algorithms))algorithm.add(new Option(label,id))
 hasLab=!!consoleMode.point

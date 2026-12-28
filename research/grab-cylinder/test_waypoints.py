@@ -1,0 +1,97 @@
+"""Deterministic checks of guided planning without rig access or Newton setup."""
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import pathway_web
+import waypoints as wp
+from path_rollout import HZ, command_table
+
+
+def point(final=True):
+    return dict(motor=[.1, .2, .3, .4, .5, .6], seconds=.5,
+                xyz=np.zeros((20, 3)).tolist(), final=final)
+
+
+class GuidedTest(unittest.TestCase):
+    def setUp(self):
+        self.study = SimpleNamespace(cfg=dict(speed=1.), start=np.zeros((20, 3)))
+
+    def test_order_and_bounds(self):
+        rows, _ = wp.decode([point(False), point()], self.study)
+        np.testing.assert_allclose(command_table(rows)[0][-1], point()["motor"], atol=.005)
+        for invalid in ([], [point(False)], [point(), point()], [point()]*7,
+                        [dict(point(), xyz=[[0]*3]*19)],
+                        [dict(point(), motor=[-1]*6)], [dict(point(), motor=[np.nan]*6)],
+                        [dict(point(), seconds=-1)], [dict(point(), motor=[9]*6)]):
+            with self.assertRaises(ValueError):
+                wp.decode(invalid, self.study)
+
+    def test_preview_uses_the_whole_prefix(self):
+        with patch.object(pathway_web, "Search", return_value=self.study), patch.object(
+                wp.rrt, "reachable", return_value=None):
+            def run(label, paths):
+                path, = paths
+                self.assertEqual(path.shape, (3, 7))
+                self.assertEqual(path[-1, -1], 8.)
+                return [dict(xyz=np.zeros((1, 20, 3)), turn=np.zeros(2*HZ))]
+            self.study.run = run
+            result = wp.preview(self.study.cfg, {}, None, None, [point(False), point()], True)
+            self.assertFalse(result["clear"])
+            self.assertEqual(result["elapsed"], 2)
+
+    def test_blocked_stage_retains_graph(self):
+        self.study.run = lambda label, paths: [
+            dict(xyz=np.zeros((1, 20, 3)), turn=np.zeros(1)) for _ in paths]
+        with patch.object(wp.rrt, "reachable", return_value=None):
+            result = wp.search(self.study, [point(False), point()], -1)
+        self.assertEqual(result["blocked"], 1)
+        self.assertFalse(result["trials"])
+        self.assertEqual(result["graph"]["views"]["xyz"]["variance"], [0., 0.])
+        self.assertTrue(all(n["status"] == "Blocked" for n in result["graph"]["nodes"][1:]))
+
+    def test_branches_retain_history_and_respect_winding(self):
+        for winding in (-1, 0, 1):
+            shapes = []
+
+            def run(label, paths):
+                shapes.append([p.copy() for p in paths])
+                return [dict(xyz=np.zeros((1, 20, 3)), turn=np.full(HZ, -190.)) for p in paths]
+
+            def release(path):
+                return dict(path_ok=self.study.sign == -1, terminal_rms_mm=0.)
+
+            self.study.run, self.study.release = run, release
+            with patch.object(wp.rrt, "reachable"), patch.object(wp.pathway, "measure"), \
+                    patch.object(wp.pathway, "held", return_value=True), patch.object(
+                        pathway_web, "motor_table"):
+                result = wp.search(self.study, [point(False), point()], winding)
+            nodes = result["graph"]["nodes"]
+            self.assertEqual(len(nodes), 10)
+            self.assertEqual(len(shapes[1]), 6)
+            for p, n in zip(shapes[1], nodes[4:], strict=True):
+                np.testing.assert_array_equal(p[:1], shapes[0][n["parent"]-1])
+                self.assertEqual(p[-1, 6], 8.)
+            self.assertEqual(self.study.sign, winding or -1)
+            self.assertEqual(len(result["trials"]), 2 if winding == 1 else 1)
+            self.assertEqual(result["trials"][0]["path_ok"], winding != 1)
+
+    def test_guided_release_only_expands_on_miss(self):
+        study = SimpleNamespace(vertical=True, waypoint_targets=[point()], timed=lambda path: path)
+        first = dict(path_ok=True)
+        calls = []
+
+        def evaluate(paths):
+            calls.append(len(paths))
+            return first
+
+        study.evaluate = evaluate
+        path = np.ones((2, 7))
+        pathway_web.Search.release(study, path)
+        self.assertEqual(calls, [1])
+        first.update(path_ok=False, prediction=dict(wrapped=True))
+        with patch.object(pathway_web, "return_rank", return_value=0):
+            pathway_web.Search.release(study, path)
+        self.assertEqual(calls, [1, 1, 2])

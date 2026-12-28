@@ -1,0 +1,262 @@
+import { $ } from "./dom"
+import { tendonColors } from "./tendons"
+import "./waypoints.css"
+
+type Pose={motor:number[],seconds:number,xyz:number[][],final:boolean}
+type Limits={peak:number,preload:number,count:number}
+type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string}
+type Projection={points:number[][],variance:number[]}
+type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection}}
+const button=(label:string,action:()=>void)=>{
+  const b=document.createElement("button")
+  b.textContent=label
+  b.onclick=action
+  return b
+}
+
+export function waypointEditor(limits:Limits, callbacks:{
+  preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
+  display:(xyz:number[][])=>void, changed:()=>void,
+  frame:()=>{xyz:number[][],motor:number[]}
+}){
+  let poses:Pose[]=[],selected=-1,revision="",capture:number[][]=null
+  const panel=document.createElement("section")
+  panel.id="waypointEditor"
+  panel.hidden=true
+  panel.innerHTML=`
+    <div class="row"><b>Guided motion</b><button id="wpFrame">Use timeline frame</button></div>
+    <div id="wpQueue"></div>
+    <div class="row"><b id="wpTitle">New pose</b><small>Linear ramps · kgf</small></div>
+    <div id="wpInputs"></div>
+    <label class="row">Min. ramp (s) <input id="wpRamp" type="number" min="0" max="10" step=".05" value="0"></label>
+    <div class="wpActions"><button id="wpAdd">Capture waypoint</button><button id="wpFinal">Set final grasp</button></div>
+    <div id="wpStatus" role="status"></div>`
+  $("algorithmRow").after(panel)
+  const ramp=$("wpRamp") as HTMLInputElement
+  const inputs=tendonColors.map((color,i)=>{
+    const label=document.createElement("label")
+    label.style.color=color
+    label.textContent="M"+(i+1)
+    const range=document.createElement("input"),value=document.createElement("input")
+    range.type="range"
+    range.style.accentColor=color
+    value.type="number"
+    for(const input of [range,value]){
+      input.min="0";input.max=String(limits.peak);input.step=".001"
+      input.value=String(limits.preload)
+      input.setAttribute("aria-label","Motor "+(i+1)+" target in kgf")
+      input.oninput=()=>{
+        if(input===range)value.value=range.value
+        else range.value=value.value
+        capture=null
+        status("Capture to simulate the new ramp.")
+      }
+    }
+    label.append(range,value)
+    $("wpInputs").append(label)
+    return {range,value}
+  })
+  const status=(message:string)=>{$("wpStatus").textContent=message}
+  function fill(motor:number[],seconds=0){
+    inputs.forEach(({range,value},i)=>{range.value=value.value=String(+motor[i].toFixed(3))})
+    ramp.value=String(seconds)
+  }
+  function reset(){
+    selected=-1
+    capture=null
+    ramp.value="0"
+    render()
+  }
+  function render(){
+    const final=poses.at(-1)?.final
+    const queue=$("wpQueue")
+    queue.replaceChildren()
+    poses.forEach((point,i)=>{
+      const row=document.createElement("div")
+      const label=point.final?"Final grasp":"Waypoint "+(i+1)
+      const choose=button(label,()=>{
+        selected=i
+        capture=null
+        fill(point.motor,point.seconds)
+        callbacks.display(point.xyz)
+        render()
+        status("Adjust the ramp and update, or choose New pose.")
+      })
+      choose.setAttribute("aria-pressed",String(selected===i))
+      const remove=button("×",()=>{
+        poses.splice(i,1)
+        callbacks.changed()
+        reset()
+        status("Removed "+label.toLowerCase()+".")
+      })
+      remove.setAttribute("aria-label","Remove "+label)
+      row.append(choose,remove)
+      queue.append(row)
+    })
+    if(selected>=0)queue.append(button("+ New pose",()=>{reset();status("Next waypoint goes before the grasp.")}))
+    $("wpTitle").textContent=selected<0?"New pose":poses[selected].final?"Edit grasp":"Edit waypoint "+(selected+1)
+    $("wpAdd").hidden=!!poses[selected]?.final
+    $("wpAdd").textContent=selected<0?"Capture waypoint":"Update waypoint"
+    $("wpFinal").hidden=selected>=0&&!poses[selected].final
+    $("wpFinal").textContent=final?"Update grasp":"Set final grasp"
+    ;($("wpAdd") as HTMLButtonElement).disabled=selected<0&&poses.length-(final?1:0)>=limits.count-1
+  }
+  $("wpFrame").onclick=()=>{
+    const frame=callbacks.frame()
+    if(!frame){status("Choose a simulated approach or hold on the timeline first.");return}
+    fill(frame.motor)
+    capture=frame.xyz
+    callbacks.display(capture)
+    status("Frame loaded. Capture it as a waypoint or final grasp.")
+  }
+  async function save(final:boolean){
+    const motor=inputs.map(({value})=>value.valueAsNumber)
+    if(!motor.every(x=>x>=0&&x<=limits.peak)||!(ramp.valueAsNumber>=0&&ramp.valueAsNumber<=10)){
+      status("Check the six motor targets and the ramp duration.")
+      return
+    }
+    const last=poses.length-(poses.at(-1)?.final?1:0)
+    const index=selected<0?last:selected
+    const point={motor,seconds:ramp.valueAsNumber,xyz:capture,final}
+    let message="Timeline pose saved."
+    if(!point.xyz){
+      status("Simulating from preload…")
+      try{
+        const preview=await callbacks.preview([...poses.slice(0,index),point],final)
+        point.xyz=preview.xyz
+        message=preview.elapsed.toFixed(1)+" s · "+Math.round(preview.turn)+"° wrap"+
+          (preview.clear?"":" · Blocked preview. Adjust this pose.")
+      }catch(e){status(e instanceof Error?e.message:"Preview failed.");return}
+    }
+    poses.splice(index,selected>=0||final?1:0,point)
+    callbacks.changed()
+    callbacks.display(point.xyz)
+    reset()
+    status(message+(final?"":" Add another waypoint or set the grasp."))
+  }
+  $("wpAdd").onclick=()=>save(false)
+  $("wpFinal").onclick=()=>save(true)
+  const plot=searchPlot()
+  return {
+    mode(visible:boolean,id:string){
+      panel.hidden=!visible
+      $("editor").classList.toggle("guided",visible)
+      if(id!==revision){
+        revision=id
+        poses=[]
+        fill(Array(6).fill(limits.preload))
+        reset()
+        status("Set six targets, then capture a waypoint or the grasp.")
+      }
+    },
+    request(){
+      if(!poses.at(-1)?.final)throw Error("Set the final grasp before planning.")
+      return poses
+    },
+    blocked(result){
+      const graph:Graph=result.graph
+      const end=graph.nodes.length-1
+      plot(graph,end,[],result.blocked)
+      ;($("wpPlot") as HTMLDialogElement).showModal()
+    },
+    show(result,trial){
+      if(result?.waypoints){
+        poses=structuredClone(result.waypoints)
+        fill(poses.at(-1).motor)
+        reset()
+        status("Saved poses loaded. Select one to adjust it.")
+      }
+      plot(result?.graph,trial?.waypoint_node,trial?.waypoint_errors_mm)
+    }
+  }
+}
+
+function searchPlot(){
+  const section=document.createElement("section")
+  section.hidden=true
+  section.id="wpSearch"
+  section.innerHTML=`
+    <div class="row"><b>Waypoint search · PCA</b><button id="wpOpen">Explore search</button></div>
+    <p id="wpErrors"></p>
+    <dialog id="wpPlot">
+      <div class="row"><h2>Search branches</h2><button id="wpClose">Close</button></div>
+      <div class="row"><select id="wpMode" aria-label="PCA projection">
+        <option value="xyz">Arm shape</option><option value="motor">Motor commands</option>
+      </select><span id="wpVariance"></span></div>
+      <svg id="wpGraph" viewBox="0 0 640 330" aria-label="PCA of simulated candidates"></svg>
+      <div id="wpLegend">Green · selected path &nbsp; Blue · retained &nbsp; Gray · alternative &nbsp; Red · blocked or missed</div>
+      <label class="row"><span id="wpStage"></span><input type="range" min="0" id="wpSlider" aria-label="Waypoint stage"></label>
+      <div class="row"><select id="wpNode" aria-label="Search node"></select><b id="wpError"></b></div>
+      <p id="wpLoads"></p>
+      <small>Each edge extends its parent’s motor history. Overlapping points can represent different paths. The final nodes include the hold. Release is checked separately.</small>
+    </dialog>`
+  $("list").after(section)
+  const dialog=$("wpPlot") as HTMLDialogElement
+  $("wpOpen").onclick=()=>dialog.showModal()
+  $("wpClose").onclick=()=>dialog.close()
+  const mode=$("wpMode") as HTMLSelectElement, list=$("wpNode") as HTMLSelectElement
+  const slider=$("wpSlider") as HTMLInputElement
+  const svg=document.getElementById("wpGraph")
+  return (graph:Graph,winner:number,errors:number[],blocked=0)=>{
+    section.hidden=!graph||winner==null
+    if(section.hidden)return
+    $("wpErrors").textContent="Shape error · "+errors.map((x,i)=>
+      (i===errors.length-1?"Grasp":"W"+(i+1))+" "+x.toFixed(1)+" mm").join("  /  ")
+    const route=new Set<number>(),nodes=graph.nodes
+    for(let i=winner;i!=null;i=nodes[i].parent)route.add(i)
+    slider.max=String(blocked||errors.length)
+    slider.value=slider.max
+    let selected=winner
+    function draw(){
+      const {points,variance}=graph.views[mode.value]
+      const stage=+slider.value
+      const visible=nodes.map((_,i)=>i).filter(i=>nodes[i].stage<=stage)
+      list.replaceChildren(...visible.map(i=>new Option("#"+i+" · "+nodes[i].status,String(i))))
+      list.value=String(selected)
+      const node=nodes[selected]
+      $("wpStage").textContent=stage===0?"Preload":stage===blocked?"Blocked at "+stage:stage===errors.length?"Grasp":"Waypoint "+stage
+      $("wpError").textContent=selected?"From #"+node.parent+" · "+node.error.toFixed(2)+" mm RMS":"Start"
+      $("wpLoads").textContent="M1–M6 · "+node.motor.map(x=>x.toFixed(2)).join(" / ")+" kgf"
+      $("wpVariance").textContent="PC1 "+variance[0]+"% · PC2 "+variance[1]+"%"
+      const range=[0,1].map(j=>{
+        const a=points.map(p=>p[j])
+        return [Math.min(...a),Math.max(...a)]
+      })
+      const scale=Math.min(...range.map(([a,b],j)=>(j?224:488)/Math.max(b-a,1e-8)))
+      const xy=points.map(p=>p.map((x,j)=>(j?151:330)+(j?-1:1)*scale*(x-(range[j][0]+range[j][1])/2)))
+      svg.innerHTML='<path d="M32 12V300H625" fill="none" stroke="#a9b9c6"/><text x="305" y="324">PC1</text><text transform="translate(20 166) rotate(-90)">PC2</text>'
+      const color=(i:number)=>["Blocked","Attempt"].includes(nodes[i].status)?"#bb423c":
+        route.has(i)?"#00765e":nodes[i].status==="Alternative"?"#a9b8c4":"#3978bb"
+      visible.sort((a,b)=>Number(route.has(a))-Number(route.has(b)))
+      for(const i of visible){
+        if(!i)continue
+        const [x,y]=xy[nodes[i].parent],[u,v]=xy[i]
+        svg.insertAdjacentHTML("beforeend",`<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${color(i)}" stroke-width="${route.has(i)?3:1.5}" opacity=".72"/>`)
+      }
+      for(const i of visible){
+        const [x,y]=xy[i]
+        svg.insertAdjacentHTML("beforeend",`<circle data-i="${i}" cx="${x}" cy="${y}" r="${i===selected?9:6}" fill="${color(i)}" stroke="${i===selected?"#132e43":"white"}" stroke-width="2"><title>#${i} · ${nodes[i].status}</title></circle>`)
+      }
+      const labels:number[][]=[]
+      for(const i of route){
+        if(!visible.includes(i))continue
+        const [x,y]=xy[i],k=nodes[i].stage
+        const title=!k?"Start":blocked===k?"Blocked":k===errors.length?"Grasp":"W"+k
+        const options=[[0,-15],[0,24],[44,5],[-44,5],[0,-35],[0,43]]
+        const shift=options.find(([dx,dy])=>x+dx>61&&x+dx<600&&y+dy>14&&y+dy<295&&
+          !labels.some(([a,b])=>Math.abs(a-x-dx)<55&&Math.abs(b-y-dy)<18))
+        if(!shift)continue
+        labels.push([x+shift[0],y+shift[1]])
+        svg.insertAdjacentHTML("beforeend",`<text class="wpLabel" text-anchor="middle" x="${x+shift[0]}" y="${y+shift[1]}">${title}</text>`)
+      }
+    }
+    svg.onclick=e=>{
+      const i=(e.target as SVGElement).dataset.i
+      if(i!=null){selected=+i;draw()}
+    }
+    mode.onchange=draw
+    list.onchange=()=>{selected=+list.value;draw()}
+    slider.oninput=()=>{selected=[...route].find(i=>nodes[i].stage===+slider.value);draw()}
+    draw()
+  }
+}

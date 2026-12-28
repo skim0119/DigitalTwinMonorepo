@@ -124,6 +124,8 @@ class Search(pathway.Study):
                 and np.all(np.abs(trace["grasp"] - self.goal[1:]) <= 5))
 
     def search(self, algorithm="pathway"):
+        if algorithm == "waypoints":
+            raise ValueError("Select waypoint poses in the guided planner.")
         if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
             raise ValueError("Choose an available planning algorithm.")
         free = algorithm == "rrt_free"
@@ -231,6 +233,12 @@ class Search(pathway.Study):
                 pulses.append((pathway.pull(heading, 2.5), pathway.pull(tip, 2.4)))
         paths = [self.timed(np.vstack([path, [*pulse, 0], [*sweep, 0], [*REST, 0], [*REST, 3]]))
                  for pulse, sweep in pulses]
+        if getattr(self, "waypoint_targets", None):
+            # Test the strong counterbend before spending full rollouts on other exits.
+            first = self.evaluate([paths.pop(2)])
+            if first["path_ok"] or not first["prediction"]["wrapped"]:
+                return first
+            return min((first, self.evaluate(paths)), key=return_rank)
         return self.evaluate(paths)
 
     def evaluate(self, paths, *, release_knot=None):
@@ -290,7 +298,18 @@ class Search(pathway.Study):
                          path_note=" · ".join(issues) or "Wrap and release simulated",
                          frames=preview.frames(t["poses"], trial))
             trial["profile"] = profile(trial)
-            if getattr(self, "load_refs", None):
+            guided = getattr(self, "waypoint_targets", None)
+            if getattr(self, "load_refs", None) or guided:
+                if guided:
+                    # Report errors from the full replay, including all material history.
+                    at = [*t["ends"][:len(guided)-1], release*SUB]
+                    trial["waypoint_errors_mm"] = [
+                        float(pathway.rms(t["xyz"][i-1], target))
+                        for i, target in zip(at, guided, strict=True)]
+                    from waypoints import FINAL_MM
+                    if trial["terminal_rms_mm"] > FINAL_MM:
+                        trial["path_ok"] = False
+                        trial["path_note"] += " · Final shape outside tolerance"
                 if p["approach_gap_mm"] <= 3:
                     trial["path_ok"] = False
                     trial["path_note"] = "Insufficient initial clearance"
@@ -314,12 +333,13 @@ ALGORITHMS = {
     "rrt_cem": ("RRT + CEM", rrt.hybrid),
     "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
     "rrt_free": ("RRT + CEM · automatic position and pitch", free_grasp.search),
+    "waypoints": ("Guided waypoints · beam search", None),
 }
 
 
 def plan(cfg, geom, server, progress, algorithm="pathway"):
     start = perf_counter()
-    if algorithm == "rrt_free":
+    if algorithm in ("rrt_free", "waypoints"):
         cfg = dict(cfg, goals=[])
         winding = cfg.pop("free_winding", 0)
         if type(winding) is not int or winding not in (-1, 0, 1):
@@ -334,6 +354,11 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
     for host in hosts:
         if host is not None:
             twin_compute.check_host(host)
+    if algorithm == "waypoints":
+        import waypoints
+        points = cfg.pop("waypoints", None)
+        study = Search(cfg, geom, server, winding or 1, None, progress)
+        return waypoints.search(study, points, winding)
 
     def solve(i):
         try:

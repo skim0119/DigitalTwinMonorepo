@@ -8,6 +8,28 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
+## Guided waypoints
+
+In simulation, choose **Guided waypoints · beam search**. Set the six
+motor targets and a minimum ramp time (zero uses the slew limit), then
+press **Capture waypoint**. Each capture simulates linear motor ramps from
+preload through all preceding waypoints. **Use timeline frame** instead
+loads a displayed approach or hold from a simulated pathway. Save up to
+five intermediate shapes and finish with **Set final grasp**. Click a saved
+pose to update it. Changing the scene resets the list.
+
+**Plan through poses** keeps two competing histories per stage, testing
+the entered pull and nearby loads and timings. Intermediate link RMS errors
+are soft costs. The final shape must be within 5 mm RMS after the hold.
+The search shares the approach across allowed windings, then checks the
+signed wrap, stability, route and release at full resolution. It stops at
+the first verified result. A missed grasp remains labeled as an attempt.
+
+**Explore search** shows the candidate tree in two principal components
+of either the 20 link endpoints or the six quantized motor targets. The
+axes stay fixed while you step through the stages. Use the node menu to
+inspect overlapping candidates. The graph shows the search before release.
+
 ## Automatic grasp position and pitch
 
 Choose **RRT + CEM · automatic position and pitch** in simulation. Under

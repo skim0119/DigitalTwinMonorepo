@@ -1,0 +1,171 @@
+"""Forward-only waypoint beam search. All input commands are in motor order."""
+from dataclasses import dataclass
+from time import perf_counter
+
+import numpy as np
+
+import pathway
+import rig
+import rrt
+from path_rollout import HZ, MAPPING, RATE, REST, STEP, command_table
+
+MAX_POINTS = 6
+FINAL_MM = 5.
+
+
+def limits(cfg):
+    cfg.setdefault("target_limit_kgf", rig.POINT_TARGET)
+    cfg.setdefault("slew_kgf_s", rig.POINT_SLEW)
+    return min(cfg["target_limit_kgf"], rig.POINT_TARGET)
+
+
+def decode(points, study, preview=False):
+    if not isinstance(points, list) or not 1 <= len(points) <= MAX_POINTS:
+        raise ValueError(f"Capture a final grasp and up to {MAX_POINTS-1} intermediate poses.")
+    peak = min(limits(study.cfg), rrt.load_limit(study))
+    rows, targets = [], []
+    for i, point in enumerate(points):
+        if not isinstance(point, dict):
+            raise ValueError("Invalid waypoint.")
+        if not preview and point.get("final") is not (i == len(points)-1):
+            raise ValueError("End the waypoint sequence with exactly one final grasp.")
+        try:
+            motor = np.asarray(point.get("motor"), dtype=float)
+            duration = float(point.get("seconds", 0))
+            xyz = np.asarray(point.get("xyz"), dtype=float)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Use numeric motor targets, durations and link coordinates.") from None
+        if (motor.shape != (6,) or not np.isfinite(motor).all()
+                or motor.min() < 0 or motor.max() > peak+1e-9):
+            raise ValueError(f"Pose {i+1} needs six motor targets from 0 to {peak:g} kgf at this speed.")
+        if not 0 <= duration <= min(10., 30*study.cfg["speed"]):
+            raise ValueError(f"Shorten the ramp for pose {i+1} or increase motion speed.")
+        if not preview and (xyz.shape != (20, 3) or not np.isfinite(xyz).all()
+                            or np.max(abs(xyz)) > 500):
+            raise ValueError(f"Capture the arm shape for pose {i+1} again.")
+        rows.append([*motor[list(MAPPING)], duration])
+        targets.append(xyz)
+    return np.asarray(rows), targets
+
+
+def with_hold(path, speed):
+    return np.vstack((path, [*path[-1, :6], 8*speed]))
+
+
+def preview(cfg, geom, server, progress, points, final):
+    from pathway_web import Search
+
+    study = Search(cfg, geom, server, 1, None, progress)
+    study.knot_cache = True
+    path, _ = decode(points, study, preview=True)
+    if final:
+        path = with_hold(path, cfg["speed"])
+    trace, = study.run("Previewing linear motor ramps", [path])
+    valid = rrt.reachable(study, path, trace) is not None
+    return dict(xyz=trace["xyz"][-1].round(3).tolist(), clear=valid,
+                turn=float(trace["turn"][-1]), elapsed=len(trace["turn"])/HZ)
+
+
+def projections(nodes):
+    """One centered PCA basis per space, fixed throughout the stage replay."""
+    views = {}
+    for key in ("xyz", "motor"):
+        x = np.array([n[key] for n in nodes]).reshape(len(nodes), -1)
+        u, s, _ = np.linalg.svd(x-x.mean(0), full_matrices=False)
+        views[key] = dict(points=(u[:, :2]*s[:2]).tolist(),
+                          variance=(100*s[:2]**2/max(s@s, 1e-12)).round(1).tolist())
+    return views
+
+
+@dataclass
+class Branch:
+    node: int
+    path: np.ndarray
+    error: float
+    sign: int
+    held: bool = False
+
+
+def proposals(study, parent, row):
+    # Keep the user's command first. Try a weaker and stronger pull, varying
+    # timing too. A full prefix is retained even when two shapes coincide.
+    peak = min(rrt.load_limit(study), limits(study.cfg))
+    vector = row[:6]
+    axis = vector/max(vector.max(), .1)
+    for delta in (0., -.22, .22):
+        # Alternate small steering corrections between the retained prefixes.
+        lateral = np.roll(axis, 1 if parent.node % 2 else -1)
+        perturbation = axis if delta <= 0 else .5*(axis+lateral)
+        load = np.clip(vector+delta*perturbation, 0, peak)
+        duration = row[6]
+        if delta > 0:
+            previous = parent.path[-1, :6] if len(parent.path) else REST
+            ramp = np.max(abs(previous-load))/rig.POINT_SLEW
+            duration = min(30*study.cfg["speed"], max(duration, ramp)+.25)
+        yield np.vstack((parent.path, [*load, duration]))
+
+
+def search(study, points, winding):
+    """Share all simulations across windings. Select the sign on the final hold."""
+    from pathway_web import motor_table
+
+    start = perf_counter()
+    rows, targets = decode(points, study)
+    study.knot_cache = True
+    study.waypoint_targets = targets
+    study.targets = [targets[-1]]
+    nodes = []
+    beam = [Branch(0, np.empty((0, 7)), 0., winding)]
+    for stage, (row, target) in enumerate(zip(rows, targets, strict=True), 1):
+        final = stage == len(rows)
+        paths, parents, seen = [], [], set()
+        for parent in beam:
+            for p in proposals(study, parent, row):
+                if final:
+                    p = with_hold(p, study.cfg["speed"])
+                key = np.rint(p[:, :6]/STEP).tobytes(), np.rint(p[:, 6]*RATE).tobytes()
+                if key not in seen:
+                    seen.add(key)
+                    paths.append(p)
+                    parents.append(parent)
+        traces = study.run(f"Waypoint {stage} of {len(rows)}", paths)
+        if not nodes:
+            nodes.append(dict(parent=None, stage=0, motor=REST.tolist(), status="Preload",
+                              xyz=(np.asarray(study.start)[:, :3]*1000).tolist(), error=0.))
+        pool = []
+        for p, t, parent in zip(paths, traces, parents, strict=True):
+            xyz = t["xyz"][-1]
+            error = float(pathway.rms(xyz, target))
+            clear = rrt.reachable(study, p, t) is not None
+            motor = command_table(p)[0][-1].tolist()
+            sign = winding or (1 if t["turn"][-1] >= 0 else -1)
+            held = final and pathway.held(pathway.measure(t, sign, target))
+            branch = Branch(len(nodes), p, parent.error + error*(3 if final else 1), sign, held)
+            nodes.append(dict(stage=stage, parent=parent.node, motor=motor, error=error,
+                              xyz=xyz.round(3).tolist(), status="Alternative" if clear else "Blocked"))
+            if clear:
+                pool.append(branch)
+        if not pool:
+            return dict(trials=[], speed=study.cfg["speed"], algorithm="waypoints",
+                        blocked=stage, graph=dict(nodes=nodes, views=projections(nodes)))
+        pool.sort(key=lambda b: (not b.held, final and nodes[b.node]["error"] > FINAL_MM, b.error))
+        beam = pool[:2]
+        for b in beam:
+            nodes[b.node]["status"] = "Retained"
+
+    trials = []
+    for b in beam:
+        if trials and not b.held:
+            break
+        study.sign = b.sign
+        trial = study.release(b.path)
+        motor_table(study.cfg, trial)
+        trial["waypoint_node"] = b.node
+        nodes[b.node]["status"] = "Verified" if trial["path_ok"] else "Attempt"
+        trials.append(trial)
+        if trial["path_ok"]:
+            break
+    trials.sort(key=lambda t: (not t["path_ok"], t["terminal_rms_mm"]))
+    return dict(trials=trials, speed=study.cfg["speed"], algorithm="waypoints",
+                free_winding=winding, waypoints=points, elapsed_s=perf_counter()-start,
+                graph=dict(nodes=nodes, views=projections(nodes)))

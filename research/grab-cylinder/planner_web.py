@@ -399,6 +399,18 @@ class Planner:
     def plan(self, data):
         if not self.args.live and "recall" in data:
             return self.recall(data["recall"])
+        guided = data.get("planner") == "pathway" and data.get("algorithm") == "waypoints"
+        if guided:
+            import waypoints
+            if self.args.live:
+                raise ValueError("Define waypoints in simulation.")
+            if data.get("preview_waypoint"):
+                speed = float(data["speed"])
+                if not .1 <= speed <= 1:
+                    raise ValueError("Choose 10–100% speed.")
+                return waypoints.preview(dict(self.cfg, speed=speed, simulation_fit="vfp"),
+                                         self.geom, data.get("server"), self.update_progress,
+                                         data.get("waypoints"), data.get("final") is True)
         self.verified.clear()
         self.simulation = None
         self.job = None
@@ -413,7 +425,11 @@ class Planner:
             or cfg["rounds"] < 1
         ):
             raise ValueError("Choose 10–100% speed and a positive round count.")
-        if data.get("planner") == "pathway" and data.get("algorithm") == "rrt_free":
+        if guided:
+            waypoints.limits(cfg)
+            cfg.update(waypoints=data.get("waypoints"), goals=[],
+                       free_winding=data.get("free_winding", 0))
+        elif data.get("planner") == "pathway" and data.get("algorithm") == "rrt_free":
             cfg.update(goals=[], free_winding=data.get("free_winding", 0))
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
@@ -546,9 +562,11 @@ class Planner:
             return self.preview.dispatch(route, data)
         if path == "/info":
             from pathway_web import ALGORITHMS
+            from waypoints import MAX_POINTS
 
             return dict(
                 algorithms={key: label for key, (label, _) in ALGORITHMS.items()},
+                waypoint_limits=dict(count=MAX_POINTS, peak=rig.POINT_TARGET, preload=rig.PRELOAD),
                 point=self.point,
                 point_protocol=rig.POINT_PID if self.point else None,
                 physical_optimize=self.point and PHYSICAL_OPTIMIZE,
