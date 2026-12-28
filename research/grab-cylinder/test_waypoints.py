@@ -24,17 +24,29 @@ class GuidedTest(unittest.TestCase):
         self.study.run = lambda *_: None
         self.study.progress = lambda _: None
         ref = dict(force_n=np.arange(6)*.1*NEWTONS_PER_KGF,
-                   pose=np.full((20, 7), .03), held=False)
+                   pose=np.full((20, 7), .03), held=False,
+                   report=dict(axial_mm=1., angle_deg=80.))
+        cfg = dict(length_mm=180)
         with patch.object(pathway_web, "Search", return_value=self.study), patch(
-                "twin_compute.compute", return_value=ref) as solve:
+                "twin_compute.compute", return_value=dict(choices=[[ref]])) as solve:
             with self.assertRaises(ValueError):
-                wp.endpoints({}, {}, None, None, 0)
-            result = wp.endpoints({}, {}, None, None, -1)
+                wp.endpoints(cfg, {}, None, None, [0, 0, 90])
+            result = wp.endpoints(cfg, {}, None, None, [-1, 12, 80])
+            self.assertEqual(solve.call_args.kwargs["requests"], [[-1, 12, 80]])
+            self.assertFalse(result["goal"]["matched"])
             self.assertEqual(solve.call_args.kwargs["sign"], -1)
             rows, targets = wp.decode([result["goal"]], self.study)
             np.testing.assert_allclose(rows[0, :6], np.arange(6)*.1)
             np.testing.assert_allclose(targets[0], 30.)
             self.assertFalse(result["goal"]["held"])
+
+    def test_guided_route_keeps_goal(self):
+        goal = [-1, 12, 75]
+        cfg = dict(length_mm=180, goals=[goal], waypoints=[point()])
+        with patch.object(pathway_web, "Search") as study, patch.object(wp, "search") as run:
+            pathway_web.plan(cfg, {}, None, None, "waypoints")
+            self.assertEqual(study.call_args.args[3:5], (-1, goal))
+            self.assertEqual(run.call_args.args[-1], -1)
 
     def test_order_and_bounds(self):
         rows, _ = wp.decode([point(False), point()], self.study)

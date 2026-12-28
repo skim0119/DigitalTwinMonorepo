@@ -52,35 +52,30 @@ def with_hold(path, speed):
     return np.vstack((path, [*path[-1, :6], 8*speed]))
 
 
-def endpoints(cfg, geom, server, progress, winding):
+def endpoints(cfg, geom, server, progress, requested):
     """Solve the supported posture independently of the route from preload."""
     import twin_compute
     from pathway_web import Search
     from policy import NEWTONS_PER_KGF
 
-    if type(winding) is not int or winding not in (-1, 1):
-        raise ValueError("Choose clockwise or counterclockwise.")
+    rig.check_goal(cfg, requested)
+    winding = int(requested[0])
     limits(cfg)
-    study = Search(cfg, geom, server, winding, None, progress)
+    study = Search(cfg, geom, server, winding, requested, progress)
     study.knot_cache = True
     study.run("Loading preload posture", [np.array([[*REST, 0.]])])
 
-    def report(message):
-        words = message.split()
-        if len(words) >= 3 and words[1] == "round" and words[2].isdigit():
-            step = int(words[2])
-            message = ("Checking final hold" if step == 3 else
-                       f"Finding final grasp · {step} of 3")
-        study.progress(message)
-
     study.progress("Finding final grasp")
-    ref = twin_compute.compute(server, "posture", cfg, geom, 1, report,
-                               sign=winding, rounds=3)
+    result = twin_compute.compute(server, "posture", cfg, geom, 1, study.progress,
+                                  sign=winding, rounds=3, requests=[requested], compact=True)
+    ref = result["choices"][0][0]
+    measured = [ref["report"][key] for key in ("axial_mm", "angle_deg")]
+    matched = all(x is not None and abs(x-y) <= 5 for x, y in zip(measured, requested[1:]))
     motor = np.empty(6)
     motor[list(MAPPING)] = np.asarray(ref["force_n"]) / NEWTONS_PER_KGF
     goal = dict(motor=motor.tolist(), final=True,
                 xyz=(np.asarray(ref["pose"])[:, :3]*1000).tolist(),
-                held=bool(ref["held"]))
+                held=bool(ref["held"]), matched=bool(matched), measured=measured)
     decode([goal], study)
     return dict(start=(np.asarray(study.start)[:, :3]*1000).tolist(), goal=goal)
 
@@ -175,6 +170,8 @@ def search(study, points, winding):
             motor = command_table(p)[0][-1].tolist()
             sign = winding or (1 if t["turn"][-1] >= 0 else -1)
             held = final and pathway.held(pathway.measure(t, sign, target))
+            if held and getattr(study, "goal", None):
+                held = "grasp" in t and np.all(np.abs(np.asarray(t["grasp"])-study.goal[1:]) <= 5)
             branch = Branch(len(nodes), p, parent.error + error*(3 if final else 1), sign, held)
             nodes.append(dict(stage=stage, parent=parent.node, motor=motor, error=error,
                               xyz=xyz.round(3).tolist(), status="Alternative" if clear else "Blocked"))
@@ -203,5 +200,5 @@ def search(study, points, winding):
             break
     trials.sort(key=lambda t: (not t["path_ok"], t["terminal_rms_mm"]))
     return dict(trials=trials, speed=study.cfg["speed"], algorithm="waypoints",
-                free_winding=winding, waypoints=points, elapsed_s=perf_counter()-start,
+                waypoints=points, elapsed_s=perf_counter()-start,
                 graph=dict(nodes=nodes, views=projections(nodes)))

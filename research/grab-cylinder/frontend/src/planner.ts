@@ -137,7 +137,7 @@ $("reset").onclick=()=>{$("view").selectedIndex=0;reset()}
 function updateGoal(){
   if(!goal)return
   const [d,z,angle]=currentGoal()
-  $("diagram").hidden=algorithm.value==="waypoints"&&!state.live
+  $("diagram").hidden=false
   goal.visible=!$("diagram").hidden
   const x=80+142*z/state.length
   $("point").setAttribute("cx",String(x))
@@ -298,11 +298,11 @@ freeWinding.onchange=()=>{
 }
 function updateGraspMode(){
   const guided=!state.live&&algorithm.value==="waypoints"
-  const free=!state.live&&(algorithm.value==="rrt_free"||guided)
+  const free=!state.live&&algorithm.value==="rrt_free"
   if(free&&!+freeWinding.value)freeWinding.value=String(sign===-1?-1:1)
-  waypoints.mode(guided,state.revision,+freeWinding.value)
-  if(goal)goal.visible=!guided
-  $("diagram").hidden=guided
+  waypoints.mode(guided,state.revision,currentGoal().join(","))
+  if(goal)goal.visible=true
+  $("diagram").hidden=false
   for(const control of [$("position"),$("angle")])control.disabled=free
   $("directions").hidden=free
   freeWinding.hidden=!free
@@ -503,6 +503,7 @@ function edit(){
   $("deploy").disabled=true
   dirty=true
   updateGoal()
+  if(!state.live&&algorithm.value==="waypoints")waypoints.editGoal(currentGoal().join(","))
   $("ringKey").textContent="New goal"
   $("optimize").disabled=true
   $("hardware").hidden=true
@@ -717,12 +718,12 @@ function describe(s,keepView=false){
   $("algorithmRow").hidden=s.live||!algorithm.length
   $("groupRow").hidden=!s.clips
   $("group").value="0"
-  updateGraspMode()
   $("report").textContent=s.live?"Physical mode · Check the rig before starting.":""
   goals=s.goals.map(g=>[...g])
   editing=0
   build(keepView)
   setGoal(previous || (s.live?goals[0]:[1,0,90]))
+  updateGraspMode()
   if(s.live)renderQueue()
   $("roi").replaceChildren()
   $("setup").inert=false
@@ -749,11 +750,13 @@ function showStage(message:string){
 }
 async function withProgress(path:string,args){
   if(path==="plan"&&(args.algorithm==="rrt_free"||args.algorithm==="waypoints")){
-    args.goals=[]
-    args.free_winding=+freeWinding.value
     if(args.algorithm==="waypoints"){
+      args.goals=[currentGoal()]
       args.speed=1
       if(!args.preview_waypoint&&!args.waypoint_goal)args.waypoints=waypoints.request()
+    }else{
+      args.goals=[]
+      args.free_winding=+freeWinding.value
     }
   }
   const started=performance.now()

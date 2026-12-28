@@ -3,7 +3,7 @@ import * as T from "three"
 import { tendonColors } from "./tendons"
 import "./waypoints.css"
 
-type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean}
+type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean,matched?:boolean,measured?:number[]}
 type Limits={peak:number,preload:number,count:number}
 type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string}
 type Projection={points:number[][],variance:number[]}
@@ -23,7 +23,7 @@ export function waypointEditor(limits:Limits, callbacks:{
   frame:()=>{xyz:number[][],motor:number[]}
 }){
   let poses:Pose[]=[],selected=-1,revision="",capture:number[][]=null
-  let start:number[][], winding=0, generation=0
+  let start:number[][], goalKey="", generation=0
   const guides=new T.Group()
   callbacks.scene.add(guides)
   function outline(points:number[][],color:number){
@@ -166,8 +166,12 @@ export function waypointEditor(limits:Limits, callbacks:{
     clearGuides()
     if(start)outline(start,0x2072b4)
     outline(goal.xyz,0x8952be)
-    $("wpQuality").textContent=goal.held?"Grasp passed the hold check.":
-      goal.held===false?"Provisional grasp · Hold check failed. Try the other winding.":"Saved grasp"
+    const [z,a]=goal.measured??[]
+    const contact=z!=null&&a!=null?" · "+z.toFixed(1)+" mm · "+a.toFixed(1)+"°":""
+    $("wpQuality").textContent=(goal.held===false?"Provisional · Hold check failed":
+      goal.matched===false?"Provisional · Outside goal tolerance":
+      goal.held?"Grasp passed the hold check":"Saved grasp")+contact
+    $("wpRetry").hidden=true
     callbacks.draw()
   }
   async function compute(token:number){
@@ -192,13 +196,24 @@ export function waypointEditor(limits:Limits, callbacks:{
   $("wpRetry").onclick=()=>compute(++generation)
   const plot=searchPlot()
   return {
-    mode(visible:boolean,id:string,direction:number){
+    editGoal(key:string){
+      if(goalKey===key)return
+      goalKey=key
+      generation++
+      poses=poses.filter(p=>!p.final)
+      clearGuides()
+      if(start){outline(start,0x2072b4);callbacks.display(start)}
+      $("wpQuality").textContent="Goal changed. Compute the new grasp."
+      $("wpRetry").hidden=false
+      render()
+    },
+    mode(visible:boolean,id:string,key:string){
       panel.hidden=!visible
       guides.visible=visible
       $("editor").classList.toggle("guided",visible)
-      if(id!==revision||winding!==direction){
+      if(id!==revision||goalKey!==key){
         generation++
-        winding=direction
+        goalKey=key
         poses=id!==revision?[]:poses.filter(p=>!p.final)
         revision=id
         start=null
@@ -225,7 +240,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     show(result,trial){
       if(result?.waypoints){
         generation++
-        poses=result.waypoints.map(({motor,xyz,final,held})=>({motor,xyz,final,held}))
+        poses=result.waypoints.map(({motor,xyz,final,held,matched,measured})=>({motor,xyz,final,held,matched,measured}))
         start=result.graph?.nodes[0].xyz
         references(poses.at(-1))
         fill(poses.at(-2)?.motor??Array(6).fill(limits.preload))

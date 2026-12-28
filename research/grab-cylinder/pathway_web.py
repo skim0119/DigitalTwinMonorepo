@@ -268,6 +268,8 @@ class Search(pathway.Study):
             issues = []
             if not p["wrapped"]:
                 issues.append("Requested wrap missed")
+            elif self.goal and getattr(self, "waypoint_targets", None) and not p["matched"]:
+                issues.append("Grasp outside requested position or angle")
             drift = np.linalg.norm(t["xyz"][release*SUB-HZ:release*SUB] -
                                    t["xyz"][release*SUB-1], axis=-1).max()
             p["hold_drift_mm"] = float(drift)
@@ -314,7 +316,8 @@ class Search(pathway.Study):
                     trial["path_ok"] = False
                     trial["path_note"] = "Insufficient initial clearance"
                 p["success"] = trial["path_ok"]
-                p["matched"] = None
+                if not self.goal:
+                    p["matched"] = None
                 trial["hold_xyz_mm"] = t["xyz"][release*SUB-HZ:release*SUB].mean(0).tolist()
                 trial["hold_motor_kgf"] = free_grasp.signature(self.cfg, trial)[0].tolist()
             rank = return_rank(trial)
@@ -339,7 +342,7 @@ ALGORITHMS = {
 
 def plan(cfg, geom, server, progress, algorithm="pathway"):
     start = perf_counter()
-    if algorithm in ("rrt_free", "waypoints"):
+    if algorithm == "rrt_free":
         cfg = dict(cfg, goals=[])
         winding = cfg.pop("free_winding", 0)
         if type(winding) is not int or winding not in (-1, 0, 1):
@@ -356,8 +359,13 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
             twin_compute.check_host(host)
     if algorithm == "waypoints":
         import waypoints
+        if len(cfg["goals"]) != 1:
+            raise ValueError("Choose one grasp goal.")
+        rig.check_goal(cfg, goal)
+        winding = int(goal[0])
+        cfg = dict(cfg)
         points = cfg.pop("waypoints", None)
-        study = Search(cfg, geom, server, winding or 1, None, progress)
+        study = Search(cfg, geom, server, winding, goal, progress)
         return waypoints.search(study, points, winding)
 
     def solve(i):

@@ -404,10 +404,14 @@ class Planner:
             import waypoints
             if self.args.live:
                 raise ValueError("Define waypoints in simulation.")
+            goals = data.get("goals")
+            if not isinstance(goals, list) or len(goals) != 1:
+                raise ValueError("Choose one grasp goal.")
+            rig.check_goal(self.cfg, goals[0])
             if data.get("waypoint_goal"):
                 return waypoints.endpoints(dict(self.cfg, speed=1., simulation_fit="vfp"),
                                            self.geom, data.get("server"), self.update_progress,
-                                           data.get("free_winding"))
+                                           goals[0])
             if data.get("preview_waypoint"):
                 speed = float(data["speed"])
                 if not .1 <= speed <= 1:
@@ -431,8 +435,7 @@ class Planner:
             raise ValueError("Choose 10–100% speed and a positive round count.")
         if guided:
             waypoints.limits(cfg)
-            cfg.update(waypoints=data.get("waypoints"), goals=[],
-                       free_winding=data.get("free_winding", 0))
+            cfg.update(waypoints=data.get("waypoints"))
         elif data.get("planner") == "pathway" and data.get("algorithm") == "rrt_free":
             cfg.update(goals=[], free_winding=data.get("free_winding", 0))
         for row in cfg["goals"]:

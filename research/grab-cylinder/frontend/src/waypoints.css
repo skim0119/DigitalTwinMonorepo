@@ -1,4 +1,3 @@
-#editor.guided > :nth-child(-n+6){display:none}
 #algorithmRow{flex-wrap:wrap;gap:4px}
 #algorithmRow select{min-width:0;max-width:100%;flex:1 0 230px}
 #waypointEditor .row{flex-wrap:wrap;gap:5px}
