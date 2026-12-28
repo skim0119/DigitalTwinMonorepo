@@ -405,8 +405,13 @@ class Planner:
     def plan(self, data):
         if not self.args.live and "recall" in data:
             return self.recall(data["recall"])
-        guided = (data.get("planner") == "pathway"
-                  and data.get("algorithm") == "guided_cem")
+        guided = False
+        if data.get("planner") == "pathway":
+            from pathway_web import ALGORITHMS
+            algorithm = data.get("algorithm", "pathway")
+            if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
+                raise ValueError("Choose an available planning algorithm.")
+            guided = algorithm == "guided_cem"
         if guided:
             import waypoints
             if self.args.live:
@@ -441,8 +446,6 @@ class Planner:
         if guided:
             waypoints.limits(cfg)
             cfg.update(waypoints=data.get("waypoints"))
-        elif data.get("planner") == "pathway" and data.get("algorithm") == "rrt_free":
-            cfg.update(goals=[], free_winding=data.get("free_winding", 0))
         for row in cfg["goals"]:
             rig.check_goal(cfg, row)
         if (
@@ -477,8 +480,6 @@ class Planner:
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
                             algorithm=result.get("algorithm", "pathway"),
                             goal=next(iter(cfg["goals"]), None))
-                if "free_winding" in result:
-                    meta["free_winding"] = result["free_winding"]
                 saved = result, self.path_settings, getattr(self, "prepared", {})
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
                 return dict(result, recent=self.recent_runs())

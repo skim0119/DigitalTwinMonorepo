@@ -104,11 +104,10 @@ inspect overlapping candidates. For CEM each path links the matched shapes
 from a single rollout. The selected replay reports the passage times and
 shape errors at full resolution. The graph ends before release.
 
-## Automatic grasp position and pitch
+## Offline study of automatic grasp position and pitch
 
-Choose **RRT + CEM · automatic position and pitch** in simulation. Under
-**Winding**, choose **Either direction** (default), **Clockwise only** or
-**Counterclockwise only**, viewed from the cylinder tip. A fixed direction
+The offline sweep can search both windings or restrict the search to one
+direction viewed from the cylinder tip. A fixed direction
 never falls back to the opposite winding. The planner searches from the same
 preload using up to four different loaded references per direction. Seeded
 holds guide the search. Only forward simulations with a stable wrap, clear
@@ -187,7 +186,7 @@ replay recorded commands. Use `--controls` on both generations for a separate
 diagnostic set with off-center R20 goals and closer R40 and R60 placements.
 These cases were chosen during development. Keep their results separate.
 
-**RRT + CEM · wider approaches** first checks one or two complete counterbend
+The offline coverage study first checks one or two complete counterbend
 motions for nearby, nearly horizontal R20 and R40 barrels when the requested
 winding follows the hanging arm. Only a fully verified result can finish
 the search early. Otherwise it runs RRT + CEM and keeps a verified success.
@@ -442,8 +441,8 @@ on reload too. Experiment checks and runs never substitute simulated data.
 
 Choose **Planning algorithm** above **Plan this goal**. The default,
 **Best-first + CEM**, ranks approach primitives and refines complete
-trajectories. **Kinodynamic RRT** grows a forward tree from the same preload.
-Both use a simulated terminal posture as guidance and check the full motion
+trajectories. The two **Kinodynamic RRT** variants grow a forward tree
+from the same preload. These planners use a simulated terminal posture as guidance and check the full motion
 and release. Recent runs show the algorithm and restore it on selection.
 Restart the Python server and reload after rebuilding the frontend.
 
@@ -456,7 +455,7 @@ command histories, even when they reach similar shapes. Up to eight
 finalists get an eight-second hold before release. A failed search
 within this budget does not establish that the goal is unreachable.
 
-**RRT + action cost** penalizes changes in commanded tendon tension during
+**Kinodynamic RRT + action cost** penalizes changes in commanded tendon tension during
 the approach. It sums absolute changes across all six quantized channels
 from preload and charges twice for travel beyond the net change. Constant
 holds add no cost. The preset uses `Budget(action_weight=1)`, equivalent to
@@ -465,7 +464,7 @@ per kgf when ranking holds. Zero retains the original RRT. Goal matches,
 held wraps, admissibility and winding take priority in hold ranking.
 The full motion checks stay unchanged.
 
-**RRT + CEM** starts with the same tree as Kinodynamic RRT. It screens the
+**Kinodynamic RRT + CEM** grows the tree without the action penalty. It screens the
 eight best approaches with a two-second hold, then draws up to two more
 populations of 16 closing ramps from the four best candidates. Each ramp
 keeps its own approach history. A matching short hold ends refinement early.

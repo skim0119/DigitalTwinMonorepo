@@ -58,8 +58,12 @@ class PlannerTest(unittest.TestCase):
     def test_planner_selection_and_recall(self):
         p = self.planner
         algorithms = p.dispatch("/info", {})["algorithms"]
-        self.assertIn("rrt", algorithms)
-        self.assertEqual(algorithms["rrt_cem"], "RRT + CEM")
+        self.assertEqual(algorithms, {
+            "pathway": "Best-first + CEM",
+            "rrt_regularized": "Kinodynamic RRT + action cost",
+            "rrt_cem": "Kinodynamic RRT + CEM",
+            "guided_cem": "Guided trajectory CEM",
+        })
         scene = p.dispatch("/custom", dict(values=dict(center=[10,66,-105],
             yaw=0,elevation=0,roll=0,radius=16,length=180,pair=30,tip=8)))
         request = dict(revision=scene["revision"], planner="pathway", rounds=1,
@@ -67,16 +71,17 @@ class PlannerTest(unittest.TestCase):
         with patch("pathway_web.Search.search", return_value=dict(speed=1)) as search:
             default = p.dispatch("/plan", request)
             search.assert_called_once_with("pathway")
-            result = p.dispatch("/plan", dict(request, algorithm="rrt"))
-            search.assert_called_with("rrt")
-            self.assertEqual([r["algorithm"] for r in result["recent"]], ["rrt", "pathway"])
+            result = p.dispatch("/plan", dict(request, algorithm="rrt_regularized"))
+            search.assert_called_with("rrt_regularized")
+            self.assertEqual([r["algorithm"] for r in result["recent"]], ["rrt_regularized", "pathway"])
             for saved in (default, result):
                 recalled = p.dispatch("/plan", dict(request, recall=saved["plan_id"]))
                 self.assertEqual(recalled["algorithm"], saved["algorithm"])
             self.assertEqual(search.call_count, 2)
         with patch("twin_compute.compute", side_effect=AssertionError):
-            with self.assertRaisesRegex(ValueError, "planning algorithm"):
-                p.dispatch("/plan", dict(request, algorithm="unknown"))
+            for algorithm in ("unknown", "rrt", "rrt_coverage", "rrt_free"):
+                with self.assertRaisesRegex(ValueError, "planning algorithm"):
+                    p.dispatch("/plan", dict(request, algorithm=algorithm))
 
     def test_pathway_pipeline(self):
         from pathway_web import Search

@@ -127,7 +127,7 @@ class Search(pathway.Study):
     def search(self, algorithm="pathway"):
         if algorithm == "guided_cem":
             raise ValueError("Select waypoint poses in the guided planner.")
-        if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
+        if not isinstance(algorithm, str) or algorithm not in OFFLINE_ALGORITHMS:
             raise ValueError("Choose an available planning algorithm.")
         free = algorithm == "rrt_free"
         if free and self.goal:
@@ -146,7 +146,7 @@ class Search(pathway.Study):
         self.target = self.targets[0]
         ref = refs[0]
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
-        _, solve = ALGORITHMS[algorithm]
+        _, solve = OFFLINE_ALGORITHMS[algorithm]
         self.knot_cache = algorithm != "pathway" and not getattr(self, "block_only", False)
         return solve(self)
 
@@ -294,12 +294,17 @@ class Search(pathway.Study):
 # a trial via Search.release so all strategies keep the full forward checks.
 ALGORITHMS = {
     "pathway": ("Best-first + CEM", Search.shooting),
+    "rrt_regularized": ("Kinodynamic RRT + action cost", rrt.regularized),
+    "rrt_cem": ("Kinodynamic RRT + CEM", rrt.hybrid),
+    "guided_cem": ("Guided trajectory CEM", None),
+}
+
+# Keep historical study configurations reproducible outside the interactive planner.
+OFFLINE_ALGORITHMS = {
+    **ALGORITHMS,
     "rrt": ("Kinodynamic RRT", rrt.search),
-    "rrt_regularized": ("RRT + action cost", rrt.regularized),
-    "rrt_cem": ("RRT + CEM", rrt.hybrid),
     "rrt_coverage": ("RRT + CEM · wider approaches", rrt.coverage),
     "rrt_free": ("RRT + CEM · automatic position and pitch", free_grasp.search),
-    "guided_cem": ("Guided trajectory CEM", None),
 }
 
 
