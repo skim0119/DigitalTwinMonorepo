@@ -7,7 +7,7 @@ export async function api(path: string, fields: Record<string, unknown> = {}) {
   const simulate =
     app.hasLab &&
     !app.experimentOpen &&
-    ["plan", "refresh", "custom", "refine", "mpc", "progress"].includes(path)
+    ["plan", "edit-path", "refresh", "custom", "refine", "mpc", "progress"].includes(path)
   const response = await fetch((simulate ? "/simulation/" : "/") + path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

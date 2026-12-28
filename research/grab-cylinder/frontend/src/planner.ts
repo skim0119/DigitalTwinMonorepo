@@ -1,9 +1,19 @@
 import { api, consoleMode } from "./api"
 import { $ } from "./dom"
-import { measuredScene, openForces, openRun, pointPanel, showTrial } from "./experiment/experiment"
+import {
+  liveRefresh,
+  measuredScene,
+  openForces,
+  openRun,
+  pointPanel,
+  receivePlan,
+  rigPage,
+  showTrial,
+  WorkspaceWindow,
+} from "./experiment/experiment"
 import { sideName } from "./ui"
 import { app, params } from "./session"
-import { setupMachines } from "./simulation/machines"
+import { setupMachines, testInitialMachines } from "./simulation/machines"
 import { algorithm, algorithms, tab } from "./simulation/planning"
 import { defaults, initialRefresh, saved, switchSource } from "./simulation/scene"
 import { task } from "./tasks"
@@ -44,6 +54,18 @@ if (params.has("profile")) {
     $("returnLive").hidden = true
     $("comparison").querySelector("details").open = true
   })
+} else if (rigPage) {
+  setupMachines()
+  tab("experiment")
+  pointPanel(true)
+  const rigWindow: WorkspaceWindow = window
+  rigWindow.receivePlan = receivePlan
+  const selection = document.referrer.startsWith(location.origin + "/")
+    ? (window.opener as WorkspaceWindow)?.takePlan?.(window)
+    : null
+  if (selection) receivePlan(selection)
+  else liveRefresh()
+  void testInitialMachines()
 } else {
   $("custom").disabled = $("refresh").disabled = true
   setupMachines()

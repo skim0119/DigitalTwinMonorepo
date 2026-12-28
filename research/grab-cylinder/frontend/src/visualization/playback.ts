@@ -57,8 +57,12 @@ export function seek(t: number) {
     b.setAttribute("aria-current", i === phase ? "step" : "false")
     $("segments").children[i].classList.toggle("current", i === phase)
   })
-  const frames = comparisonRun(timeline.replay)?.frames || app.trial.frames
-  const i = Math.min(frames.length - 1, Math.floor(t * 20))
+  const frames =
+    app.trial.trackingFrames || comparisonRun(timeline.replay)?.frames || app.trial.frames || []
+  const i = Math.max(
+    0,
+    Math.min((frames.length || app.trial.measured?.length || 1) - 1, Math.floor(t * 20)),
+  )
   app.trial.showTip?.(i)
   timeline.sync?.(t)
   setPose(frames[i])

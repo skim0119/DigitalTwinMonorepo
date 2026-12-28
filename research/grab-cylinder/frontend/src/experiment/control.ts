@@ -66,6 +66,7 @@ export function bindRunControls(
   liveRefresh: () => unknown,
   listRuns: (rows: Recording[]) => void,
   openRun: (id: string) => Promise<void>,
+  trackingSelection: () => string | null | undefined,
 ) {
   let videoIds = consoleMode.cameras
   const tipSource = $("tipSource") as HTMLSelectElement
@@ -126,12 +127,22 @@ export function bindRunControls(
         throw err
       } finally {
         updateVideo()
-        $("startRig").disabled = !app.result?.session
+        $("startRig").disabled = !app.result?.session || trackingSelection() === undefined
       }
     })
 
   async function operate() {
-    if (!app.result?.session || app.busy || !$("forcePanel").hidden || params.has("profile")) return
+    // A null selection means forward playback. Undefined means tracking is still pending.
+    const tracking = trackingSelection()
+    if (
+      !app.result?.session ||
+      app.busy ||
+      !$("forcePanel").hidden ||
+      params.has("profile") ||
+      tracking === undefined
+    )
+      return
+
     await task("", async () => {
       pause()
       app.stopPending = false
@@ -152,7 +163,7 @@ export function bindRunControls(
       }, 350)
       let report
       try {
-        const options = { cameras: videoIds, record: recordingOptions() }
+        const options = { cameras: videoIds, tracking, record: recordingOptions() }
         const check = await api("check", { ...options, tip_source: tipSource.value })
         if (app.stopPending || check.status !== "checked") {
           listRuns(check.recordings)
@@ -164,7 +175,13 @@ export function bindRunControls(
         $("release").hidden = false
         $("phase").textContent = "Preflight"
         seek(0)
-        $("name").textContent = "Twin · Predicted motion"
+        $("name").textContent = !app.trial.frames?.length
+          ? "Running force profile"
+          : app.trial.trajectory_session
+            ? "Earlier trajectory"
+            : app.trial.profile_edited
+              ? "Twin · Preview outdated"
+              : "Twin · Predicted motion"
         report = await api("run", { confirm: true, ...options, tip_source: tipSource.value })
       } finally {
         clearInterval(timer)
@@ -172,7 +189,7 @@ export function bindRunControls(
         $("release").hidden = false
         $("timeline").inert = false
         if (moving) {
-          for (const row of app.previewSession?.data?.trials || []) delete row.verified
+          $("controlMode").hidden = true
           $("editForces").disabled = true
           app.result = null
         } else $("startRig").disabled = false

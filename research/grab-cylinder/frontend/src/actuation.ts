@@ -1,10 +1,9 @@
 import { $ } from "./dom"
 import { orientTendons, tendonGuide, tendonColors as colors } from "./tendons"
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
-import { adjustmentRange } from "./adjustment"
 import type { Profile } from "./types"
 
-// Each row is one motor. Only knot values are sent to the planner.
+// Graph rows are motors. The profile table is indexed by knot, then motor.
 export function profileEditor(
   orbit: OrbitControls,
   {
@@ -14,20 +13,65 @@ export function profileEditor(
   }: {
     pause: () => void
     seek: (time: number) => void
-    apply: (values: number[][]) => void
+    apply: (values: number[][], simulate: boolean, gains: number[]) => void
   },
 ) {
   const panel = $("forcePanel"),
     graph = $("forceGraph")
-  let p: Profile, values: number[][], history: number[][][]
-  let drag: { i: number; k: number; old: number[][]; start: number } | null = null
+  type Draft = { base: number[][]; gains: number[] }
+  let p: Profile, values: number[][], draft: Draft, history: Draft[]
+  let drag: { i: number; k: number; old: Draft; value: number; start: number } | null = null
   let clock = 0,
     width: number,
     height: number
   let cursor: SVGLineElement, labels: SVGTextElement[], lines: SVGPolylineElement[]
   let dots: { dot: SVGCircleElement; i: number; k: number }[]
+  let preload: Set<number>
   const left = 67,
     top = 26
+  $("forceGains").style.setProperty("--graph-top", top + "px")
+  const inputs = colors.map((_, i) => {
+    const input = document.createElement("input")
+    input.type = "number"
+    input.min = "0"
+    input.step = "0.01"
+    input.inputMode = "decimal"
+    input.setAttribute("aria-label", "Tendon " + (i + 1) + " gain")
+    input.setAttribute("aria-describedby", "forceStatus")
+    input.title = "Multiply active targets for tendon " + (i + 1)
+    let editing = false
+    input.oninput = () => {
+      pause()
+      if (!editing) history.push(structuredClone(draft))
+      editing = true
+      draft.gains[i] = input.valueAsNumber
+      update()
+    }
+    input.onblur = () => {
+      editing = false
+      if (input.validity.valid && Number.isFinite(draft.gains[i]))
+        input.value = draft.gains[i].toFixed(2)
+    }
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") input.blur()
+    }
+    $("forceGains").append(input)
+    return input
+  })
+  function restore(saved?: Draft) {
+    draft = saved ?? { base: structuredClone(p.values), gains: inputs.map(() => 1) }
+    inputs.forEach((input, i) => {
+      const gain = draft.gains[i]
+      input.value = Number.isFinite(gain) ? String(gain) : ""
+      if (input.value && input.validity.valid) input.value = gain.toFixed(2)
+    })
+  }
+  function scaled(v: number, k: number, i: number) {
+    if (p.locked.includes(k)) return v
+    // Some plans reach preload a few ticks before the protected final dwell.
+    if (preload.has(k) && v === p.values[0][i]) return v
+    return v * draft.gains[i]
+  }
   const X = (t: number) => left + ((width - left - 13) * t) / p.ticks.at(-1)
   const Y = (i: number, v: number) =>
     top + (i + 1) * height - 10 - ((height - 20) * (v - p.floor)) / (p.peak - p.floor)
@@ -133,7 +177,7 @@ export function profileEditor(
           e.stopPropagation()
           pause()
           graph.setPointerCapture(e.pointerId)
-          drag = { i, k, old: structuredClone(values), start: e.clientY }
+          drag = { i, k, old: structuredClone(draft), value: values[k][i], start: e.clientY }
           seek(t / 60)
         }
         dot.onkeydown = (e) => {
@@ -141,7 +185,7 @@ export function profileEditor(
           e.preventDefault()
           pause()
           seek(t / 60)
-          history.push(structuredClone(values))
+          history.push(structuredClone(draft))
           change(i, k, values[k][i] + (e.key === "ArrowUp" ? 0.01 : -0.01))
         }
       })
@@ -173,48 +217,60 @@ export function profileEditor(
     })
   }
   function update() {
-    const dirty = values.some((row, k) => row.some((v, i) => v !== p.values[k][i]))
     let warning = ""
-    values.forEach((row, k) => {
-      if (
-        k &&
-        row.some(
-          (v, i) =>
-            (Math.abs(v - values[k - 1][i]) * 60) / (p.ticks[k] - p.ticks[k - 1]) > p.slew + 1e-6,
-        )
-      )
-        warning = "Ramp exceeds " + p.slew + " kgf/s."
+    inputs.forEach((input, i) => {
+      const gain = draft.gains[i],
+        column = draft.base.map((r, k) => scaled(r[i], k, i))
+      const issue =
+        !Number.isFinite(gain) || gain < 0 || input.validity.stepMismatch
+          ? "Enter a nonnegative gain in steps of 0.01."
+          : column.some((v) => v > p.peak || v < p.floor)
+            ? "Gain exceeds " + p.peak + " kgf."
+            : ""
+      input.setAttribute("aria-invalid", String(!!issue))
+      input.classList.toggle("changed", gain !== 1)
+      if (issue) warning ||= "Tendon " + (i + 1) + " · " + issue
+      // Keep invalid drafts out of the graph and the command payload.
+      column.forEach((v, k) => (values[k][i] = issue ? p.values[k][i] : v))
     })
+    const dirty = !!warning || values.some((row, k) => row.some((v, i) => v !== p.values[k][i]))
     lines.forEach((line, i) => line.setAttribute("points", points(values, i)))
     dots.forEach(({ dot, i, k }) => {
       const v = values[k][i]
       dot.setAttribute("cy", String(Y(i, v)))
       dot.setAttribute("aria-valuenow", v.toFixed(3))
       if (!p.locked.includes(k)) {
-        const [low, high] = adjustmentRange(p, values, i, k)
-        dot.setAttribute("aria-valuemin", String(low))
-        dot.setAttribute("aria-valuemax", String(high))
         dot.setAttribute("fill", v === p.values[k][i] ? "white" : colors[i])
       }
     })
     $("undoForce").disabled = !history.length
-    $("resetForce").disabled = !dirty
+    $("resetForce").disabled = !dirty && draft.gains.every((g) => g === 1)
     $("applyForce").disabled = !dirty || !!warning
+    const simulate = $("simulateForce") as HTMLButtonElement
+    simulate.disabled = dirty || !!warning
+    simulate.title = dirty ? "Apply your changes first" : "Simulate the applied profile"
     $("closeForces").disabled = dirty
     $("forceStatus").classList.toggle("miss", !!warning)
     $("forceStatus").textContent =
       warning ||
       (dirty
         ? "Draft · Twin shows the last simulation."
-        : "Drag a point on a curve vertically to adjust tension.")
+        : "Gain scales each tendon’s active targets. Preload stays fixed.")
     sync(clock)
   }
   function change(i: number, k: number, v: number) {
-    const [low, high] = adjustmentRange(p, values, i, k)
+    const gain = draft.gains[i]
+    if (inputs[i].getAttribute("aria-invalid") === "true") return
+    if (!gain) {
+      $("forceStatus").textContent = "Increase tendon " + (i + 1) + " gain above zero to edit points."
+      return
+    }
+    const { floor: low, peak: high } = p
     const requested = Math.round(v * 100) / 100
     const val = Math.max(low, Math.min(high, requested))
-    values[k][i] = val
-    if (k === p.release || k === p.release - 1) values[k === p.release ? k - 1 : k + 1][i] = val
+    draft.base[k][i] = val / gain
+    if (k === p.release || k === p.release - 1)
+      draft.base[k === p.release ? k - 1 : k + 1][i] = val / gain
     update()
     if (val !== requested)
       $("forceStatus").textContent =
@@ -234,8 +290,8 @@ export function profileEditor(
   }
   graph.onpointermove = (e) => {
     if (!drag) return
-    const { i, k, old, start } = drag
-    change(i, k, old[k][i] + ((start - e.clientY) * (p.peak - p.floor)) / (height - 20))
+    const { i, k, value, start } = drag
+    change(i, k, value + ((start - e.clientY) * (p.peak - p.floor)) / (height - 20))
   }
   graph.onlostpointercapture = () => {
     if (drag) {
@@ -245,15 +301,16 @@ export function profileEditor(
     }
   }
   $("undoForce").onclick = () => {
-    values = history.pop()
+    restore(history.pop())
     update()
   }
   $("resetForce").onclick = () => {
-    history.push(values)
-    values = structuredClone(p.values)
+    history.push(draft)
+    restore()
     update()
   }
-  $("applyForce").onclick = () => apply(values)
+  $("applyForce").onclick = () => apply(values, false, draft.gains)
+  $("simulateForce").onclick = () => apply(values, true, draft.gains)
   new ResizeObserver(() => {
     if (!panel.hidden && width !== graph.clientWidth) draw()
   }).observe(graph)
@@ -264,13 +321,16 @@ export function profileEditor(
       history = []
       values = structuredClone(p.values)
       drag = null
+      const atRest = (k: number) => p.values[k].every((v, i) => v === p.values[0][i])
+      preload = new Set()
+      for (let k = 0; k < p.release - 1 && atRest(k); k++) preload.add(k)
+      for (let k = p.ticks.length - 1; k > p.release && atRest(k); k--) preload.add(k)
+      restore()
       $("forceLimit").textContent =
         p.floor +
         "–" +
         p.peak +
-        " kgf per tendon · " +
-        p.slew +
-        " kgf/s maximum" +
+        " kgf per tendon · Manual edits keep timing" +
         (p.measured?.length ? " · Gray shows previous forces aligned by phase" : "")
       panel.hidden = false
       draw()

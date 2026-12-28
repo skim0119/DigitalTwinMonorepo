@@ -54,6 +54,44 @@ function rod(r1: number, r2: number, h: number, color: T.ColorRepresentation, pa
   return mesh(new T.CylinderGeometry(r2, r1, h, 48), color, parent)
 }
 const up = V(0, 1, 0)
+const ghost = new T.Group()
+const ghostToggle = $("ghostControl").querySelector("input")
+ghostToggle.onchange = () => {
+  ghost.visible = ghostToggle.checked
+  draw()
+}
+export function targetPosture(points?: number[][]) {
+  $("ghostControl").hidden = !points
+  $("ghostError").textContent = ""
+  ghost.traverse((o) => {
+    if (o instanceof T.Mesh) {
+      o.geometry.dispose()
+      o.material.dispose()
+    }
+  })
+  ghost.clear()
+  if (points) {
+    let base = V()
+    points.forEach((xyz, i) => {
+      const tip = V(...xyz),
+        delta = tip.clone().sub(base)
+      const link = rod(
+        app.scene.radii[Math.max(0, i - 1)],
+        app.scene.radii[i],
+        delta.length(),
+        0x8655cc,
+        ghost,
+      )
+      link.position.lerpVectors(base, tip, 0.5)
+      link.quaternion.setFromUnitVectors(up, delta.normalize())
+      Object.assign(link.material, { transparent: true, opacity: 0.36, depthWrite: false })
+      base = tip
+    })
+    ghost.visible = ghostToggle.checked
+    model.add(ghost)
+  }
+  draw()
+}
 export function build(keepView = false) {
   model.traverse((o) => {
     if (o instanceof T.Mesh || o instanceof T.Line) {
@@ -62,6 +100,8 @@ export function build(keepView = false) {
     }
   })
   model.clear()
+  ghost.clear()
+  $("ghostControl").hidden = true
   center = V(...app.scene.geom.center_mm)
   axis = V(...app.scene.geom.axis)
   cylinder = new T.Group()
@@ -74,10 +114,7 @@ export function build(keepView = false) {
   function band(start: number, end: number) {
     rod(r + 0.18, r + 0.18, end - start + 0.25, 0x9b402a, cylinder).position.y = (end + start) / 2
   }
-  if (app.scene.side != null) {
-    band(-h, app.scene.side + 20)
-    band(h - 10, h)
-  }
+  if (app.scene.side != null) band(h - 10, h)
   $("avoid").hidden = app.scene.side == null
   for (const point of app.scene.markers || []) {
     mesh(new T.SphereGeometry(6, 24, 16), 0x667482).position.fromArray(point)
@@ -99,23 +136,33 @@ export function build(keepView = false) {
   })
   goal = new T.Group()
   cylinder.add(goal)
-  setPose(
-    app.scene.lengths.map((_, i) => [0, 0, -app.scene.lengths.slice(0, i + 1).reduce((a, b) => a + b)]),
-  )
-  if (!keepView || [1, 2].includes($("view").selectedIndex)) reset()
+  setPose()
+  if (!keepView || (!app.previewSession && [1, 2].includes($("view").selectedIndex))) reset()
   else resize()
 }
 export function setPose(frame?: number[][]) {
+  const reference = !frame
+  if (reference) {
+    let z = 0
+    frame = app.scene.rest ?? app.scene.lengths.map((length) => [0, 0, (z -= length)])
+  }
   let prev = V()
+  let squared = 0
   frame.forEach((xyz, i) => {
     const point = V(...xyz),
       d = point.clone().sub(prev),
       link = links[i]
+    if (!reference && ghost.children.length)
+      squared += point.distanceToSquared(V(...app.trial.terminal_mm[i]))
     link.position.lerpVectors(prev, point, 0.5)
     link.scale.y = d.length()
     link.quaternion.setFromUnitVectors(up, d.normalize())
     prev = point
   })
+  if (ghost.children.length)
+    $("ghostError").textContent = reference
+      ? ""
+      : Math.sqrt(squared / frame.length).toFixed(1) + " mm RMS"
   draw()
 }
 function reset() {
@@ -172,12 +219,8 @@ export function updateGoal() {
   const dx = cos * scale,
     dy = d * sin * scale
   $("tangent").setAttribute("d", `M${x - dx} ${42 + dy}L${x + dx} ${42 - dy}`)
-  const side = 80 + (142 * (app.scene.side + 20)) / app.scene.length
   const tipEdge = 151 - 1420 / app.scene.length
-  $("ends").setAttribute(
-    "d",
-    app.scene.side == null ? "" : `M9 26H${side}V58H9ZM${tipEdge} 26H151V58H${tipEdge}Z`,
-  )
+  $("ends").setAttribute("d", app.scene.side == null ? "" : `M${tipEdge} 26H151V58H${tipEdge}Z`)
   $("pos").textContent = signed(z) + " mm"
   $("deg").textContent = angle + "°"
   buttons("directions").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.sign === d)))

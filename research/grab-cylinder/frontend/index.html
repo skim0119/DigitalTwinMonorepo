@@ -30,6 +30,7 @@
       </form>
     </template>
   </section>
+  <button id="rigSetup" hidden>Live rig</button>
   <button id="custom" role="switch" aria-checked="false" aria-controls="cylinderPanel"><span aria-hidden="true"></span>Offline</button>
   <button id="refresh" aria-label="Refresh" title="Refresh mocap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg></button>
 </header>
@@ -40,7 +41,6 @@
   <div id="stage">
     <div class="bar">
       <div><b id="name">Cylinder</b><p id="dimensions"></p></div>
-      <select id="material" aria-label="Material model" title="Material model" hidden></select>
       <select id="view" aria-label="View direction"><option>3D view</option><option>From tip</option><option>Side view</option><option>Top view</option></select>
       <button id="reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24"><path d="M3 9V4h5M16 4h5v5M3 15v5h5M16 20h5v-5"/></svg></button>
     </div>
@@ -58,11 +58,14 @@
       <b id="targetLabel"></b>
     </div>
     <div class="legend"><span>Arm</span><span>Cylinder</span><span id="ringKey">Goal</span><span id="avoid">Keep clear</span></div>
-    <small id="fitWarning" hidden>L2 profile · Large bend outside calibration</small>
+    <label id="ghostControl" hidden><input type="checkbox" checked>Target posture
+      <span id="ghostError" title="RMS distance across the 20 link endpoints at this frame"></span>
+    </label>
     <div id="waiting" role="status">Reading mocap…</div>
     <div id="searchProgress" hidden>
       <div class="row"><strong id="searchStage" role="status"></strong><span id="elapsed"></span></div>
       <progress id="searchMeter" aria-labelledby="searchStage"></progress>
+      <div id="gpuReadings" hidden aria-label="GPU utilization"></div>
     </div>
   </div>
   <div id="timeline" hidden>
@@ -74,21 +77,22 @@
     </div>
     <output id="clock"></output>
   </div>
-  <label id="recentRuns" hidden>Recent runs
+  <label id="recentRuns" hidden>Recent plans
     <select id="recentRun"></select>
   </label>
   <nav id="tabs" aria-label="Planner workspace">
     <button id="cylinderTab" hidden aria-pressed="false">Cylinder</button>
     <button id="adjust" aria-pressed="true">Adjust goal</button>
     <button id="compare" aria-pressed="false" disabled>Compare plans</button>
-    <button id="experiment" aria-pressed="false" hidden>Experiment</button>
   </nav>
   <div class="results">
     <div class="row" id="planTools">
       <h2 id="plans">Alternatives</h2>
       <button id="optimize" disabled>Optimize</button>
-      <button class="primary" id="deploy" hidden disabled>Deploy</button>
+      <button id="adjustPlan" disabled>Adjust actuation</button>
+      <button class="primary" id="deploy" aria-describedby="deployReason" disabled>Deploy</button>
     </div>
+    <p id="deployReason" hidden></p>
     <div id="list"></div>
     <section id="feedback" aria-label="Simulated tracking" hidden>
       <details><summary>MPC simulation only</summary>
@@ -120,6 +124,7 @@
 </section>
 <aside>
   <section id="pointPanel" aria-label="Physical experiment" hidden>
+    <div id="selectedPlan" hidden><h2></h2><p></p></div>
     <h2>Physical experiment</h2>
     <div id="tipSetup">
       <div class="row">
@@ -142,15 +147,31 @@
       <small>Run details and safety logs are always saved.</small>
     </div>
     <p id="devices"></p>
+    <button id="resumeEdit" hidden>Resume last edit</button>
     <div id="routes" class="row">
+      <button id="manualProfile" hidden>New force profile</button>
       <label for="pointSpeed">Ramp speed</label>
       <select id="pointSpeed" aria-label="Ramp speed">
         <option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option>
       </select>
     </div>
     <p id="routeNote" role="status"></p>
+    <div id="controlMode" hidden>
+      <div class="row"><label for="controlLaw">Motion control</label>
+        <select id="controlLaw"><option value="forward">Feedforward</option><option value="tip">Tip tracking</option></select>
+      </div>
+      <div id="trackingOptions" hidden>
+        <div class="trackingFields">
+          <label>Gain<input id="tipGain" type="number" min="0.01" max="1" step="0.01" value="0.45" required></label>
+          <label>Max ± kgf<input id="tipLimit" type="number" min="0.01" max="0.30" step="0.01" value="0.15" required></label>
+          <label>Wrap ×<input id="tipWrap" type="number" min="0.01" max="1" step="0.01" value="0.30" required></label>
+        </div>
+        <button id="prepareTracking">Prepare tip tracking</button>
+        <p id="trackingStatus" role="status"></p>
+      </div>
+    </div>
     <div class="row" id="operate">
-      <button id="editForces" disabled>Adjust actuation profile</button>
+      <button id="editForces" disabled>Edit force profile</button>
       <button class="primary" id="startRig" disabled>Start motion</button>
     </div>
     <div id="confirmRig" hidden>
@@ -159,7 +180,15 @@
     </div>
     <p id="rigStatus" role="status"></p>
     <div id="past">
-      <div class="row"><h2>Recordings</h2><button id="returnLive" hidden>Back to live</button></div>
+      <div class="row">
+        <h2>Recordings</h2>
+        <button id="chooseWorkspace" hidden>Choose folder…</button>
+        <button id="resetWorkspace" hidden>Use default</button>
+        <button id="trashView" hidden>Trash</button>
+        <button id="returnLive" hidden>Back to live</button>
+      </div>
+      <p id="workspacePath" hidden style="overflow-wrap:anywhere"></p>
+      <p id="historyStatus" role="status"></p>
       <ul id="history" aria-label="Recordings"></ul>
       <div id="comparison" hidden>
         <strong id="tipDelta"></strong>
@@ -170,30 +199,34 @@
   </section>
   <section id="forcePanel" hidden aria-label="Actuation profile">
     <div class="row"><h2>Actuation profile</h2><button id="closeForces">Done</button></div>
-    <div class="row forceMeta"><span>Target tension · kgf</span></div>
-    <svg id="forceGraph" aria-label="Six tendon force curves"></svg>
+    <div class="forceGrid">
+      <span>Target tension · kgf</span><span>Gain ×</span>
+      <svg id="forceGraph" aria-label="Six tendon force curves"></svg>
+      <div id="forceGains" role="group" aria-label="Tendon gains"></div>
+    </div>
     <div class="row forceTools">
       <button id="undoForce" disabled>Undo</button><button id="resetForce" disabled>Reset</button>
-      <button class="primary" id="applyForce" disabled>Re-simulate</button>
+      <button id="simulateForce" disabled>Simulate</button>
+      <button class="primary" id="applyForce" disabled>Apply</button>
     </div>
     <p role="status" id="forceStatus"></p>
     <p id="forceLimit"></p>
   </section>
   <section id="cylinderPanel" aria-label="Custom cylinder" hidden>
-    <div class="row"><h2>Cylinder setup</h2><button id="restore">Reset</button></div>
+    <div class="row"><h2>Cylinder setup</h2><button id="restore">Reset</button>
+      <button id="toggleCylinder" aria-expanded="true" aria-controls="poseFields markerControls">Collapse</button>
+    </div>
     <div id="poseFields"></div>
     <details id="markerControls">
       <summary>Marker placement <small id="usable"></small></summary>
       <div id="markerFields"></div>
-      <p>Moving the pair changes the keep-clear band. Roll changes the marker view only.</p>
     </details>
     <div class="searchActions">
-      <button id="customSearch">Plan both directions</button>
       <button id="nextGoal" class="primary">Adjust goal →</button>
     </div>
   </section>
   <div id="goalPanel">
-  <div class="row"><h2>Grasp goal</h2><button id="auto">Plan both directions</button></div>
+  <div class="row"><h2>Grasp goal</h2></div>
   <div id="editor">
     <div class="row"><label for="position">Position along axis</label><output id="pos"></output></div>
     <input id="position" type="range" step="1" min="-35" max="79">

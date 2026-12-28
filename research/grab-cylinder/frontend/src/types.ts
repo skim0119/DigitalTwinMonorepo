@@ -45,7 +45,6 @@ export interface Scene {
   live: boolean
   custom?: boolean
   moved?: boolean
-  fit_error?: string
   geom: { center_mm: number[]; axis: number[]; markers_mm?: Record<string, number[]> }
   cylinder: string
   radius: number
@@ -165,12 +164,9 @@ export interface PlanResult {
 }
 export interface Selection {
   scene: Scene
-  data: PlanResult
+  data: { plan_id?: string; speed: number; trials: Record<number, Trial>; distances?: number[][] }
   index: number
   speed: string
   goal: Goal
   time: number
-  dirty: boolean
-  restart: boolean
-  replay: string
 }

@@ -4,7 +4,7 @@ import { $ } from "../dom"
 import { app } from "../session"
 import { lock, task } from "../tasks"
 import { errorMessage, status } from "../ui"
-import { V, build, draw, model, updateGoal } from "../visualization/viewer"
+import { V, draw, model } from "../visualization/viewer"
 import { testInitialMachines } from "./machines"
 import { clearPlans, describe, plan, tab, waypoints } from "./planning"
 
@@ -159,7 +159,7 @@ async function updateScene() {
       app.scene = snapshot
       model.visible = true
       describe(app.scene, keepView)
-      $("usable").textContent = +(values.length - values.pair - 30).toFixed(1) + " mm usable"
+      $("usable").textContent = +(values.length - 10).toFixed(1) + " mm usable"
       $("ringKey").textContent = "Goal"
       if (!temporary) remember(values)
     } catch (err) {
@@ -179,7 +179,6 @@ export function switchSource(on: boolean, example: Placement = null, reason = ""
   if (on && !reason) url.searchParams.set("custom", "")
   else url.searchParams.delete("custom")
   history.replaceState(null, "", url)
-  $("experiment").hidden = !app.hasLab || on
   app.custom = on
   $("refresh").title = on ? "Retry mocap" : "Refresh mocap"
   $("refresh").ariaLabel = $("refresh").title
@@ -197,7 +196,6 @@ export function switchSource(on: boolean, example: Placement = null, reason = ""
       : "Use a custom cylinder"
   $("cylinderPanel").hidden = $("cylinderTab").hidden = !on
   $("batch").hidden = $("diagram").hidden = $("setup").hidden = true
-  $("material").hidden = $("fitWarning").hidden = true
   $("editor").hidden = !on
   $("facts").replaceChildren()
   $("report").textContent = ""
@@ -248,11 +246,10 @@ export function refresh() {
       switchSource(true, null, errorMessage(err) || "No mocap snapshot")
       return
     }
-    // A missing snapshot should never wait on a remote GPU probe.
+    // Force profiles and recordings are available while the GPU connects.
     if (checkMachinesOnRefresh) {
       checkMachinesOnRefresh = false
-      status("waiting", "Checking machines…")
-      await testInitialMachines()
+      void testInitialMachines()
     }
     measured = fromSnapshot(app.scene)
     useMeasured = true
@@ -263,16 +260,7 @@ export function refresh() {
     } else tab("plans")
   })
 }
-$("auto").onclick = $("customSearch").onclick = () => task("Searching…", () => plan(true))
-$("material").onchange = () => {
-  clearPlans()
-  $("fitWarning").hidden = $("material").value !== "profile"
-  build(true)
-  updateGoal()
-  status("error", "")
-  status("waiting", "")
-}
-$("plan").onclick = () => task("Planning…", () => plan(false))
+$("plan").onclick = () => task("Planning…", plan)
 $("refresh").onclick = refresh
 $("custom").onclick = () => {
   switchSource(!app.custom)

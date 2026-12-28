@@ -3,19 +3,24 @@ import { $ } from "../dom"
 import { renderPlans, usePlans } from "../Plans"
 import { withProgress } from "../progress"
 import { app, currentGoal } from "../session"
-import { lock, recentRun, task } from "../tasks"
+import { lock, planActions, recentRun, task } from "../tasks"
 import type { Goal, Scene, RecentPlan, PlanResult, Selection } from "../types"
 import { buttons, signed, status } from "../ui"
 import { pause, seek, setPhases, showReplay, timeline } from "../visualization/playback"
-import { build, draw, goal, orbit, scene, setPose, updateGoal } from "../visualization/viewer"
+import {
+  build,
+  draw,
+  goal,
+  orbit,
+  scene,
+  setPose,
+  targetPosture,
+  updateGoal,
+} from "../visualization/viewer"
 import { waypointEditor } from "../waypoints"
 
-let restoreWorkspace: (panel: Panel, recall?: string) => void
-export function onRestore(handler: typeof restoreWorkspace) {
-  restoreWorkspace = handler
-}
 let goals: Goal[] = []
-export type Panel = "cylinder" | "goal" | "plans"
+type Panel = "cylinder" | "goal" | "plans"
 
 export function tab(panel: Panel | "experiment") {
   document.body.classList.toggle("adjust", panel === "goal")
@@ -25,7 +30,6 @@ export function tab(panel: Panel | "experiment") {
   $("compare").ariaPressed = String(panel === "plans")
 }
 function navigateTo(panel: Panel) {
-  if (app.experimentOpen) return restoreWorkspace(panel)
   pause()
   tab(panel)
   if (matchMedia("(min-width:891px)").matches) {
@@ -44,7 +48,13 @@ function navigateTo(panel: Panel) {
 $("cylinderTab").onclick = () => navigateTo("cylinder")
 $("adjust").onclick = $("nextGoal").onclick = () => navigateTo("goal")
 $("compare").onclick = () => navigateTo("plans")
-export function setGoal([d, z, a]: number[]) {
+$("toggleCylinder").onclick = () => {
+  const button = $("toggleCylinder")
+  const expand = button.getAttribute("aria-expanded") !== "true"
+  button.setAttribute("aria-expanded", String(expand))
+  button.textContent = expand ? "Collapse" : "Expand"
+}
+function setGoal([d, z, a]: number[]) {
   app.sign = d
   $("position").value = String(z)
   $("angle").value = String(a)
@@ -105,10 +115,8 @@ algorithm.onchange = () => {
   draw()
 }
 function listRecentPlans(runs: RecentPlan[] = []) {
-  $("recentRuns").hidden = false
-  recentRun.replaceChildren(
-    new Option(runs.length ? "Open in simulation…" : "No cached plans for this setup", ""),
-  )
+  $("recentRuns").hidden = !runs.length
+  recentRun.replaceChildren(new Option("Open in simulation…", ""))
   for (const { id, time, goal, speed, algorithm } of runs) {
     const stamp = new Date(time * 1000).toLocaleTimeString()
     const target = goal
@@ -124,10 +132,9 @@ recentRun.onchange = () => {
   const recall = recentRun.value
   recentRun.value = ""
   if (!recall || app.busy || app.updating) return
-  if (app.experimentOpen) return restoreWorkspace("goal", recall)
   task("Opening saved run…", () => openSavedRun(recall))
 }
-export async function openSavedRun(recall: string) {
+async function openSavedRun(recall: string) {
   pause()
   const data = await api("plan", { recall })
   clearPlans()
@@ -162,14 +169,13 @@ export function showPlans(data: PlanResult, index = 0) {
   }
   select(index)
 }
-export function select(i: number) {
+function select(i: number) {
   pause()
   app.trial = app.result.trials[i]
+  targetPosture(app.trial.terminal_mm)
   timeline.replay = "nominal"
   $("feedback").hidden =
     !!app.trial.path_kgf || !app.result.plan_id || app.scene.live || !!app.trial.verified
-  $("deploy").hidden = !app.hasLab || app.custom || !app.result.plan_id
-  $("deploy").disabled = app.busy || !!app.scene.moved || (!!app.trial.nominal && !app.trial.verified)
   $("tracking").hidden = !app.trial.comparison
   if (app.trial.comparison) showReplay("nominal")
   const p = app.trial.prediction
@@ -190,9 +196,7 @@ export function select(i: number) {
           (!p.min_links ? " · No sustained hold" : !p.winding ? " · No sustained winding" : "")
         : app.result.speed < 0.25
           ? "Simulation only · Choose at least 25% speed"
-          : app.trial.nominal
-            ? "Verification expired · Optimize again"
-            : "Deploy checks this motion at the current rest"
+          : app.trial.needs_edit || "Equipment check at Start"
       : ""
   status(
     "transfer",
@@ -206,6 +210,7 @@ export function select(i: number) {
   const g = app.trial.goal || [p.winding, p.axial_mm ?? 0, p.angle_deg ?? 90]
   setGoal(g)
   app.dirty = false
+  planActions()
   if (app.result.session) {
     const indices = goals.flatMap((g, k) =>
       !+$("group").value || g[0] === +$("group").value ? [k] : [],
@@ -324,13 +329,14 @@ function renderQueue() {
     $("queue").append(row)
   })
 }
-export function edit() {
+function edit() {
   if (!app.scene) return
+  targetPosture()
   pause()
   if (!app.experimentOpen) tab("goal")
   $("outdated").hidden = !app.trial
-  $("deploy").disabled = true
   app.dirty = true
+  planActions()
   updateGoal()
   if (!app.scene.live && isGuided(algorithm.value)) waypoints.editGoal(currentGoal().join(","))
   $("ringKey").textContent = "New goal"
@@ -362,11 +368,12 @@ buttons("directions").forEach(
     }),
 )
 export function clearPlans() {
+  targetPosture()
   $("compare").disabled = !app.experimentOpen
   $("outdated").hidden = true
-  $("deploy").hidden = true
   pause()
   app.trial = app.result = null
+  planActions()
   $("timeline").hidden = $("hardware").hidden = true
   $("feedback").hidden = true
   renderPlans([], false, -1, select)
@@ -378,13 +385,6 @@ export function clearPlans() {
 export function describe(s: Scene, keepView = false) {
   listRecentPlans(s.recent)
   const previous = keepView ? currentGoal() : null
-  const fit = $("material").value
-  $("material").replaceChildren(
-    ...Object.entries(s.fits).map(([id, label]) => new Option(String(label), id)),
-  )
-  $("material").hidden = s.live || Object.keys(s.fits).length < 2
-  if (!s.live && s.fits[fit]) $("material").value = fit
-  $("fitWarning").hidden = $("material").value !== "profile"
   $("editor").hidden = $("setup").hidden = false
   document.body.classList.toggle("live", s.live)
   $("mode").textContent = s.live
@@ -400,7 +400,7 @@ export function describe(s: Scene, keepView = false) {
       ? ["Custom placement · No mocap", app.fallbackReason]
       : ["Snapshot at " + new Date().toLocaleTimeString(), "Tracking · " + s.tracked.join(", ")]),
     "Center XYZ · " + s.geom.center_mm.map((v) => v.toFixed(1)).join(", ") + " mm",
-    s.live ? "Measured start required" : "Nominal rest · 0.1 kgf preload",
+    s.live ? "Measured start required" : s.rest ? "Tip-fitted rest" : "Nominal rest · 0.1 kgf preload",
     s.tip != null ? (s.assumed ? "Assumed" : "Configured") + " tip offset · " + s.tip + " mm" : "",
     app.hasLab ? "Video is controlled in Experiment." : "XRKineScope · Not connected to planner",
   ]
@@ -411,9 +411,7 @@ export function describe(s: Scene, keepView = false) {
     p.textContent = fact
     $("facts").append(p)
   }
-  $("position").min = String(
-    s.side == null ? Math.floor(-s.length / 2) + 1 : Math.floor(s.side + 20) + 1,
-  )
+  $("position").min = String(Math.floor(-s.length / 2) + 1)
   $("position").max = String(Math.ceil(s.length / 2 - (s.side == null ? 0 : 10)) - 1)
   $("rounds").value = String(s.rounds)
   if (![...$("speed").options].some((o) => +o.value === s.speed))
@@ -442,17 +440,16 @@ export function describe(s: Scene, keepView = false) {
     $("roi").append(label)
   }
 }
-export async function plan(auto: boolean) {
+export async function plan() {
   pause()
   if (!app.scene.live && isGuided(algorithm.value)) waypoints.request()
   $("hardware").hidden = true
   clearPlans()
-  status("waiting", auto ? "Searching both sides…" : "Simulating motion…")
+  status("waiting", "Simulating motion…")
   const data = await submitPlan({
     planner: "pathway",
-    auto,
-    fit: $("material").value,
-    goals: auto ? [] : app.scene.live ? goals : [currentGoal()],
+    auto: false,
+    goals: app.scene.live ? goals : [currentGoal()],
     algorithm: app.scene.live ? undefined : algorithm.value || undefined,
     group: +$("group").value,
     roi: [...$("roi").querySelectorAll("input")].map((el) => el.value.trim()),

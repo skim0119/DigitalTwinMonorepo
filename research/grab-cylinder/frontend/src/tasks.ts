@@ -4,6 +4,27 @@ import { app } from "./session"
 import { errorMessage, status } from "./ui"
 
 export const recentRun = $("recentRun") as HTMLSelectElement
+export function planActions() {
+  const reason = !app.hasLab
+    ? "Deploy requires the live planner (--live)."
+    : app.custom
+      ? "Turn off Offline and refresh mocap to deploy."
+      : app.dirty
+        ? "Goal changed. Plan again."
+        : !app.result?.plan_id || !app.trial
+          ? "Select a plan to deploy."
+          : app.result.speed < 0.25
+            ? "Deploy requires at least 25% speed. Plan again."
+            : ""
+  const notice =
+    reason ||
+    (app.scene?.moved ? "Cylinder moved since planning. Deploy keeps the selected forces." : "")
+  $("deployReason").textContent = notice
+  $("deployReason").hidden = !notice
+  $("deploy").disabled = app.busy || !!reason || app.experimentOpen
+  $("adjustPlan").disabled =
+    app.busy || app.dirty || !app.trial?.profile || !app.result?.plan_id || app.experimentOpen
+}
 export function lock(on: boolean) {
   app.busy = on
   recentRun.disabled =
@@ -11,25 +32,17 @@ export function lock(on: boolean) {
     app.updating ||
     recentRun.options.length < 2 ||
     !(app.experimentOpen ? app.previewSession?.scene : app.scene)
-  $("deploy").disabled =
-    on ||
-    app.dirty ||
-    !app.result?.plan_id ||
-    !app.trial ||
-    (!!app.trial.nominal && !app.trial.verified) ||
-    !!app.scene?.moved ||
-    app.experimentOpen
+  planActions()
   $("pointPanel").inert = $("forcePanel").inert = on
   $("twin").disabled = (on && !app.probing) || app.updating
   if (on && !app.probing) $("twinPanel").hidePopover()
   $("refresh").disabled = on || app.updating
   $("custom").disabled = on || app.updating || app.experimentOpen
   $("tabs").inert = on || app.updating
-  $("material").disabled = on || app.updating || !app.scene
   $("cylinderPanel").inert = on
   $("feedback").inert = on
   $("editor").inert = $("list").inert = $("hardware").inert = on || !app.scene
-  $("auto").disabled = $("plan").disabled = $("customSearch").disabled = on || !app.scene || app.updating
+  $("plan").disabled = on || !app.scene || app.updating
   $("optimize").disabled = on || app.dirty || !app.result?.plan_id || app.updating
   $("optimize").hidden =
     !!app.trial?.path_kgf ||

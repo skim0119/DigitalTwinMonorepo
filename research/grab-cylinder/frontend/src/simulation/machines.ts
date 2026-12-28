@@ -1,4 +1,4 @@
-import { pool } from "../api"
+import { api, pool } from "../api"
 import { $ } from "../dom"
 import { withProgress } from "../progress"
 import { app } from "../session"
@@ -93,7 +93,9 @@ function addMachine(value = "") {
     const button = row.querySelector("button")
     button.textContent = "Testing…"
     try {
-      const probe = await withProgress("twin", { server: host })
+      const probe = initial
+        ? await api("twin", { server: host })
+        : await withProgress("twin", { server: host })
       m.gpus = probe.gpus ?? 0
       m.host = m.saved = host
       saveHosts()

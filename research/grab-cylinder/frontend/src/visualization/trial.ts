@@ -1,12 +1,13 @@
 import type { PlanResult } from "../types"
 import * as T from "three"
+import { consoleMode } from "../api"
 import { $ } from "../dom"
-import { app } from "../session"
+import { app, params } from "../session"
 import { sideName, signed, status } from "../ui"
 import { seek, setPhases, timeline } from "./playback"
-import { V, build, mesh, model } from "./viewer"
+import { V, build, links, mesh, model } from "./viewer"
 
-function addTrack(path: number[][], color: number) {
+export function addTrack(path: number[][], color: number) {
   const vertices = []
   for (let i = 1; i < path.length; i++)
     if (path[i] && path[i - 1]) vertices.push(V(...path[i - 1]), V(...path[i]))
@@ -24,8 +25,17 @@ function addTrack(path: number[][], color: number) {
 export function renderTrial(data: PlanResult) {
   app.result = data
   app.trial = app.result.trials[0]
-  build(true)
-  const planTip = addTrack(app.trial.planned, 0x214c83)
+  $("controlMode").hidden =
+    !consoleMode.tip_tracking || !data.session || !!data.recording || params.has("profile")
+  build(!!links)
+  $("dimensions").textContent =
+    "Ø" +
+    app.scene.radius * 2 +
+    " × " +
+    app.scene.length +
+    " mm" +
+    (app.trial.frames?.length ? "" : app.scene.rest ? " · Static rest pose" : " · Static nominal arm")
+  const planTip = app.trial.planned ? addTrack(app.trial.planned, 0x214c83) : () => {}
   const actual = app.trial.measured && addTrack(app.trial.measured, 0xba2367)
   const stopped = data.recording && data.recording.status !== "complete"
   let last = (app.trial.measured?.length ?? 0) - 1
@@ -37,20 +47,31 @@ export function renderTrial(data: PlanResult) {
     planTip(i)
     actual?.(i)
     if (actual)
-      $("tipDelta").textContent = app.trial.measured[i]
-        ? "Tip error " +
-          V(...app.trial.measured[i])
-            .distanceTo(V(...app.trial.planned[i]))
-            .toFixed(1) +
-          " mm"
-        : i > last
-          ? "Prediction only · No further measurements"
-          : "Tracking gap"
+      $("tipDelta").textContent = !app.trial.measured[i]
+        ? "Tracking gap"
+        : !app.trial.planned?.[i]
+          ? "Measured tip"
+          : "Tip error " +
+            V(...app.trial.measured[i])
+              .distanceTo(V(...app.trial.planned[i]))
+              .toFixed(1) +
+            " mm"
   }
   const p = app.trial.prediction,
     side = sideName(app.trial.approach)
   $("name").textContent =
-    side + (stopped ? " · Interrupted" : data.recording ? " · Recorded" : " · Prediction")
+    side +
+    (stopped
+      ? " · Interrupted"
+      : data.recording
+        ? " · Recorded"
+        : !app.trial.frames?.length
+          ? " · Force profile only"
+          : app.trial.trajectory_session
+            ? " · Earlier trajectory"
+            : app.trial.profile_edited
+              ? " · Preview outdated"
+              : " · Prediction")
   $("timeline").hidden = false
   $("time").max = String((app.trial.stop - app.trial.start) / 60)
   setPhases()
@@ -64,7 +85,7 @@ export function renderTrial(data: PlanResult) {
   }
   seek(stopped ? frame / 20 : (app.trial.hold - app.trial.start) / 60 + 0.5)
   timeline.restart = true
-  if (!data.recording) {
+  if (!data.recording || !app.trial.planned || !p || !Object.keys(p).length) {
     status("routeNote", "")
     return
   }
