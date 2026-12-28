@@ -103,10 +103,6 @@ class Search(pathway.Study):
             return 150
         return float(min(150, abs(trace["grasp"]-self.goal[1:]) @ [1.5, 1.]))
 
-    def save(self, name, data):
-        # Web requests keep transient search results in memory.
-        pass
-
     def timed(self, path):
         out = path.copy()
         if self.cfg["speed"] != 1:
@@ -124,7 +120,7 @@ class Search(pathway.Study):
         return (pathway.held(report) and "grasp" in trace
                 and np.all(np.abs(trace["grasp"] - self.goal[1:]) <= 5))
 
-    def search(self, algorithm="pathway"):
+    def search(self, algorithm="rrt_cem"):
         if algorithm == "guided_cem":
             raise ValueError("Select waypoint poses in the guided planner.")
         if not isinstance(algorithm, str) or algorithm not in OFFLINE_ALGORITHMS:
@@ -147,53 +143,8 @@ class Search(pathway.Study):
         ref = refs[0]
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
         _, solve = OFFLINE_ALGORITHMS[algorithm]
-        self.knot_cache = algorithm != "pathway" and not getattr(self, "block_only", False)
+        self.knot_cache = not getattr(self, "block_only", False)
         return solve(self)
-
-    def shooting(self):
-        compact = bool(self.goal)
-        guide = pathway.unwrap(self, compact=compact)
-        population = pathway.approach(self, guide, 3, compact=compact)
-        archive = pathway.optimize(self, guide, population, 3 if compact else 4,
-                                   np.random.default_rng(18), self.accepts if compact else None)
-        if not compact:
-            return self.verify(guide, archive[:10])
-        trial = self.verify(guide, archive[:6])
-        if trial["path_ok"] and trial["prediction"]["success"]:
-            return trial
-        self.progress("First grasp missed the goal · Checking four more candidates")
-        alternate = self.verify(guide, archive[6:10])
-
-        def quality(row):
-            p = row["prediction"]
-            return (row["path_ok"], p["success"], p["rest"]["ready"], p["admissible"],
-                    p["matched"], p["wrapped"], p["min_turn_deg"])
-
-        return max((trial, alternate), key=quality)
-
-    def verify(self, guide, candidates):
-        paths = np.array([c["path"] for c in candidates])
-        paths[:, -1, 6] = 8
-        traces = self.run("Checking extended holds", paths)
-
-        def rank(pair):
-            _, t = pair
-            score, report = pathway.objective(t, self.sign, pathway.nearest_target(self,t),
-                                              guide, self.geom)
-            return (bool(self.goal) and self.accepts(report, t),
-                    pathway.held(report), score-self.goal_cost(t))
-
-        path, t = max(zip(paths, traces), key=rank)
-        if self.goal and rank((path, t))[0]:
-            return self.release(path)
-        index, first = pathway.contact_segments(t)
-        if self.family == 1 or index >= 2:
-            variants = pathway.relief(path, index, self.family, orient=self.orient, first_loaded=first)
-            if self.goal:
-                variants = variants[np.linspace(0, len(variants)-1, 16, dtype=int)]
-            runs = self.run("Adjusting contact and holding tension", variants)
-            path, t = max([(path, t), *zip(variants, runs)], key=rank)
-        return self.release(path)
 
     def release(self, path):
         if len(getattr(self, "waypoint_targets", ())) > 1:
@@ -293,8 +244,6 @@ class Search(pathway.Study):
 # Each strategy receives the same fitted scene and terminal references. Return
 # a trial via Search.release so all strategies keep the full forward checks.
 ALGORITHMS = {
-    "pathway": ("Best-first + CEM", Search.shooting),
-    "rrt_regularized": ("Kinodynamic RRT + action cost", rrt.regularized),
     "rrt_cem": ("Kinodynamic RRT + CEM", rrt.hybrid),
     "guided_cem": ("Guided trajectory CEM", None),
 }
@@ -308,7 +257,7 @@ OFFLINE_ALGORITHMS = {
 }
 
 
-def plan(cfg, geom, server, progress, algorithm="pathway"):
+def plan(cfg, geom, server, progress, algorithm="rrt_cem"):
     start = perf_counter()
     if algorithm == "rrt_free":
         cfg = dict(cfg, goals=[])
@@ -358,6 +307,8 @@ def plan(cfg, geom, server, progress, algorithm="pathway"):
         rows[0]["path_note"] += " · Other direction unavailable"
     result = dict(trials=rows, speed=cfg["speed"], elapsed_s=perf_counter()-start,
                   algorithm=algorithm)
+    if algorithm == "rrt_cem":
+        result["search_settings"] = dict(vars(rrt.HYBRID_BUDGET))
     if algorithm == "rrt_free":
         result["free_winding"] = winding
     return result

@@ -59,8 +59,6 @@ class PlannerTest(unittest.TestCase):
         p = self.planner
         algorithms = p.dispatch("/info", {})["algorithms"]
         self.assertEqual(algorithms, {
-            "pathway": "Best-first + CEM",
-            "rrt_regularized": "Kinodynamic RRT + action cost",
             "rrt_cem": "Kinodynamic RRT + CEM",
             "guided_cem": "Guided trajectory CEM",
         })
@@ -70,16 +68,16 @@ class PlannerTest(unittest.TestCase):
                        speed=1, goals=[[1,0,90]])
         with patch("pathway_web.Search.search", return_value=dict(speed=1)) as search:
             default = p.dispatch("/plan", request)
-            search.assert_called_once_with("pathway")
-            result = p.dispatch("/plan", dict(request, algorithm="rrt_regularized"))
-            search.assert_called_with("rrt_regularized")
-            self.assertEqual([r["algorithm"] for r in result["recent"]], ["rrt_regularized", "pathway"])
+            search.assert_called_once_with("rrt_cem")
+            result = p.dispatch("/plan", dict(request, algorithm="rrt_cem"))
+            search.assert_called_with("rrt_cem")
+            self.assertEqual([r["algorithm"] for r in result["recent"]], ["rrt_cem", "rrt_cem"])
             for saved in (default, result):
                 recalled = p.dispatch("/plan", dict(request, recall=saved["plan_id"]))
                 self.assertEqual(recalled["algorithm"], saved["algorithm"])
             self.assertEqual(search.call_count, 2)
         with patch("twin_compute.compute", side_effect=AssertionError):
-            for algorithm in ("unknown", "rrt", "rrt_coverage", "rrt_free"):
+            for algorithm in ("unknown", "pathway", "rrt_regularized", "rrt", "rrt_coverage", "rrt_free"):
                 with self.assertRaisesRegex(ValueError, "planning algorithm"):
                     p.dispatch("/plan", dict(request, algorithm=algorithm))
 
@@ -99,7 +97,8 @@ class PlannerTest(unittest.TestCase):
             return runs
 
         geom = dict(center_mm=[10,66,-105], axis=[1.,0.,0.])
-        search = Search(dict(speed=1, length_mm=180),geom,None,-1,[-1,0,90],Mock())
+        search = Search(dict(speed=1, length_mm=180, cylinder="arm_cyl_16mm"),geom,None,-1,[-1,0,90],Mock())
+        search.start = np.zeros((20, 7))
         ref = dict(pose=np.zeros((20,7)), q=[], force_n=[0]*6, report=dict(turn=200))
         reply = dict(choices=[[ref, dict(ref, pose=np.ones((20,7)))]])
         with patch("twin_compute.compute",return_value=reply) as compute, patch.object(

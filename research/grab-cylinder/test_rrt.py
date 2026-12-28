@@ -253,7 +253,32 @@ class RRTTest(unittest.TestCase):
                                       for p in paths]
         s.release = lambda path: path
         with patch.object(rrt, "grow", return_value=nodes):
-            self.assertEqual(rrt.regularized(s)[0,0], 2.)
+            self.assertEqual(rrt.hybrid(s)[0,0], 2.)
+
+    def test_hybrid_prefers_less_travel_in_cem_and_final_hold(self):
+        s = study()
+        s.target = np.zeros((20, 3))
+        s.targets = [s.target]
+        detour = np.array([[1.]*6+[0], [.5]*6+[0]])
+        direct = np.array([[.5]*6+[0]])
+        s.run = lambda label, paths: [rollout(p, 1, 200) for p in paths]
+        s.release = lambda path: path
+        with patch.object(rrt, "finalists", return_value=[detour, direct]) as roots, \
+                patch.object(rrt, "verify", wraps=rrt.verify) as verify:
+            winner = rrt.hybrid(s)
+            self.assertEqual(roots.call_args.args[1].action_weight, 1.)
+            np.testing.assert_array_equal(winner[:-1], direct)
+            self.assertEqual(verify.call_args.args[2].action_weight, 1.)
+
+        # The first root is always retained. The other slot must go to
+        # the cheap approach even when an equally good detour came first.
+        longer = np.array([[2.]*6+[0], [.5]*6+[0]])
+        with patch.object(rrt, "finalists", return_value=[longer, detour, direct]), \
+                patch.object(rrt, "verify") as verify, \
+                patch.object(rrt.pathway, "objective", return_value=(
+                    100., dict(admissible=True, links=4, turn=200., drift_mm=0.))):
+            rrt.hybrid(s, rrt.Budget(finalists=2, action_weight=1.))
+            np.testing.assert_array_equal(verify.call_args.args[1][1], direct)
 
     def test_slow_preview_can_reverse_within_segment_limit(self):
         s = study(speed=.1)

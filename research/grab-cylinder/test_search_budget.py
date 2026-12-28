@@ -5,8 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-import pathway
-import pathway_web
+import rrt
 import posture
 
 
@@ -31,43 +30,7 @@ class SearchBudgetTest(unittest.TestCase):
                                                  compact=True)
                 self.assertEqual((result["screened"], result["verified"]), (16, 8))
 
-    def simulate(self, matched, release_ok):
-        cfg = dict(length_mm=180, speed=1)
-        geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
-        search = pathway_web.Search(cfg, geom, None, 1, [1, 0, 90], lambda _: None)
-        search.family = 1
-        ref = dict(q=[], force_n=[1]*6, pose=np.zeros((20, 3)), report=dict(turn=210))
-        batches = []
-
-        def run(label, paths, **kwargs):
-            batches.append(len(paths))
-            if label == "Checking extended holds":
-                self.assertTrue(np.all(paths[:, -1, 6] == 8))
-            trace = dict(ends=np.arange(1, 7), ticks=np.arange(1, 7),
-                         xyz=np.zeros((6, 20, 3)), gap=np.ones(6), sep=np.ones(6),
-                         turn=np.full(6, 210), grasp=np.array([0, 90 if matched else 96]))
-            return [trace]*len(paths)
-
-        def release(paths, *, release_knot):
-            batches.append(len(paths))
-            ok = release_ok or batches.count(1) == 2
-            return dict(path_ok=ok, prediction=dict(success=ok, rest=dict(ready=ok),
-                        admissible=True, matched=ok, wrapped=True, min_turn_deg=210))
-
-        search.run = run
-        search.evaluate = release
-        report = dict(admissible=True, links=4, turn=210, drift_mm=1)
-        with patch.object(pathway_web.twin_compute, "compute", return_value=dict(choices=[[ref]])), \
-                patch.object(pathway, "route_cost", return_value=0), \
-                patch.object(pathway, "objective", return_value=(1, report)):
-            self.assertTrue(search.search()["path_ok"])
-        return batches
-
-    def test_first_pass(self):
-        self.assertEqual(self.simulate(False, True), [9, 16, 16, 16, 16, 16, 6, 16, 1])
-
-    def test_early_match_still_checks_hold_and_release(self):
-        self.assertEqual(self.simulate(True, True), [9, 16, 16, 6, 1])
-
-    def test_failed_release_expands_only_finalists(self):
-        self.assertEqual(self.simulate(True, False), [9, 16, 16, 6, 1, 4, 1])
+    def test_hybrid_budget_includes_action_cost(self):
+        budget = rrt.HYBRID_BUDGET
+        self.assertEqual(budget.action_weight, 1.)
+        self.assertEqual((budget.rounds, budget.samples, budget.finalists), (5, 5, 8))

@@ -32,6 +32,9 @@ class Budget:
             raise ValueError("Action weight must be finite and nonnegative.")
 
 
+HYBRID_BUDGET = Budget(action_weight=1.)
+
+
 def action_cost(path):
     """Total absolute tension change plus excess travel from reversals (kgf).
 
@@ -307,7 +310,7 @@ def search(study, budget=Budget()):
     return verify(study, finalists(study, budget), budget)
 
 
-def hybrid(study, budget=Budget()):
+def hybrid(study, budget=HYBRID_BUDGET):
     """Refine the closing ramp without averaging incompatible RRT histories."""
     roots = finalists(study, budget)
     rng = np.random.default_rng(budget.seed)
@@ -337,6 +340,9 @@ def hybrid(study, budget=Budget()):
                 # First get around the cylinder. A promising partial wrap
                 # can be far from the target station before the tip loads.
                 cost *= .25
+            # Penalize the entire approach, including the sampled closing ramp.
+            # A matched or sustained grasp still outranks a cheaper miss.
+            score -= budget.action_weight * action_cost(path)
             archive.append(((match, pathway.held(report), score-cost), path))
         if not archive:
             break
@@ -521,8 +527,3 @@ def coverage(study):
                 p["matched"], p["wrapped"], -error, p["min_turn_deg"])
 
     return align_hold(study, max(trials, key=rank))
-
-
-def regularized(study):
-    """Charge one mm during steering and one hold-score point per kgf."""
-    return search(study, Budget(action_weight=1.))

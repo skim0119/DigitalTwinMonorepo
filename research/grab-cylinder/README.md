@@ -283,7 +283,11 @@ placement, `holds.csv` with six guide loads in kgf and, for audited pairs,
 `unwrapping.png`. The optional `orbit.mp4` moves only the camera around the
 simulated endpoint poses. Results and renderings stay outside Git.
 
-## Horizontal R16 from hanging rest
+## Archived horizontal R16 study
+
+The following historical procedure uses the retired planner from commit
+`e889838`. Use that revision to reproduce the original search. The current
+renderer can still display saved motions.
 
 [pathway.py](pathway.py) uses both of the audited horizontal poses above as
 objectives. Only the backward search initializes wrapped joints. All forward
@@ -439,32 +443,31 @@ on reload too. Experiment checks and runs never substitute simulated data.
 
 ### Comparing approaches
 
-Choose **Planning algorithm** above **Plan this goal**. The default,
-**Best-first + CEM**, ranks approach primitives and refines complete
-trajectories. The two **Kinodynamic RRT** variants grow a forward tree
-from the same preload. These planners use a simulated terminal posture as guidance and check the full motion
-and release. Recent runs show the algorithm and restore it on selection.
+Choose **Kinodynamic RRT + CEM** (default) for autonomous approaches or
+**Guided trajectory CEM** to specify intermediate shapes. Both planners
+use a simulated terminal posture and check the full motion and release.
+Recent runs show the algorithm and restore it on selection.
 Restart the Python server and reload after rebuilding the frontend.
 
 [RRT](rrt.py) seeds the tree with clear prefixes from eight oriented
 approaches. Five batches each sample five queries biased toward the target
 shape and a 200° signed wrap. Nearest-node distance combines link RMS,
 tip distance and winding arc length in mm. Each expansion simulates two
-tendon ramps and keeps the closer valid endpoint. Nodes retain their own
+tendon ramps and ranks valid endpoints by distance plus action cost. Nodes retain their own
 command histories, even when they reach similar shapes. Up to eight
 finalists get an eight-second hold before release. A failed search
 within this budget does not establish that the goal is unreachable.
 
-**Kinodynamic RRT + action cost** penalizes changes in commanded tendon tension during
+**Kinodynamic RRT + CEM** penalizes changes in commanded tendon tension during
 the approach. It sums absolute changes across all six quantized channels
 from preload and charges twice for travel beyond the net change. Constant
 holds add no cost. The preset uses `Budget(action_weight=1)`, equivalent to
 1 mm per kgf when choosing extensions and finalists and one score point
-per kgf when ranking holds. Zero retains the original RRT. Goal matches,
+per kgf when ranking CEM candidates and extended holds. Goal matches,
 held wraps, admissibility and winding take priority in hold ranking.
 The full motion checks stay unchanged.
 
-**Kinodynamic RRT + CEM** grows the tree without the action penalty. It screens the
+The planner screens the
 eight best approaches with a two-second hold, then draws up to two more
 populations of 16 closing ramps from the four best candidates. Each ramp
 keeps its own approach history. A matching short hold ends refinement early.
@@ -481,7 +484,7 @@ and geometry. From this directory, run each strategy in a fresh process
 with the same zero-based goal index and a new output directory.
 
 ```sh
-for algorithm in pathway rrt rrt_regularized rrt_cem; do
+for algorithm in rrt rrt_cem; do
   ../../.venv/bin/python benchmark_planners.py "$SCENE" "$OUT/$algorithm.json" \
     --goal 0 --algorithm "$algorithm"
 done
@@ -502,7 +505,7 @@ path including its final hold. The browser reads the choices from `/info`.
 1. **Refresh** captures the placement. Select **Plan both directions** or
    set position, directed angle, winding and speed and use **Plan this goal**.
 2. [The browser planner](pathway_web.py) searches a fresh terminal posture,
-   uses backward opening and reclosure for guidance, then runs the forward
+   uses it for guidance, then runs the forward
    motion search and refinement described above. The R16 primitive headings
    rotate with the barrel bearing. Other placements and material fits need
    validation. The geometric goal biases ranking, with winding first.

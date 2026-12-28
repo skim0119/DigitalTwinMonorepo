@@ -408,7 +408,7 @@ class Planner:
         guided = False
         if data.get("planner") == "pathway":
             from pathway_web import ALGORITHMS
-            algorithm = data.get("algorithm", "pathway")
+            algorithm = data.get("algorithm", "rrt_cem")
             if not isinstance(algorithm, str) or algorithm not in ALGORITHMS:
                 raise ValueError("Choose an available planning algorithm.")
             guided = algorithm == "guided_cem"
@@ -462,7 +462,7 @@ class Planner:
             if data.get("planner") == "pathway":
                 from pathway_web import plan
                 result = plan(cfg, self.geom, data.get("server"), self.update_progress,
-                              algorithm=data.get("algorithm", "pathway"))
+                              algorithm=algorithm)
             else:
                 result = twin_compute.compute(
                     data.get("server"), "optimize" if data.get("optimize") else "discover",
@@ -478,7 +478,7 @@ class Planner:
                     for index, (job, _, _) in self.prepared.items():
                         planning_record.attach(job, search, index)
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
-                            algorithm=result.get("algorithm", "pathway"),
+                            algorithm=result.get("algorithm", "rrt_cem"),
                             goal=next(iter(cfg["goals"]), None))
                 saved = result, self.path_settings, getattr(self, "prepared", {})
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
