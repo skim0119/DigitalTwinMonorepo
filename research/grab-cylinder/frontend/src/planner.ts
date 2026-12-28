@@ -294,7 +294,6 @@ const isGuided=(value:string)=>value==="guided_cem"
 function updateGraspMode(){
   const guided=!state.live&&isGuided(algorithm.value)
   waypoints.mode(guided,state.revision,currentGoal().join(","))
-  $("wpCemNote").hidden=!guided
   if(goal)goal.visible=true
   $("diagram").hidden=false
   $("plan").textContent=state.live?"Plan batch":guided?"Plan through poses":"Plan this goal"
@@ -555,7 +554,7 @@ function updateSearchPool(){
   $("twin").setAttribute("aria-label",$("twin").title)
   const gpus=active.reduce((total,m)=>total+m.gpus,0)
   const devices=gpus?" · "+gpus+(gpus===1?" GPU":" GPUs"):""
-  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+devices+" · One machine per direction"
+  $("searchSummary").textContent=(count===1?"1 machine":count+" machines")+devices
 }
 function saveHosts(){
   try{

@@ -9,7 +9,7 @@ type Geometry={xyz:number[][],turn:number,fit:number,overlap:number,outside:numb
 type Limits={peak:number,preload:number,count:number}
 type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string,seconds?:number,generation?:number}
 type Projection={points:number[][],variance:number[]}
-type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection},continuous?:boolean}
+type Graph={nodes:Node[],views:{xyz:Projection,motor:Projection}}
 const waypointColors=["#ce4556","#078caa","#aa418a","#b18a00","#5361ce"]
 const button=(label:string,action:()=>void)=>{
   const b=document.createElement("button")
@@ -56,9 +56,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     <div id="wpFit" role="status"></div>
     <div id="wpQuality" role="status"></div>
     <button id="wpRetry" hidden>Retry grasp</button>
-    <div class="row"><b>Planning order</b><small id="wpHint">Start → Simulated</small></div>
-    <small id="wpCemNote" hidden>One continuous motion. The planner chooses when to pass near each shape.</small>
-    <div id="wpQueue" aria-label="Intermediate waypoints"></div>
+    <div id="wpQueue" aria-label="Planning order"></div>
     <small id="wpReturn"></small>
     <div id="wpOrderStatus" role="status"></div>
     <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
@@ -86,7 +84,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         if(input===range)value.value=range.value
         else range.value=value.value
         capture=null
-        status("Preview the shape or save it directly.")
+        status("")
       }
     }
     label.append(icon,range,value)
@@ -116,7 +114,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     callbacks.display((editing??point).xyz)
     render()
     $("wpOrderStatus").textContent="Moved waypoint "+(from+1)+" to position "+(to+1)+"."
-    status("Plan through poses to test this order.")
+    status("")
     $("wpQueue").querySelectorAll<HTMLButtonElement>(".wpSelect")[to].focus({preventScroll:true})
   }
   function draggable(row:HTMLElement,choose:HTMLButtonElement,index:number){
@@ -160,7 +158,6 @@ export function waypointEditor(limits:Limits, callbacks:{
     const queue=$("wpQueue")
     queue.replaceChildren()
     const count=poses.filter(p=>!p.final).length
-    $("wpHint").textContent=count>1?"Drag to reorder":"Start → Simulated"
     $("wpReturn").textContent="Release · "+[...Array(count)].map((_,i)=>"W"+(count-i)+" → ").join("")+limits.preload.toFixed(2)+" kgf"
     if(count)queue.append("Start")
     poses.forEach((point,i)=>{
@@ -174,7 +171,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         fill(point.motor)
         callbacks.display(point.xyz)
         render()
-        status("Adjust the shape or choose New pose.")
+        status("")
       })
       choose.className="wpSelect"
       choose.style.borderLeft="5px solid "+waypointColors[i]
@@ -213,7 +210,7 @@ export function waypointEditor(limits:Limits, callbacks:{
       queue.append(row)
     })
     if(count)queue.append("Simulated")
-    if(selected>=0)queue.append(button("+ New pose",()=>{reset();status("Next waypoint goes before the grasp.")}))
+    if(selected>=0)queue.append(button("+ New pose",()=>{reset();status("")}))
     $("wpTitle").textContent=selected<0?"Intermediate pose":"Edit waypoint "+(selected+1)
     $("wpAdd").textContent=selected<0?"Add waypoint":"Update waypoint"
     ;($("wpAdd") as HTMLButtonElement).disabled=selected<0&&poses.filter(p=>!p.final).length>=limits.count-1
@@ -328,9 +325,9 @@ export function waypointEditor(limits:Limits, callbacks:{
     window.clearTimeout(timer)
     if(active){
       queued=token
-      $("wpQuality").textContent="Finishing the current batch, then updating the grasp…"
+      $("wpQuality").textContent="Updating grasp…"
     }else{
-      $("wpQuality").textContent="Finding simulated grasp… You can add waypoints now."
+      $("wpQuality").textContent="Computing grasp…"
       timer=window.setTimeout(()=>compute(token),300)
     }
   }
@@ -341,7 +338,7 @@ export function waypointEditor(limits:Limits, callbacks:{
     if(!callbacks.ready()){timer=window.setTimeout(()=>compute(token),100);return}
     active=crypto.randomUUID()
     computeButton.hidden=true
-    $("wpQuality").textContent="Optimizing six tensions… You can add waypoints now."
+    $("wpQuality").textContent="Optimizing grasp…"
     try{
       const result=await callbacks.endpoints(active)
       if(token!==generation||result.cancelled)return
@@ -388,7 +385,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         ideal=null
         fill(Array(6).fill(limits.preload))
         reset()
-        status("Add optional poses in order. Timing is automatic.")
+        status("")
       }
       if(visible&&!poses.at(-1)?.final&&!ideal)previewGeometry()
     },
@@ -413,7 +410,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         references(poses.at(-1))
         fill(poses.at(-2)?.motor??Array(6).fill(limits.preload))
         reset()
-        status("Saved poses loaded. Select one to adjust it.")
+        status("")
       }
       plot(result?.graph,trial?.waypoint_node,trial?.waypoint_errors_mm)
       showTiming(result?.timing)
@@ -442,11 +439,11 @@ function searchPlot(){
   section.hidden=true
   section.id="wpSearch"
   section.innerHTML=`
-    <div class="row"><b>Waypoint search · PCA</b><button id="wpOpen">Explore search</button></div>
+    <div class="row"><b>Waypoints</b><button id="wpOpen">Explore search</button></div>
     <p id="wpErrors"></p>
     <p id="wpTiming"></p>
     <dialog id="wpPlot">
-      <div class="row"><h2>Search branches</h2><button id="wpClose">Close</button></div>
+      <div class="row"><h2>Approach paths · PCA</h2><button id="wpClose">Close</button></div>
       <div class="row"><select id="wpMode" aria-label="PCA projection">
         <option value="xyz">Arm shape</option><option value="motor">Motor commands</option>
       </select><span id="wpVariance"></span></div>
@@ -455,7 +452,6 @@ function searchPlot(){
       <label class="row"><span id="wpStage"></span><input type="range" min="0" id="wpSlider" aria-label="Waypoint stage"></label>
       <div class="row"><select id="wpNode" aria-label="Search node"></select><b id="wpError"></b></div>
       <p id="wpLoads"></p>
-      <small id="wpExplanation"></small>
     </dialog>`
   $("list").after(section)
   const dialog=$("wpPlot") as HTMLDialogElement
@@ -470,9 +466,6 @@ function searchPlot(){
     const route=new Set<number>(),nodes=graph.nodes
     for(let i=winner;i!=null;i=nodes[i].parent)route.add(i)
     const passes=[...route].reverse().slice(1).map(i=>nodes[i])
-    $("wpExplanation").textContent=graph.continuous?
-      "Each line connects ordered passes on one continuous motion. The final replay includes the long hold. Release is checked separately.":
-      "Each edge extends its parent’s motor history. Overlapping points can represent different paths. The final nodes include the hold. Release is checked separately."
     $("wpErrors").textContent=blocked?"No clear route found.":"Shape error · "+errors.map((x,i)=>
       (i===errors.length-1?"Grasp":"W"+(i+1))+" "+x.toFixed(1)+" mm"+
       (passes[i]?.seconds!=null?" at "+passes[i].seconds.toFixed(2)+" s":"")).join("  /  ")

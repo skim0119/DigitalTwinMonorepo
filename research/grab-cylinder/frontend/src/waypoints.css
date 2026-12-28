@@ -20,12 +20,11 @@
 #wpQuality{font-size:.86rem}
 .wpActions{display:flex;gap:5px;flex-wrap:wrap}
 #wpQueue{display:grid;gap:5px;color:#425d70;font-size:.84rem}
-#wpQueue:empty,#wpOrderStatus:empty{display:none}
+#wpQueue:empty,#wpOrderStatus:empty,#wpStatus:empty,#wpFit:empty{display:none}
 #wpOrderStatus{font-size:.85rem;color:#086458}
 .wpItem{display:flex;gap:4px;background:white;position:relative;transition:transform .12s}
 .wpItem.moving{z-index:2;transition:none;box-shadow:0 4px 12px #132e4333;border-radius:6px}
 .wpSelect{flex:1;display:flex;gap:8px;align-items:center;touch-action:none;user-select:none}
-#wpHint{color:#526778}
 #wpQueue:has(.wpItem + .wpItem) .wpSelect{cursor:grab}
 #wpQueue:has(.wpItem + .wpItem) .wpSelect:before{content:"";width:10px;height:16px;background:radial-gradient(circle,#687b8c 1.3px,transparent 1.5px) 0 0/5px 5px}
 #wpQueue .moving .wpSelect{cursor:grabbing}
