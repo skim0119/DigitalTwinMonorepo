@@ -21,6 +21,8 @@ SCREEN_HOLD = 1.5
 RETURN_ROUNDS = 3
 RETURN_BATCH = 12
 GUIDED_BATCH = 8
+APPROACH_SEED = 42
+RETURN_SEED = 71
 
 
 def passages(xyz, targets):
@@ -159,7 +161,8 @@ def reverse_release(study, prefix):
     knots = np.vstack((REST, prefix[:-1, :6]))
     seed = PchipInterpolator(np.linspace(0, 1, len(knots)), knots)(
         np.linspace(0, 1, KNOTS+1)[1:])
-    rng = np.random.default_rng(71)
+    rng = np.random.default_rng(RETURN_SEED)
+    history = []
     center = np.r_[seed.ravel(), 4., .4]
     pop = rng.normal(center, np.r_[np.full(6*KNOTS, .32), .8, .08],
                      (RETURN_BATCH, len(center)))
@@ -196,6 +199,9 @@ def reverse_release(study, prefix):
             cost = (shape_cost(passes["return_errors_mm"]) + .4*duration +
                     4*max(0., 5-gap) + 5*max(0., drift-4))
             rank = (not clear, not free, cost)
+            history.append(dict(round=generation+1, direct=i == len(pop),
+                                suffix_kgf=path[len(prefix):].tolist(),
+                                rank=[bool(rank[0]), bool(rank[1]), float(cost)], **passes))
             if i == len(pop):
                 reverse = (rank, None, path)
             else:
@@ -205,7 +211,10 @@ def reverse_release(study, prefix):
     # Recheck the best two from preload with full contact and clearance checks.
     if reverse[2].tobytes() not in archive:
         ranked = sorted([reverse, *ranked], key=lambda item: item[0])
-    return study.evaluate([study.timed(p) for _, _, p in ranked[:2]], release_knot=len(prefix))
+    trial = study.evaluate([study.timed(p) for _, _, p in ranked[:2]], release_knot=len(prefix))
+    trial["release_search"] = dict(seed=RETURN_SEED, rounds=RETURN_ROUNDS,
+                                   batch=RETURN_BATCH, history=history)
+    return trial
 
 
 @dataclass
@@ -261,10 +270,10 @@ def search(study, points):
     study.pass_through = True
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
     slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(APPROACH_SEED)
     population = initial(study, rows[-1, :6], rng)
     local_elite = []
-    nodes, archive = [], {}
+    nodes, archive, history = [], {}, []
     for generation in range(1, GENERATIONS+1):
         population[:, :-2] = np.clip(population[:, :-2], 0, peak)
         population[:, -2] = np.clip(population[:, -2], 2., 12.)
@@ -284,6 +293,8 @@ def search(study, points):
             table, _ = command_table(study.timed(screened))
             end = append_route(nodes, table, matches,
                                "Blocked" if rank[0] else "Alternative", generation)
+            history.append(dict(round=generation, node=end, path_kgf=screened.tolist(),
+                                rank=[bool(rank[0]), bool(rank[1]), rank[2]]))
             candidate = Candidate(v.copy(), p, rank, end, shape_cost(matches["waypoint_errors_mm"][:-1]))
             batch.append(candidate)
             archive[p.tobytes()] = candidate
@@ -317,6 +328,12 @@ def search(study, points):
     trials.sort(key=lambda t: (not t["path_ok"], shape_cost(t["waypoint_errors_mm"])
                                + .5*shape_cost(t.get("return_errors_mm", []))))
     result = dict(trials=trials, algorithm="guided_cem", speed=study.cfg["speed"],
+                  search_history=history,
+                  search_settings=dict(seed=APPROACH_SEED, rounds=GENERATIONS,
+                                       population=POPULATION, elites=ELITES, knots=KNOTS,
+                                       subdivisions=SUBDIVISIONS, screen_hold_s=SCREEN_HOLD,
+                                       guided_batch=GUIDED_BATCH if len(rows)>1 else 0,
+                                       finalists=FINALISTS, final_rms_mm=waypoints.FINAL_MM),
                   waypoints=points, elapsed_s=perf_counter()-start,
                   graph=dict(nodes=nodes, views=waypoints.projections(nodes), continuous=True))
     if not trials:

@@ -141,5 +141,19 @@ class ContinuousTest(unittest.TestCase):
         self.assertEqual(trial["waypoint_errors_mm"], [0., 0., 0.])
         np.testing.assert_allclose(np.array(trial["waypoint_times_s"][:2])*HZ, [40, 80])
         self.assertEqual(result["algorithm"], "guided_cem")
+        import planning_record
+        search = planning_record.snapshot(result, cfg, scene(), hosts)
+        job = dict(trials=[{}])
+        planning_record.attach(job, search, 0)
+        saved = job["trials"][0]["planning"]["search"]
+        self.assertEqual(len(saved["search_history"]), cem.POPULATION*cem.GENERATIONS)
+        self.assertEqual(len(saved["candidates"][0]["release_search"]["history"]),
+                         cem.RETURN_ROUNDS*cem.RETURN_BATCH+1)
+        self.assertEqual(saved["waypoints"], shapes)
+        self.assertEqual(saved["candidates"][0]["path_kgf"], trial["path_kgf"])
+        self.assertNotIn("frames", saved["candidates"][0])
+        shapes.clear()
+        self.assertEqual(len(saved["waypoints"]), 3)
+        json.dumps(job, allow_nan=False)
         self.assertEqual(result["graph"]["nodes"][trial["waypoint_node"]]["status"], "Verified")
         json.dumps(result, allow_nan=False)

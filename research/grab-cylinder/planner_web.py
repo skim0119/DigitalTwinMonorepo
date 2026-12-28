@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 
+import planning_record
 import cylinder_r20 as r20
 import mpc
 import preview
@@ -225,6 +226,9 @@ class Planner:
                 workspace.verified.pop(index, None)
                 raise ValueError("Setup changed since Optimize. Check markers and optimize again.") from exc
             job = deepcopy(original)
+            settings, server = getattr(workspace, "path_settings", (workspace.cfg, None))
+            planning_record.attach(job, planning_record.snapshot(
+                result, settings, workspace.geom, server), index)
             job["session"] = str(uuid4())
             job["trials"][0]["uuid"] = str(uuid4())
             rig.validate(job)
@@ -467,6 +471,11 @@ class Planner:
             result["plan_id"] = str(uuid4())
             self.simulation = result
             if data.get("planner") == "pathway" and not self.args.live and result["trials"]:
+                self.path_settings = cfg, data.get("server")
+                if getattr(self, "prepared", None):
+                    search = planning_record.snapshot(result, cfg, self.geom, data.get("server"))
+                    for index, (job, _, _) in self.prepared.items():
+                        planning_record.attach(job, search, index)
                 meta = dict(id=result["plan_id"], time=time.time(), speed=cfg["speed"],
                             algorithm=result.get("algorithm", "pathway"),
                             goal=next(iter(cfg["goals"]), None))
@@ -666,6 +675,16 @@ class Planner:
             ):
                 raise ValueError("No current physical plan.")
             job = deepcopy(self.job)
+            if path == "/run" and getattr(self, "deployed_path", None):
+                live, index = self.deployed_path
+                tr = job["trials"][0]
+                if "planning" not in tr and tr.get("source", {}).get("plan_id") == live.simulation["plan_id"]:
+                    # An edited profile can have a newly simulated preview.
+                    cfg, server = live.path_settings
+                    result = dict(live.simulation, waypoints=cfg.get("waypoints"))
+                    planning_record.attach(job, planning_record.snapshot(
+                        result, cfg, live.geom, server), 0)
+                    tr["planning"]["original_index"] = index
             if self.point:
                 import xrkinescope
 

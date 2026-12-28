@@ -268,6 +268,10 @@ class TestRig(unittest.TestCase):
                 self.assertEqual(ctrl.sent > 0, mode == "execute")
                 self.assertTrue(ctrl.stopped)
                 self.assertEqual(report["mocap_frames"], len(frames))
+                if mode == "execute":
+                    plan = json.loads((Path(tmp) / "planning.json").read_text())
+                    self.assertEqual(len(plan["commands"]), ctrl.sent)
+                    self.assertEqual(plan["targets"], self.job["targets"])
                 for name in ("controls", "auxiliary", "mocap", "timing"):
                     expected = name != "timing" if mode == "check" else bool(frames) and name in ("mocap", "timing")
                     self.assertEqual((Path(tmp) / (name + ".jsonl")).exists(), expected, name)
@@ -677,7 +681,15 @@ class TestRig(unittest.TestCase):
                 self.assertTrue((Path(tmp) / "auxiliary.jsonl").is_file())
                 if mode == "check":
                     self.assertEqual(ctrl.sent, 0)
+                    self.assertFalse((Path(tmp) / "planning.json").exists())
                 else:
+                    plan = json.loads((Path(tmp) / "planning.json").read_text())
+                    self.assertEqual(plan["status"], report["status"])
+                    self.assertEqual(len(plan["commands"]), ctrl.sent)
+                    logs = (Path(tmp) / "controls.jsonl").read_text().splitlines()
+                    for command, line in zip(plan["commands"], logs, strict=True):
+                        actual = json.loads(line)
+                        self.assertEqual(command, {k: actual[k] for k in command})
                     folders = index(Path(tmp), Path(tmp) / "index")
                     lines = (folders / "alignment.csv").read_text().splitlines()
                     self.assertEqual(len(lines), ctrl.sent + 1)

@@ -8,6 +8,29 @@ connects the workstation planner to the [Pi controller](../../control_core/READM
 [stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
+## Experiment planning record
+
+Every physical execution writes `planning.json` beside `job.json`, including
+stopped attempts. The file uses schema `spirob.planning.v1`. Equipment checks
+and camera-only captures do not create one.
+
+- `trials[i].requested_goal` gives winding, axial position in mm and angle in
+  degrees. The trial also carries the phase boundaries, prediction and edits.
+- For planner selections, `trials[i].planning.search` preserves the simulation
+  geometry, inputs, algorithm, ordered waypoints, candidate profiles and
+  available search graph. The last waypoint is the simulated goal.
+  `planning.selected_index` selects a zero-based candidate. Guided CEM also
+  records sampled guide ramps, scores, random seeds and release searches.
+  Manual profiles have no search. An inherited search describes the original
+  plan before edits or retiming.
+- `targets` is the full deployed table at `rate_hz` in motor order.
+  `commands` contains only logged commands in issue order, including preload,
+  feedback adjustments and recovery, even with the optional controls stream
+  disabled. Each has a monotonic timestamp in ns, phase, trial ID, fractional
+  sample when applicable, six targets in kgf and target rates in kgf/s.
+  Use `controls.jsonl` for measured loads when enabled. Planned guide ramps
+  use `guide_to_motor` to map each guide to its zero-based motor column.
+
 ## Guided waypoints
 
 In simulation, choose **Guided trajectory CEM** or **Guided waypoints · beam search**.
