@@ -13,6 +13,7 @@ type Node = {
 }
 type Projection = { points: number[][]; targets?: number[][] }
 export type Graph = { nodes: Node[]; views: { xyz: Projection; motor: Projection } }
+export type TreeGraph = Omit<Preview, "label"> & { frames: Frame[] }
 export type Timing = {
   total_s: number
   forward_evaluations: number
@@ -217,7 +218,7 @@ export function stopReplay() {
   $("searchStage").textContent = ""
 }
 
-function replay(graph: Graph, frames: Frame[]) {
+function replay(graph: Graph | TreeGraph, frames: Frame[]) {
   stopReplay()
   $("gpuReadings").hidden = true
   $("elapsed").hidden = true
@@ -243,15 +244,21 @@ export function searchPlot() {
   section.hidden = true
   section.id = "wpSearch"
   section.innerHTML = `
-    <div class="row"><b>Waypoints</b><button id="wpOpen">Replay search</button></div>
+    <div class="row"><b id="wpSearchTitle"></b><button id="wpOpen">Replay search</button></div>
     <p id="wpErrors"></p>
     <p id="wpTiming"></p>`
   $("list").after(section)
   $("wpClose").onclick = stopReplay
-  return (graph: Graph, winner: number, errors: number[], blocked = 0) => {
+  return (graph: Graph | TreeGraph, winner: number, errors: number[], blocked = 0) => {
     stopReplay()
-    section.hidden = !graph || winner == null
+    section.hidden = !graph || (!("frames" in graph) && winner == null)
     if (section.hidden) return
+    $("wpSearchTitle").textContent = "frames" in graph ? "RRT + CEM" : "Waypoints"
+    if ("frames" in graph) {
+      $("wpErrors").textContent = ""
+      $("wpOpen").onclick = () => replay(graph, graph.frames)
+      return
+    }
     const nodes = graph.nodes
     const frames = playbackFrames(nodes, winner, blocked)
     const passes = route(nodes, winner).slice(1)

@@ -1,5 +1,6 @@
 """Deterministic RRT tests with synthetic forward traces and no devices."""
 
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -7,7 +8,7 @@ import numpy as np
 
 import planning
 import rrt
-from path_rollout import HZ, POINT_TARGET, controls, pack
+from path_rollout import HZ, POINT_TARGET, SUB, command_table, controls, pack
 
 
 def study(sign=1, speed=1):
@@ -26,6 +27,58 @@ def rollout(path, sign, turn):
 
 
 class RRTTest(unittest.TestCase):
+    def test_tree_replay_tracks_real_branches_without_changing_the_plan(self):
+        s = study(speed=.5)
+        s.cfg["simulation_fit"] = "vfp"
+        s.start = np.zeros((20, 7))
+        ref = dict(pose=s.start, force_n=[5]*6, q=[], report={})
+        previews = []
+
+        def simulate(label, paths, *, full=False, **kwargs):
+            traces = []
+            for i, path in enumerate(paths):
+                table, ends = command_table(path)
+                ticks = np.arange(1, ends[-1]+1) if full else ends
+                xyz = np.zeros((len(ticks), 20, 3))
+                loads = table[(ticks-1)//SUB]
+                xyz[:, :, :2] = (loads[:, None, :2]-loads[:, None, 3:5])*10
+                gap = np.ones(ends[-1])*5
+                if "Growing" in label and not i:
+                    gap[-1] = -1
+                traces.append(dict(ticks=ticks, ends=ends, xyz=xyz, gap=gap,
+                                   turn=np.full(len(gap), 160.), links=np.full(len(gap), 4),
+                                   sep=np.ones(len(gap)), grasp=np.array([0., 90.]),
+                                   kgf=table, poses=None, normal=None))
+            return traces
+
+        with patch("twin_compute.compute", return_value=dict(choices=[[ref]])), \
+                patch.object(s, "run", side_effect=simulate), \
+                patch.object(planning, "Arm", return_value=Mock(fit="vfp")), \
+                patch.object(planning, "observe_trace", return_value=dict(turn_deg=np.full(50000, 200.))), \
+                patch.object(planning.preview, "contact_side", return_value="Left"), \
+                patch.object(planning.preview, "frames", return_value=[]), \
+                patch.object(planning, "outcome", return_value=dict(
+                    wrapped=True, matched=True, admissible=True, rest=dict(ready=True), success=True)):
+            plain = s.search()
+            s.search_preview = previews.append
+            result = s.search()
+        self.assertEqual(plain["path_kgf"], result["path_kgf"])
+        graph = result["rrt_graph"]
+        self.assertEqual(len(previews), 1+5+3+1)
+        self.assertEqual([p["label"] for p in previews], [f["title"] for f in graph["frames"][:-2]])
+        for frame in graph["frames"]:
+            for i in frame["ids"][1:]:
+                self.assertIn(graph["nodes"][i]["parent"], frame["ids"])
+        for preview in previews:
+            for view in preview["views"].values():
+                self.assertEqual(len(view["points"]), len(preview["nodes"]))
+        blocked = [i for i in graph["frames"][1]["ids"] if graph["nodes"][i]["status"] == "Blocked"]
+        self.assertEqual(len(blocked), 1)
+        self.assertNotIn(blocked[0], graph["frames"][2]["ids"])
+        self.assertFalse(any(n["parent"] in blocked for n in graph["nodes"]))
+        self.assertEqual(len(graph["frames"][-1]["ids"]), len(result["path_kgf"])+1)
+        json.dumps([graph, previews], allow_nan=False)
+
     def test_alignment_edits_only_closing_loads_and_rechecks_release(self):
         s = study(speed=.5)
         start = np.array([[.3]*6+[0.], [2.]*6+[0.], [2.]*6+[4.]])

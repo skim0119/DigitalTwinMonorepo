@@ -462,7 +462,7 @@ export function waypointEditor(
         reset()
         status("")
       }
-      plot(result?.graph, trial?.waypoint_node, trial?.waypoint_errors_mm)
+      plot(trial?.rrt_graph ?? result?.graph, trial?.waypoint_node, trial?.waypoint_errors_mm)
       showTiming(result?.timing)
       if (trial?.return_errors_mm?.length) {
         $("wpErrors").textContent +=

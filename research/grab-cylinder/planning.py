@@ -13,6 +13,7 @@ import pathway
 import preview
 import rig
 import rrt
+import rrt_plot
 import twin_compute
 import waypoints
 from batch import outcome
@@ -41,6 +42,8 @@ class Search(pathway.Study):
         self.cfg, self.geom = cfg, geom
         self.log = []
         self._progress = progress
+        self.search_preview = None
+        self.tree_plot = None
         self.ref = dict(cfg=cfg, geom=geom)
         axis = np.array(geom["axis"])
         normal = cylinder_r20.approach_normal(geom, cfg["length_mm"])
@@ -124,6 +127,8 @@ class Search(pathway.Study):
         else:
             refs = result["choices"][0] if self.goal else [result]
         self.targets = [np.array(row["pose"])[:, :3] * 1000 for row in refs]
+        if algorithm == "rrt_cem" and self.search_preview:
+            self.tree_plot = rrt_plot.TreePlot(self.targets, refs, self.search_preview)
         self.target = self.targets[0]
         ref = refs[0]
         self.ref.update(q=ref["q"], force_n=ref["force_n"], audit=dict(hold=ref["report"]))
@@ -250,6 +255,8 @@ class Search(pathway.Study):
             frames=preview.frames(trace["poses"], trial),
         )
         trial["profile"] = motion.profile(trial)
+        if self.tree_plot:
+            trial["rrt_graph"] = self.tree_plot.finish(path, trace, release_knot, trial["path_ok"])
         guided = getattr(self, "waypoint_targets", None)
         if getattr(self, "load_refs", None) or guided:
             if guided:
@@ -375,6 +382,7 @@ def plan(cfg, geom, server=None, progress=None, algorithm=DEFAULT_ALGORITHM, *,
             workers = hosts[index :: len(signs)] or hosts[:1]
             host = workers if len(workers) > 1 else workers[0]
             study = Search(cfg, geom, host, signs[index], goal, progress, checkpoint=checkpoint)
+            study.search_preview = preview
             trial = study.search(algorithm)
             return study.solutions if algorithm == "rrt_free" else [trial]
         except ValueError as exc:

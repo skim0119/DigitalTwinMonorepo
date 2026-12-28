@@ -212,6 +212,9 @@ def seed_tree(study, coverage=False):
     traces = study.run("RRT · Seeding approaches", paths)
     root = Node(np.empty((0, 7)), np.asarray(study.start)[:, :3] * 1000, 0.)
     nodes = [root]
+    plot = getattr(study, "tree_plot", None)
+    if plot:
+        plot.add(None, root.xyz, REST, "Preload")
     seen = set()
     for path, trace in zip(paths, traces, strict=True):
         # Preserve viable intermediate knots even if the remainder collides.
@@ -223,11 +226,15 @@ def seed_tree(study, coverage=False):
             part = {k: trace[k][:end] for k in ("gap", "sep", "turn")}
             part["xyz"] = trace["xyz"][trace["ticks"] <= end]
             node = reachable(study, prefix, part)
+            if plot:
+                plot.branch(prefix, part["xyz"][-1], "Blocked" if node is None else "Retained")
             if node is None:
                 break
             node.complete_seed = key in complete
             seen.add(key)
             nodes.append(node)
+    if plot:
+        plot.growth("RRT seeds", 1)
     return nodes
 
 
@@ -236,6 +243,7 @@ def grow(study, budget):
     rng = np.random.default_rng(budget.seed)
     radius = rig.radius(study.cfg["cylinder"])
     nodes = seed_tree(study, budget.coverage)
+    plot = getattr(study, "tree_plot", None)
     for step in range(budget.rounds):
         # Sample without replacement within a batch to avoid spending the
         # whole batch on one attractive but potentially trapped parent.
@@ -254,12 +262,21 @@ def grow(study, budget):
             queries.append(query)
             paths.extend(steer(study, parent, goal, rng, query[0]))
         runs = study.run(f"RRT · Growing tree {step+1}/{budget.rounds}", paths)
+        if plot:
+            first = len(plot.nodes)
         for j, query in enumerate(queries):
             pair = slice(2*j, 2*j+2)
             children = [reachable(study, p, t) for p, t in zip(paths[pair], runs[pair], strict=True)]
             valid = [n for n in children if n is not None]
-            if valid:
-                nodes.append(min(valid, key=lambda n: n.cost(query, radius, budget.action_weight)))
+            chosen = min(valid, key=lambda n: n.cost(query, radius, budget.action_weight), default=None)
+            if chosen is not None:
+                nodes.append(chosen)
+            if plot:
+                for path, trace, child in zip(paths[pair], runs[pair], children, strict=True):
+                    status = "Blocked" if child is None else "Retained" if child is chosen else "Alternative"
+                    plot.branch(path, trace["xyz"][-1], status)
+        if plot:
+            plot.growth(f"RRT growth {step+1}/{budget.rounds}", first)
     return nodes[1:]
 
 
@@ -303,6 +320,9 @@ def verify(study, approaches, budget, holds=None):
         return matched, held, report["admissible"], report["turn"] > 0, score
 
     best, _ = max(zip(paths, runs, strict=True), key=rank)
+    plot = getattr(study, "tree_plot", None)
+    if plot:
+        plot.closures("Extended holds", approaches, runs, {best[:-1].tobytes()})
     return study.release(best)
 
 
@@ -319,16 +339,20 @@ def hybrid(study, budget=HYBRID_BUDGET):
     archive = []
     holds = {} if budget.coverage else None
     population = roots
+    plot = getattr(study, "tree_plot", None)
     for generation in range(3):
         # Long relaxation can change the active links after a promising
         # two-second screen. Score recovery candidates on the actual hold.
         duration = 8 if budget.coverage else 2
         tests = [np.vstack((p, [*p[-1, :6], duration*speed])) for p in population]
         traces = study.run(f"RRT + CEM · Refining closure {generation+1}/3", tests)
+        blocked = set()
         for path, trace in zip(population, traces, strict=True):
             if holds is not None:
                 holds[path.tobytes()] = trace
             if reachable(study, path, trace) is None:
+                if plot:
+                    blocked.add(path.tobytes())
                 continue
             target = pathway.nearest_target(study, trace)
             score, report = pathway.objective(trace, study.sign, target, [target], study.geom)
@@ -344,10 +368,11 @@ def hybrid(study, budget=HYBRID_BUDGET):
             # A matched or sustained grasp still outranks a cheaper miss.
             score -= budget.action_weight * action_cost(path)
             archive.append(((match, pathway.held(report), score-cost), path))
-        if not archive:
-            break
         archive.sort(key=lambda item: item[0], reverse=True)
-        if generation == 2 or archive[0][0][0]:
+        if plot:
+            plot.closures(f"CEM closure {generation+1}/3", population, traces,
+                          {p.tobytes() for _, p in archive[:4]}, blocked)
+        if not archive or generation == 2 or archive[0][0][0]:
             break
         elite = [p for _, p in archive[:4]]
         loads = np.array([p[-1, :6] for p in elite])

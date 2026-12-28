@@ -30,8 +30,10 @@ class GuidedTest(unittest.TestCase):
         request = dict(revision="scene", planner="pathway", algorithm="rrt_cem",
                        goals=[[1, 0, 90]], speed=1, rounds=1, search_id="old")
 
-        def solve(cfg, geom, server, progress, algorithm, *, checkpoint):
+        def solve(cfg, geom, server, progress, algorithm, *, checkpoint, preview):
             progress("First batch")
+            preview(dict(label="RRT seeds"))
+            self.assertEqual(planner.dispatch("/progress", {})["preview"]["label"], "RRT seeds")
             planner.dispatch("/plan", dict(cancel_search="old"))
             checkpoint()
             self.fail("Cancelled search started another batch")
@@ -39,6 +41,7 @@ class GuidedTest(unittest.TestCase):
         with patch.object(planning, "plan", side_effect=solve):
             self.assertEqual(planner.dispatch("/plan", request), dict(cancelled=True))
         self.assertIsNone(planner.simulation)
+        self.assertIsNone(planner.dispatch("/progress", {})["preview"])
         self.assertFalse(planner.lock.locked())
         with patch.object(planning, "plan", return_value=dict(trials=[])) as retry:
             self.assertTrue(planner.dispatch("/plan", request)["cancelled"])

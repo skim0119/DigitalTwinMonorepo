@@ -8,7 +8,7 @@ function showStage(message: string) {
   $("searchStage").textContent = message
   const meter = $("searchMeter")
   // Only measured counts in the twin's “N of M” messages fill the bar.
-  const counts = message.match(/ · (\d+(?:\.\d+)?) of (\d+(?:\.\d+)?)(?: s| · \d+ simulations)?$/)
+  const counts = message.match(/ (\d+(?:\.\d+)?)(?: of |\/)(\d+(?:\.\d+)?)(?: s| · \d+ simulations)?$/)
   if (counts && +counts[2] > 0) {
     meter.max = +counts[2]
     meter.value = +counts[1]
@@ -78,7 +78,7 @@ export async function withProgress(path: string, args: Record<string, unknown>) 
     try {
       const { message, gpus, preview } = await api(endpoint)
       if (!finished && path === "plan") {
-        if (args.algorithm === "guided_cem") showPreview(preview)
+        if (preview) showPreview(preview)
         else showGPUs(gpus)
       }
       if (message && !finished && !cancelling) showStage(message)

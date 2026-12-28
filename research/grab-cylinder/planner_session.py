@@ -380,7 +380,8 @@ class PlannerSession:
             # The experiment planner uses the deployed model even for custom scenes.
             cfg["simulation_fit"] = "vfp"
             if data.get("planner") == "pathway":
-                with monitor(None if guided else data.get("server")) as readings:
+                visualize = guided or (algorithm == "rrt_cem" and not self.args.live)
+                with monitor(None if visualize else data.get("server")) as readings:
                     self.gpu_readings = readings
                     try:
                         result = planning.plan(
@@ -390,7 +391,7 @@ class PlannerSession:
                             self.update_progress,
                             algorithm=algorithm,
                             checkpoint=self.check_cancelled,
-                            **({"preview": self.update_preview} if guided else {}),
+                            preview=self.update_preview if visualize else None,
                         )
                     finally:
                         self.gpu_readings = {}

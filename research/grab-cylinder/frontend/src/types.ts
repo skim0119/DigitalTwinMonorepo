@@ -1,4 +1,4 @@
-import type { Graph, Timing } from "./visualization/search"
+import type { Graph, Timing, TreeGraph } from "./visualization/search"
 export type Goal = [winding: number, positionMm: number, angleDeg: number]
 export type Limits = { peak: number; preload: number; count: number }
 export type PlannerInfo = {
@@ -98,6 +98,7 @@ export interface Trial {
   frames?: number[][][]
   terminal_mm?: number[][]
   waypoint_node?: number
+  rrt_graph?: TreeGraph
   waypoint_errors_mm?: number[]
   return_errors_mm?: number[]
   return_times_s?: number[]
