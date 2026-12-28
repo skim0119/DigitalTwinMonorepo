@@ -131,7 +131,10 @@ def return_passes(trace, targets, boundary):
     moving = np.flatnonzero((ticks > trace["ends"][boundary-1]) &
                             (ticks <= trace["ends"][-2]))
     ids, errors = passages(trace["xyz"][moving], targets[-2::-1])
-    return dict(return_times_s=(ticks[moving[ids]]/HZ).tolist(),
+    samples = np.r_[moving[ids], len(ticks)-1]
+    return dict(_return_samples=list(zip((ticks[samples]/HZ).tolist(),
+                                         trace["xyz"][samples].round(3).tolist())),
+                return_times_s=(ticks[moving[ids]]/HZ).tolist(),
                 return_errors_mm=errors.tolist())
 
 
@@ -174,6 +177,7 @@ def reverse_release(study, prefix):
     )
     report = first["prediction"]
     history = [dict(round=0, direct=True, suffix_kgf=direct[boundary:].tolist(),
+                    _return_samples=first["_return_samples"],
                     path_ok=first["path_ok"], note=first["path_note"],
                     return_errors_mm=first["return_errors_mm"], return_times_s=first["return_times_s"])]
     def finish(trial):
@@ -298,6 +302,44 @@ def append_route(nodes, table, matches, status, generation):
     return parent
 
 
+def append_releases(nodes, trial, prefix, study, table):
+    """Branch each return from its own held grasp, ending at simulated rest."""
+    grasp = trial["waypoint_node"]
+    history = trial.get("release_search", {}).get("history", [])
+    for row in [*history, trial]:
+        final = row is trial
+        if final:
+            commands = table
+            status = nodes[grasp]["status"]
+        else:
+            path = np.vstack((prefix, row["suffix_kgf"]))
+            commands, _ = command_table(study.timed(path))
+            failed = not row["path_ok"] if row["direct"] else any(row["rank"][:2])
+            status = "Attempt" if failed else "Alternative"
+        parent = grasp
+        for index, (seconds, xyz) in enumerate(row.pop("_return_samples")):
+            stage = nodes[grasp]["stage"] - index - 1
+            tick = (round(seconds*HZ)-1)//SUB
+            nodes.append(dict(parent=parent, stage=stage, xyz=xyz, motor=commands[tick].tolist(),
+                              error=row["return_errors_mm"][index] if stage else None,
+                              status=status, seconds=seconds, generation=row.get("round"),
+                              release=grasp))
+            parent = len(nodes)-1
+        if final:
+            trial["return_node"] = parent
+        elif not row["direct"]:
+            nodes[parent]["cost"] = row["rank"][2]
+
+
+def search_views(nodes, points):
+    """Project editor references and simulated matches onto the same fixed axes."""
+    views = waypoints.projections([*nodes, *points])
+    for view in views.values():
+        view["targets"] = view["points"][len(nodes):]
+        del view["points"][len(nodes):]
+    return views
+
+
 def search(study, points):
     start = perf_counter()
     study.timing = timing = dict(stages=[], first_feasible_s=None, first_verified_s=None)
@@ -322,6 +364,7 @@ def search(study, points):
         table, _ = motion.motor_table(study.cfg, trial)
         status = "Verified" if trial["path_ok"] else "Attempt"
         trial["waypoint_node"] = append_route(nodes, table, trial, status, None)
+        append_releases(nodes, trial, prefix, study, table)
         trial["screen_node"] = c.end
         trials.append(trial)
         if trial["path_ok"] and timing["first_verified_s"] is None:
@@ -358,6 +401,7 @@ def search(study, points):
             table, _ = command_table(study.timed(screened))
             end = append_route(nodes, table, matches,
                                "Blocked" if rank[0] else "Alternative", generation)
+            nodes[end]["cost"] = rank[2]
             history.append(dict(round=generation, node=end, path_kgf=screened.tolist(),
                                 rank=[bool(rank[0]), bool(rank[1]), rank[2]]))
             candidate = Candidate(v.copy(), p, rank, end, shape_cost(matches["waypoint_errors_mm"][:-1]))
@@ -395,7 +439,7 @@ def search(study, points):
             break
     trials.sort(key=lambda t: (not t["path_ok"], shape_cost(t["waypoint_errors_mm"])
                                + .5*shape_cost(t.get("return_errors_mm", []))))
-    views = stage(study, "pca", len(nodes), waypoints.projections, nodes)
+    views = stage(study, "pca", len(nodes), search_views, nodes, points)
     elapsed = perf_counter()-start
     timing.update(total_s=elapsed, grasp=points[-1].get("grasp_timing"),
                   batches=study.log, forward_evaluations=len(history),

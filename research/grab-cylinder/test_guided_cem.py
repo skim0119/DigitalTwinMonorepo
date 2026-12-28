@@ -184,4 +184,21 @@ class ContinuousTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing planning snapshot"):
             planning_record.require_metadata(job)
         self.assertEqual(result["graph"]["nodes"][trial["waypoint_node"]]["status"], "Verified")
+        graph = result["graph"]
+        nodes = graph["nodes"]
+        for view in graph["views"].values():
+            self.assertEqual(len(view["points"]), len(nodes))
+            self.assertEqual(len(view["targets"]), 3)
+        index = trial["return_node"]
+        for stage in range(3):
+            node = nodes[index]
+            self.assertEqual(node["stage"], stage)
+            self.assertEqual(node["release"], trial["waypoint_node"])
+            self.assertEqual(node["xyz"][0][0], stage*10)
+            self.assertEqual(node["motor"], command_table(trial["path_kgf"])[0][
+                (round(node["seconds"]*HZ)-1)//SUB].tolist())
+            index = node["parent"]
+        self.assertEqual(index, trial["waypoint_node"])
+        self.assertEqual(sum("cost" in n for n in nodes if "release" in n),
+                         len(returns)*cem.RETURN_BATCH)
         json.dumps(result, allow_nan=False)

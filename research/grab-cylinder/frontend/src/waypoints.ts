@@ -446,7 +446,6 @@ export function waypointEditor(
       const end = graph.nodes.length - 1
       plot(graph, end, [], result.blocked)
       showTiming(result.timing)
-      ;($("wpPlot") as HTMLDialogElement).showModal()
     },
     show(result: PlanResult, trial: Trial) {
       if (result?.waypoints) {

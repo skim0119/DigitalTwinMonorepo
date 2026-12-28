@@ -253,8 +253,7 @@ class Search(pathway.Study):
         guided = getattr(self, "waypoint_targets", None)
         if getattr(self, "load_refs", None) or guided:
             if guided:
-                if len(guided) > 1:
-                    trial.update(guided_cem.return_passes(trace, guided, release_knot))
+                trial.update(guided_cem.return_passes(trace, guided, release_knot))
                 # Report errors from the full replay, including all material history.
                 trial.update(guided_cem.match(trace, guided, release_knot - 1, release * SUB))
                 if trial["terminal_rms_mm"] > waypoints.FINAL_MM:

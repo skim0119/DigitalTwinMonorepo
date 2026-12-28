@@ -457,6 +457,7 @@ export async function plan() {
     speed: +$("speed").value,
   })
   showPlans(data)
+  if (data.graph && app.trial?.waypoint_node != null) $("wpOpen").click()
 }
 
 function submitPlan(args: Record<string, unknown> & { algorithm?: string }) {

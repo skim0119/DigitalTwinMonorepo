@@ -33,12 +33,20 @@
 .wpBars i{width:4px;border-radius:2px}
 #wpQueue [aria-pressed=true],#wpAdd{color:#075e52;background:#e0f5ef;border-color:#168777}
 #wpStatus,#wpErrors,#wpLegend{font-size:.86rem;line-height:1.4;color:#425d70}
-#wpPlot{width:min(710px,95vw);color:inherit;border:none;border-radius:14px;padding:22px}
+#wpPlot{width:min(1170px,96vw);max-height:94dvh;color:inherit;border:none;border-radius:14px;padding:22px}
 #wpPlot::backdrop{background:#102d4766}
 #wpPlot .row{margin:8px 0;flex-wrap:wrap;gap:8px}
-#wpGraph{width:100%;display:block;background:#f5f8fb;border-radius:8px}
-#wpGraph circle{cursor:pointer}
-#wpGraph circle:hover{stroke:#132e43}
-#wpGraph .wpLabel{font-size:14px;font-weight:650;fill:#164842;stroke:#f5f8fb;stroke-width:4px;paint-order:stroke;pointer-events:none}
+#wpPlot .row{justify-content:space-between}
+.wpCharts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 10px}
+.wpCharts svg{width:100%;display:block;margin-top:6px;background:#f5f8fb;border-radius:8px;fill:#425d70}
+.wpCharts circle[data-i]{cursor:pointer}
+.wpCharts circle:hover{stroke:#132e43}
+.wpCharts path,.wpCharts circle:not([data-i]),.wpCharts text{pointer-events:none}
+.wpCharts .wpLabel{font-size:15px;font-weight:650;fill:#164842;stroke:#f5f8fb;stroke-width:4px;paint-order:stroke}
+#wpLegend{display:flex;flex-wrap:wrap;gap:4px 16px;font-weight:600}
+#wpPlay{min-width:76px}
+#wpStats,#wpStep{font-variant-numeric:tabular-nums;color:#425d70}
+#wpLoads{margin-bottom:0}
+@media(max-width:660px){.wpCharts{grid-template-columns:1fr}#wpPlot{padding:12px}}
 #wpSlider{flex:1;width:auto}
 #wpLoads{font-variant-numeric:tabular-nums}
