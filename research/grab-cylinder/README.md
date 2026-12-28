@@ -10,16 +10,21 @@ The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
 ## Guided waypoints
 
-In simulation, choose **Guided waypoints · beam search**. Set the six
-motor targets and a minimum ramp time (zero uses the slew limit), then
-press **Capture waypoint**. Each capture simulates linear motor ramps from
-preload through all preceding waypoints. **Use timeline frame** instead
-loads a displayed approach or hold from a simulated pathway. Save up to
-five intermediate shapes and finish with **Set final grasp**. Click a saved
-pose to update it. Changing the scene resets the list.
+In simulation, choose **Guided waypoints · beam search** and a winding
+as viewed from the cylinder tip. Open `/?custom&guided` for an upright R20
+example. The blue line shows the simulated start after preload. The purple
+line shows the computed grasp. Select **Start** or **Final grasp** to inspect
+either shape. A provisional grasp failed the independent hold check.
+
+Adjust the six motor targets, choose **Preview shape**, then **Add waypoint**.
+Each preview simulates the preceding poses from preload. **Use timeline frame**
+loads a displayed approach or hold instead. Save up to five intermediate
+shapes in travel order. Changing winding recomputes the grasp and keeps the
+intermediate shapes. Changing the cylinder clears them.
 
 **Plan through poses** keeps two competing histories per stage, testing
-the entered pull and nearby loads and timings. Intermediate link RMS errors
+the entered pull at two timings and nearby loads. Timing is automatic.
+Intermediate link RMS errors
 are soft costs. The final shape must be within 5 mm RMS after the hold.
 The search shares the approach across allowed windings, then checks the
 signed wrap, stability, route and release at full resolution. It stops at

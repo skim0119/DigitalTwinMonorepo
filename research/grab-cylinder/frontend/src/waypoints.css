@@ -8,13 +8,17 @@
 #wpInputs{display:grid;gap:4px}
 #wpInputs label{display:grid;align-items:center;grid-template-columns:28px minmax(55px,1fr) 74px;gap:7px;font-weight:650}
 #wpInputs input{min-width:0;width:100%;margin:0}
-#wpInputs input[type=number],#wpRamp{padding:4px 6px;min-height:31px}
-#wpRamp{width:74px}
+#wpInputs input[type=number]{padding:4px 6px;min-height:31px}
+#editor.guided > .row:has(#speed){display:none}
+#wpEndpoints{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#wpEndpoints button{font-weight:650;border-left:5px solid #2072b4}
+#wpEndpoints #wpGoal{border-color:#8952be}
+#wpQuality{font-size:.86rem}
 #wpQueue,.wpActions{display:flex;gap:5px;flex-wrap:wrap}
 #wpQueue>div{display:flex}
 #wpQueue>div button:first-child{border-radius:6px 0 0 6px}
 #wpQueue>div button:last-child{border-radius:0 6px 6px 0;border-left:0}
-#wpQueue [aria-pressed=true],#wpFinal{color:#075e52;background:#e0f5ef;border-color:#168777}
+#wpQueue [aria-pressed=true],#wpAdd{color:#075e52;background:#e0f5ef;border-color:#168777}
 #wpStatus,#wpErrors,#wpLegend{font-size:.86rem;line-height:1.4;color:#425d70}
 #wpPlot{width:min(710px,95vw);color:inherit;border:none;border-radius:14px;padding:22px}
 #wpPlot::backdrop{background:#102d4766}

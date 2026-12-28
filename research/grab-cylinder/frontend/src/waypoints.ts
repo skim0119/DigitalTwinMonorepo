@@ -1,8 +1,9 @@
 import { $ } from "./dom"
+import * as T from "three"
 import { tendonColors } from "./tendons"
 import "./waypoints.css"
 
-type Pose={motor:number[],seconds:number,xyz:number[][],final:boolean}
+type Pose={motor:number[],xyz:number[][],final:boolean,held?:boolean}
 type Limits={peak:number,preload:number,count:number}
 type Node={parent:number,stage:number,motor:number[],xyz:number[][],error:number,status:string}
 type Projection={points:number[][],variance:number[]}
@@ -15,24 +16,47 @@ const button=(label:string,action:()=>void)=>{
 }
 
 export function waypointEditor(limits:Limits, callbacks:{
+  scene:T.Scene, draw:()=>void, ready:()=>boolean,
+  endpoints:()=>Promise<{start:number[][],goal:Pose}>,
   preview:(points:Pose[],final:boolean)=>Promise<{xyz:number[][],clear:boolean,turn:number,elapsed:number}>,
   display:(xyz:number[][])=>void, changed:()=>void,
   frame:()=>{xyz:number[][],motor:number[]}
 }){
   let poses:Pose[]=[],selected=-1,revision="",capture:number[][]=null
+  let start:number[][], winding=0, generation=0
+  const guides=new T.Group()
+  callbacks.scene.add(guides)
+  function outline(points:number[][],color:number){
+    let base=new T.Vector3()
+    for(const xyz of points){
+      const tip=new T.Vector3(...xyz),delta=tip.clone().sub(base)
+      const link=new T.Mesh(new T.CylinderGeometry(2,2,delta.length(),10),
+        new T.MeshBasicMaterial({color,transparent:true,opacity:.84,depthTest:false,depthWrite:false}))
+      link.position.lerpVectors(base,tip,.5)
+      link.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize())
+      link.renderOrder=10
+      guides.add(link)
+      base=tip
+    }
+  }
+  function clearGuides(){
+    guides.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose()}})
+    guides.clear()
+    callbacks.draw()
+  }
   const panel=document.createElement("section")
   panel.id="waypointEditor"
   panel.hidden=true
   panel.innerHTML=`
-    <div class="row"><b>Guided motion</b><button id="wpFrame">Use timeline frame</button></div>
+    <div id="wpEndpoints"><button id="wpStart">Start</button> → <button id="wpGoal">Final grasp</button></div>
+    <div id="wpQuality" role="status"></div>
+    <button id="wpRetry" hidden>Compute grasp</button>
     <div id="wpQueue"></div>
-    <div class="row"><b id="wpTitle">New pose</b><small>Linear ramps · kgf</small></div>
+    <div class="row"><b id="wpTitle">Intermediate pose</b><small>Motor targets · kgf</small></div>
     <div id="wpInputs"></div>
-    <label class="row">Min. ramp (s) <input id="wpRamp" type="number" min="0" max="10" step=".05" value="0"></label>
-    <div class="wpActions"><button id="wpAdd">Capture waypoint</button><button id="wpFinal">Set final grasp</button></div>
+    <div class="wpActions"><button id="wpPreview">Preview shape</button><button id="wpAdd">Add waypoint</button><button id="wpFrame">Use timeline frame</button></div>
     <div id="wpStatus" role="status"></div>`
   $("algorithmRow").after(panel)
-  const ramp=$("wpRamp") as HTMLInputElement
   const inputs=tendonColors.map((color,i)=>{
     const label=document.createElement("label")
     label.style.color=color
@@ -49,7 +73,7 @@ export function waypointEditor(limits:Limits, callbacks:{
         if(input===range)value.value=range.value
         else range.value=value.value
         capture=null
-        status("Capture to simulate the new ramp.")
+        status("Preview the shape or save it directly.")
       }
     }
     label.append(range,value)
@@ -57,30 +81,28 @@ export function waypointEditor(limits:Limits, callbacks:{
     return {range,value}
   })
   const status=(message:string)=>{$("wpStatus").textContent=message}
-  function fill(motor:number[],seconds=0){
+  function fill(motor:number[]){
     inputs.forEach(({range,value},i)=>{range.value=value.value=String(+motor[i].toFixed(3))})
-    ramp.value=String(seconds)
   }
   function reset(){
     selected=-1
     capture=null
-    ramp.value="0"
     render()
   }
   function render(){
-    const final=poses.at(-1)?.final
     const queue=$("wpQueue")
     queue.replaceChildren()
     poses.forEach((point,i)=>{
       const row=document.createElement("div")
-      const label=point.final?"Final grasp":"Waypoint "+(i+1)
+      if(point.final)return
+      const label="Waypoint "+(i+1)
       const choose=button(label,()=>{
         selected=i
-        capture=null
-        fill(point.motor,point.seconds)
+        capture=point.xyz
+        fill(point.motor)
         callbacks.display(point.xyz)
         render()
-        status("Adjust the ramp and update, or choose New pose.")
+        status("Adjust the shape or choose New pose.")
       })
       choose.setAttribute("aria-pressed",String(selected===i))
       const remove=button("×",()=>{
@@ -94,12 +116,9 @@ export function waypointEditor(limits:Limits, callbacks:{
       queue.append(row)
     })
     if(selected>=0)queue.append(button("+ New pose",()=>{reset();status("Next waypoint goes before the grasp.")}))
-    $("wpTitle").textContent=selected<0?"New pose":poses[selected].final?"Edit grasp":"Edit waypoint "+(selected+1)
-    $("wpAdd").hidden=!!poses[selected]?.final
-    $("wpAdd").textContent=selected<0?"Capture waypoint":"Update waypoint"
-    $("wpFinal").hidden=selected>=0&&!poses[selected].final
-    $("wpFinal").textContent=final?"Update grasp":"Set final grasp"
-    ;($("wpAdd") as HTMLButtonElement).disabled=selected<0&&poses.length-(final?1:0)>=limits.count-1
+    $("wpTitle").textContent=selected<0?"Intermediate pose":"Edit waypoint "+(selected+1)
+    $("wpAdd").textContent=selected<0?"Add waypoint":"Update waypoint"
+    ;($("wpAdd") as HTMLButtonElement).disabled=selected<0&&poses.filter(p=>!p.final).length>=limits.count-1
   }
   $("wpFrame").onclick=()=>{
     const frame=callbacks.frame()
@@ -107,50 +126,94 @@ export function waypointEditor(limits:Limits, callbacks:{
     fill(frame.motor)
     capture=frame.xyz
     callbacks.display(capture)
-    status("Frame loaded. Capture it as a waypoint or final grasp.")
+    status("Frame loaded. Save it as an intermediate pose.")
   }
-  async function save(final:boolean){
+  async function save(previewOnly:boolean){
     const motor=inputs.map(({value})=>value.valueAsNumber)
-    if(!motor.every(x=>x>=0&&x<=limits.peak)||!(ramp.valueAsNumber>=0&&ramp.valueAsNumber<=10)){
-      status("Check the six motor targets and the ramp duration.")
+    if(!motor.every(x=>x>=0&&x<=limits.peak)){
+      status("Check the six motor targets.")
       return
     }
     const last=poses.length-(poses.at(-1)?.final?1:0)
     const index=selected<0?last:selected
-    const point={motor,seconds:ramp.valueAsNumber,xyz:capture,final}
-    let message="Timeline pose saved."
+    const point={motor,xyz:capture,final:false}
+    let message=""
     if(!point.xyz){
       status("Simulating from preload…")
       try{
-        const preview=await callbacks.preview([...poses.slice(0,index),point],final)
+        const preview=await callbacks.preview([...poses.slice(0,index),point],false)
         point.xyz=preview.xyz
-        message=preview.elapsed.toFixed(1)+" s · "+Math.round(preview.turn)+"° wrap"+
-          (preview.clear?"":" · Blocked preview. Adjust this pose.")
+        message=preview.clear?"":" Direct approach blocked."
       }catch(e){status(e instanceof Error?e.message:"Preview failed.");return}
     }
-    poses.splice(index,selected>=0||final?1:0,point)
+    if(previewOnly){
+      capture=point.xyz
+      callbacks.display(capture)
+      status("Preview only."+message)
+      return
+    }
+    poses.splice(index,selected>=0?1:0,point)
     callbacks.changed()
     callbacks.display(point.xyz)
     reset()
-    status(message+(final?"":" Add another waypoint or set the grasp."))
+    status("Waypoint "+(index+1)+" saved."+message)
   }
   $("wpAdd").onclick=()=>save(false)
-  $("wpFinal").onclick=()=>save(true)
+  $("wpPreview").onclick=()=>save(true)
+  $("wpStart").onclick=()=>{if(start)callbacks.display(start)}
+  $("wpGoal").onclick=()=>{if(poses.at(-1)?.final)callbacks.display(poses.at(-1).xyz)}
+  function references(goal:Pose){
+    clearGuides()
+    if(start)outline(start,0x2072b4)
+    outline(goal.xyz,0x8952be)
+    $("wpQuality").textContent=goal.held?"Grasp passed the hold check.":
+      goal.held===false?"Provisional grasp · Hold check failed. Try the other winding.":"Saved grasp"
+    callbacks.draw()
+  }
+  async function compute(token:number){
+    if(token!==generation||panel.hidden)return
+    if(!callbacks.ready()){setTimeout(()=>compute(token),100);return}
+    $("wpRetry").hidden=true
+    $("wpQuality").textContent="Computing final grasp…"
+    try{
+      const result=await callbacks.endpoints()
+      if(token!==generation)return
+      start=result.start
+      poses.push(result.goal)
+      references(result.goal)
+      callbacks.display(start)
+      render()
+    }catch(e){
+      if(token!==generation)return
+      $("wpQuality").textContent=e instanceof Error?e.message:"No grasp found."
+      $("wpRetry").hidden=false
+    }
+  }
+  $("wpRetry").onclick=()=>compute(++generation)
   const plot=searchPlot()
   return {
-    mode(visible:boolean,id:string){
+    mode(visible:boolean,id:string,direction:number){
       panel.hidden=!visible
+      guides.visible=visible
       $("editor").classList.toggle("guided",visible)
-      if(id!==revision){
+      if(id!==revision||winding!==direction){
+        generation++
+        winding=direction
+        poses=id!==revision?[]:poses.filter(p=>!p.final)
         revision=id
-        poses=[]
+        start=null
+        clearGuides()
         fill(Array(6).fill(limits.preload))
         reset()
-        status("Set six targets, then capture a waypoint or the grasp.")
+        status("Add optional poses in order. Timing is automatic.")
+      }
+      if(visible&&!poses.at(-1)?.final){
+        const token=++generation
+        setTimeout(()=>compute(token),300)
       }
     },
     request(){
-      if(!poses.at(-1)?.final)throw Error("Set the final grasp before planning.")
+      if(!poses.at(-1)?.final)throw Error("Compute a final grasp before planning.")
       return poses
     },
     blocked(result){
@@ -161,8 +224,11 @@ export function waypointEditor(limits:Limits, callbacks:{
     },
     show(result,trial){
       if(result?.waypoints){
-        poses=structuredClone(result.waypoints)
-        fill(poses.at(-1).motor)
+        generation++
+        poses=result.waypoints.map(({motor,xyz,final,held})=>({motor,xyz,final,held}))
+        start=result.graph?.nodes[0].xyz
+        references(poses.at(-1))
+        fill(poses.at(-2)?.motor??Array(6).fill(limits.preload))
         reset()
         status("Saved poses loaded. Select one to adjust it.")
       }

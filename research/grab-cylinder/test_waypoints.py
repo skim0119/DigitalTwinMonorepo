@@ -19,6 +19,23 @@ class GuidedTest(unittest.TestCase):
     def setUp(self):
         self.study = SimpleNamespace(cfg=dict(speed=1.), start=np.zeros((20, 3)))
 
+    def test_computed_endpoints(self):
+        from policy import NEWTONS_PER_KGF
+        self.study.run = lambda *_: None
+        self.study.progress = lambda _: None
+        ref = dict(force_n=np.arange(6)*.1*NEWTONS_PER_KGF,
+                   pose=np.full((20, 7), .03), held=False)
+        with patch.object(pathway_web, "Search", return_value=self.study), patch(
+                "twin_compute.compute", return_value=ref) as solve:
+            with self.assertRaises(ValueError):
+                wp.endpoints({}, {}, None, None, 0)
+            result = wp.endpoints({}, {}, None, None, -1)
+            self.assertEqual(solve.call_args.kwargs["sign"], -1)
+            rows, targets = wp.decode([result["goal"]], self.study)
+            np.testing.assert_allclose(rows[0, :6], np.arange(6)*.1)
+            np.testing.assert_allclose(targets[0], 30.)
+            self.assertFalse(result["goal"]["held"])
+
     def test_order_and_bounds(self):
         rows, _ = wp.decode([point(False), point()], self.study)
         np.testing.assert_allclose(command_table(rows)[0][-1], point()["motor"], atol=.005)
@@ -69,9 +86,10 @@ class GuidedTest(unittest.TestCase):
                         pathway_web, "motor_table"):
                 result = wp.search(self.study, [point(False), point()], winding)
             nodes = result["graph"]["nodes"]
-            self.assertEqual(len(nodes), 10)
-            self.assertEqual(len(shapes[1]), 6)
-            for p, n in zip(shapes[1], nodes[4:], strict=True):
+            self.assertEqual(len(nodes), 13)
+            self.assertEqual(len(shapes[1]), 8)
+            self.assertGreater(shapes[0][1][0, 6], shapes[0][0][0, 6])
+            for p, n in zip(shapes[1], nodes[5:], strict=True):
                 np.testing.assert_array_equal(p[:1], shapes[0][n["parent"]-1])
                 self.assertEqual(p[-1, 6], 8.)
             self.assertEqual(self.study.sign, winding or -1)

@@ -52,6 +52,39 @@ def with_hold(path, speed):
     return np.vstack((path, [*path[-1, :6], 8*speed]))
 
 
+def endpoints(cfg, geom, server, progress, winding):
+    """Solve the supported posture independently of the route from preload."""
+    import twin_compute
+    from pathway_web import Search
+    from policy import NEWTONS_PER_KGF
+
+    if type(winding) is not int or winding not in (-1, 1):
+        raise ValueError("Choose clockwise or counterclockwise.")
+    limits(cfg)
+    study = Search(cfg, geom, server, winding, None, progress)
+    study.knot_cache = True
+    study.run("Loading preload posture", [np.array([[*REST, 0.]])])
+
+    def report(message):
+        words = message.split()
+        if len(words) >= 3 and words[1] == "round" and words[2].isdigit():
+            step = int(words[2])
+            message = ("Checking final hold" if step == 3 else
+                       f"Finding final grasp · {step} of 3")
+        study.progress(message)
+
+    study.progress("Finding final grasp")
+    ref = twin_compute.compute(server, "posture", cfg, geom, 1, report,
+                               sign=winding, rounds=3)
+    motor = np.empty(6)
+    motor[list(MAPPING)] = np.asarray(ref["force_n"]) / NEWTONS_PER_KGF
+    goal = dict(motor=motor.tolist(), final=True,
+                xyz=(np.asarray(ref["pose"])[:, :3]*1000).tolist(),
+                held=bool(ref["held"]))
+    decode([goal], study)
+    return dict(start=(np.asarray(study.start)[:, :3]*1000).tolist(), goal=goal)
+
+
 def preview(cfg, geom, server, progress, points, final):
     from pathway_web import Search
 
@@ -98,9 +131,11 @@ def proposals(study, parent, row):
         perturbation = axis if delta <= 0 else .5*(axis+lateral)
         load = np.clip(vector+delta*perturbation, 0, peak)
         duration = row[6]
-        if delta > 0:
+        if delta >= 0:
             previous = parent.path[-1, :6] if len(parent.path) else REST
             ramp = np.max(abs(previous-load))/rig.POINT_SLEW
+            if delta == 0:
+                yield np.vstack((parent.path, [*load, duration]))
             duration = min(30*study.cfg["speed"], max(duration, ramp)+.25)
         yield np.vstack((parent.path, [*load, duration]))
 
@@ -148,7 +183,8 @@ def search(study, points, winding):
         if not pool:
             return dict(trials=[], speed=study.cfg["speed"], algorithm="waypoints",
                         blocked=stage, graph=dict(nodes=nodes, views=projections(nodes)))
-        pool.sort(key=lambda b: (not b.held, final and nodes[b.node]["error"] > FINAL_MM, b.error))
+        pool.sort(key=lambda b: (not b.held, final and nodes[b.node]["error"] > FINAL_MM,
+                                 b.error, len(command_table(b.path)[0])))
         beam = pool[:2]
         for b in beam:
             nodes[b.node]["status"] = "Retained"

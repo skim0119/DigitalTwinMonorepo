@@ -294,11 +294,13 @@ const freeWinding=$("freeWinding") as HTMLSelectElement
 freeWinding.onchange=()=>{
   if(+freeWinding.value)sign=+freeWinding.value
   edit()
+  updateGraspMode()
 }
 function updateGraspMode(){
   const guided=!state.live&&algorithm.value==="waypoints"
   const free=!state.live&&(algorithm.value==="rrt_free"||guided)
-  waypoints.mode(guided,state.revision)
+  if(free&&!+freeWinding.value)freeWinding.value=String(sign===-1?-1:1)
+  waypoints.mode(guided,state.revision,+freeWinding.value)
   if(goal)goal.visible=!guided
   $("diagram").hidden=guided
   for(const control of [$("position"),$("angle")])control.disabled=free
@@ -749,7 +751,10 @@ async function withProgress(path:string,args){
   if(path==="plan"&&(args.algorithm==="rrt_free"||args.algorithm==="waypoints")){
     args.goals=[]
     args.free_winding=+freeWinding.value
-    if(args.algorithm==="waypoints"&&!args.preview_waypoint)args.waypoints=waypoints.request()
+    if(args.algorithm==="waypoints"){
+      args.speed=1
+      if(!args.preview_waypoint&&!args.waypoint_goal)args.waypoints=waypoints.request()
+    }
   }
   const started=performance.now()
   const probe=path==="twin"
@@ -1041,6 +1046,15 @@ $("restore").onclick=()=>{
 const consoleMode=await api("info")
 const waypoints=waypointEditor(consoleMode.waypoint_limits,{
   changed:edit,
+  draw,scene,
+  ready:()=>!busy&&!updating,
+  endpoints:async()=>{
+    lock(true)
+    pause()
+    try{
+      return await withProgress("plan",{planner:"pathway",algorithm:"waypoints",waypoint_goal:true})
+    }finally{lock(false)}
+  },
   display:xyz=>{
     pause()
     setPose(xyz)
@@ -1527,7 +1541,11 @@ if(params.has("profile")){
   $("custom").disabled=$("refresh").disabled=true
   setupMachines()
   if(params.has("custom")){
-    switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
+    if(params.has("guided")){
+      algorithm.value="waypoints"
+      switchSource(true,{...defaults,center:[0,-56,-110],elevation:90})
+      tab("goal")
+    }else switchSource(true,params.has("upright")?{...defaults,center:[0,90,-140],elevation:90}:null)
   }
   else if(saved.on&&!hasLab)switchSource(true)
   else {

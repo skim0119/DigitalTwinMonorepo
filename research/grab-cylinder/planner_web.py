@@ -404,6 +404,10 @@ class Planner:
             import waypoints
             if self.args.live:
                 raise ValueError("Define waypoints in simulation.")
+            if data.get("waypoint_goal"):
+                return waypoints.endpoints(dict(self.cfg, speed=1., simulation_fit="vfp"),
+                                           self.geom, data.get("server"), self.update_progress,
+                                           data.get("free_winding"))
             if data.get("preview_waypoint"):
                 speed = float(data["speed"])
                 if not .1 <= speed <= 1:
