@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 import collect_rig
+from planner_session import PlannerSession
 import planner_web
 import point_profile
 import point_replay
@@ -116,7 +117,7 @@ class PointTrialTest(TestCase):
         self.assertIsNone(self.p.job)
         self.ui.collect.assert_not_called()
 
-    @patch("planner_web.PHYSICAL_OPTIMIZE", True)
+    @patch("planner_session.PHYSICAL_OPTIMIZE", True)
     @patch("rig.validate")
     @patch("point_replay.view")
     @patch("point_trial.snapshot")
@@ -256,6 +257,15 @@ class PointTrialTest(TestCase):
         self.assertGreater(table.sum(1).max(), 3)
         self.assertLessEqual(abs(np.diff(table, axis=0)).max() * rig.RATE, 1.0)
         np.testing.assert_allclose(table[-rig.RATE :], rig.PRELOAD)
+
+    def test_preview_has_no_experiment_controls(self):
+        preview_session = self.p.preview
+        self.assertIs(type(preview_session), PlannerSession)
+        self.assertIsNot(preview_session.lock, self.p.lock)
+        for route in ("run", "deploy", "stop", "release", "check", "disarm", "recording"):
+            with self.subTest(route=route), self.assertRaisesRegex(ValueError, "Simulation only"):
+                self.p.dispatch("/simulation/" + route, self.req)
+        self.ui.collect.assert_not_called()
 
     def test_independent_simulator_and_experiment(self):
         self.p.preview.simulation = {"plan_id": "simulated"}
@@ -398,7 +408,7 @@ class PointTrialTest(TestCase):
         self.p.geom = {"live": True}
         read.return_value = (dict(geometry={}, config={}, snapshot={}), {})
         self.p.phase = "approach"
-        with self.p.lock, patch.object(planner_web.Planner, "describe", return_value={}):
+        with self.p.lock, patch.object(PlannerSession, "describe", return_value={}):
             self.assertEqual(self.p.dispatch("/recording", dict(id="saved")), {"scene": {}})
             with self.assertRaisesRegex(ValueError, "in progress"):
                 self.p.dispatch("/refresh", {})

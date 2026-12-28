@@ -1,0 +1,82 @@
+#diagram{position:absolute;top:24%;left:2%;width:min(21%,170px);pointer-events:none;text-align:center}
+#diagram svg{display:block;fill:var(--muted);font-size:14px}
+#targetLabel{font-size:.85rem;color:#005d52}
+@media(max-width:1100px){#diagram{width:26%}}
+@media(max-width:460px){#diagram{width:28%;left:1%}#targetLabel{font-size:.75rem}}
+@media(max-width:890px){
+  #twinName{max-width:12ch}
+  body:not(.adjust) aside,.adjust .results{display:none}
+  body.live aside{display:block}
+  .adjust.live .results{display:block}
+  .adjust.live #tabs,body.live #tabs{display:none}
+  body.lab.point #tabs{display:flex}
+  body.lab.point aside{display:block}
+  body.cylinderEdit aside{display:block}
+  .cylinderEdit #goalPanel,.cylinderEdit .results,body:not(.cylinderEdit) #cylinderPanel{display:none}
+  #cylinderPanel{margin:0;border:0;padding:0}
+  #cylinderPanel .fields{margin:6px 0}
+  .cylinderEdit #stage{height:clamp(220px,34vh,420px)}
+  .cylinderEdit #timeline{display:none}
+  #cylinderPanel .row button{padding:4px 9px}
+  #editor{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px}
+  #editor>*{grid-column:1/-1}
+  #editor>.row:first-child,#position,#editor>.ends:nth-child(3){grid-column:1}
+  #editor>.row:nth-child(4),#angle,#editor>.ends:nth-child(6){grid-column:2}
+  #editor>.row:nth-child(4){grid-row:1}
+  #angle{grid-row:2}
+  #editor>.ends:nth-child(6){grid-row:3}
+  #editor>.row{flex-wrap:wrap;gap:3px}
+  #editor>.ends{font-size:.82rem;margin-bottom:2px}
+  main{display:flex;flex-direction:column}
+  aside{border:0;min-height:auto}
+  #stage{height:clamp(255px,38vh,440px)}
+  .results,aside{padding:12px 16px}
+  #timeline{padding:9px 15px;gap:10px}
+  .line{padding:7px 8px}
+  #editor{margin-top:12px}
+  header{padding:0 14px;height:54px}
+  .bar{left:15px;top:10px;right:15px}
+  .legend{left:15px;bottom:8px;gap:12px}
+}
+@media(max-width:760px){
+  #mode{display:none}
+}
+@media(max-width:570px){
+  header{height:auto;min-height:54px;flex-wrap:wrap;padding-block:8px}
+}
+@media(max-width:540px){
+  #custom{padding-inline:2px}
+}
+@media(max-width:490px){
+  #material,#view{padding-inline:3px;font-size:.81rem}
+  .bar{gap:5px}
+  #material{max-width:28%}
+  .bar>div{font-size:.88rem}
+  #plans{font-size:.95rem}
+  #feedback .row{font-size:.85rem}
+  #seed{width:60px}
+  #feedback .row>*{padding-inline:3px;font-size:inherit}
+  #feedback .row{gap:4px}
+  #cylinderPanel h2{font-size:1rem}
+  header{gap:6px} h1{font-size:1.1rem} header>svg{width:24px;height:24px}
+  #mode{font-size:.8rem}
+  .line{padding:8px 3px;font-size:.84rem}
+  #clock{font-size:.8rem}
+  #phases button{font-size:.78rem}
+  #timeline{display:grid;grid-template-columns:40px 1fr auto}
+  .track{display:contents}
+  .scrubber{grid-column:2;grid-row:1}
+  #clock{grid-column:3;grid-row:1}
+  #phases{grid-column:1/-1}
+  #directions button{font-size:.84rem}
+  .legend{font-size:.79rem}
+  button,select{padding:7px}
+}
+@media(max-width:385px){
+  #twin{padding-inline:6px}
+  #twinName{max-width:7ch}
+  header>svg{display:none}
+  #tabs button{font-size:.83rem}
+  header{padding-inline:9px}
+  h1{font-size:1rem}
+}

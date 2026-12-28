@@ -1,0 +1,206 @@
+import { api, consoleMode } from "../api"
+import { $ } from "../dom"
+import { app, params } from "../session"
+import { task } from "../tasks"
+import { status } from "../ui"
+import { pause, seek } from "../visualization/playback"
+import type { Recording } from "../types"
+
+async function control(action: "run" | "clips" | "check") {
+  if (app.dirty || !app.result?.session || app.busy) return
+  if (
+    action === "run" &&
+    !confirm("Start physical motion? Confirm the workspace is clear and the local stop is available.")
+  )
+    return
+  await task("Checking rig…", async () => {
+    $("run").disabled = true
+    $("setup").inert = true
+    $("running").hidden = false
+    $("phase").textContent = "Connecting"
+    const timer = setInterval(async () => {
+      try {
+        $("phase").textContent = (await api("poll")).phase
+      } catch {}
+    }, 400)
+    try {
+      const r = await api(action, { confirm: action === "run" })
+      $("report").textContent = [
+        r.status,
+        r.error,
+        r.video,
+        r.loads ? "Final kgf " + r.loads.map((v: number[]) => v[0].toFixed(2)).join(", ") : "",
+        r.session,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      $("run").disabled = r.status !== "checked"
+    } finally {
+      clearInterval(timer)
+      $("setup").inert = false
+      $("running").hidden = true
+      if (action === "run") {
+        $("hardware").hidden = true
+        app.scene = null
+        $("report").textContent += " · Check the arm and refresh before planning again."
+      }
+    }
+  })
+}
+$("align").onclick = () => control("clips")
+$("check").onclick = () => control("check")
+$("run").onclick = () => control("run")
+
+for (const id of ["stop", "release"])
+  $(id).onclick = async () => {
+    if (id === "stop") app.stopPending = true
+    try {
+      await api(id)
+      $("phase").textContent = id + " requested"
+    } catch {
+      status("error", "Request not confirmed. Use the local stop.")
+    }
+  }
+
+export function bindRunControls(
+  liveRefresh: () => unknown,
+  listRuns: (rows: Recording[]) => void,
+  openRun: (id: string) => Promise<void>,
+) {
+  let videoIds = consoleMode.cameras
+  const tipSource = $("tipSource") as HTMLSelectElement
+  function showTip(snapshot: { tip_source: string; tracked: string[] }) {
+    const label = snapshot.tip_source === "rigid" ? "Rigid body · arm_tip" : "Single marker"
+    const others = snapshot.tracked.filter((name) => /^arm[-_]/.test(name) && name !== "arm_tip")
+    $("tipReading").textContent =
+      [label, ...others].join(" · ") +
+      (snapshot.tip_source === "rigid" ? " — Align the pivot with the original marker center." : "")
+  }
+  function detectTip() {
+    $("confirmRig").hidden = true
+    if (!app.result?.session) return liveRefresh()
+    return task("Detecting tip…", async () => {
+      $("tipReading").textContent = "Checking…"
+      try {
+        showTip(await api("tip-source", { tip_source: tipSource.value }))
+      } catch (err) {
+        $("tipReading").textContent = "Tip unavailable · Check markers and retry"
+        throw err
+      }
+    })
+  }
+  tipSource.onchange = $("detectTip").onclick = detectTip
+  const streamButtons = $("recordOptions").querySelectorAll<HTMLButtonElement>("[data-stream]")
+  function recordingOptions() {
+    return Object.fromEntries(
+      Array.from(streamButtons, (b) => [b.dataset.stream!, b.getAttribute("aria-checked") === "true"]),
+    )
+  }
+  streamButtons.forEach((button) => {
+    button.disabled = !consoleMode.recording_options
+    button.onclick = () => {
+      const on = button.getAttribute("aria-checked") !== "true"
+      button.setAttribute("aria-checked", String(on))
+      button.querySelector("b")!.textContent = on ? "On" : "Off"
+      $("confirmRig").hidden = true
+    }
+  })
+  if (!consoleMode.recording_options) {
+    $("recordOptions").querySelector("small")!.textContent =
+      "Restart the planner to change sensor recording."
+  }
+  function updateVideo() {
+    $("videoSwitch").setAttribute("aria-checked", String(videoIds.length > 0))
+    $("videoState").textContent = videoIds.length ? "On" : "Off"
+    $("devices").textContent = videoIds.join(" · ")
+  }
+  $("videoSwitch").onclick = () =>
+    task("Updating video…", async () => {
+      $("startRig").disabled = true
+      $("confirmRig").hidden = true
+      status("rigStatus", "")
+      try {
+        videoIds = (await api("video", { enabled: !videoIds.length })).cameras
+      } catch (err) {
+        videoIds = []
+        throw err
+      } finally {
+        updateVideo()
+        $("startRig").disabled = !app.result?.session
+      }
+    })
+
+  async function operate() {
+    if (!app.result?.session || app.busy || !$("forcePanel").hidden || params.has("profile")) return
+    await task("", async () => {
+      pause()
+      app.stopPending = false
+      $("startRig").disabled = true
+      $("confirmRig").hidden = true
+      $("running").hidden = false
+      $("release").hidden = true
+      $("timeline").inert = true
+      $("phase").textContent = "Checking equipment"
+      let moving = false
+      const timer = setInterval(async () => {
+        try {
+          const progress = await api("poll")
+          if ($("running").hidden) return
+          $("phase").textContent = progress.phase
+          if (moving && progress.elapsed != null) seek(progress.elapsed)
+        } catch {} // The main request reports connection errors.
+      }, 350)
+      let report
+      try {
+        const options = { cameras: videoIds, record: recordingOptions() }
+        const check = await api("check", { ...options, tip_source: tipSource.value })
+        if (app.stopPending || check.status !== "checked") {
+          listRuns(check.recordings)
+          throw Error(
+            app.stopPending ? "Stopped before motion." : check.error || "Equipment check failed.",
+          )
+        }
+        moving = true
+        $("release").hidden = false
+        $("phase").textContent = "Preflight"
+        seek(0)
+        $("name").textContent = "Twin · Predicted motion"
+        report = await api("run", { confirm: true, ...options, tip_source: tipSource.value })
+      } finally {
+        clearInterval(timer)
+        $("running").hidden = true
+        $("release").hidden = false
+        $("timeline").inert = false
+        if (moving) {
+          for (const row of app.previewSession?.data?.trials || []) delete row.verified
+          $("editForces").disabled = true
+          app.result = null
+        } else $("startRig").disabled = false
+      }
+      listRuns(report.recordings)
+      if (report.recordings.some((r: Recording) => r.id === report.session))
+        await openRun(report.session)
+      status(
+        "rigStatus",
+        [
+          report.status,
+          report.error,
+          report.video,
+          report.loads ? "kgf " + report.loads.map((row: number[]) => row[0].toFixed(2)).join(", ") : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      )
+    })
+  }
+  $("startRig").onclick = () => {
+    $("confirmRig").hidden = false
+    $("cancelRig").focus()
+  }
+  $("cancelRig").onclick = () => {
+    $("confirmRig").hidden = true
+  }
+  $("acceptRig").onclick = () => operate()
+
+  return { tipSource, showTip, updateVideo }
+}

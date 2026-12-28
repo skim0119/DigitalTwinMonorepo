@@ -10,7 +10,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 import motion
+import cylinder_r20 as r20
 import planner_web
+import preview
 import rig
 import trajectory
 import twin_compute
@@ -232,7 +234,7 @@ class PlannerTest(unittest.TestCase):
         )
         self.assertEqual(rig.radius(p.cfg["cylinder"]), 30)
         self.assertEqual(
-            planner_web.r20.exclusions(p.cfg), ((55, -np.inf, -60), (30, 90, 118))
+            r20.exclusions(p.cfg), ((55, -np.inf, -60), (30, 90, 118))
         )
         rig.check_goal(p.cfg, [1, 89, 90])
         with self.assertRaisesRegex(ValueError, "exclusion"):
@@ -326,8 +328,8 @@ class PlannerTest(unittest.TestCase):
 
         rows = [row(i / 100) for i in range(12)]
         rows.extend([row(0.001), row(0, True)])
-        self.assertEqual(len(planner_web.preview.select(rows, [1, 0, 90])), 13)
-        self.assertEqual(len(planner_web.preview.select([row(0), row(0.001)], None)), 1)
+        self.assertEqual(len(preview.select(rows, [1, 0, 90])), 13)
+        self.assertEqual(len(preview.select([row(0), row(0.001)], None)), 1)
 
     @patch("twin_compute.compute")
     def test_refine_only_selected_row_and_invalidate_old_selection(self, compute):

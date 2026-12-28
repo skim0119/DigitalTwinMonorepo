@@ -2,27 +2,7 @@ import { createRoot } from "react-dom/client"
 import { flushSync } from "react-dom"
 import { create } from "zustand"
 import { $ } from "./dom"
-
-interface Trial {
-  path_note?: string
-  path_ok?: boolean
-  goal: number[]
-  verified?: boolean
-  targets_changed?: boolean
-  prediction: {
-    turn?: number
-    min_turn_deg: number
-    winding?: number
-    angle_deg?: number
-    axial_mm?: number
-    side?: string
-    min_links: number
-    success?: boolean
-    wrapped?: boolean
-    via_tip?: boolean
-    friction_check?: Record<string,string[]>
-  }
-}
+import type { Trial } from "./types"
 
 interface Comparison {
   trials: Trial[]

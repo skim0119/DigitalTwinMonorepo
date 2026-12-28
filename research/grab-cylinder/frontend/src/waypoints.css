@@ -3,7 +3,7 @@
 #waypointEditor .row{flex-wrap:wrap;gap:5px}
 #waypointEditor,#wpSearch{border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
 #waypointEditor{display:grid;gap:9px;min-width:0}
-#waypointEditor button,#wpSearch button{font-size:.86rem;padding:6px 9px}
+#waypointEditor button,#wpSearch button,#wpPlot button{font-size:.86rem;padding:6px 9px}
 #wpInputs{display:grid;gap:4px}
 #wpInputs label{display:grid;align-items:center;grid-template-columns:32px minmax(55px,1fr) 74px;gap:7px}
 #wpInputs svg{width:32px;height:32px}

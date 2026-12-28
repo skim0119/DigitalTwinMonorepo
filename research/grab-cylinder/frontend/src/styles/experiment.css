@@ -1,0 +1,98 @@
+body.point #goalPanel,body.point .results,body.point #diagram{display:none}
+body.point #custom{opacity:.6}
+body.lab header{position:sticky;top:0;background:white;z-index:3}
+body.point aside{display:block}
+body.point .legend #ringKey:before{background:#ba2367}
+body.point .legend span:first-child:before{background:#214c83}
+body.point #mode,#tipDelta{color:var(--action)}
+#pointPanel .row{gap:7px}
+#forceGraph{width:100%;display:block;touch-action:none;font:12px system-ui;fill:var(--muted);cursor:crosshair}
+#forceGraph circle[role=slider]{cursor:ns-resize;touch-action:none}
+#forceGraph circle[role=slider]:hover{stroke-width:4}
+#forceGraph circle:focus-visible{outline-offset:3px}
+.forceMeta{margin-top:14px;font-size:.92rem;color:var(--muted)}
+.forceTools{justify-content:flex-start;margin:10px 0;flex-wrap:wrap}
+#applyForce{margin:0 0 0 auto}
+#forceStatus{font-weight:600}
+#forceLimit{margin-top:5px}
+body.profiling #tabs,body.profiling #pointPanel,body.profiling #twin,body.profiling #refresh,body.profiling #custom{display:none}
+body.profiling #mode{display:block;margin-left:auto;color:var(--teal)}
+body.profiling main{grid-template-columns:minmax(0,1fr) minmax(420px,43%)}
+body.profiling #stage{height:calc(100dvh - 150px)}
+@media(max-width:890px){
+  body.profiling #stage{height:clamp(210px,32vh,340px)}
+  body.profiling #inspect{position:sticky;top:54px;z-index:2;background:white}
+  body.profiling header{position:sticky;top:0;z-index:3;background:white}
+  body.profiling h1{font-size:1.05rem}
+}
+#pointPanel button{padding:7px 9px;line-height:1.3}
+#recordOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:6px;margin-block:12px}
+#recordOptions>strong,#recordOptions>small{grid-column:1/-1}
+#recordOptions>small{color:var(--muted)}
+#pointPanel #recordOptions button{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.85rem;font-weight:500;margin:0;padding:6px}
+#recordOptions b{border-radius:4px;padding:3px 6px;color:#3d5267;background:#ebf0f5}
+#recordOptions [aria-checked=true] b{color:white;background:var(--teal)}
+body.review #recordOptions{display:none}
+#tipSetup .row{flex-wrap:wrap}
+#tipSetup select{flex:1;min-width:0}
+#tipReading{display:block;margin-top:5px;color:var(--muted);overflow-wrap:anywhere}
+#devices,#routeNote,#rigStatus,#pointStats{margin-block:5px;overflow-wrap:anywhere}
+#rigStatus{color:var(--ink)}
+#routes,#operate{margin:12px 0}
+#routes button,#operate button{flex:1;min-height:40px;margin:0}
+#routes select{padding-inline:6px}
+#confirmRig{margin-top:10px;background:#fff3e8;padding:10px;color:#813816}
+#confirmRig .row{margin-top:8px}
+#acceptRig{background:#9b341c;color:white}
+#past{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+#history{list-style:none;padding:0;margin:10px 0;max-height:240px;overflow:auto}
+#history li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#history a{flex:1;min-width:170px}
+#history li+li{border-top:1px solid var(--line)}
+#history a{display:flex;align-items:center;gap:10px;padding:10px 4px;color:var(--action);text-decoration:none;font-size:.92rem}
+#history a:hover,#history a:focus-visible,#history a[aria-current]{background:#e5effa;text-decoration:underline}
+#history time{margin-left:auto;font-size:.84rem;font-variant-numeric:tabular-nums}
+#history a::after{content:"↗"}
+#runDetails{overflow-wrap:anywhere;white-space:pre-line}
+body.point h1{font-size:1.42rem}
+body.review #routes,body.review #operate,body.review #devices,body.review #videoSwitch{display:none}
+body.review #past{margin-top:9px;padding-top:9px}
+@media(max-width:490px){body.point h1{font-size:1.09rem}}
+#comparison details{margin:6px 0}
+@media(min-width:891px){
+  body.point:not(.profiling) aside,#pointPanel,#past{display:flex;flex-direction:column}
+  #pointPanel,#past{flex:1 0 auto}
+  #history{flex:1 0 240px;max-height:none;margin-bottom:0}
+  #comparison{margin-top:10px}
+  main{grid-template-columns:minmax(0,1fr) clamp(356px,29vw,440px);max-width:none}
+  #twin{width:auto;padding-inline:12px}
+  body:not(.point) #inspect:has(#timeline[hidden]) .results{display:none}
+  body:not(.point) #inspect:has(#timeline[hidden]) #stage{height:calc(100dvh - 126px)}
+  body:not(.point) #stage{height:clamp(330px,calc(100dvh - 430px),62dvh)}
+  body:not(.point) aside{position:sticky;top:62px;align-self:start;max-height:calc(100dvh - 62px);overflow:auto}
+  #tabs{justify-content:center;gap:12px}
+  #tabs button{flex:0 1 180px}
+  #timeline{padding-block:9px}
+  .results{padding:12px 20px}
+  #list.alternatives{max-height:clamp(166px,calc(38dvh - 146px),340px)}
+  #editor{margin-top:15px}
+  #editor .ends{margin-bottom:5px}
+  #directions{margin-bottom:5px}
+  #cylinderPanel .searchActions{display:none}
+  body.point main{grid-template-columns:minmax(0,1fr) 395px}
+  body.point #stage{height:calc(100vh - 190px)}
+}
+@media(min-width:891px) and (max-height:825px){
+  body:not(.point) aside{padding-block:12px}
+  #cylinderPanel .fields{margin:5px 0}
+  #cylinderPanel{padding-bottom:9px;margin-bottom:9px}
+  #editor{gap:5px;margin-top:9px}
+  #editor .ends,#directions{margin-bottom:2px}
+  #editor .searchActions,#editor #plan{margin-top:3px}
+}
+@media(max-width:490px){
+  #pointPanel h2{font-size:1rem}
+  #pointPanel button{padding:6px;font-size:.88rem}
+  body.point #stage{height:clamp(245px,36vh,390px)}
+  #pointPanel #routes,#pointPanel #operate{margin-block:8px}
+}
