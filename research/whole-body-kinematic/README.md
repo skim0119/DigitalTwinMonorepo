@@ -97,7 +97,8 @@ stores the takes under the recording's `video/` directory.
 The default workspace is `data/whole-body-kinematic`. **Recordings → Choose
 folder** opens the macOS picker. Alternatively pass `--workspace PATH`.
 Choose a working folder under the repository's `data/`, outside `archives/`.
-Each session gets its own `recordings/<UTC>_<UUID>/` folder.
+Each session gets its own `recordings/<UTC>_<UUID>/` folder. Simulated motion
+is shown in the preview only.
 
 | File | Contents |
 | --- | --- |
@@ -105,7 +106,6 @@ Each session gets its own `recordings/<UTC>_<UUID>/` folder.
 | `controls.jsonl` | Pi monotonic time in ns, phase, fractional table sample, targets, rates, measured kgf and motor steps |
 | `mocap.jsonl`, `markers.jsonl` | Original pose frames and independent XYZ clouds in metres with matching wall stamps. Rigid quaternions use XYZW |
 | `samples.npz` | One row per issued command with `monotonic_ns`, `sample`, `target_kgf`, `measured_kgf`, `motor_steps`, `body_names`, `world_m_xyzw` and signed `pose_minus_command_ms` |
-| `prediction.npz` | Optional matching simulated link endpoints in mm at 60 Hz, kept separate from measurements |
 | `summary.json`, `session.json` | Completion or stop status, stream issues, matched pose counts, camera take IDs and archive location |
 
 The aligned array uses the closest pose frame within 25 ms. Missing bodies

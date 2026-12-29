@@ -184,7 +184,8 @@ class Acquisition(unittest.TestCase):
                 dict(takeId="T"), dict(changed=True),
             ]), patch.object(recordings.collect_rig, "exchange", side_effect=exchange), \
                     patch.object(recordings.archive_staging, "archive", return_value=archive.parent) as save:
-                result = recordings.collect(work, job, None, True, lambda *_: b".")
+                result = recordings.collect(work, job, True, lambda *_: b".")
+            self.assertFalse((work / "recordings" / result["name"] / "prediction.npz").exists())
             save.assert_called_once_with(key)
             self.assertEqual(result["status"], "stopped")
             self.assertEqual(result["samples"], 13)
@@ -222,7 +223,7 @@ class Acquisition(unittest.TestCase):
             pi_capture.dump(archive / "summary.json", dict(status="stopped", session=job["session"]))
             with patch.object(recordings.collect_rig, "exchange", side_effect=RuntimeError("Lost SSH")) as run, \
                     patch.object(recordings.archive_staging, "archive", return_value=archive.parent):
-                result = recordings.collect(work, job, None, False, lambda *_: b".")
+                result = recordings.collect(work, job, False, lambda *_: b".")
             run.assert_called_once()
             self.assertEqual(result["status"], "stopped")
             self.assertEqual(result["error"], "Lost SSH")
@@ -246,10 +247,11 @@ class Acquisition(unittest.TestCase):
             payload = dict(revision=studio.revision, fit="vfp", video=False)
             frames = [[[0, 0, 0]] * 20] * 61
             with patch.object(twin, "simulate", return_value=dict(frames=[frames])):
-                studio.dispatch("/simulate", dict(payload, profiles=[p], hosts=[None]))
+                preview = studio.dispatch("/simulate", dict(payload, profiles=[p], hosts=[None]))
+                self.assertEqual(preview["frames"], [frames])
             ready, finish = threading.Event(), threading.Event()
 
-            def run(work, job, preview, video, heartbeat):
+            def run(work, job, video, heartbeat):
                 ready.set()
                 finish.wait(2)
                 return {"status": "complete"}
@@ -258,8 +260,7 @@ class Acquisition(unittest.TestCase):
                 result = studio.dispatch("/deploy", dict(payload, profile=p))
                 self.assertTrue(ready.wait(1))
                 try:
-                    _, job, saved, video, heartbeat = collect.call_args.args
-                    self.assertEqual(saved, frames)
+                    _, job, video, heartbeat = collect.call_args.args
                     self.assertFalse(video)
                     np.testing.assert_array_equal(tr.validate_job(json.loads(json.dumps(job))), tr.table(p))
                     with self.assertRaisesRegex(ValueError, "in progress"):

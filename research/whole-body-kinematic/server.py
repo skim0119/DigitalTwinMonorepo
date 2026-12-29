@@ -1,7 +1,6 @@
 """Loopback whole-body experiment studio. Only --live permits physical motion."""
 
 import argparse
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -15,10 +14,6 @@ import recordings
 import twin
 
 DIST = HERE / "frontend/dist"
-
-
-def key(profile, fit):
-    return (fit, json.dumps(profile, sort_keys=True, allow_nan=False))
 
 
 class Run:
@@ -60,14 +55,12 @@ class Studio:
         self.registration = registration or {}
         self.lock = threading.Lock()
         self.run = None
-        self.previews = OrderedDict()
         self.reset()
         # Keep Warp scratch on resident threads. Return the first preview without
         # waiting for the whole local shuffle, even on a CPU-only workstation.
         self.pool = ThreadPoolExecutor(max_workers=3)
 
     def reset(self, measure=False):
-        self.previews.clear()
         self.revision = secrets.token_hex(16)
         self.rest = dict(source="Nominal", markers={})
         bodies = dict.fromkeys(recordings.BODIES, "Unavailable")
@@ -87,9 +80,9 @@ class Studio:
         return dict(revision=self.revision, bodies=bodies,
                     rest={k: v for k, v in self.rest.items() if k not in ("bends", "snapshot")})
 
-    def collect(self, run, job, frames, video):
+    def collect(self, run, job, video):
         try:
-            result = recordings.collect(self.work, job, frames, video, run.heartbeat)
+            result = recordings.collect(self.work, job, video, run.heartbeat)
             state = dict(done=True, result=result)
         except Exception as exc:
             state = dict(done=True, error=str(exc))
@@ -136,7 +129,7 @@ class Studio:
                 job = make_job(profile, fit=fit, initial=self.rest, seed=data.get("seed"),
                                source_session=data.get("from"), candidate=data.get("candidate"))
                 self.run = Run(job)
-                args = (self.run, job, self.previews.get(key(profile, fit)), data["video"])
+                args = (self.run, job, data["video"])
                 threading.Thread(target=self.collect, args=args).start()
                 return dict(session=self.run.session)
             if path != "/simulate":
@@ -154,10 +147,6 @@ class Studio:
         result = self.pool.submit(simulate).result()
         with self.lock:
             self.check_revision(data)
-            for profile, frames in zip(profiles, result["frames"], strict=True):
-                self.previews[key(profile, fit)] = frames
-            while len(self.previews) > 12:
-                self.previews.popitem(last=False)
         return result
 
 

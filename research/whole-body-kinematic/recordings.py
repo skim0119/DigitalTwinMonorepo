@@ -115,7 +115,7 @@ def history(folder):
                           workspace=str(folder), defaultWorkspace=str(DATA))
 
 
-def collect(work, job, frames, video, operator):
+def collect(work, job, video, operator):
     validate_job(job)
     if not work.is_dir() or workspace(work) != work:
         raise ValueError("Recording folder disconnected. Choose a workspace again.")
@@ -135,8 +135,6 @@ def collect(work, job, frames, video, operator):
 
     update(status="preparing")
     try:
-        if frames is not None:
-            np.savez_compressed(folder / "prediction.npz", xyz_mm=np.asarray(frames, "f4"))
         if video:
             job["xrkinescope"] = xrkinescope.available()
             (folder / "video").mkdir()
