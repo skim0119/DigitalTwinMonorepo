@@ -17,8 +17,8 @@ RATE = rig.RATE
 PEAK = rig.POINT_TARGET
 PAIR_LIMIT = 4.0
 MAX_SLEW = 1.6  # Includes the faster edited R20 ramps. Recovery uses POINT_SLEW.
-MAX_SECONDS = 60
-MAX_KNOTS = 40
+MAX_SECONDS = 600
+MAX_KNOTS = 256
 MAPPING = rig.motor_order()
 PAIRS = list(zip(MAPPING[:3], MAPPING[3:]))
 REST = np.full(6, rig.PRELOAD)
@@ -33,10 +33,12 @@ def table(profile):
     """Linear interpolation preserves all the convex knot constraints."""
     ticks = np.asarray(profile["ticks"], float)
     values = np.asarray(profile["values"], float)
-    if (ticks.ndim != 1 or not 3 <= len(ticks) <= MAX_KNOTS
+    if ticks.size > MAX_KNOTS or (ticks.size and ticks.max() > RATE * MAX_SECONDS):
+        raise ValueError(f"Shorten the sequence to {MAX_SECONDS} s and {MAX_KNOTS} points or fewer.")
+    if (ticks.ndim != 1 or len(ticks) < 3
             or values.shape != (len(ticks), 6)
             or not np.isfinite(values).all() or not np.isfinite(ticks).all()
-            or ticks[0] != 0 or ticks[-1] > RATE * MAX_SECONDS
+            or ticks[0] != 0
             or (np.diff(ticks) < 1).any() or (ticks != np.rint(ticks)).any()):
         raise ValueError("Use ordered whole ticks and six motor targets at each point.")
     if (values[[0, -1]] != REST).any():

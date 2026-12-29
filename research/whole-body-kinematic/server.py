@@ -11,6 +11,7 @@ import time
 
 from trajectories import DATA, HERE, limits, make_job, shuffle
 import recordings
+import presets
 import twin
 
 DIST = HERE / "frontend/dist"
@@ -120,6 +121,8 @@ class Studio:
                 seed = secrets.randbits(48)
                 return dict(seed=seed, candidates=shuffle(history, seed), **info)
             self.check_revision(data)
+            if path == "/preset":
+                return presets.build(data["options"])
             if path == "/deploy":
                 if not self.live:
                     raise ValueError("Offline mode cannot deploy.")

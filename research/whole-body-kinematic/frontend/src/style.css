@@ -86,7 +86,14 @@ aside { border-left: 1px solid var(--line); padding: 20px; min-height: calc(100v
 #records { position: fixed; inset: 55px 14px auto auto; margin: 0; color: var(--ink);
   width: min(440px,calc(100vw - 28px)); max-height: calc(100dvh - 75px); overflow: auto;
   border: 1px solid var(--line); padding: 17px; border-radius: 9px; box-shadow: 0 9px 26px #172d4621 }
-#records .row:first-child, #history>div { justify-content: space-between }
+#presets { color: var(--ink); width: min(350px, 92vw); padding: 16px;
+  border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 9px 26px #172d4621 }
+#presets::backdrop { background: #172d462e }
+#pattern, #applyPreset { width: 100%; margin-top: 14px }
+#parameters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px }
+#parameters label { flex-direction: column; align-items: stretch; min-width: 0; gap: 3px }
+#presetError:not(:empty) { margin-top: 10px; color: #944011 }
+#presets .row, #records .row:first-child, #history>div { justify-content: space-between }
 #records>h2 { margin-block: 18px 8px }
 #folder { overflow-wrap: anywhere; margin: 8px 0 }
 #history>div { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; padding: 11px 0; overflow-wrap: anywhere }

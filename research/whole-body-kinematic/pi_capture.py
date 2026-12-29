@@ -106,7 +106,7 @@ def main(mode):
     data = bytearray()
     while b"\n" not in data:
         chunk = os.read(sys.stdin.fileno(), 65536)
-        if not chunk or len(data) + len(chunk) > 2_000_000:
+        if not chunk or len(data) + len(chunk) > 6_000_000:
             raise ValueError("Missing or oversized playback request.")
         data.extend(chunk)
     line, _, pending = data.partition(b"\n")

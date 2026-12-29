@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from experiment.retune import program
+from experiment.calibration import program
 
 HZ = 30
 REDUCED = .25

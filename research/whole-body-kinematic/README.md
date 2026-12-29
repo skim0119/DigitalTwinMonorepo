@@ -30,6 +30,37 @@ against the same file hashes used by grab-cylinder.
 
 ### Choose a motion
 
+**Presets** replaces the selected row and starts a preview. The other rows
+stay intact. **Deploy** remains a separate action. The recording stores
+the original preset options in `profile.preset` and the actual edited
+knots in `profile.ticks` and `profile.values`.
+
+The six [calibration programs](../../experiment/calibration.py) follow the
+manuscript's passive loading schedule. Probe (86 s), stepped loading (284 s),
+creep and recovery (524 s), reversals (320 s), paired loading (200 s) and
+validation (260 s) each include 12 s before and 20 s after at preload.
+The manuscript's zero-based M1, M0, M2, M3, M5, M4 correspond to M2, M1,
+M3, M4, M6, M5 here. Reversals and validation reverse this order. Reserve
+validation for held-out evaluation.
+
+Individual pulls use one motor or an optional partner.
+
+* **Ramp, hold and recover** uses 2 s at preload, equal rise and fall
+  times, a 5 s hold and 30 s recovery. The proposed factorial sweep calls
+  for ten repeats at 0.5–3.5 kgf in 0.5 kgf steps and ramps of 0.5, 1, 2,
+  5 or 10 s. The draft leaves the nine pairs unspecified. Select each
+  combination manually. The app enforces its slope and pair limits, records
+  the full recovery and does not wait for the tip to straighten.
+* **Staircase** reproduces the [Exp 1 and 2](../../experiment/README.md)
+  levels. A partner loads after the first motor and unloads last. Active
+  motors cycle from zero and return to preload after the last dwell.
+* **Long creep** (Exp 3) uses 30 s at preload, 25 midpoint levels over
+  each 10 s leg, a 180 s peak hold and 300 s recovery on one motor.
+
+The former staircase and creep scripts jumped between setpoints. These
+presets ramp within each dwell at the fastest allowed whole-tick rate.
+The fixed profiles use the same recording and controller path as Shuffle.
+
 **Shuffle 8** draws 128 candidates. Each pull activates a rotating group of
 guides with occasional reversals and simultaneous opposing loads. Ranking uses
 the targets actually issued in this workspace, including partial runs. Every
@@ -55,7 +86,7 @@ targets into the selected row for another preview or run.
 | Per-motor target | 0–3.50 kgf, start and finish at 0.10 kgf |
 | Opposing totals | M1 + M6, M3 + M5, M4 + M2 each at most 4 kgf, including preload |
 | Maximum ramp | 1.60 kgf/s, covering edited R20 recordings. Most generated ramps use 0.72–1.00 kgf/s |
-| Table | Up to 60 s and 40 points, aligned to 60 Hz |
+| Table | Up to 600 s and 256 points, aligned to 60 Hz |
 
 ## Record free motion
 

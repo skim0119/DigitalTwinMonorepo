@@ -12,6 +12,7 @@ import numpy as np
 
 import trajectories as tr
 import pi_capture
+import presets
 import recordings
 import server
 import twin
@@ -29,6 +30,38 @@ def profile():
 
 
 class Profiles(unittest.TestCase):
+    def test_calibration_schedule(self):
+        for kind, seconds in zip(presets.RUNS, (86, 284, 524, 320, 200, 260), strict=True):
+            profile = presets.build(dict(kind=kind))
+            self.assertEqual(profile["ticks"][-1], seconds * tr.RATE)
+            self.assertEqual(profile["ticks"][1], 12 * tr.RATE)
+            self.assertEqual(profile["ticks"][-2], (seconds-20) * tr.RATE)
+            first = 4 if kind in ("cycles", "validation") else 1
+            self.assertEqual(np.argmax(profile["values"][2]), first)
+            job = tr.make_job(profile)
+            np.testing.assert_allclose(tr.validate_job(job), tr.table(profile))
+
+    def test_staircase_levels_and_creep(self):
+        for motors in ([0], [0, 1]):
+            p = presets.build(dict(kind="staircase", motors=motors, peak=2.5, cycles=1, step=.2, dwell=1))
+            ends = tr.table(p)[tr.RATE::tr.RATE, :2]
+            expected = ([[0, .1], [2.5, .1], [0, .1]] if len(motors) == 1 else
+                        [[0, 0], [2.5, 0], [2.5, 2.5], [0, 2.5], [0, 0]])
+            np.testing.assert_allclose(ends[::13], expected)
+        p = presets.build(dict(kind="long_creep", motors=[5], peak=2.5))
+        trace = tr.table(p)[:, 5]
+        self.assertEqual(len(trace), 530 * tr.RATE + 1)
+        np.testing.assert_allclose(trace[np.array([30, 40, 220, 230, 530])*tr.RATE],
+                                   [.1, 2.452, 2.5, .148, .1])
+
+    def test_sweep_respects_profile_limits(self):
+        spec = dict(kind="sweep", motors=[0, 5], peak=2, ramp=2)
+        p = presets.build(spec)
+        self.assertEqual(p["ticks"], [0, 120, 240, 540, 660, 2460])
+        for changes in (dict(ramp=.5), dict(peak=2.5), dict(motors=[0, 0])):
+            with self.assertRaises(ValueError):
+                presets.build(dict(spec, **changes))
+
     def test_motor_pairs_and_shuffles(self):
         self.assertEqual(tr.PAIRS, [(0, 5), (2, 4), (3, 1)])
         for seed in range(5):

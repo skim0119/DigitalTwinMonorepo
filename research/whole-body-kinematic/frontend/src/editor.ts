@@ -1,6 +1,6 @@
 import { tendonColors, tendonGuide } from "../../../../experiment/frontend/tendons"
 
-export type Profile = { ticks: number[], values: number[][] }
+export type Profile = { ticks: number[], values: number[][], preset?: { kind: string } }
 export type Draft = { profile: Profile, history: Profile[] }
 export type Limits = {
   rate: number, pairs: number[][], pairLimit: number, peak: number,
@@ -215,8 +215,10 @@ export function editor(limits: Limits, seek: (tick: number) => void, changed: ()
   new ResizeObserver(draw).observe(graph)
   return { guides, sync, load(next: Draft) {
     draft = next
-    k = 1
-    motor = draft.profile.values[1].indexOf(Math.max(...draft.profile.values[1]))
+    const rows = draft.profile.values
+    k = Math.max(1, rows.findIndex(row => row.some(v => v !== limits.preload)))
+    motor = rows[k].findIndex(v => v !== limits.preload)
+    if (motor < 0) motor = 0
     draw()
   } }
 }

@@ -37,6 +37,9 @@ async function main() {
   let tick = 0, animation = 0, session = "", polling = 0
   const active = () => list[index]
   const fit = select("fit"), hosts = select("hosts")
+  const pattern = select("pattern")
+  const presetName = (p: Profile) => Array.from(pattern.options)
+    .find(o => o.value === p.preset?.kind)?.text.split(" · ")[0]
   el("mode").textContent = info.live ? "Live rig" : "Offline"
   el("mode").classList.toggle("live", info.live)
   el("deployment").hidden = el("refresh").hidden = !info.live
@@ -94,8 +97,10 @@ async function main() {
     input("time").max = String(duration(c))
     seek(tick)
     const invalid = !!el("invalid").textContent
-    el("name").textContent = "Sequence " + nameOf(index) +
+    const name = presetName(c.profile)
+    el("name").textContent = (name || "Sequence") + " " + nameOf(index) +
       (c.history.length ? " · Edited" : c.from ? " · From recording" : "")
+    el("applyPreset").textContent = "Replace sequence " + nameOf(index) + " and simulate"
     el("preview").textContent = c.pending ? "Simulating…" : c.error ||
       (c.frames ? "" : invalid ? "Check the force ramps" : "Actuation only · Simulate for a new preview")
     el("review").classList.toggle("unavailable", !c.frames)
@@ -121,7 +126,7 @@ async function main() {
     row.setAttribute("aria-pressed", String(index === i))
     row.setAttribute("aria-label", "Sequence " + (i+1) + ", " + seconds + ", peak " + peak + " kgf, " + status)
     row.dataset.status = status
-    row.title = c.error || c.from || (c.history.length ? "Edited" : "Novelty score " + c.novelty + " / 100")
+    row.title = c.error || presetName(c.profile) || c.from || (c.history.length ? "Edited" : "Novelty score " + c.novelty + " / 100")
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
     svg.setAttribute("viewBox", "-1 -2 102 36")
     svg.setAttribute("preserveAspectRatio", "none")
@@ -177,7 +182,10 @@ async function main() {
       if (c === active()) {
         const atStart = !tick && !session
         preview()
-        if (atStart && c.frames) seek(c.profile.ticks[1])
+        if (atStart && c.frames) {
+          const first = c.profile.values.findIndex(row => row.some(v => v > info.limits.preload))
+          seek(c.profile.ticks[Math.max(1, first)])
+        }
       }
     })
     progress()
@@ -210,6 +218,58 @@ async function main() {
   button("simulate").onclick = () => simulate([active()])
   button("retry").onclick = () => queue(list.filter(c => c.error))
 
+  function replace(profile: Profile, from?: string) {
+    active().version++
+    list[index] = {profile, from, version: 0, history: []}
+    choose(index)
+    void simulate([active()])
+  }
+
+  const first = select("firstMotor"), second = select("secondMotor")
+  for (const field of [first, second]) {
+    for (let i = 0; i < 6; i++) field.add(new Option("M" + (i+1), String(i)))
+  }
+  first.onchange = () => {
+    if (second.value === first.value) second.value = ""
+    for (const option of Array.from(second.options)) option.disabled = option.value === first.value
+  }
+  first.dispatchEvent(new Event("change"))
+  input("peak").max = input("increment").max = String(info.limits.peak)
+  const form = el<HTMLFormElement>("presets")
+  pattern.onchange = () => {
+    const kind = pattern.value
+    el("parameters").hidden = !["staircase", "sweep", "long_creep"].includes(kind)
+    el("partner").hidden = kind === "long_creep"
+    el("rampField").hidden = kind !== "sweep"
+    input("peak").value = kind === "staircase" ? "2.5" : "1"
+    for (const id of ["increment", "dwell", "cycles"]) input(id).parentElement!.hidden = kind !== "staircase"
+    for (const field of form.querySelectorAll("input")) {
+      field.disabled = !!field.closest("[hidden]")
+      field.required = !field.disabled
+    }
+  }
+  pattern.dispatchEvent(new Event("change"))
+  form.oninput = () => { el("presetError").textContent = "" }
+  form.onsubmit = async e => {
+    e.preventDefault()
+    const kind = pattern.value
+    const motors = [+first.value]
+    if (second.value && kind !== "long_creep") motors.push(+second.value)
+    const options = {
+      kind, ...(!el("parameters").hidden && { motors, peak: input("peak").valueAsNumber }),
+      ...(kind === "sweep" && { ramp: +select("ramp").value }),
+      ...(kind === "staircase" && { step: input("increment").valueAsNumber,
+        cycles: input("cycles").valueAsNumber, dwell: input("dwell").valueAsNumber }),
+    }
+    stopUI(true)
+    try {
+      const profile = await post<Profile>("/preset", {revision, options})
+      form.hidePopover()
+      replace(profile)
+    } catch (err) { el("presetError").textContent = (err as Error).message }
+    finally { stopUI(false) }
+  }
+
   function library(data: Library) {
     el("folder").textContent = data.workspace
     el("total").textContent = String(data.recordings.length)
@@ -228,10 +288,7 @@ async function main() {
       use.textContent = "Use profile"
       use.onclick = () => {
         el("records").hidePopover()
-        active().version++
-        list[index] = {profile: structuredClone(r.profile), from: r.session, version: 0, history: []}
-        choose(index)
-        void simulate([active()])
+        replace(structuredClone(r.profile), r.session)
       }
       row.append(label, use)
       return row
@@ -351,7 +408,7 @@ async function main() {
     try {
       const result = await post<{session: string}>("/deploy", {
         revision, profile: active().profile, fit: fit.value, video: input("camera").checked,
-        ...(active().from ? {from: active().from} : {seed, candidate: index}),
+        ...(active().from ? {from: active().from} : !active().profile.preset && {seed, candidate: index}),
       })
       session = result.session
       el("running").hidden = false

@@ -95,11 +95,41 @@
   <aside>
     <div class="row title">
       <h2>Sequences</h2>
+      <button popovertarget="presets">Presets</button>
       <button id="shuffle" class="primary">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3q3 0 6 6t6 6h3m-3-3 3 3-3 3M3 18h3q1.5 0 3.5-2.5M14.5 8Q16 6 18 6h3m-3-3 3 3-3 3"/></svg>
         Shuffle 8
       </button>
     </div>
+    <form popover id="presets">
+      <div class="row"><h2>Actuation presets</h2><button type="button" popovertarget="presets">Close</button></div>
+      <select id="pattern" aria-label="Actuation pattern">
+        <optgroup label="Calibration · all six motors">
+          <option value="probe">Probe · 86 s</option>
+          <option value="levels">Stepped loading · 284 s</option>
+          <option value="creep">Creep and recovery · 524 s</option>
+          <option value="cycles">Reversals · 320 s</option>
+          <option value="pairs">Paired loading · 200 s</option>
+          <option value="validation">Validation · 260 s</option>
+        </optgroup>
+        <optgroup label="Individual pulls">
+          <option value="sweep">Ramp, hold and recover</option>
+          <option value="staircase">Staircase · Exp 1 &amp; 2</option>
+          <option value="long_creep">Long creep · Exp 3 · 530 s</option>
+        </optgroup>
+      </select>
+      <div id="parameters" hidden>
+        <label>Motor<select id="firstMotor"></select></label>
+        <label id="partner">Partner<select id="secondMotor"><option value="">None</option></select></label>
+        <label>Peak (kgf)<input id="peak" type="number" min=".11" step=".01"></label>
+        <label id="rampField">Ramp (s)<select id="ramp"><option>0.5</option><option>1</option><option selected>2</option><option>5</option><option>10</option></select></label>
+        <label>Step (kgf)<input id="increment" type="number" min=".01" step=".01" value=".2"></label>
+        <label>Dwell (s)<input id="dwell" type="number" min=".1" max="30" step=".1" value="1"></label>
+        <label>Cycles<input id="cycles" type="number" min="1" max="30" value="1"></label>
+      </div>
+      <p id="presetError" role="alert"></p>
+      <button class="primary" id="applyPreset"></button>
+    </form>
     <p id="coverage"></p>
     <div id="head" class="columns"><span>#</span><span>Motor targets</span><span>Length</span><span>Peak</span><span>Preview</span></div>
     <div id="choices" role="group" aria-label="Select a sequence"></div>
