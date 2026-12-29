@@ -1,0 +1,351 @@
+import { post } from "../../../../experiment/frontend/api"
+import { button, Draft, editor, el, input, Limits, plot, Profile, select } from "./editor"
+import { Frames, Geometry, viewer } from "./viewer"
+
+type Recording = {
+  session: string, name: string, time: string, profile: Profile, status: string, samples?: number,
+  poses?: Record<string, number>, final?: number[][], archive: string, error?: string,
+  videoIssues?: string[], mocapError?: string,
+}
+type Library = { workspace: string, defaultWorkspace: string, recordings: Recording[], bins: number, skipped: number }
+type Info = Library & Geometry & { live: boolean, limits: Limits, fits: Record<string, string> }
+type Start = { revision: string, rest: { source: string, warning?: string, error?: number, markers: Record<string, number[]> } }
+type Candidate = Draft & {
+  novelty?: number, frames?: Frames, error?: string, pending?: boolean, version: number, from?: string,
+}
+type Poll = { phase: string, elapsed: number, done?: boolean, error?: string, result?: Recording }
+
+const message = (value: unknown = "") => {
+  const box = el("message")
+  box.textContent = value instanceof Error ? value.message : String(value)
+  box.hidden = !value
+}
+const stopUI = (busy: boolean) => {
+  for (const node of document.querySelectorAll<HTMLElement>("header,main,#records")) node.inert = busy
+}
+const nameOf = (i: number) => String(i + 1).padStart(2, "0")
+const duration = (c: Candidate) => c.profile.ticks.at(-1)!
+
+async function main() {
+  stopUI(true)
+  const info = await post<Info>("/info")
+  const rate = info.limits.rate
+  let list: Candidate[] = [], index = 0, revision: string, seed: number, generation = 0
+  let tick = 0, animation = 0, session = "", polling = 0
+  const active = () => list[index]
+  const fit = select("fit"), hosts = select("hosts")
+  el("mode").textContent = info.live ? "Live rig" : "Offline"
+  el("mode").classList.toggle("live", info.live)
+  el("deployment").hidden = el("refresh").hidden = !info.live
+  fit.replaceChildren(...Object.entries(info.fits).map(([value, label]) => new Option(label, value)))
+  const edit = editor(info.limits, seek, () => {
+    const c = active()
+    c.version++
+    c.pending = false
+    c.error = c.frames = undefined
+    renderRow(index)
+    preview()
+  })
+  let scene: ReturnType<typeof viewer> | undefined
+  try { scene = viewer(info, edit.guides) }
+  catch { el("scene").textContent = "Enable WebGL to view the simulated arm." }
+
+  function pause() {
+    cancelAnimationFrame(animation)
+    animation = 0
+    button("play").setAttribute("aria-label", "Play")
+    el("playIcon").setAttribute("d", "M7 4l13 8-13 8z")
+  }
+  function seek(next: number, playing = false) {
+    if (!playing) pause()
+    const end = duration(active())
+    tick = Math.min(end, Math.max(0, Math.round(next)))
+    input("time").value = String(tick)
+    el("clock").textContent = (tick/rate).toFixed(2) + " / " + (end/rate).toFixed(2) + " s"
+    edit.sync(tick)
+    scene?.seek(tick)
+  }
+  function play() {
+    if (animation) return pause()
+    if (tick === duration(active())) seek(0)
+    let previous = performance.now(), t = tick
+    const step = (now: number) => {
+      t += (now - previous) * rate * Number(select("speed").value) / 1000
+      previous = now
+      seek(t, true)
+      if (tick >= duration(active())) pause()
+      else animation = requestAnimationFrame(step)
+    }
+    button("play").setAttribute("aria-label", "Pause")
+    el("playIcon").setAttribute("d", "M8 5v14M16 5v14")
+    animation = requestAnimationFrame(step)
+  }
+  button("play").onclick = play
+  input("time").oninput = () => seek(input("time").valueAsNumber)
+
+  function preview() {
+    const c = active()
+    scene?.load(c.frames)
+    input("time").max = String(duration(c))
+    seek(tick)
+    const invalid = !!el("invalid").textContent
+    el("name").textContent = "Sequence " + nameOf(index) +
+      (c.history.length ? " · Edited" : c.from ? " · From recording" : "")
+    el("preview").textContent = c.pending ? "Simulating…" : c.error ||
+      (c.frames ? "" : invalid ? "Check the force ramps" : "Actuation only · Simulate for a new preview")
+    el("review").classList.toggle("unavailable", !c.frames)
+    el("review").textContent = "Sequence " + nameOf(index) + " · " +
+      (c.frames ? "Preview ready" : c.error ? "Preview failed" : c.pending ? "Preview pending" :
+        invalid ? "Check the force ramps" : c.history.length ? "Edits not simulated" : "No preview")
+    button("simulate").disabled = invalid || !!c.pending
+    button("deploy").disabled = invalid || !info.live || !revision || !!session
+    progress()
+  }
+  function progress() {
+    const ready = list.filter(c => c.frames).length
+    el("progress").textContent = ready + " of " + list.length + " simulated" +
+      (list.some(c => c.pending) ? " · " + hosts.selectedOptions[0].text : "")
+    button("retry").hidden = !list.some(c => c.error)
+  }
+  function renderRow(i: number) {
+    const c = list[i]
+    const row = el("choices").children[i] as HTMLButtonElement
+    const status = c.pending ? "Running" : c.frames ? "Ready" : c.error ? "Failed" : c.history.length ? "Edited" : "Queued"
+    const seconds = (duration(c) / rate).toFixed(1) + " s"
+    const peak = Math.max(...c.profile.values.flat()).toFixed(2)
+    row.setAttribute("aria-pressed", String(index === i))
+    row.setAttribute("aria-label", "Sequence " + (i+1) + ", " + seconds + ", peak " + peak + " kgf, " + status)
+    row.dataset.status = status
+    row.title = c.error || c.from || (c.history.length ? "Edited" : "Novelty score " + c.novelty + " / 100")
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    svg.setAttribute("viewBox", "-1 -2 102 36")
+    svg.setAttribute("preserveAspectRatio", "none")
+    plot(svg, c.profile, info.limits.peak, 100, 31)
+    const fields = [nameOf(i), seconds, peak + " kgf", status].map(text => {
+      const span = document.createElement("span")
+      span.textContent = text
+      return span
+    })
+    row.replaceChildren(fields[0], svg, ...fields.slice(1))
+  }
+  function choose(i: number, auto = false) {
+    pause()
+    index = i
+    tick = 0
+    list.forEach((_, j) => renderRow(j))
+    edit.load(active())
+    preview()
+    if (auto && active().frames) play()
+  }
+  function rows() {
+    el("choices").replaceChildren(...list.map((_, i) => {
+      const row = document.createElement("button")
+      row.className = "columns"
+      row.onclick = () => choose(i, true)
+      return row
+    }))
+  }
+
+  async function simulate(batch: Candidate[]) {
+    const current = generation
+    const versions = batch.map(c => ++c.version)
+    for (const c of batch) { c.pending = true; c.error = undefined; renderRow(list.indexOf(c)) }
+    if (batch.includes(active())) preview()
+    progress()
+    let frames: Frames[] | undefined, error = ""
+    try {
+      const result = await post<{frames: Frames[]}>("/simulate", {
+        profiles: batch.map(c => c.profile), fit: fit.value, revision,
+        hosts: hosts.value === "local" ? [null] : hosts.value.split(","),
+      })
+      frames = result.frames
+    } catch (err) {
+      error = (err as Error).message
+    }
+    if (current !== generation) return
+    batch.forEach((c, i) => {
+      if (c.version !== versions[i] || !list.includes(c)) return
+      c.pending = false
+      c.frames = frames?.[i]
+      c.error = error
+      renderRow(list.indexOf(c))
+      if (c === active()) {
+        const atStart = !tick && !session
+        preview()
+        if (atStart && c.frames) seek(c.profile.ticks[1])
+      }
+    })
+    progress()
+  }
+
+  async function queue(candidates: Candidate[]) {
+    const current = generation
+    const versions = new Map(candidates.map(c => [c, c.version]))
+    const next = async () => {
+      while (current === generation && candidates.length && !session) {
+        const i = Math.max(0, candidates.indexOf(active()))
+        const c = candidates.splice(i, 1)[0]
+        if (versions.get(c) === c.version) await simulate([c])
+      }
+    }
+    if (hosts.value === "local") await Promise.all([next(), next()])
+    else if (candidates.length) await simulate(candidates)
+  }
+  function recompute() {
+    generation++
+    for (const c of list) { c.frames = c.error = undefined; c.pending = false }
+    choose(index)
+    void queue(list.filter(c => valid(c.profile)))
+  }
+  function valid(p: Profile) {
+    return p.values.every((row, i) => !i || row.every((v, j) =>
+      Math.abs(v - p.values[i-1][j]) * rate <= (p.ticks[i] - p.ticks[i-1]) * info.limits.slew + 1e-8))
+  }
+  fit.onchange = hosts.onchange = recompute
+  button("simulate").onclick = () => simulate([active()])
+  button("retry").onclick = () => queue(list.filter(c => c.error))
+
+  function library(data: Library) {
+    el("folder").textContent = data.workspace
+    el("total").textContent = String(data.recordings.length)
+    button("default").disabled = data.workspace === data.defaultWorkspace
+    el("coverage").textContent = data.bins
+      ? data.bins + " recorded tension combinations · favoring less-used pulls"
+      : "No recorded pulls yet · sampling across all six motors"
+    el("recordError").textContent = data.skipped ? data.skipped + " unreadable recordings skipped." : ""
+    el("history").replaceChildren(...data.recordings.map(r => {
+      const row = document.createElement("div"), label = document.createElement("div")
+      const use = document.createElement("button")
+      label.textContent = new Date(r.time).toLocaleString() + " · " + r.status
+      const detail = document.createElement("p")
+      detail.textContent = r.error || (r.samples ?? 0) + " commands · " + (r.profile.ticks.at(-1)! / rate).toFixed(1) + " s"
+      label.append(detail)
+      use.textContent = "Use profile"
+      use.onclick = () => {
+        el("records").hidePopover()
+        active().version++
+        list[index] = {profile: structuredClone(r.profile), from: r.session, version: 0, history: []}
+        choose(index)
+        void simulate([active()])
+      }
+      row.append(label, use)
+      return row
+    }))
+    if (!data.recordings.length) el("history").textContent = "No recordings in this folder."
+  }
+  async function refresh() {
+    el("rest").textContent = info.live ? "Reading mocap…" : "Nominal rest"
+    const start = await post<Start>("/rest")
+    revision = start.revision
+    const r = start.rest
+    el("rest").textContent = r.source === "Nominal" ? "Nominal rest" + (r.warning ? " · Mocap unavailable" : "")
+      : r.source + " · " + Object.keys(r.markers).map(k => k.slice(4)).join(", ") + " · Fit " + r.error + " mm"
+    el("rest").title = r.warning || ""
+  }
+  async function shuffle() {
+    message()
+    pause()
+    stopUI(true)
+    generation++
+    try {
+      const data = await post<Library & { candidates: Candidate[], seed: number }>("/shuffle")
+      library(data)
+      seed = data.seed
+      list = data.candidates.map(c => ({ ...c, history: [], version: 0 }))
+      rows()
+      choose(0)
+      await refresh()
+      preview()
+      void queue([...list])
+    } catch (err) { message(err) }
+    finally { stopUI(false) }
+  }
+  button("shuffle").onclick = shuffle
+  button("refresh").onclick = async () => {
+    stopUI(true)
+    try { await refresh(); recompute() } catch (err) { message(err) }
+    finally { stopUI(false) }
+  }
+  for (const id of ["choose", "default"]) button(id).onclick = async () => {
+    stopUI(true)
+    try {
+      const data = await post<Library & {revision: string}>("/workspace", {reset: id === "default"})
+      library(data)
+      el("records").hidePopover()
+      if (data.revision !== revision) {
+        revision = data.revision
+        recompute()
+      }
+    } catch (err) { el("recordError").textContent = (err as Error).message }
+    finally { stopUI(false) }
+  }
+
+  function receipt(r: Recording) {
+    const box = el("receipt")
+    box.hidden = false
+    const title = document.createElement("strong")
+    title.textContent = "Recording " + r.status + " · " + (r.samples ?? 0) + " commands"
+    box.replaceChildren(title)
+    const lines = [r.error, r.mocapError, ...(r.videoIssues ?? []),
+      r.poses && "Matched poses · " + Object.entries(r.poses).map(([k,n]) => k.slice(4) + " " + n).join(" · "),
+      r.final && "Final kgf · " + r.final.map(row => row[0].toFixed(2)).join(" · "),
+      r.archive === "pending" ? "Archive pending" : "Archive verified · " + r.name]
+    for (const line of lines) if (line) {
+      const p = document.createElement("p")
+      p.textContent = line
+      box.append(p)
+    }
+  }
+  async function poll(command = "poll") {
+    const id = session
+    try {
+      const state = await post<Poll>("/" + command, { session })
+      if (session !== id) return
+      if (state.done) {
+        window.clearInterval(polling)
+        session = ""
+        el("running").hidden = true
+        if (state.error) message(state.error)
+        if (state.result) receipt(state.result)
+        try {
+          library(await post<Library>("/info"))
+          await refresh()
+          recompute()
+        } catch (err) { message(err) }
+        finally { stopUI(false) }
+        return
+      }
+      const phase = state.phase.replace("1/1 approach", "Actuating").replace("1/1 release", "Returning to preload")
+      el("phase").textContent = "spirob · " + phase
+      seek(state.elapsed * rate)
+    } catch (err) {
+      if (session === id) message("Connection lost. Check the local stop and controller. " + err)
+    }
+  }
+  button("deploy").onclick = async () => {
+    if (!info.live || session) return
+    pause()
+    message()
+    stopUI(true)
+    el("receipt").hidden = true
+    try {
+      const result = await post<{session: string}>("/deploy", {
+        revision, profile: active().profile, fit: fit.value, video: input("camera").checked,
+        ...(active().from ? {from: active().from} : {seed, candidate: index}),
+      })
+      session = result.session
+      el("running").hidden = false
+      polling = window.setInterval(() => poll(), 300)
+      void poll()
+    } catch (err) { message(err); stopUI(false) }
+  }
+  button("release").onclick = () => poll("release")
+  button("stop").onclick = () => poll("stop")
+  window.addEventListener("pagehide", () => {
+    if (session) void fetch("/stop", { method: "POST", keepalive: true,
+      headers: {"Content-Type":"application/json"}, body: JSON.stringify({session}) })
+  })
+  await shuffle()
+}
+
+main().catch(message)

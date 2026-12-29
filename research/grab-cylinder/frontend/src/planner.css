@@ -1,4 +1,5 @@
-@import "./styles/base.css";
+@import "../../../../experiment/frontend/base.css";
+@import "../../../../experiment/frontend/playback.css";
 @import "./styles/simulation.css";
 @import "./styles/experiment.css";
 @import "./styles/responsive.css";

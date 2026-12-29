@@ -242,11 +242,11 @@ def home(operator):
     return result
 
 
-def exchange(mode, job, operator=None):
+def exchange(mode, job, operator=None, *, endpoint=None):
     # The job is immutable after launch. Only stop / release and heartbeat bytes follow.
     raw = (json.dumps(job, separators=(",", ":"), allow_nan=False) + "\n").encode()
     proc = subprocess.Popen(
-        remote(mode),
+        remote(mode) if endpoint is None else endpoint,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         start_new_session=True,

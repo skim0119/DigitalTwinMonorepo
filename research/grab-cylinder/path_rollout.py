@@ -257,6 +257,14 @@ def _batch_rows(paths, arm, initial, full, checkpoints, screen_hz):
     return batch(arm, paths, initial, full, False, checkpoints, screen_hz)
 
 
+def _free_rows(paths, arm):
+    """Exact motor-table replays for the whole-body viewer, without grasp scoring."""
+    commands = [motor_forces(table) for table in paths]
+    runs = arm.predict_many(commands, stride=SUB)
+    return ([pack(xyz=(poses[:, :, :3] * 1000).astype("f4")) for poses, _ in runs],
+            0, sum(map(len, commands)))
+
+
 def restore(arm, state):
     snapshot = unpack(state)
     fields = tuple(snapshot[f"field{i}"] for i in range(len(arm.state)))
@@ -267,11 +275,18 @@ def restore(arm, state):
 
 
 def run(cfg, geom, paths, backward=None, full=False, replay=False, checkpoints=True, origin=None,
-        screen_hz=10):
+        screen_hz=10, free_space=False):
     if type(screen_hz) is not int or screen_hz <= 0 or HZ % screen_hz:
         raise ValueError("Screening rate must divide the physics rate.")
     start = perf_counter()
-    arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
+    if free_space:
+        # Batched Newton requires a cylinder allocation. Zero stiffness skips
+        # the entire contact solve, including during preload.
+        from target import sample
+
+        arm = Arm(sample(47), fit=cfg["simulation_fit"], stiffness=0)
+    else:
+        arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     initial = None if backward is None else np.asarray(backward["force_n"]) / NEWTONS_PER_KGF
     if origin is not None:
         restore(arm, origin["state"])
@@ -285,8 +300,12 @@ def run(cfg, geom, paths, backward=None, full=False, replay=False, checkpoints=T
     state = pack(**{f"field{i}": x for i, x in enumerate(arm.state)})
     if not paths:
         return dict(state=state, start_pose=p[-1].tolist())
-    groups = ([(0, len(paths), batch(arm, paths, initial, full, True, checkpoints))]
-              if replay else goals.schedule_rows(_batch_rows, paths, arm, initial, full, checkpoints, screen_hz))
+    if free_space:
+        groups = goals.schedule_rows(_free_rows, paths, arm)
+    elif replay:
+        groups = [(0, len(paths), batch(arm, paths, initial, full, True, checkpoints))]
+    else:
+        groups = goals.schedule_rows(_batch_rows, paths, arm, initial, full, checkpoints, screen_hz)
     traces, counts = [], {}
     saved = total = 0
     for device, size, (items, skipped, ticks) in groups:

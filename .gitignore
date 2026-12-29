@@ -30,6 +30,8 @@ research/
 !/research/grab-cylinder/frontend/
 /research/grab-cylinder/frontend/node_modules/
 /research/grab-cylinder/frontend/dist/
+!/research/whole-body-kinematic/
+/research/whole-body-kinematic/frontend/node_modules/
 
 *.txt
 !/control_core/CMakeLists.txt

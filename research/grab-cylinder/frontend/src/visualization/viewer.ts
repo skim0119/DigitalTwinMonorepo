@@ -1,11 +1,10 @@
 import * as T from "three"
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
+import { V, armScene, poseArm } from "../../../../../experiment/frontend/arm"
 import { $ } from "../dom"
 import { app, currentGoal } from "../session"
-import { guideDirections, tendonColors } from "../tendons"
 import { buttons, signed, status } from "../ui"
 
-export const V = (...coords: number[]) => new T.Vector3(...coords)
+export { V }
 let renderer: T.WebGLRenderer
 try {
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true })
@@ -13,46 +12,9 @@ try {
   status("waiting", "3D view unavailable. Enable WebGL and reload.")
   throw Error("WebGL unavailable")
 }
-export const scene = new T.Scene(),
-  camera = new T.OrthographicCamera(-200, 200, 200, -200, 1, 3000)
-camera.up.set(0, 0, 1)
-renderer.setPixelRatio(Math.min(2, devicePixelRatio))
-$("scene").append(renderer.domElement)
-export const orbit = new OrbitControls(camera, renderer.domElement)
-orbit.minZoom = 0.4
-orbit.maxZoom = 6
-export const draw = () => renderer.render(scene, camera)
-orbit.addEventListener("change", draw)
-scene.add(new T.HemisphereLight(0xffffff, 0xc6d9ef, 1.8))
-const light = new T.DirectionalLight(0xfff8ea, 2.1)
-light.position.set(5, -2, 7)
-scene.add(light)
-const grid = new T.GridHelper(640, 32, 0xb3c5d3, 0xd2dee7)
-grid.rotation.x = Math.PI / 2
-grid.position.z = -283
-grid.material.transparent = true
-grid.material.opacity = 0.58
-scene.add(grid)
-export const model = new T.Group()
+export const { scene, camera, orbit, draw, model, mesh, rod, buildArm } = armScene($("scene"), renderer)
 export let links: T.Group[], axis: T.Vector3, center: T.Vector3, goal: T.Group
 let cylinder: T.Group
-scene.add(model)
-export function mesh(
-  geometry: T.BufferGeometry,
-  color: T.ColorRepresentation,
-  parent = model,
-  flat = false,
-) {
-  const material = flat
-    ? new T.MeshBasicMaterial({ color })
-    : new T.MeshStandardMaterial({ color, roughness: 0.58 })
-  const part = new T.Mesh(geometry, material)
-  parent.add(part)
-  return part
-}
-function rod(r1: number, r2: number, h: number, color: T.ColorRepresentation, parent = model) {
-  return mesh(new T.CylinderGeometry(r2, r1, h, 48), color, parent)
-}
 const up = V(0, 1, 0)
 const ghost = new T.Group()
 const ghostToggle = $("ghostControl").querySelector("input")
@@ -119,21 +81,7 @@ export function build(keepView = false) {
   for (const point of app.scene.markers || []) {
     mesh(new T.SphereGeometry(6, 24, 16), 0x667482).position.fromArray(point)
   }
-  const mount = rod(24, 24, 6, 0x334961)
-  mount.rotation.x = Math.PI / 2
-  mount.position.z = 3
-  guideDirections.forEach((direction, i) => {
-    const { x, y } = direction.clone().multiplyScalar(21)
-    mesh(new T.RingGeometry(1.75, 2.3, 32), 0xffffff, model, true).position.set(x, y, 6.02)
-    mesh(new T.SphereGeometry(1.8), tendonColors[i], model, true).position.set(x, y, 6)
-  })
-  links = app.scene.radii.map((r, i) => {
-    const link = new T.Group()
-    model.add(link)
-    rod(app.scene.radii[Math.max(i - 1, 0)], r, 1, 0x2d5884, link)
-    rod(r + 0.2, r + 0.2, 0.13, 0x142f4c, link).position.y = 0.43
-    return link
-  })
+  links = buildArm(app.scene.radii)
   goal = new T.Group()
   cylinder.add(goal)
   setPose()
@@ -146,23 +94,9 @@ export function setPose(frame?: number[][]) {
     let z = 0
     frame = app.scene.rest ?? app.scene.lengths.map((length) => [0, 0, (z -= length)])
   }
-  let prev = V()
-  let squared = 0
-  frame.forEach((xyz, i) => {
-    const point = V(...xyz),
-      d = point.clone().sub(prev),
-      link = links[i]
-    if (!reference && ghost.children.length)
-      squared += point.distanceToSquared(V(...app.trial.terminal_mm[i]))
-    link.position.lerpVectors(prev, point, 0.5)
-    link.scale.y = d.length()
-    link.quaternion.setFromUnitVectors(up, d.normalize())
-    prev = point
-  })
+  const rms = poseArm(links, frame, !reference && ghost.children.length ? app.trial.terminal_mm : undefined)
   if (ghost.children.length)
-    $("ghostError").textContent = reference
-      ? ""
-      : Math.sqrt(squared / frame.length).toFixed(1) + " mm RMS"
+    $("ghostError").textContent = reference ? "" : rms.toFixed(1) + " mm RMS"
   draw()
 }
 function reset() {

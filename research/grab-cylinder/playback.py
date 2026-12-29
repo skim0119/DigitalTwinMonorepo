@@ -18,7 +18,7 @@ def fixed_profile(job):
 
 
 class Playback:
-    def __init__(self, job, controller, read_pose, action, clock=time):
+    def configure(self, job):
         self.table = rig.validate(job)
         self.tracker = None
         self.read_tip = None
@@ -30,6 +30,10 @@ class Playback:
             self.tracker = Tracker(job["feedback"], len(self.table), job["trials"][0],
                                    job["config"]["target_limit_kgf"])
         self.reviewed = rig.reviewed_point(job)
+        self.needs_pose = not fixed_profile(job)
+
+    def __init__(self, job, controller, read_pose, action, clock=time):
+        self.configure(job)
         self.job = job
         self.cfg = job["config"]
         self.clock = clock
@@ -39,7 +43,6 @@ class Playback:
         self.cap = rig.pins()["max_tightening_steps"]
         self.log = []
         self.events = []
-        self.needs_pose = not fixed_profile(job)
         self.completed = []
         self.target = np.full(6, rig.PRELOAD)
         self.last = None

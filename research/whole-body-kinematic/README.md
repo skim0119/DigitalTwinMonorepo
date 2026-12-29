@@ -1,0 +1,125 @@
+# Whole-body kinematics
+
+Work in progress. Collect free-space trajectories for short-horizon prediction.
+[Grab-cylinder](../grab-cylinder/README.md) shares its Newton rollout workers,
+[physical player](../grab-cylinder/RIG.md) and [workstation UI](../../experiment/frontend/).
+The [digital twin](../../digital-twin/README.md) supplies the VFP fit and virtual motors.
+[Rigid-link SpiRob](../../numeric-rigidlink/README.md) supplies the dynamics.
+[Stream MoCAP](../../stream-mocap/README.md) and the [Pi controller](../../control_core/README.md)
+provide measurements. Collection does not train a model.
+
+## Start on the workstation
+
+Use the repository Python environment with the numerical dependencies and
+`data/digital-twin/models/vfp.bin`. Build once from the repository root.
+
+```sh
+npm --prefix research/whole-body-kinematic/frontend ci
+npm --prefix research/whole-body-kinematic/frontend run build
+.venv/bin/python research/whole-body-kinematic/server.py
+```
+
+Open [Whole-body kinematics](http://127.0.0.1:17683/). The default server
+cannot deploy. Local previews need no Pi, mocap, camera or SSH connection.
+Select **Kole**, **Gulam** or **Kole + Gulam** to use the same persistent SSH
+workers as grab-cylinder. This sends simulator sources, available calibration
+files, the fitted initial bends and motor tables to the selected machines.
+Each needs a running twin container. Deployed VFP, Transmission and L2 profile
+appear when their private fit files are installed. The worker checks the fits
+against the same file hashes used by grab-cylinder.
+
+### Choose a motion
+
+**Shuffle 8** draws 128 candidates. Each pull activates a rotating group of
+guides with occasional reversals and simultaneous opposing loads. Ranking uses
+the targets actually issued in this workspace, including partial runs. Every
+100 ms it bins the six tensions in 0.5 kgf increments. Each recording counts
+once per visited bin. The score averages inverse visit counts, weighted 45%
+for six-motor combinations, 30% for opposing pairs and 25% for individual
+loads with rising or falling ramps. The shortlist also rewards diversity
+within the eight choices. Poses and camera data have no effect on selection.
+
+The twin runs at 240 Hz with contact disabled. It replays the same 60 Hz
+motor-order targets that go to the Pi, with the twin's motor delay and
+interpolation. The four paths trace simulated link endpoints in the base
+frame. Select a row to play it. Scrub, orbit or change view to inspect a bend.
+
+Select a motor to drag its points or edit a target numerically. The first
+and last points stay at preload. **Duration** rescales all times. **Lengthen
+fast ramps** repairs just the segments above the rate limit. **Simulate**
+updates an edited preview. **Recordings → Use profile** puts the saved
+targets into the selected row for another preview or run.
+
+| Quantity | Constraint |
+| --- | --- |
+| Per-motor target | 0–3.50 kgf, start and finish at 0.10 kgf |
+| Opposing totals | M1 + M6, M3 + M5, M4 + M2 each at most 4 kgf, including preload |
+| Maximum ramp | 1.60 kgf/s, covering edited R20 recordings. Most generated ramps use 0.72–1.00 kgf/s |
+| Table | Up to 60 s and 40 points, aligned to 60 Hz |
+
+## Record free motion
+
+Update the Pi checkout on `main` first. Start the workstation in live mode.
+
+```sh
+.venv/bin/python research/whole-body-kinematic/server.py --live
+```
+
+**Deploy & record on spirob starts physical motion with one click.** Remove
+the cylinder and clear the full reach of the arm. Keep the local stop
+available. The simulator does not test clearance or self-contact. Keep the
+page open. **Release to preload** ramps down. **Stop** ends command renewal.
+Verify the final loads and controller state before handling the arm.
+
+In live mode a shuffle or **Refresh mocap** reads the current start. The fit
+uses updating `arm_base` and any available `arm_L1`, `arm_L2`, `arm_L3`,
+`arm_tip` positions at links 3, 7, 11 and 19. By default the tracked pivots
+are link endpoints and the model uses grab-cylinder's base yaw. For other
+pivots pass `--registration FILE.json` with `marker_offsets_mm` in each
+body frame, `model_origin_in_base_mm` and `model_to_base_yaw_deg` as needed.
+With only centered balls, a single point within 17 mm of a nominal station
+radius below the base can seed that station at rest. Ambiguous stations
+are skipped. A failed reading falls back to nominal rest. The estimate uses
+smooth local bends and a preload simulation. It cannot recover hidden
+material history or infer orientation from a single point.
+
+The Pi independently rebuilds the table before opening the controller.
+The fixed profile uses the existing preload procedure, controller watchdog,
+fresh load readings, native force and travel limits from [pins.json](../../pins.json)
+and operator heartbeat. Mocap is observation-only. Missing markers or a
+failed preview do not gate or modify the commands. XRKineScope is on by
+default and must confirm recording before motion when selected. The laptop
+requests all connected cameras on loopback port 8731 (`XRK_PORT`) and
+stores the takes under the recording's `video/` directory.
+
+## Files and timing
+
+The default workspace is `data/whole-body-kinematic`. **Recordings → Choose
+folder** opens the macOS picker. Alternatively pass `--workspace PATH`.
+Choose a working folder under the repository's `data/`, outside `archives/`.
+Each session gets its own `recordings/<UTC>_<UUID>/` folder.
+
+| File | Contents |
+| --- | --- |
+| `job.json`, `pins.json` | Profile, exact table, motor mapping, model, initial observations, camera requests and rig settings |
+| `controls.jsonl` | Pi monotonic time in ns, phase, fractional table sample, targets, rates, measured kgf and motor steps |
+| `mocap.jsonl`, `markers.jsonl` | Original pose frames and independent XYZ clouds in metres with matching wall stamps. Rigid quaternions use XYZW |
+| `samples.npz` | One row per issued command with `monotonic_ns`, `sample`, `target_kgf`, `measured_kgf`, `motor_steps`, `body_names`, `world_m_xyzw` and signed `pose_minus_command_ms` |
+| `prediction.npz` | Optional matching simulated link endpoints in mm at 60 Hz, kept separate from measurements |
+| `summary.json`, `session.json` | Completion or stop status, stream issues, matched pose counts, camera take IDs and archive location |
+
+The aligned array uses the closest pose frame within 25 ms. Missing bodies
+and longer gaps are NaN. The matching count measures presence, not tracking
+quality. Inspect the raw frames for frozen bodies before training. Loose
+balls have no measured quaternion. Use the recorded monotonic timestamps for
+forecast windows. A NaN table sample denotes preload, recovery or settling.
+
+The Pi stages files in `data/staging/whole-<UUID>/`. The workstation calls
+[archive_staging.py](../../scripts/archive_staging.py) to verify SHA-256
+checksums and prune closed, unchanged files. It keeps the original archive
+in `data/archives/` and builds the working copy separately. If transfer fails,
+check the controller and that all writers have closed before recovering with
+`python3 scripts/archive_staging.py whole-<UUID>`. Keep all recordings out of Git.
+
+Run the offline suite with
+`.venv/bin/python -m unittest discover -s research/whole-body-kinematic`.

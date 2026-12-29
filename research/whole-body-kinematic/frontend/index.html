@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Whole-body kinematics · SpiRob</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <svg width="31" height="32" viewBox="0 0 31 32" aria-hidden="true">
+    <path d="M4 4v10a13 13 0 0 0 22 9" stroke="#214d88" stroke-width="5" fill="none"/>
+    <g fill="#007668" stroke="white" stroke-width="1.5">
+      <circle cx="4" cy="5" r="4"/><circle cx="5" cy="19" r="4"/><circle cx="14" cy="27" r="4"/><circle cx="26" cy="23" r="4"/>
+    </g>
+  </svg>
+  <h1>Whole-body kinematics</h1>
+  <strong id="mode">Connecting</strong>
+  <div class="row" id="tools">
+    <label>Model <select id="fit"></select></label>
+    <label>Twin <select id="hosts">
+      <option value="local">Local CPU</option>
+      <option value="kole,gulam">Kole + Gulam</option>
+      <option value="kole">Kole</option><option value="gulam">Gulam</option>
+    </select></label>
+    <button id="library" popovertarget="records">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 3h9v11zM3 11h18"/></svg>
+      Recordings <span id="total"></span>
+    </button>
+  </div>
+</header>
+<section popover id="records" aria-label="Recording workspace">
+  <div class="row"><h2>Recording folder</h2><button popovertarget="records">Close</button></div>
+  <p id="folder"></p>
+  <div class="row"><button id="choose">Choose folder</button><button id="default">Use default</button></div>
+  <p id="recordError" role="alert"></p>
+  <h2>Recordings</h2>
+  <div id="history"></div>
+</section>
+<div id="message" hidden role="alert"></div>
+<div id="running" hidden>
+  <strong id="phase" role="status"></strong>
+  <button id="release">Release to preload</button><button id="stop">Stop</button>
+</div>
+<main>
+  <section id="inspect" aria-label="Simulation and actuation">
+    <div id="stage">
+      <div id="scene" aria-label="Simulated arm in the base frame"></div>
+      <div class="bar">
+        <div>
+          <h2 id="name">Free motion</h2>
+          <p id="rest">Nominal rest</p>
+          <button id="refresh" hidden>Refresh mocap</button>
+        </div>
+        <select id="view" aria-label="View direction">
+          <option>3D view</option><option>Front view</option><option>Side view</option><option>Top view</option>
+        </select>
+        <button id="reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5M16 4h5v5M3 15v5h5M16 20h5v-5"/></svg></button>
+      </div>
+      <div id="preview" role="status"></div>
+      <div class="legend" id="stations"></div>
+      <label id="trailControl"><input id="trails" type="checkbox" checked>Paths</label>
+    </div>
+    <div id="timeline">
+      <button id="play" aria-label="Play">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M7 4l13 8-13 8z"/></svg>
+      </button>
+      <input class="track" id="time" aria-label="Preview time" type="range" min="0" max="1" step="1" value="0">
+      <output id="clock">0.00 s</output>
+      <select id="speed" aria-label="Playback speed">
+        <option value=".25">0.25×</option><option value=".5">0.5×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+    </div>
+    <section id="editor" aria-label="Edit actuation">
+      <div class="row title">
+        <h2>Target tension <small>kgf</small></h2>
+        <label>Duration <input id="duration" type="number" step=".1" min=".1" aria-label="Duration in seconds"> s</label>
+        <button id="undo" disabled>Undo</button>
+        <button id="simulate" disabled>Simulate</button>
+      </div>
+      <div id="motors" role="group" aria-label="Select a motor to edit"></div>
+      <svg id="graph" aria-label="Motor target tensions in kgf over time"></svg>
+      <div class="row" id="point">
+        <label>Point <select id="knot"></select></label>
+        <label><strong id="motor"></strong> <input type="number" id="target" step=".01" min="0" aria-label="Point target tension in kgf"> kgf</label>
+        <button id="add">Add at cursor</button>
+        <button id="remove">Remove</button>
+        <span id="pair"></span>
+      </div>
+      <p id="invalid" role="alert"></p>
+      <button id="stretch" hidden>Lengthen fast ramps</button>
+    </section>
+  </section>
+  <aside>
+    <div class="row title">
+      <h2>Sequences</h2>
+      <button id="shuffle" class="primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3q3 0 6 6t6 6h3m-3-3 3 3-3 3M3 18h3q1.5 0 3.5-2.5M14.5 8Q16 6 18 6h3m-3-3 3 3-3 3"/></svg>
+        Shuffle 8
+      </button>
+    </div>
+    <p id="coverage"></p>
+    <div id="head" class="columns"><span>#</span><span>Motor targets</span><span>Length</span><span>Peak</span><span>Preview</span></div>
+    <div id="choices" role="group" aria-label="Select a sequence"></div>
+    <div id="queue" class="row"><p id="progress" role="status"></p><button id="retry" hidden>Retry</button></div>
+    <section id="deployment" hidden>
+      <h2>Physical recording</h2>
+      <label><input type="checkbox" id="camera" checked> Record XRKineScope cameras</label>
+      <p id="review" role="status"></p>
+      <button id="deploy" aria-describedby="review warning" disabled>Deploy &amp; record on spirob</button>
+      <p id="warning">Starts physical motion immediately. Clear the arm’s full reach and keep the local stop available.</p>
+    </section>
+    <div id="receipt" role="status" hidden></div>
+  </aside>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
