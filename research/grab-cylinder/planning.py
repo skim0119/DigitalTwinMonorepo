@@ -324,7 +324,11 @@ def compute_grasp(cfg, geom, server, progress, requested, *, checkpoint=lambda: 
 
 
 def preview_waypoint(cfg, geom, server, progress, points, final):
-    """Simulate the ordered prefix from preload without optimizing it."""
+    """Preview intermediate poses in free space and final holds with contact."""
+    if not final:
+        # The solver requires a cylinder. Keep it beyond the arm's reach
+        # throughout preload and every ramp without changing the editor scene.
+        geom = dict(geom, center_mm=[1000.0 + cfg["length_mm"], 0.0, 0.0])
     study = Search(dict(cfg), geom, server, 1, None, progress)
     study.knot_cache = True
     path, _ = waypoints.decode(points, study, preview=True)
