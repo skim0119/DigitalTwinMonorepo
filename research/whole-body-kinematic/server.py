@@ -70,12 +70,21 @@ class Studio:
         self.previews.clear()
         self.revision = secrets.token_hex(16)
         self.rest = dict(source="Nominal", markers={})
+        bodies = dict.fromkeys(recordings.BODIES, "Unavailable")
         if self.live and measure:
             try:
-                self.rest = twin.fit_rest(recordings.snapshot(), self.registration)
+                snap = recordings.snapshot()
+                for name in bodies:
+                    if name not in snap["bodies"]:
+                        bodies[name] = "Missing"
+                    elif name in snap["updating"]:
+                        bodies[name] = "Updating"
+                    else:
+                        bodies[name] = "Frozen"
+                self.rest = twin.fit_rest(snap, self.registration)
             except Exception as exc:
                 self.rest["warning"] = str(exc)
-        return dict(revision=self.revision,
+        return dict(revision=self.revision, bodies=bodies,
                     rest={k: v for k, v in self.rest.items() if k not in ("bends", "snapshot")})
 
     def collect(self, run, job, frames, video):

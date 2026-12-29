@@ -9,7 +9,10 @@ type Recording = {
 }
 type Library = { workspace: string, defaultWorkspace: string, recordings: Recording[], bins: number, skipped: number }
 type Info = Library & Geometry & { live: boolean, limits: Limits, fits: Record<string, string> }
-type Start = { revision: string, rest: { source: string, warning?: string, error?: number, markers: Record<string, number[]> } }
+type Start = {
+  revision: string, bodies: Record<string, string>,
+  rest: { source: string, warning?: string, error?: number, markers: Record<string, number[]> }
+}
 type Candidate = Draft & {
   novelty?: number, frames?: Frames, error?: string, pending?: boolean, version: number, from?: string,
 }
@@ -37,6 +40,8 @@ async function main() {
   el("mode").textContent = info.live ? "Live rig" : "Offline"
   el("mode").classList.toggle("live", info.live)
   el("deployment").hidden = el("refresh").hidden = !info.live
+  el("motive").toggleAttribute("open", info.live)
+  el("check").hidden = !info.live
   fit.replaceChildren(...Object.entries(info.fits).map(([value, label]) => new Option(label, value)))
   const edit = editor(info.limits, seek, () => {
     const c = active()
@@ -235,10 +240,25 @@ async function main() {
   }
   async function refresh() {
     el("rest").textContent = info.live ? "Reading mocap…" : "Nominal rest"
+    el("checked").textContent = "Checking…"
+    el("bodies").replaceChildren()
     const start = await post<Start>("/rest")
+      .catch(err => { el("checked").textContent = "Check failed"; throw err })
     revision = start.revision
+    el("checked").textContent = "Checked " + new Date().toLocaleTimeString()
+    for (const [name, status] of Object.entries(start.bodies)) {
+      const row = document.createElement("div")
+      row.textContent = name
+      if (info.live) {
+        const state = document.createElement("span")
+        state.textContent = status
+        state.classList.toggle("updating", status === "Updating")
+        row.append(state)
+      }
+      el("bodies").append(row)
+    }
     const r = start.rest
-    el("rest").textContent = r.source === "Nominal" ? "Nominal rest" + (r.warning ? " · Mocap unavailable" : "")
+    el("rest").textContent = r.source === "Nominal" ? "Nominal rest" + (r.warning ? " · Fit unavailable" : "")
       : r.source + " · " + Object.keys(r.markers).map(k => k.slice(4)).join(", ") + " · Fit " + r.error + " mm"
     el("rest").title = r.warning || ""
   }
@@ -261,7 +281,7 @@ async function main() {
     finally { stopUI(false) }
   }
   button("shuffle").onclick = shuffle
-  button("refresh").onclick = async () => {
+  button("recheck").onclick = button("refresh").onclick = async () => {
     stopUI(true)
     try { await refresh(); recompute() } catch (err) { message(err) }
     finally { stopUI(false) }

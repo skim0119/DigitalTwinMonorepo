@@ -38,7 +38,8 @@ class Capture(MotionCapture):
             self.error = str(exc)
 
     def rest(self):
-        snap = self.snapshot({"arm_base"})
+        # Report the other labels even if arm_base is disabled in Motive.
+        snap = self.snapshot()
         # The paired cloud may be the next broker message.
         deadline = time.monotonic() + .05
         while (not self.clouds or self.clouds[-1]["wall_ns"] < snap["wall_ns"]) and time.monotonic() < deadline:

@@ -228,6 +228,17 @@ class Acquisition(unittest.TestCase):
             self.assertEqual(result["error"], "Lost SSH")
             self.assertEqual(result["archive"], str(archive))
 
+    def test_motive_labels_survive_missing_base_and_stream_loss(self):
+        with TemporaryDirectory() as tmp, patch.object(recordings, "DATA", Path(tmp)/"study"):
+            studio = server.Studio(recordings.DATA, live=True)
+            snap = dict(bodies={"arm_L1": [0]*7, "arm_tip": [0]*7}, updating=["arm_L1"])
+            with patch.object(recordings, "snapshot", side_effect=[snap, RuntimeError("Offline")]):
+                result = studio.dispatch("/rest", {})
+                self.assertEqual(result["rest"]["source"], "Nominal")
+                self.assertEqual(result["bodies"], dict(arm_base="Missing", arm_L1="Updating",
+                                                        arm_L2="Missing", arm_L3="Missing", arm_tip="Frozen"))
+                self.assertEqual(set(studio.dispatch("/rest", {})["bodies"].values()), {"Unavailable"})
+
     def test_reviewed_motion_survives_simulation_and_transport(self):
         with TemporaryDirectory() as tmp, patch.object(recordings, "DATA", Path(tmp)/"study"):
             studio = server.Studio(recordings.DATA, live=True)

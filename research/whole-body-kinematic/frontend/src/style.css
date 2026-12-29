@@ -71,7 +71,12 @@ aside { border-left: 1px solid var(--line); padding: 20px; min-height: calc(100v
 #choices [data-status=Running] span:last-child:before { background: #da781f }
 #choices [data-status=Failed] span:last-child:before { background: #b42437 }
 #queue { justify-content: space-between; margin: 10px 0 }
-#deployment, #receipt { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 16px }
+#motive, #deployment, #receipt { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 16px }
+#motive summary { font-weight: 650 }
+#bodies > div, #check { display: flex; justify-content: space-between; margin-top: 6px }
+#bodies span { color: #944011 }
+#bodies .updating { color: var(--teal) }
+#checked { font-size: .9rem; color: var(--muted) }
 #deployment label { margin: 12px 0 }
 #deployment #review { margin: 0 0 7px; font-weight: 600; color: var(--teal) }
 #deployment #review.unavailable { color: #944011 }
@@ -103,7 +108,7 @@ aside { border-left: 1px solid var(--line); padding: 20px; min-height: calc(100v
   main { display: flex; flex-direction: column }
   #inspect, aside { display: contents }
   #editor { order: 2; border-top: 1px solid var(--line) }
-  #deployment, #receipt { order: 3; margin: 0 16px 20px }
+  #motive, #deployment, #receipt { order: 3; margin: 0 16px 20px }
   aside>.title { margin: 12px 16px 6px }
   #coverage { margin: 0 16px 8px }
   #head, #choices { width: auto; margin-inline: 16px }

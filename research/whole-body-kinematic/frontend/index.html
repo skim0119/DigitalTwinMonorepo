@@ -104,6 +104,14 @@
     <div id="head" class="columns"><span>#</span><span>Motor targets</span><span>Length</span><span>Peak</span><span>Preview</span></div>
     <div id="choices" role="group" aria-label="Select a sequence"></div>
     <div id="queue" class="row"><p id="progress" role="status"></p><button id="retry" hidden>Retry</button></div>
+    <details id="motive">
+      <summary>Motive rigid bodies</summary>
+      <div id="bodies" role="status"></div>
+      <div class="row" id="check" hidden>
+        <span id="checked"></span>
+        <button id="recheck">Refresh mocap</button>
+      </div>
+    </details>
     <section id="deployment" hidden>
       <h2>Physical recording</h2>
       <label><input type="checkbox" id="camera" checked> Record XRKineScope cameras</label>
