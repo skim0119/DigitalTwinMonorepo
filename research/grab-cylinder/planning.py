@@ -263,6 +263,10 @@ class Search(pathway.Study):
                 trial.update(guided_cem.return_passes(trace, guided, release_knot))
                 # Report errors from the full replay, including all material history.
                 trial.update(guided_cem.match(trace, guided, release_knot - 1, release * SUB))
+                if hasattr(self, "terminal_load"):
+                    trial["approach_cost"] = guided_cem.verified_loss(
+                        self, path, trace, trial, release_knot
+                    )
                 if trial["terminal_rms_mm"] > waypoints.FINAL_MM:
                     trial["path_ok"] = False
                     trial["path_note"] += " · Final shape outside tolerance"

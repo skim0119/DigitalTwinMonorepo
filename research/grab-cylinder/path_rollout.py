@@ -194,7 +194,7 @@ def checkpointed(arm, commands):
             (zip(*chunks, strict=True) for chunks in parts)], saved
 
 
-def batch(arm, paths, initial, full, replay=False, checkpoints=True):
+def batch(arm, paths, initial, full, replay=False, checkpoints=True, screen_hz=10):
     cmds = []
     seam = checkpoints if isinstance(checkpoints, dict) else {}
     skip = seam.get("ticks", 0)
@@ -237,7 +237,7 @@ def batch(arm, paths, initial, full, replay=False, checkpoints=True):
     for (f, ends), (p, n) in zip(cmds, runs, strict=True):
         hits = arm.surface(p)
         sim = observe(arm.target, p, n, hits)
-        step = 1 if full else HZ // 10
+        step = 1 if full else HZ // screen_hz
         boundaries = np.asarray(ends)-skip
         ids = np.unique(np.r_[np.arange(step-1, len(p), step), boundaries[boundaries>0]-1])
         fields = dict(ticks=ids+1+skip, ends=ends, xyz=p[ids, :, :3]*1000, **extra,
@@ -253,8 +253,8 @@ def batch(arm, paths, initial, full, replay=False, checkpoints=True):
     return output, saved, sum(map(len, commands))+skip*len(commands)
 
 
-def _batch_rows(paths, arm, initial, full, checkpoints):
-    return batch(arm, paths, initial, full, False, checkpoints)
+def _batch_rows(paths, arm, initial, full, checkpoints, screen_hz):
+    return batch(arm, paths, initial, full, False, checkpoints, screen_hz)
 
 
 def restore(arm, state):
@@ -266,7 +266,10 @@ def restore(arm, state):
     arm.state = fields
 
 
-def run(cfg, geom, paths, backward=None, full=False, replay=False, checkpoints=True, origin=None):
+def run(cfg, geom, paths, backward=None, full=False, replay=False, checkpoints=True, origin=None,
+        screen_hz=10):
+    if type(screen_hz) is not int or screen_hz <= 0 or HZ % screen_hz:
+        raise ValueError("Screening rate must divide the physics rate.")
     start = perf_counter()
     arm = Arm(scene(cfg, geom), fit=cfg.get("simulation_fit", "vfp"))
     initial = None if backward is None else np.asarray(backward["force_n"]) / NEWTONS_PER_KGF
@@ -283,7 +286,7 @@ def run(cfg, geom, paths, backward=None, full=False, replay=False, checkpoints=T
     if not paths:
         return dict(state=state, start_pose=p[-1].tolist())
     groups = ([(0, len(paths), batch(arm, paths, initial, full, True, checkpoints))]
-              if replay else goals.schedule_rows(_batch_rows, paths, arm, initial, full, checkpoints))
+              if replay else goals.schedule_rows(_batch_rows, paths, arm, initial, full, checkpoints, screen_hz))
     traces, counts = [], {}
     saved = total = 0
     for device, size, (items, skipped, ticks) in groups:

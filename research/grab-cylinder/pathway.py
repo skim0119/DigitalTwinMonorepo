@@ -36,6 +36,8 @@ class Study:
         t = perf_counter()
         request = {k: self.ref[k] for k in ("q", "force_n")} if backward else None
         shared = {}
+        if hasattr(self, "screen_hz") and not full and not replay:
+            shared["screen_hz"] = self.screen_hz
         if not replay and not backward:
             if hasattr(self, "_preload"):
                 shared["origin"] = self._preload

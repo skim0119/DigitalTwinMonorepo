@@ -22,8 +22,18 @@ SCREEN_HOLD = 1.5
 RETURN_ROUNDS = 3
 RETURN_BATCH = 12
 GUIDED_BATCH = 8
+TERMINAL_SIGMA = .10  # kgf per tendon
+TERMINAL_WEIGHT = 8.  # loss per mean squared kgf
+ENTRY_KNOTS = 2
+SCREEN_HZ = 40
+TRAVEL_WEIGHT = .08
+ACCELERATION_WEIGHT = .06
+POLISH_BATCH = 12
 APPROACH_SEED = 42
 RETURN_SEED = 71
+CLOSING_SEED = 73
+CLOSING_BATCH = 12
+CLOSING_ROUNDS = 4
 VIA_MM = 10.
 
 
@@ -36,7 +46,7 @@ def stage(study, label, count, function, *args, **kwargs):
 
 
 def passages(xyz, targets):
-    """Minimum total endpoint RMS with strictly increasing free passage times.
+    """Minimize squared posture errors with strictly increasing free passage times.
 
     Each row of the dynamic program adds one pose. Prefix minima over the
     previous row avoid a quadratic search over pairs of frames.
@@ -46,18 +56,41 @@ def passages(xyz, targets):
     if len(xyz) < len(targets):
         raise ValueError("Too few approach frames for these waypoints.")
     distances = np.stack([pathway.rms(xyz, goal) for goal in targets])
-    cost = distances[0]
+    cost = distances[0]**2
     parents = []
     for error in distances[1:]:
         best = np.minimum.accumulate(cost)
         previous = np.maximum.accumulate(np.where(cost == best, np.arange(len(cost)), 0))
         parents.append(previous)
-        cost = error + np.r_[np.inf, best[:-1]]
+        cost = error**2 + np.r_[np.inf, best[:-1]]
     indices = [int(cost.argmin())]
     for previous in reversed(parents):
         indices.append(int(previous[indices[-1]-1]))
     ids = np.array(indices[::-1])
     return ids, distances[np.arange(len(ids)), ids]
+
+
+def motion_metrics(trace, end):
+    """Measure arm travel at 20 Hz and acceleration over 100 ms intervals.
+
+    Use a uniform time grid so extra knot samples and the full verification
+    rate do not change a trajectory's smoothness score. Exclude the hold.
+    """
+    ticks = trace["ticks"]
+    grid = np.arange(HZ//20, end+1, HZ//20)
+    if len(grid) < 2:
+        return dict(travel_mm=0., acceleration_mm_s2=0.)
+    # Screening includes every grid tick. Interpolate for resumed suffixes,
+    # whose sample clock starts at the checkpoint.
+    right = np.searchsorted(ticks, grid).clip(0, len(ticks)-1)
+    left = np.maximum(0, right-1)
+    weight = ((grid-ticks[left])/np.maximum(1, ticks[right]-ticks[left])).clip(0, 1)
+    xyz = trace["xyz"]
+    samples = xyz[left] + weight[:, None, None]*(xyz[right]-xyz[left])
+    travel = pathway.rms(samples[1:], samples[:-1]).sum()
+    acceleration = (samples[4:] - 2*samples[2:-2] + samples[:-4]) / .1**2
+    rms = np.sqrt(np.mean(np.sum(acceleration**2, axis=-1))) if len(acceleration) else 0.
+    return dict(travel_mm=float(travel), acceleration_mm_s2=float(rms))
 
 
 def match(trace, targets, hold_index, end_tick):
@@ -71,7 +104,8 @@ def match(trace, targets, hold_index, end_tick):
     sample = np.r_[eligible[ids], last]
     actual = trace["xyz"][sample]
     final = pathway.rms(actual[-1], targets[-1])
-    return dict(waypoint_times_s=(ticks[sample]/HZ).tolist(),
+    return dict(approach_motion=motion_metrics(trace, cutoff+SUB),
+                waypoint_times_s=(ticks[sample]/HZ).tolist(),
                 waypoint_errors_mm=[*errors.tolist(), float(final)],
                 waypoint_xyz_mm=actual.round(3).tolist())
 
@@ -139,29 +173,107 @@ def return_passes(trace, targets, boundary):
 
 
 def shape_cost(errors):
-    """Keep one badly missed pose from disappearing in the average."""
-    return float(np.mean(errors) + max(errors)) if len(errors) else 0.
+    """Same minimizer as passages, in mm and on the previous equal-error scale."""
+    return float(2*np.sqrt(np.mean(np.square(errors)))) if len(errors) else 0.
 
 
-def guided_paths(rows, elite, peak, slew, rng):
-    """Search a second family of continuous ramps around the editor demonstration."""
-    if elite:
-        mean = np.mean(elite, axis=0)
-        sigma = np.maximum(np.std(elite, axis=0), [.08]*6+[.12])
-        population = rng.normal(mean, sigma, (GUIDED_BATCH, *rows.shape))
-        population[0] = elite[0]
-    else:
-        population = np.tile(rows, (GUIDED_BATCH, 1, 1))
-        # First try the exact preview prefix, varying only the closing pull.
-        for path, offset in zip(population[1:6], (1, -1, 2, -2, 3), strict=True):
-            path[-1, :6] = np.roll(rows[-1, :6], offset)
+def time_ramps(population, peak, slew):
+    """Quantize in guide order, extending individual ramps to respect slew."""
+    per_tick = int(slew/RATE/STEP)
+    if per_tick < 1:
+        raise ValueError("Slew limit is below one motor step per tick.")
     for path in population:
         steps = np.clip(np.rint(path[:, :6]/STEP), 0, np.floor(peak/STEP))
         delta = np.diff(np.vstack((np.rint(REST/STEP), steps)), axis=0)
-        minimum = np.ceil(abs(delta).max(axis=1)/int(slew/RATE/STEP))/RATE
+        minimum = np.ceil(abs(delta).max(axis=1)/per_tick)/RATE
         path[:, :6] = steps*STEP
         path[:, 6] = np.maximum(minimum, np.clip(path[:, 6], 0, 3))
     return list(population)
+
+
+def demonstration(rows, peak, slew):
+    """Keep the fast direct check before searching more flexible approaches."""
+    paths = np.tile(rows, (GUIDED_BATCH, 1, 1))
+    for path, offset in zip(paths[1:6], (1, -1, 2, -2, 3), strict=True):
+        path[-1, :6] = np.roll(rows[-1, :6], offset)
+    return time_ramps(paths, peak, slew)
+
+
+def terminal_groups(loads, goal, rng):
+    """Anchor one third, perturb one third and leave one third free."""
+    count = len(loads) // 3
+    loads[:count] = goal
+    loads[count:2*count] = goal + rng.normal(0, TERMINAL_SIGMA, (count, 6))
+
+
+def expand_prefix(path):
+    """Add a free midpoint on each demonstrated ramp before the closing pull."""
+    prefix = path[:-1]
+    loads = np.vstack((REST, prefix[:, :6]))
+    expanded = np.repeat(prefix, 2, axis=0)
+    expanded[::2, :6] = (loads[:-1]+loads[1:])/2
+    expanded[:, 6] *= .5
+    return expanded
+
+
+def demonstrated_population(demo, rng):
+    """Expand a demonstrated ramp into two free entry knots and a closing pull."""
+    ordered = sorted(demo, key=lambda c: c.rank)
+    seed = demo[0].path
+    prefix = expand_prefix(seed)
+    entry = prefix[-1, :6]
+    goal = seed[-1, :6]
+    paths = np.empty((POPULATION, len(prefix)+1+ENTRY_KNOTS, 7))
+    paths[:, :len(prefix)] = prefix
+    # Seed every group with a shape-preserving spline through the demonstration.
+    # All midpoint and waypoint commands remain free in subsequent generations.
+    anchors = np.vstack((REST, seed[:-1, :6]))
+    times = np.r_[0., np.cumsum(np.maximum(seed[:-1, 6], 1/RATE))]
+    curve = PchipInterpolator(times, anchors)
+    paths[2::4, :len(prefix):2, :6] = curve((times[1:]+times[:-1])/2)
+    paths[1::2, :len(prefix)] += rng.normal(
+        0, [.09]*6+[.12], paths[1::2, :len(prefix)].shape)
+    for i, path in enumerate(paths):
+        closing = ordered[i % len(ordered)].path[-1, :6]
+        path[-1] = [*closing, seed[-1, 6]/3]
+        if i % GUIDED_BATCH == 0:
+            path[-3:-1, :6] = np.linspace(entry, closing, 4)[1:-1]
+        else:
+            # Vary the direction and amount of unloading before contact.
+            relaxed = REST + (.25, .55, .85)[i % 3]*(entry-REST)
+            bearing = np.roll(goal, i % GUIDED_BATCH - 1)
+            path[-3, :6] = relaxed
+            path[-2, :6] = .35*relaxed + .65*bearing
+        path[-3:-1, 6] = [.6, .8]
+    return paths
+
+
+def refine_demonstration(elite, rng):
+    """Share all elite histories, including the entry knots, across terminal groups."""
+    paths = np.stack([c.path for c in elite])
+    mean = paths.mean(axis=0)
+    spread = np.maximum(paths.std(axis=0), [.08]*6+[.12])
+    weights = rng.normal(size=(POPULATION, len(paths))) / np.sqrt(len(paths))
+    population = mean + .8*np.einsum("ij,jkl->ikl", weights, paths-mean)
+    population += .6*rng.normal(size=population.shape)*spread
+    # Keep a local neighborhood of the best history in each group.
+    for group in np.split(population, 3):
+        group[0] = paths[0]
+        group[1:4] = paths[0] + .25*rng.normal(size=group[1:4].shape)*spread
+    return population
+
+
+def polish_paths(path, peak, slew, rng):
+    """Compare a verified incumbent to nearby time and bend adjustments."""
+    paths = np.tile(path, (POLISH_BATCH, 1, 1))
+    # Smooth the free controls toward neighboring ramps without moving
+    # the closing command. Leave the first path unchanged for comparison.
+    loads = np.vstack((REST, path[:, :6]))
+    adjustment = (loads[2:]+loads[:-2])/2-loads[1:-1]
+    paths[1:4, :-1, :6] += np.array([.04, .1, .2])[:, None, None]*adjustment
+    paths[4:7, :, 6] *= np.array([1.05, 1.12, 1.2])[:, None]
+    paths[7:, :-1] += rng.normal(0, [.035]*6+[.08], paths[7:, :-1].shape)
+    return [path, *time_ramps(paths[1:], peak, slew)]
 
 
 def reverse_release(study, prefix):
@@ -277,25 +389,186 @@ class Candidate:
     via: float
 
 
-def score(study, path, trace, matches):
+def score(study, path, trace, matches, terminal_load):
     """Score the entire history. Keep physics active if contact starts early."""
     report = pathway.measure(trace, study.sign, study.targets[0])
     clear = rrt.reachable(study, path, trace) is not None
     valid = study.accepts(report, trace) and report["rms_mm"] <= waypoints.FINAL_MM
     errors = matches["waypoint_errors_mm"]
     via = shape_cost(errors[:-1])
-    closing = int(trace["ends"][3*SUBDIVISIONS-1 if len(path)==KNOTS*SUBDIVISIONS else -3])
+    if len(errors)>1 and "waypoint_times_s" in matches:
+        closing = round(matches["waypoint_times_s"][-2]*HZ)
+    else:
+        closing = int(trace["ends"][3*SUBDIVISIONS-1 if len(path)==KNOTS*SUBDIVISIONS else -3])
     early = np.count_nonzero(trace["links"][:closing])/HZ
     clearance = max(0., 3.-float(trace["gap"][:round(.9*HZ)].min()))
     durations = np.diff(np.r_[SUB, trace["ends"][:-1]])/HZ
     slope = np.diff(np.vstack((REST, path[:, :6])), axis=0)/durations[:, None]
-    roughness = np.mean(np.square(np.diff(slope, axis=0)))
+    roughness = np.mean(np.square(np.diff(slope, axis=0))) if len(slope)>1 else 0.
     loss = (2*via + 2*report["rms_mm"] + .6*study.goal_cost(trace)
             + .25*max(0., 185-report["turn"]) + 6*max(0, 3-report["links"])
             + 3*report["drift_mm"] + 5*early + 15*clearance
             + 50*report["overlap_mm"] + 100*max(0., -report["nonlocal_gap_mm"])
             + .5*report["duration_s"] + 3*roughness)
+    loss += TERMINAL_WEIGHT * np.mean(np.square(path[-1, :6]-terminal_load))
+    metrics = matches.get("approach_motion") or motion_metrics(trace, trace["ends"][-2])
+    loss += TRAVEL_WEIGHT*metrics["travel_mm"] + ACCELERATION_WEIGHT*metrics["acceleration_mm_s2"]
     return not clear, not valid, float(loss)
+
+
+def verified_loss(study, path, trace, trial, release_knot):
+    """Rescore the complete approach and hold, excluding release from forward costs."""
+    end = trial["release"]*SUB
+    forward = {k: trace[k][:end] for k in ("turn", "links", "gap", "sep", "xyz", "ticks")}
+    forward["ends"] = trace["ends"][:release_knot]
+    prediction = trial["prediction"]
+    station = prediction.get("axial_mm")
+    angle = prediction.get("angle_deg")
+    if station is not None and angle is not None:
+        forward["grasp"] = np.array([station, angle])
+    return score(study, path[:release_knot-1], forward, trial, study.terminal_load)[2]
+
+
+def selection_key(trial):
+    """A failed replay cannot displace a verified one. Prefer a completed grasp among misses."""
+    prediction = trial["prediction"]
+    cost = trial["approach_cost"] + .1*shape_cost(trial.get("return_errors_mm", []))
+    return not trial["path_ok"], not prediction["matched"], cost
+
+
+def closing_seeds(entry, goal, previous, *, wide=False):
+    """Relax the current bend, sweep toward the barrel, then load the grasp."""
+    seeds = []
+    for fraction in (.25, .65):
+        relaxed = REST + fraction*(entry-REST)
+        for shift in (0, 1, -1, 2, -2, 3):
+            lean = .35*relaxed + .65*np.roll(goal, shift)
+            seeds.append([[*relaxed, .6], [*lean, .8], [*goal, 1.]])
+    population = np.asarray(seeds)
+    # Preserve the partial wrap discovered by the whole-path search. A
+    # straight pull toward the static hold can pass on the wrong side.
+    for i, mix in enumerate((0., .25, .5)):
+        end = (1-mix)*previous + mix*goal
+        population[i, :, :6] = np.linspace(entry, end, 4)[1:]
+        population[i, :, 6] = max(.2, np.max(abs(end-entry))/3)
+    if not wide:
+        return population
+    # Sweep every 30 degrees in guide order. Interpolate adjacent guides
+    # for intermediate bearings and keep the last pull that earned contact.
+    sweep = []
+    guides = np.arange(6)
+    for i in range(12):
+        rotated = np.interp(guides-i/2, guides, previous, period=6)
+        fraction = (0., .35, .7, .95)[i % 4]
+        relaxed = REST + fraction*(entry-REST)
+        lean = .35*relaxed + .65*rotated
+        sweep.append([[*relaxed, .6], [*lean, .8], [*previous, 1.]])
+        # Small directional corrections during the original closing ramp.
+        ramp = population[0].copy()
+        ramp[0, :6] *= .9
+        ramp[1, :6] += .18*(rotated-previous)
+        sweep.append(ramp)
+    return np.concatenate((population, sweep))
+
+
+def joined_trace(before, after, boundary):
+    """Resumed traces carry absolute ticks and all knot ends, but only suffix samples."""
+    keep = before["ticks"] <= boundary
+    trace = after.copy()
+    for key in ("ticks", "xyz"):
+        trace[key] = np.concatenate((before[key][keep], after[key]))
+    for key in ("turn", "links", "gap", "sep"):
+        trace[key] = np.concatenate((before[key][:boundary], after[key]))
+    return trace
+
+
+def show_batch(study, nodes, batch, elite, stages, label):
+    """Mark the retained paths and publish just this batch with local parent IDs."""
+    for candidate in elite:
+        if not candidate.rank[0]:
+            for node in nodes[candidate.end-stages+1:candidate.end+1]:
+                node["status"] = "Retained"
+    if study.search_preview:
+        study.preview_start = nodes[0]
+        current = nodes[-len(batch)*stages:]
+        offset = len(nodes)-len(current)-1
+        preview = [nodes[0], *(dict(n, parent=n["parent"]-offset if n["parent"] else 0)
+                               for n in current)]
+        study.search_preview(preview, label)
+
+
+def contact_closing(study, candidate, goal, nodes, history, peak, slew):
+    """Branch from the command knot closest to the last intermediate passage."""
+    terminal_load = np.clip(np.rint(goal/STEP), 0, np.floor(peak/STEP))*STEP
+    path = candidate.path
+    last = nodes[nodes[candidate.end]["parent"]]["seconds"]
+    _, ends = command_table(study.timed(path))
+    knot = int(np.argmin(abs(ends-last*HZ))) + 1
+    prefix = path[:knot]
+    hold = SCREEN_HOLD*study.cfg["speed"]
+    # Capture the complete material state once. The short tail is discarded.
+    probe = np.vstack((prefix, [*prefix[-1, :6], 1/RATE]))
+    before, = stage(study, "closing_checkpoint", 1, study.run,
+                    "Saving last waypoint", [probe], freeze_knot=knot)
+    checkpoint = before.pop("held_origin")
+    boundary = int(before["ends"][knot-1])
+    rng = np.random.default_rng(CLOSING_SEED)
+    population = closing_seeds(prefix[-1, :6], goal, path[-1, :6],
+                               wide=study.cfg.get("wide_closing", False))
+    study.timing["closing_initial_candidates"] = len(population)
+    best = None
+    targets = study.waypoint_targets
+    for iteration in range(1, CLOSING_ROUNDS+1):
+        terminal_groups(population[:, -1, :6], goal, rng)
+        # Preserve the selected closing history in the free terminal group.
+        # Anchoring the first third to the static goal would overwrite it.
+        if best is not None:
+            population[-1] = best.vector
+        elif len(path)-knot == 3:
+            population[-1] = path[knot:]
+        else:
+            population[-1] = population[0]
+            population[-1, -1, :6] = path[-1, :6]
+        paths = []
+        for suffix in population:
+            suffix[:, :6] = np.clip(np.rint(suffix[:, :6]/STEP), 0, np.floor(peak/STEP))*STEP
+            delta = np.diff(np.vstack((prefix[-1, :6], suffix[:, :6])), axis=0)
+            ticks = np.ceil(np.rint(abs(delta)/STEP).max(axis=1)/int(slew/RATE/STEP))
+            suffix[:, 6] = np.maximum(ticks/RATE, np.clip(suffix[:, 6], .2, 3.))
+            paths.append(np.vstack((prefix, suffix, [*suffix[-1, :6], hold])))
+        label = f"Contact closing · {iteration} of {CLOSING_ROUNDS}"
+        traces = stage(study, "closing_cem", len(paths), study.run, label, paths,
+                       resume=checkpoint)
+        batch = []
+        for index, (suffix, screened, tail) in enumerate(zip(population, paths, traces, strict=True)):
+            trace = joined_trace(before, tail, boundary)
+            matches = match(trace, targets, -1, len(trace["turn"]))
+            blocked, missed, loss = score(study, screened[:-1], trace, matches, terminal_load)
+            loss += pathway.cylinder_cost(trace, targets[-1], study.geom, study.sign)
+            table, _ = command_table(study.timed(screened))
+            generation = GENERATIONS + iteration
+            end = append_route(nodes, table, matches,
+                               "Blocked" if blocked else "Alternative", generation)
+            nodes[end]["cost"] = loss
+            history.append(dict(round=generation, stage="closing", node=end, index=index,
+                                turn_deg=float((study.sign*tail["turn"][-HZ:]).min()),
+                                contact_links=int(tail["links"][-HZ:].min()),
+                                prefix_node=candidate.end, prefix_knots=knot, path_kgf=screened.tolist(),
+                                rank=[bool(blocked), bool(missed), loss]))
+            batch.append(Candidate(suffix, screened[:-1], (blocked, missed, loss), end,
+                                   shape_cost(matches["waypoint_errors_mm"][:-1])))
+        batch.sort(key=lambda c: c.rank)
+        elite = batch[:4]
+        show_batch(study, nodes, batch, elite, len(targets), label)
+        if best is None or elite[0].rank < best.rank:
+            best = elite[0]
+        if not any(best.rank[:2]):
+            break
+        values = np.stack([c.vector for c in elite])
+        sigma = np.maximum(values.std(axis=0), [.12]*6+[.15])
+        population = rng.normal(values.mean(axis=0), sigma, (CLOSING_BATCH, 3, 7))
+        population[-4:-1] = rng.normal(best.vector, .3*sigma, (3, 3, 7))
+    return best
 
 
 def append_route(nodes, table, matches, status, generation):
@@ -386,13 +659,19 @@ def search(study, points):
     peak = min(waypoints.limits(study.cfg), rrt.load_limit(study))
     slew = min(study.cfg["slew_kgf_s"], rig.POINT_SLEW)
     rng = np.random.default_rng(APPROACH_SEED)
-    population = initial(study, rows[-1, :6], rng)
-    local_elite = []
+    guided = len(rows) > 1
+    goal = np.clip(np.rint(rows[-1, :6]/STEP), 0, np.floor(peak/STEP))*STEP
+    study.terminal_load = goal
+    study.screen_hz = SCREEN_HZ
+    if not guided:
+        population = initial(study, goal, rng)
     nodes, archive, history = [], {}, []
     trials, tried = [], set()
+    verified_inputs = {}
 
     def verify(c):
         tried.add(c.path.tobytes())
+        verified_inputs[c.end] = c
         prefix = waypoints.with_hold(c.path, study.cfg["speed"])
         if len(rows)>1:
             trial = study.release(prefix)
@@ -408,58 +687,58 @@ def search(study, points):
             timing["first_verified_s"] = perf_counter()-start
         return trial["path_ok"] and max(trial["waypoint_errors_mm"][:-1], default=0.) <= VIA_MM
 
+    def screen(paths, generation, label, phase, vectors=None):
+        short = [np.vstack((p, [*p[-1, :6], SCREEN_HOLD*study.cfg["speed"]])) for p in paths]
+        traces = stage(study, phase, len(short), study.run, label, short)
+        if not nodes:
+            nodes.append(dict(parent=None, stage=0, motor=REST.tolist(), status="Preload",
+                              xyz=(np.asarray(study.start)[:, :3]*1000).tolist(), error=0.))
+        batch = []
+        for i, (p, screened, trace) in enumerate(zip(paths, short, traces, strict=True)):
+            matches = match(trace, targets, -1, len(trace["turn"]))
+            rank = score(study, p, trace, matches, goal)
+            table, _ = command_table(study.timed(screened))
+            end = append_route(nodes, table, matches,
+                               "Blocked" if rank[0] else "Alternative", generation)
+            nodes[end]["cost"] = rank[2]
+            history.append(dict(round=generation, stage=phase, node=end, path_kgf=screened.tolist(),
+                                motion=matches["approach_motion"],
+                                rank=[bool(rank[0]), bool(rank[1]), rank[2]]))
+            vector = p if vectors is None else vectors[i].copy()
+            candidate = Candidate(vector, p, rank, end, shape_cost(matches["waypoint_errors_mm"][:-1]))
+            batch.append(candidate)
+            archive[p.tobytes()] = candidate
+        return batch
+
     done = False
-    for generation in range(0 if len(rows)>1 else 1, GENERATIONS+1):
-        population[:, :-2] = np.clip(population[:, :-2], 0, peak)
-        population[:, -2] = np.clip(population[:, -2], 2., 12.)
-        population[:, -1] = np.clip(population[:, -1], .18, .7)
+    for generation in range(0 if guided else 1, GENERATIONS+1):
         if generation == 0:
-            paths = guided_paths(rows, [], peak, slew, rng)
+            paths = demonstration(rows, peak, slew)
             # Keep the demonstration and five closures. Also try a slower
             # approach and a slower closing ramp before broad exploration.
             for path, section in zip(paths[-2:], (slice(None,-1), -1), strict=True):
                 path[:] = paths[0]
                 path[section,6] = np.minimum(30*study.cfg["speed"], 1.3*path[section,6])
+        elif guided:
+            terminal_groups(population[:, -1, :6], goal, rng)
+            paths = time_ramps(population, peak, slew)
         else:
+            terminal_groups(population[:, -8:-2], goal, rng)
+            population[:, :-2] = np.clip(population[:, :-2], 0, peak)
+            population[:, -2] = np.clip(population[:, -2], 2., 12.)
+            population[:, -1] = np.clip(population[:, -1], .18, .7)
             paths = [approach(v, peak, slew) for v in population]
-        if generation and len(rows)>1:
-            paths[-GUIDED_BATCH:] = guided_paths(rows, local_elite, peak, slew, rng)
-        short = [np.vstack((p, [*p[-1, :6], SCREEN_HOLD*study.cfg["speed"]])) for p in paths]
         label = f"Trajectory CEM · {generation} of {GENERATIONS}" if generation else "Checking demonstrated route"
-        traces = stage(study, "forward_cem" if generation else "demonstration",
-                       len(short), study.run, label, short)
-        if not nodes:
-            nodes.append(dict(parent=None, stage=0, motor=REST.tolist(), status="Preload",
-                              xyz=(np.asarray(study.start)[:, :3]*1000).tolist(), error=0.))
-        batch = []
-        for v, p, screened, trace in zip(population[:len(paths)], paths, short, traces, strict=True):
-            matches = match(trace, targets, -1, len(trace["turn"]))
-            rank = score(study, p, trace, matches)
-            table, _ = command_table(study.timed(screened))
-            end = append_route(nodes, table, matches,
-                               "Blocked" if rank[0] else "Alternative", generation)
-            nodes[end]["cost"] = rank[2]
-            history.append(dict(round=generation, node=end, path_kgf=screened.tolist(),
-                                rank=[bool(rank[0]), bool(rank[1]), rank[2]]))
-            candidate = Candidate(v.copy(), p, rank, end, shape_cost(matches["waypoint_errors_mm"][:-1]))
-            batch.append(candidate)
-            archive[p.tobytes()] = candidate
-        split = len(batch)-GUIDED_BATCH if len(rows)>1 else len(batch)
-        elite = sorted(batch[:split], key=lambda c: c.rank)[:ELITES]
-        local = sorted(batch[split:], key=lambda c: c.rank)[:3]
-        local_elite = [c.path for c in local]
-        for c in elite+local:
-            if not c.rank[0]:
-                for node in nodes[c.end-len(targets)+1:c.end+1]:
-                    node["status"] = "Retained"
-        if study.search_preview:
-            study.preview_start = nodes[0]
-            current = nodes[-len(batch)*len(targets):]
-            offset = len(nodes)-len(current)-1
-            preview = [nodes[0], *(dict(n, parent=n["parent"]-offset if n["parent"] else 0)
-                                   for n in current)]
-            study.search_preview(preview, f"Approach {generation}" if generation else "Demonstration")
-        if elite:
+        batch = screen(paths, generation, label, "forward_cem" if generation else "demonstration",
+                       None if guided else population)
+        elite = sorted(batch, key=lambda c: c.rank)[:ELITES]
+        show_batch(study, nodes, batch, elite, len(targets),
+                   f"Approach {generation}" if generation else "Demonstration")
+        if generation == 0:
+            population = demonstrated_population(batch, rng)
+        elif guided:
+            population = refine_demonstration(elite, rng)
+        else:
             population = resample(np.stack([c.vector for c in elite]), rng)
         feasible = [c for c in batch if not any(c.rank[:2]) and
                     max((n["error"] for n in nodes[c.end-len(targets)+1:c.end]), default=0.) <= VIA_MM
@@ -474,15 +753,35 @@ def search(study, points):
     clear = sorted((c for c in archive.values() if not c.rank[0]), key=lambda c:c.rank)
     remaining = [c for c in clear if c.path.tobytes() not in tried]
     finalists = remaining[:FINALISTS-len(trials)]
-    if len(rows)>1 and finalists and len(finalists)>1:
-        closest = min(clear, key=lambda c:(c.via, c.rank))
-        if closest.path.tobytes() not in tried and all(c is not closest for c in finalists):
+    if guided and len(finalists)>1:
+        # Reserve a full hold for the best joint posture match. A perfect
+        # intermediate prefix alone says nothing about the closing ramp.
+        closest = min(remaining, key=lambda c: (c.rank[1], c.via + nodes[c.end]["error"], c.rank))
+        if all(c is not closest for c in finalists):
             finalists[-1] = closest
     for c in finalists:
         if done or verify(c):
             break
-    trials.sort(key=lambda t: (not t["path_ok"], shape_cost(t["waypoint_errors_mm"])
-                               + .5*shape_cost(t.get("return_errors_mm", []))))
+    if len(rows) > 1 and trials and not any(t["path_ok"] for t in trials):
+        # Choose the approach by its full hold replay, since a short screen
+        # can hide drift or the loss of a partial wrap.
+        closest = min(trials, key=lambda t: shape_cost(t["waypoint_errors_mm"]))
+        seed = verified_inputs[closest["screen_node"]]
+        closing = contact_closing(study, seed, rows[-1, :6], nodes, history, peak, slew)
+        if not closing.rank[0] and closing.path.tobytes() not in tried:
+            if not closing.rank[1] and timing["first_feasible_s"] is None:
+                timing["first_feasible_s"] = perf_counter()-start
+            verify(closing)
+    if guided and any(t["path_ok"] for t in trials):
+        incumbent = verified_inputs[min(trials, key=selection_key)["screen_node"]]
+        paths = polish_paths(incumbent.path, peak, slew, rng)
+        label = "Refining verified motion"
+        batch = screen(paths, history[-1]["round"]+1, label, "polish")
+        best = min(batch, key=lambda c: c.rank)
+        show_batch(study, nodes, batch, [best], len(targets), label)
+        if not best.rank[0] and best.rank < batch[0].rank and best.path.tobytes() not in tried:
+            verify(best)
+    trials.sort(key=selection_key)
     views = stage(study, "pca", len(nodes), search_views, nodes, points)
     elapsed = perf_counter()-start
     timing.update(total_s=elapsed, grasp=points[-1].get("grasp_timing"),
@@ -493,8 +792,16 @@ def search(study, points):
     result = dict(trials=trials, algorithm="guided_cem", speed=study.cfg["speed"], timing=timing,
                   search_history=history,
                   search_settings=dict(seed=APPROACH_SEED, rounds=GENERATIONS,
-                                       population=POPULATION, elites=ELITES, knots=KNOTS,
-                                       subdivisions=SUBDIVISIONS, screen_hold_s=SCREEN_HOLD,
+                                       closing_seed=CLOSING_SEED, closing_rounds=CLOSING_ROUNDS,
+                                       closing_batch=CLOSING_BATCH,
+                                       wide_closing=study.cfg.get("wide_closing", False),
+                                       terminal_sigma_kgf=TERMINAL_SIGMA, terminal_weight=TERMINAL_WEIGHT,
+                                       terminal_group_size=POPULATION//3, entry_knots=ENTRY_KNOTS if guided else 0,
+                                       population=POPULATION, elites=ELITES,
+                                       knots=2*(len(rows)-1)+1+ENTRY_KNOTS if guided else KNOTS,
+                                       screen_hz=SCREEN_HZ, polish_batch=POLISH_BATCH,
+                                       travel_weight=TRAVEL_WEIGHT, acceleration_weight=ACCELERATION_WEIGHT,
+                                       subdivisions=1 if guided else SUBDIVISIONS, screen_hold_s=SCREEN_HOLD,
                                        guided_batch=GUIDED_BATCH if len(rows)>1 else 0,
                                        early_waypoint_mm=VIA_MM, finalists=FINALISTS, final_rms_mm=waypoints.FINAL_MM),
                   waypoints=points, elapsed_s=elapsed,
