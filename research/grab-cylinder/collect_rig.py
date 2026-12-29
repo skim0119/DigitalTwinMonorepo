@@ -225,6 +225,23 @@ def export_video(folder, destination):
     print("Verified video backup in", output)
 
 
+def spirob_available():
+    try:
+        return subprocess.run(
+            [*REMOTE[:-1], "true"], timeout=4, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def home(operator):
+    session = str(uuid4())
+    result = exchange("home", dict(session=session), operator)
+    archive_staging.archive("grab-" + session)
+    return result
+
+
 def exchange(mode, job, operator=None):
     # The job is immutable after launch. Only stop / release and heartbeat bytes follow.
     raw = (json.dumps(job, separators=(",", ":"), allow_nan=False) + "\n").encode()
@@ -259,11 +276,13 @@ def exchange(mode, job, operator=None):
             print(
                 "Ctrl+C requests a stop. Type release and press Enter for a controlled return."
             )
-        message = b"."
+        message = b"" if mode == "home" else b"."
         while proc.poll() is None:
             try:
-                proc.stdin.write(message)
-                proc.stdin.flush()
+                # Never queue permission to move while PID_multi is starting.
+                if mode != "home" or progress or message == b"x":
+                    proc.stdin.write(message)
+                    proc.stdin.flush()
                 elapsed = time.monotonic() - started
                 eta = duration + 3 - elapsed
                 status = mode
@@ -302,7 +321,7 @@ def exchange(mode, job, operator=None):
         proc.stdout.close()
         proc.wait()
         print()
-    if proc.returncode or not data[0]:
+    if proc.returncode or not data or not data[0]:
         raise RuntimeError(
             f"Pi connection ended with code {proc.returncode}. Check controller and loads locally."
         )

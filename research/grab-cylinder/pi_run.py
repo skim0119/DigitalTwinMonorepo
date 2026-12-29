@@ -1,6 +1,7 @@
 """Pi endpoint. Snapshot and camera capture never open the force controller."""
 
 import argparse
+from contextlib import redirect_stdout
 import fcntl
 import json
 import math
@@ -20,8 +21,9 @@ import rig
 from playback import Playback, fixed_profile, table
 
 sys.path[:0] = [
-    str(rig.ROOT / k) for k in ("stream-mocap", "experiment-runner", "camera-rig")
+    str(rig.ROOT / k) for k in ("stream-mocap", "experiment-runner", "camera-rig", "debug")
 ]
+import PID_multi  # noqa: E402
 from camera_rig import Recorder, check  # noqa: E402
 from stream_mocap import Reader  # noqa: E402
 
@@ -284,6 +286,51 @@ class Operator:
             return "stop"
 
 
+class Homing:
+    """PID_multi live adapter. Require a fresh operator heartbeat before motion."""
+
+    def __init__(self, operator, output):
+        self.operator = operator
+        self.output = output
+        self.started = False
+        self.stopped = False
+
+    def progress(self, phase):
+        print("@" + json.dumps(dict(phase=phase, remaining=0)), file=self.output, flush=True)
+
+    def update_targets(self, targets, limit):
+        if not self.started:
+            self.progress("Ready")
+            if not select.select([self.operator.fd], [], [], 1.5)[0]:
+                self.operator.stop()
+        if self.operator():
+            self.stopped = True
+            raise KeyboardInterrupt
+
+    def command_targets(self, targets):
+        return targets
+
+    def publish(self, targets, status):
+        if not self.started:
+            self.started = True
+            self.progress("Homing")
+
+
+def home(folder):
+    live = Homing(Operator(), sys.stdout)
+    PID_multi.OUTPUT_DIR = folder
+    try:
+        # Keep SSH stdout reserved for progress and the final JSON response.
+        with redirect_stdout(sys.stderr):
+            PID_multi.main(live=live, initial_target=rig.PRELOAD,
+                           use_configured_tightening_limit=True)
+    except Exception as exc:
+        return dict(status="error", error=str(exc))
+    if not live.stopped:
+        return dict(status="error", error="PID_multi stopped unexpectedly. Check controller limits.")
+    return dict(status="stopped")
+
+
 def open_controller(cfg):
     from control_core import _open_trial_controller
 
@@ -533,6 +580,8 @@ def serve(mode, job):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         folder = rig.ROOT / "data/staging" / session
         folder.mkdir(parents=True, exist_ok=False)
+        if mode == "home":
+            return home(folder)
         with MotionCapture(
             dict(tip_m=job["snapshot"]["bodies"]["arm_tip"][:3],
                  r20_markers_mm=job["config"]["r20_markers_mm"])
@@ -546,7 +595,7 @@ def serve(mode, job):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "mode", choices=("snapshot", "point-snapshot", "capture", "check", "execute")
+        "mode", choices=("snapshot", "point-snapshot", "capture", "check", "execute", "home")
     )
     args = parser.parse_args()
     # Raw read avoids consuming heartbeat bytes sent after this one line.
@@ -554,7 +603,8 @@ def main():
     if args.mode != "snapshot":
         line = bytearray()
         while b"\n" not in line:
-            buf = os.read(sys.stdin.fileno(), 65536)
+            # Preserve any stop byte sent during homing startup.
+            buf = os.read(sys.stdin.fileno(), 1 if args.mode == "home" else 65536)
             if not buf:
                 raise RuntimeError("Missing request")
             line.extend(buf)

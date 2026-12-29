@@ -17,6 +17,10 @@ body.point #mode,#tipDelta{color:var(--action)}
 #forceGains input.changed{border-color:var(--teal);color:var(--teal);background:#f0faf7}
 #forceGains input[aria-invalid=true]{border-color:#a33720;color:#a33720;background:#fff6f2}
 .forceTools{justify-content:flex-start;margin:10px 0;flex-wrap:wrap}
+.forceTiming{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:.86rem}
+.forceTiming input{width:5.1rem;padding:5px;font-variant-numeric:tabular-nums}
+.forceTiming button{font-size:.85rem;padding:6px 8px}
+#holdStart,#holdDuration{background:#e5f4f0}
 #applyForce{margin:0 0 0 auto}
 #forceStatus{font-weight:600}
 #forceLimit{margin-top:5px}

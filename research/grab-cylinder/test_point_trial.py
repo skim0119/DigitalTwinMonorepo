@@ -280,8 +280,9 @@ class PointTrialTest(TestCase):
             np.testing.assert_allclose(view["profile"]["values"],values)
             self.assertTrue(view["trials"][0]["profile_edited"])
             np.testing.assert_array_equal(self.p.job["original_targets"], expected)
+            original = expected.copy()
             simulate = dict(edit, plan_id=revised["plan_id"], simulate=True)
-            with patch("planning.Search.evaluate", side_effect=RuntimeError("kole offline")):
+            with patch("planning.Search.replay_profile", side_effect=RuntimeError("kole offline")):
                 with self.assertRaisesRegex(RuntimeError, "kole offline"):
                     self.p.dispatch("/simulation/edit-path", simulate)
             self.assertEqual(self.p.job["session"], view["session"])
@@ -298,11 +299,53 @@ class PointTrialTest(TestCase):
                 np.testing.assert_array_equal(call.args[1]["targets"],expected)
             preview = row(.4)
             preview["path_kgf"] = revised["trials"][1]["path_kgf"]
-            with patch("planning.Search.evaluate", return_value=preview) as evaluate:
+            preview.update(prediction=dict(wrapped=False), path_ok=False)
+            with patch("planning.Search.replay_profile", return_value=preview) as evaluate:
                 refreshed = self.p.dispatch("/simulation/edit-path", simulate)
             evaluate.assert_called_once()
+            np.testing.assert_array_equal(evaluate.call_args.args[1], expected)
+            self.assertFalse(refreshed["trials"][1]["path_ok"])
+            self.assertTrue(ws.prepared[1][2]["trials"][0]["frames"])
             self.assertFalse(refreshed["trials"][1].get("profile_edited"))
             np.testing.assert_array_equal(ws.prepared[1][0]["targets"], expected)
+
+            timing = dict(ticks=[0, 30, 60, 210, 270, 330, 390, 450], release=3)
+            points = [values[0], [.2]*6, *values[1:]]
+            edited = self.p.dispatch("/simulation/edit-path", dict(
+                edit, plan_id=refreshed["plan_id"], timing=timing, values=points))
+            prepared = self.p.dispatch("/deploy", dict(req, plan_id=edited["plan_id"]))
+            self.assertEqual(prepared["profile"]["ticks"], timing["ticks"])
+            self.assertEqual(prepared["trials"][0]["frames"], [])
+            self.assertEqual(self.p.job["trials"][0]["release"], 210)
+            self.assertEqual(len(self.p.job["targets"]), 451)
+            np.testing.assert_allclose(np.asarray(self.p.job["targets"])[timing["ticks"]], points)
+            np.testing.assert_array_equal(self.p.job["original_targets"], original)
+
+    def test_edit_profile_timing(self):
+        cfg, snap = self.measured()
+        job = point_trial.manual_profile(cfg, snap, rig.geometry(snap["bodies"], cfg), [-1, 0, 90])
+        profile = point_profile.describe(job)
+        values = list(profile["values"])
+        values.insert(1, [.3]*6)
+        timing = dict(ticks=[0, 60, 120, 240, 390, 510, 630, 750, 870], release=5)
+        layout = point_profile.edit_timing(profile, timing)
+        table = point_profile.rebuild(job, values, timing=timing)
+        edited = point_profile.apply_targets(job, table, layout)
+        self.assertEqual(point_profile.describe(edited)["ticks"], timing["ticks"])
+        self.assertEqual(edited["trials"][0]["hold"], 450)
+        self.assertEqual(edited["trials"][0]["release"], 510)
+        self.assertEqual(edited["trials"][0]["stop"], 871)
+        np.testing.assert_allclose(table[60], .3)
+        np.testing.assert_allclose(table[390:511], rig.PRELOAD)
+        self.assertEqual(len(job["targets"]), 781)
+        rig.validate(edited)
+        reverted = point_profile.rebuild(edited, profile["values"], timing=profile)
+        np.testing.assert_allclose(reverted, job["targets"])
+        for ticks in ([0, 0, 120, 240, 390, 510, 630, 750, 870],
+                      [0, 60, 120, 240, 480, 510, 630, 750, 870],
+                      [0, 60, 120, 240, 390, 510, 630, 750, 860]):
+            with self.assertRaises(ValueError):
+                point_profile.rebuild(job, values, timing=dict(timing, ticks=ticks))
 
     def test_zero_edit_removes_only_rounding_undershoot(self):
         table = np.full((7, 6), .1)

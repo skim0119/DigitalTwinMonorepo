@@ -9,10 +9,14 @@ export const timeline = {
   replay: "nominal",
   sync: null as ((time: number) => void) | null,
 }
+function holdStart() {
+  const profile = app.trial.profile ?? app.result?.profile
+  return profile ? profile.ticks[profile.release - 1] : app.trial.hold
+}
 export function setPhases() {
   $("outdated").hidden = true
   const prep = app.trial.prepare_ticks || 0
-  const bounds = [app.trial.start, app.trial.hold, app.trial.release, app.trial.stop]
+  const bounds = [app.trial.start, holdStart(), app.trial.release, app.trial.stop]
   const labels = ["Approach", "Hold", "Release"]
   if (prep) {
     bounds.splice(1, 0, app.trial.start + prep)
@@ -46,7 +50,7 @@ export function seek(t: number) {
   $("time").value = String(t)
   $("clock").textContent = t.toFixed(1) + " / " + length.toFixed(1) + " s"
   const active =
-    t < (app.trial.hold - app.trial.start) / 60
+    t < (holdStart() - app.trial.start) / 60
       ? 0
       : t < (app.trial.release - app.trial.start) / 60
         ? 1

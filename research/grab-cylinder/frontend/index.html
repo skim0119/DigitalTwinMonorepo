@@ -31,6 +31,7 @@
     </template>
   </section>
   <button id="rigSetup" hidden>Live rig</button>
+  <button id="homePid" hidden disabled aria-pressed="false" title="Checking spirob…">Turn on PID_multi</button>
   <button id="custom" role="switch" aria-checked="false" aria-controls="cylinderPanel"><span aria-hidden="true"></span>Offline</button>
   <button id="refresh" aria-label="Refresh" title="Refresh mocap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1 6"/></svg></button>
 </header>
@@ -210,10 +211,21 @@
   </section>
   <section id="forcePanel" hidden aria-label="Actuation profile">
     <div class="row"><h2>Actuation profile</h2><button id="closeForces">Done</button></div>
+    <div class="forceTiming">
+      <label>Hold start (s) <input id="holdStart" type="number" step="any" min="0"></label>
+      <label>Hold length (s) <input id="holdDuration" type="number" step="any" min="1" max="30"></label>
+    </div>
     <div class="forceGrid">
       <span>Target tension · kgf</span><span>Gain ×</span>
       <svg id="forceGraph" aria-label="Six tendon force curves"></svg>
       <div id="forceGains" role="group" aria-label="Tendon gains"></div>
+    </div>
+    <div class="forceTiming">
+      <label>Time (s) <input id="forceTime" type="number" step="any" min="0"></label>
+      <button id="addPoint">Add point</button>
+      <button id="removePoint">Remove point</button>
+      <button id="setSimulated" disabled>Set to simulated</button>
+      <button id="setZero" disabled>Set to zero</button>
     </div>
     <div class="row forceTools">
       <button id="undoForce" disabled>Undo</button><button id="resetForce" disabled>Reset</button>

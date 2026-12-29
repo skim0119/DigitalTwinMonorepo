@@ -91,7 +91,8 @@ class PlannerTest(unittest.TestCase):
         values[1][2] = values[2][2] = .55
         request = dict(revision=scene["revision"],plan_id=result["plan_id"],index=0,values=values)
         with patch.object(planning.Search,"evaluate",side_effect=AssertionError):
-            revised = p.dispatch("/edit-path",request)["trials"][0]
+            result = p.dispatch("/edit-path",request)
+            revised = result["trials"][0]
         cfg = dict(speed=1,target_limit_kgf=3,slew_kgf_s=1)
         table, tr = motion.motor_table(cfg,revised)
         deployed = point_profile.describe(dict(config=cfg,trials=[tr],targets=table))
@@ -101,6 +102,16 @@ class PlannerTest(unittest.TestCase):
         values[-1][0] = 0
         with self.assertRaisesRegex(ValueError,"preload"):
             motion.edited_path(row,values)
+        timing = dict(ticks=[0, 30, 90, 210, 270, 330, 390, 450], release=3)
+        points = list(revised["profile"]["values"])
+        points.insert(1, [.22]*6)
+        edited = p.dispatch("/edit-path", dict(request, plan_id=result["plan_id"],
+                                               values=points, timing=timing))["trials"][0]
+        self.assertEqual(edited["profile"]["ticks"], timing["ticks"])
+        self.assertEqual((edited["hold"], edited["release"], edited["stop"]), (150, 210, 451))
+        table, _ = motion.profile_table(edited)
+        np.testing.assert_allclose(table[timing["ticks"]], points)
+        np.testing.assert_allclose(np.diff(table[90:211], axis=0), 0)
 
     def test_pathway_compare_and_absolute_tensions(self):
         p = self.planner

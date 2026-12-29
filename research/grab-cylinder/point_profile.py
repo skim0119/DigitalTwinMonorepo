@@ -5,6 +5,8 @@ from uuid import uuid4
 
 import numpy as np
 
+import rig
+
 
 def describe(job):
     cfg = job["config"]
@@ -28,17 +30,51 @@ def describe(job):
                 slew=cfg["slew_kgf_s"] * cfg["speed"])
 
 
-def rebuild(job, values, gains=None):
+def edit_timing(profile, timing):
+    """Return the edited knot layout and preserve preparation and final dwell."""
+    if timing is None:
+        return profile
+    old = profile["ticks"]
+    k = profile["release"]
+    if not isinstance(timing, dict):
+        raise ValueError("Invalid profile timing.")
+    ticks = timing.get("ticks")
+    r = timing.get("release")
+    first = max(profile["locked"][:-2])
+    if (not isinstance(ticks, list) or type(r) is not int or
+            not first + 2 <= r <= len(ticks) - 3 or
+            any(type(t) is not int for t in ticks) or
+            ticks[:first+1] != old[:first+1] or
+            any(b <= a for a, b in zip(ticks, ticks[1:])) or
+            ticks[-1] - ticks[-2] != old[-1] - old[-2] or
+            ticks[-1] - ticks[r] != old[-1] - old[k] or
+            ticks[r-1] > old[k-2] + 30 * rig.RATE or
+            not rig.RATE <= ticks[r] - ticks[r-1] <= 30 * rig.RATE):
+        raise ValueError("Keep points in order, hold for 1–30 s and preserve the final preload.")
+    return dict(profile, ticks=ticks, release=r,
+                locked=[*profile["locked"][:-2], len(ticks)-2, len(ticks)-1])
+
+
+def phases(layout):
+    ticks = layout["ticks"]
+    release = ticks[layout["release"]]
+    # The assessment window is the final second of the grasp plateau.
+    return dict(hold=release-rig.RATE, release=release, stop=ticks[-1]+1, knots=ticks)
+
+
+def rebuild(job, values, gains=None, timing=None):
     profile = describe(job)
+    layout = edit_timing(profile, timing)
     original = np.asarray(profile["values"])
     edited = np.asarray(values, dtype=float)
-    if edited.shape != original.shape or not np.isfinite(edited).all():
+    if edited.shape != (len(layout["ticks"]), 6) or not np.isfinite(edited).all():
         raise ValueError("Provide six finite target forces at every control point.")
     if edited.min() < profile["floor"] or edited.max() > profile["peak"]:
         raise ValueError("Tendon target outside force limits.")
-    delta = edited - original
     k = profile["release"]
-    if np.any(delta[profile["locked"]]) or not np.allclose(delta[k], delta[k-1], atol=1e-8, rtol=0):
+    r = layout["release"]
+    if (np.any(edited[layout["locked"]] != original[profile["locked"]]) or
+            not np.allclose(edited[r]-edited[r-1], original[k]-original[k-1], atol=1e-8, rtol=0)):
         raise ValueError("Keep preload fixed and hold targets linked.")
     # The editor sends final knot values. Scale the original in-between
     # samples too, then add only the remaining point and preload corrections.
@@ -46,11 +82,30 @@ def rebuild(job, values, gains=None):
     if gain.shape != (6,) or not np.isfinite(gain).all() or (gain < 0).any():
         raise ValueError("Provide a finite nonnegative gain for each tendon.")
     table = np.array(job["targets"], dtype=float)
-    table *= gain
-    correction = edited - original * gain
-    for i in range(6):
-        table[:, i] += np.interp(np.arange(len(table)), profile["ticks"], correction[:, i])
-    table[profile["ticks"]] = edited
+    ticks = layout["ticks"]
+    if ticks != profile["ticks"]:
+        # Preserve recorded in-between samples on untouched intervals.
+        # Rebuild changed intervals as linear ramps between the new handles.
+        old = profile["ticks"]
+        shifted = {t: j for j, t in enumerate(old[:k-1]) if t < ticks[r-1]}
+        shifted[ticks[r-1]] = k-1
+        shifted.update({old[j]+ticks[r]-old[k]: j for j in range(k, len(old))})
+        revised = np.empty((ticks[-1]+1, 6))
+        for index, (a, b) in enumerate(zip(ticks, ticks[1:])):
+            j = shifted.get(a)
+            if j is not None and shifted.get(b) == j+1 and old[j+1]-old[j] == b-a:
+                segment = table[old[j]:old[j+1]+1] * gain
+                revised[a:b+1] = segment + np.linspace(
+                    edited[index]-segment[0], edited[index+1]-segment[-1], b-a+1)
+            else:
+                revised[a:b+1] = np.linspace(edited[index], edited[index+1], b-a+1)
+        table = revised
+    else:
+        table *= gain
+        correction = edited - original * gain
+        for i in range(6):
+            table[:, i] += np.interp(np.arange(len(table)), ticks, correction[:, i])
+    table[ticks] = edited
     if not np.isfinite(table).all():
         raise ValueError("Provide finite tendon targets.")
     # Interpolated edits on millikgf-rounded samples can dip just below zero.
@@ -59,11 +114,16 @@ def rebuild(job, values, gains=None):
     return table
 
 
-def apply_targets(job, table):
+def apply_targets(job, table, layout=None):
     """Keep the original prediction as a reference for the edited commands."""
     revised = deepcopy(job)
     revised.setdefault("original_targets", job["targets"])
     revised.update(session=str(uuid4()), targets=table.tolist())
     revised["trials"][0].update(uuid=str(uuid4()), edited_from=job["session"],
                                 profile_edited=True)
+    if layout is not None:
+        tr = revised["trials"][0]
+        tr.update(phases(layout))
+        if tr.get("prepare_ticks"):
+            tr["knots"] = tr["knots"][3:]
     return revised

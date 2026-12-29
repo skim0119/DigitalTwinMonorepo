@@ -148,6 +148,25 @@ class Search(pathway.Study):
         traces = self.run("Verifying motion and release", paths, full=True)
         return self._select_replay(paths, traces, release_knot)
 
+    def replay_profile(self, trial, table):
+        """Simulate the applied 60 Hz motor samples without replanning ramps."""
+        self.progress("Simulating applied forces")
+        trace, = super().run("Applied profile", [table], full=True, replay=True,
+                             checkpoint=self.checkpoint)
+        profile = trial.get("profile") or motion.profile(trial)
+        # Table replay returns one interval. Restore the command boundaries
+        # for scoring using exclusive physics ticks, including initial preload.
+        trace["ends"] = (np.asarray(profile["ticks"][1:]) + 1) * SUB
+        arm = Arm(scene(self.cfg, self.geom), fit=self.cfg["simulation_fit"])
+        revised, sim = self._assess_replay(
+            arm, np.asarray(trial["path_kgf"]), trace, profile["release"], profile=profile
+        )
+        if trial.get("profile_edited") or trial.get("fixed_timing"):
+            revised["fixed_timing"] = True
+        if self.cfg.get("point_tip"):
+            revised["_trace"] = sim
+        return revised
+
     def check_direct_return(self, path, release_knot):
         """Return the full replay and the state at the end of its hold."""
         traces = self.run(
@@ -199,7 +218,7 @@ class Search(pathway.Study):
                 issues.append(str(exc))
         return issues
 
-    def _assess_replay(self, arm, path, trace, release_knot):
+    def _assess_replay(self, arm, path, trace, release_knot, *, profile=None):
         """Score the full 240 Hz replay and report the commanded 60 Hz boundaries."""
         sim = observe_trace(arm, trace["kgf"] * NEWTONS_PER_KGF, 1, trace["poses"], trace["normal"])
         ticks = trace["ends"] // SUB
@@ -254,7 +273,7 @@ class Search(pathway.Study):
             path_note=" · ".join(issues) or "Wrap and release simulated",
             frames=preview.frames(trace["poses"], trial),
         )
-        trial["profile"] = motion.profile(trial)
+        trial["profile"] = profile or motion.profile(trial)
         if self.tree_plot:
             trial["rrt_graph"] = self.tree_plot.finish(path, trace, release_knot, trial["path_ok"])
         guided = getattr(self, "waypoint_targets", None)

@@ -231,6 +231,25 @@ class PathTest(unittest.TestCase):
         np.testing.assert_array_equal(predicted["normal"],normal)
 
     @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
+    def test_applied_preview_keeps_fast_ramps_and_failed_grasp(self):
+        cfg = dict(cylinder="arm_cyl_16mm", length_mm=180, simulation_fit="vfp", speed=1)
+        geom = dict(center_mm=[10, 66, -105], axis=[1., 0., 0.])
+        search = Search(cfg, geom, None, -1, [-1, 0, 90], None)
+        path = [[v]*6+[dt] for v, dt in ((.32, .05), (.32, 1.2), (.1, .05), (.1, 1.))]
+        table, ends = command_table(path, fixed_timing=True)
+        self.assertGreater(len(command_table(path)[0]), len(table))
+        trial = dict(speed=1, release=int(ends[1]//SUB)-1, path_kgf=path, profile_edited=True)
+        refreshed = search.replay_profile(trial, table)
+        self.assertFalse(refreshed["path_ok"])
+        self.assertEqual(refreshed["stop"], len(table))
+        self.assertEqual(refreshed["release"], trial["release"])
+        self.assertEqual(profile(refreshed), profile(trial))
+        arm = Arm(scene(cfg, geom))
+        warm_start(arm)
+        poses, _ = arm.advance(motor_forces(table))
+        np.testing.assert_array_equal(refreshed["frames"], preview.frames(poses, refreshed))
+
+    @unittest.skipUnless(COEFFICIENTS.exists(), "Requires VFP")
     def test_web_ghost_and_frames_share_motor_timeline(self):
 
         cfg = dict(cylinder="arm_cyl_16mm",length_mm=180,simulation_fit="vfp",

@@ -272,16 +272,20 @@ class ExperimentSession(PlannerSession):
             tr["profile_edited"] = False
             rig.validate(job)
         else:
-            table = point_profile.rebuild(source, data["values"], data.get("gains"))
-            job = point_profile.apply_targets(source, table)
+            timing = data.get("timing")
+            table = point_profile.rebuild(source, data["values"], data.get("gains"), timing)
+            layout = point_profile.edit_timing(point_profile.describe(source), timing) if timing else None
+            job = point_profile.apply_targets(source, table, layout)
             poses = self.demo_poses if demo else None
             if not demo and self.pending_plan is not None:
                 poses = self.pending_plan[1]
-        if poses is None:
+        if data.get("timing") and not data.get("simulate"):
+            poses = None
+        elif poses is None:
             poses = point_replay.saved_poses(self.ui.DATA, source)
         view = (
             point_replay.historical_view(self.ui.DATA, job)
-            if poses is None and not demo
+            if poses is None and not demo and not data.get("timing")
             else point_replay.view(job, poses)
         )
         if demo:
@@ -389,6 +393,34 @@ class ExperimentSession(PlannerSession):
     def guide_path(self):
         return self.ui.DATA / "plans" / self.job["session"] / "markers.svg"
 
+    def home(self, data):
+        if not self.point or data.get("confirm") is not True:
+            raise ValueError("Confirm homing in the live rig.")
+        self.running = rig.identity(data["session"])
+        self.checked = False
+        self.command = b"."
+        self.elapsed = None
+        started = self.last = time.monotonic()
+        self.phase = "Starting"
+
+        def operator(phase, _remaining):
+            if time.monotonic() - self.last > 2:
+                self.command = b"x"
+            if self.command != b".":
+                self.phase = "Stopping"
+                return b"x"
+            if phase == "Homing":
+                self.phase = phase
+            # A delayed start request alone cannot enable motion.
+            return b"." if self.last > started else b""
+
+        result = self.ui.home(operator)
+        if result.get("error"):
+            raise ValueError(result["error"])
+        if self.command != b"x":
+            raise ValueError("PID_multi lost contact. Check the arm locally.")
+        return result
+
     def heartbeat(self, phase, seconds):
         self.phase = f"{phase} · {seconds:.0f} s remaining"
         if self.point and phase.split()[-1] in (
@@ -403,6 +435,8 @@ class ExperimentSession(PlannerSession):
         return self.command
 
     def dispatch(self, path, data):
+        if path == "/spirob-status":
+            return dict(available=self.point and self.ui.spirob_available())
         if path in SIMULATION_ROUTES:
             return super().dispatch(path, data)
         if self.point and path == "/recording":
@@ -423,6 +457,8 @@ class ExperimentSession(PlannerSession):
             self.last = time.monotonic()
             return dict(phase=self.phase, elapsed=self.elapsed)
         with self.operation():
+            if path == "/home":
+                return self.home(data)
             if self.point and path == "/workspace":
                 previous = getattr(self.ui, "WORKSPACE", None)
                 try:

@@ -66,6 +66,7 @@ export interface Scene {
   recent?: RecentPlan[]
   fits: Record<string, string>
 }
+export type ProfileTiming = { ticks: number[]; release: number }
 export type Profile = {
   ticks: number[]
   values: number[][]
@@ -86,6 +87,7 @@ export interface Trial {
   speed?: number
   prepare_ticks?: number
   profile?: Profile
+  planning?: { search?: { waypoints?: Pose[] } }
   profile_edited?: boolean
   nominal?: Trial["prediction"]
   trajectory_session?: string
@@ -165,7 +167,7 @@ export interface PlanResult {
 }
 export interface Selection {
   scene: Scene
-  data: { plan_id?: string; speed: number; trials: Record<number, Trial>; distances?: number[][] }
+  data: Pick<PlanResult, "plan_id" | "speed" | "distances" | "waypoints"> & { trials: Record<number, Trial> }
   index: number
   speed: string
   goal: Goal

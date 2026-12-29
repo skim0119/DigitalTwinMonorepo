@@ -1,7 +1,7 @@
 import { $ } from "./dom"
 import { orientTendons, tendonGuide, tendonColors as colors } from "./tendons"
 import type { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
-import type { Profile } from "./types"
+import type { Profile, ProfileTiming } from "./types"
 
 // Graph rows are motors. The profile table is indexed by knot, then motor.
 export function profileEditor(
@@ -9,16 +9,26 @@ export function profileEditor(
   {
     pause,
     seek,
+    simulated,
     apply,
   }: {
     pause: () => void
     seek: (time: number) => void
-    apply: (values: number[][], simulate: boolean, gains: number[]) => void
+    simulated: () => number[] | undefined
+    apply: (values: number[][], simulate: boolean, gains: number[], timing?: ProfileTiming) => void
   },
 ) {
   const panel = $("forcePanel"),
     graph = $("forceGraph")
-  type Draft = { base: number[][]; gains: number[] }
+  const holdStart = $("holdStart") as HTMLInputElement
+  const duration = $("holdDuration") as HTMLInputElement
+  const time = $("forceTime") as HTMLInputElement
+  const add = $("addPoint") as HTMLButtonElement
+  const remove = $("removePoint") as HTMLButtonElement
+  const setSimulated = $("setSimulated") as HTMLButtonElement
+  const setZero = $("setZero") as HTMLButtonElement
+  let grasp: number[] | undefined
+  type Draft = ProfileTiming & { base: number[][]; gains: number[] }
   let p: Profile, values: number[][], draft: Draft, history: Draft[]
   let drag: { i: number; k: number; old: Draft; value: number; start: number } | null = null
   let clock = 0,
@@ -26,7 +36,13 @@ export function profileEditor(
     height: number
   let cursor: SVGLineElement, labels: SVGTextElement[], lines: SVGPolylineElement[]
   let dots: { dot: SVGCircleElement; i: number; k: number }[]
-  let preload: Set<number>
+  let preload: Set<number>, locked: Set<number>
+  let first: number
+  const seconds = (ticks: number) => String(+(ticks / 60).toFixed(3))
+  const timingChanged = () =>
+    draft.ticks.length !== p.ticks.length ||
+    draft.release !== p.release ||
+    draft.ticks.some((t, k) => t !== p.ticks[k])
   const left = 67,
     top = 26
   $("forceGains").style.setProperty("--graph-top", top + "px")
@@ -59,20 +75,140 @@ export function profileEditor(
     return input
   })
   function restore(saved?: Draft) {
-    draft = saved ?? { base: structuredClone(p.values), gains: inputs.map(() => 1) }
+    draft = saved ?? {
+      base: structuredClone(p.values),
+      gains: inputs.map(() => 1),
+      ticks: [...p.ticks],
+      release: p.release,
+    }
     inputs.forEach((input, i) => {
       const gain = draft.gains[i]
       input.value = Number.isFinite(gain) ? String(gain) : ""
       if (input.value && input.validity.valid) input.value = gain.toFixed(2)
     })
   }
+  function layout() {
+    const { ticks, release, base } = draft
+    const last = ticks.length - 1
+    locked = new Set([...p.locked.slice(0, -2), last - 1, last])
+    const atRest = (k: number) => base[k].every((v, i) => v === p.values[0][i])
+    preload = new Set()
+    for (let k = 0; k < release - 1 && atRest(k); k++) preload.add(k)
+    for (let k = last; k > release && atRest(k); k--) preload.add(k)
+    holdStart.value = seconds(ticks[release - 1])
+    duration.value = seconds(ticks[release] - ticks[release - 1])
+    time.max = seconds(ticks[last])
+    values = structuredClone(base)
+    draw()
+  }
+  function pointActions(tick: number) {
+    const { ticks, release } = draft
+    const k = ticks.indexOf(tick)
+    const valid =
+      inputs.every((input) => input.getAttribute("aria-invalid") !== "true") &&
+      Number.isFinite(tick) &&
+      tick > ticks[first] &&
+      tick < ticks.at(-2)
+    add.disabled = !valid || k >= 0 || (tick > ticks[release - 1] && tick < ticks[release])
+    remove.disabled = !valid || k < 0 || locked.has(k) || k === release || k === release - 1
+    const hold = tick >= ticks[release - 1] && tick <= ticks[release]
+    const action = hold ? "Update the entire hold" : k < 0 ? "Insert a point here" : "Update this point"
+    const unavailable = !grasp
+      ? "This profile has no simulated grasp."
+      : grasp.some((v, i) => v > 0 && !draft.gains[i])
+        ? "Increase zero gains for active grasp tendons."
+        : grasp.some((v) => v < p.floor || v > p.peak)
+          ? "Simulated grasp exceeds the profile limits."
+          : ""
+    setSimulated.disabled = !valid || !!unavailable
+    setSimulated.title = unavailable || action + " with the simulated grasp targets"
+    setZero.disabled = !valid
+    setZero.title = action + " with all six targets at 0 kgf"
+  }
+  function selectTick(tick: number) {
+    pause()
+    seek(tick / 60)
+    // The draft can be longer than the last simulated timeline.
+    sync(tick / 60)
+  }
+  function editHold() {
+    const { ticks, release } = draft
+    const start = Math.round(holdStart.valueAsNumber * 60)
+    const length = Math.round(duration.valueAsNumber * 60)
+    if (
+      !Number.isFinite(start + length) ||
+      start <= ticks[release - 2] ||
+      start > p.ticks[p.release - 2] + 1800 ||
+      length < 60 ||
+      length > 1800
+    ) {
+      layout()
+      $("forceStatus").textContent =
+        "Start after the preceding point, within a 30 s ramp. Hold for 1–30 s."
+      return
+    }
+    const shift = start + length - ticks[release]
+    if (!shift && start === ticks[release - 1]) return
+    history.push(structuredClone(draft))
+    ticks[release - 1] = start
+    for (let k = release; k < ticks.length; k++) ticks[k] += shift
+    layout()
+    selectTick(start)
+  }
+  holdStart.onchange = duration.onchange = editHold
+  time.oninput = () => pointActions(Math.round(time.valueAsNumber * 60))
+  time.onchange = () =>
+    selectTick(
+      Number.isFinite(time.valueAsNumber)
+        ? Math.max(0, Math.min(draft.ticks.at(-1), Math.round(time.valueAsNumber * 60)))
+        : 0,
+    )
+  function editPoint(action: "add" | "remove" | "simulated" | "zero") {
+    const { ticks, base } = draft
+    const tick = Math.round(clock * 60)
+    const k = ticks.findIndex((t) => t >= tick)
+    const button = { add, remove, simulated: setSimulated, zero: setZero }[action]
+    if (k <= first || button.disabled) return
+    history.push(structuredClone(draft))
+    if (action === "remove") {
+      base.splice(k, 1)
+      ticks.splice(k, 1)
+      if (k < draft.release) draft.release--
+    } else {
+      const w = (tick - ticks[k - 1]) / (ticks[k] - ticks[k - 1])
+      const row = values[k].map((v, i) => {
+        const gain = draft.gains[i]
+        if (action === "zero") return 0
+        if (action === "simulated") return gain ? grasp[i] / gain : 0
+        return gain
+          ? (values[k - 1][i] * (1 - w) + v * w) / gain
+          : base[k - 1][i] * (1 - w) + base[k][i] * w
+      })
+      if (tick >= ticks[draft.release - 1] && tick <= ticks[draft.release]) {
+        base[draft.release - 1] = row
+        base[draft.release] = [...row]
+      } else if (ticks[k] === tick) {
+        base[k] = row
+      } else {
+        base.splice(k, 0, row)
+        ticks.splice(k, 0, tick)
+        if (k < draft.release) draft.release++
+      }
+    }
+    layout()
+    selectTick(tick)
+  }
+  add.onclick = () => editPoint("add")
+  remove.onclick = () => editPoint("remove")
+  setSimulated.onclick = () => editPoint("simulated")
+  setZero.onclick = () => editPoint("zero")
   function scaled(v: number, k: number, i: number) {
-    if (p.locked.includes(k)) return v
+    if (locked.has(k)) return v
     // Some plans reach preload a few ticks before the protected final dwell.
     if (preload.has(k) && v === p.values[0][i]) return v
     return v * draft.gains[i]
   }
-  const X = (t: number) => left + ((width - left - 13) * t) / p.ticks.at(-1)
+  const X = (t: number) => left + ((width - left - 13) * t) / draft.ticks.at(-1)
   const Y = (i: number, v: number) =>
     top + (i + 1) * height - 10 - ((height - 20) * (v - p.floor)) / (p.peak - p.floor)
   function svg<K extends keyof SVGElementTagNameMap>(
@@ -87,8 +223,8 @@ export function profileEditor(
     parent.append(el)
     return el
   }
-  const points = (rows: number[][], i: number) =>
-    rows.map((r, k) => X(p.ticks[k]) + "," + Y(i, r[i])).join(" ")
+  const points = (rows: number[][], i: number, ticks = draft.ticks) =>
+    rows.map((r, k) => X(ticks[k]) + "," + Y(i, r[i])).join(" ")
   const guides: ReturnType<typeof tendonGuide>[] = []
   function orientGuides() {
     if (panel.hidden) return
@@ -98,7 +234,7 @@ export function profileEditor(
   function draw() {
     if (panel.hidden || !p) return
     width = graph.clientWidth
-    height = width < 370 ? 53 : Math.max(54, Math.min(77, (innerHeight - 310) / 6))
+    height = width < 370 ? 53 : Math.max(54, Math.min(77, (innerHeight - 396) / 6))
     graph.style.height = top + 6 * height + 6 + "px"
     graph.replaceChildren()
     lines = []
@@ -106,7 +242,7 @@ export function profileEditor(
     labels = []
     guides.length = 0
     for (let j = 0; j <= 4; j++) {
-      const tick = (p.ticks.at(-1) * j) / 4,
+      const tick = (draft.ticks.at(-1) * j) / 4,
         x = X(tick)
       svg("line", {
         x1: x,
@@ -122,8 +258,8 @@ export function profileEditor(
         (tick / 60).toFixed(1) + "s",
       )
     }
-    const a = X(p.ticks[p.release - 1]),
-      b = X(p.ticks[p.release])
+    const a = X(draft.ticks[draft.release - 1]),
+      b = X(draft.ticks[draft.release])
     svg("rect", { x: a, y: top, width: b - a, height: height * 6, fill: "#e5f4f0" })
     for (let i = 0; i < 6; i++) {
       const y = top + i * height
@@ -133,7 +269,7 @@ export function profileEditor(
       const icon = svg("g", { transform: `translate(${cx} ${cy})`, cursor: "default" })
       guides.push(tendonGuide(icon, i))
       labels.push(svg("text", { x: cx, y: cy + 28, "text-anchor": "middle" }, ""))
-      if (p.measured?.length)
+      if (p.measured?.length && !timingChanged())
         svg("path", {
           d: p.measured
             .map(
@@ -148,27 +284,30 @@ export function profileEditor(
           fill: "none",
         })
       svg("polyline", {
-        points: points(p.values, i),
+        points: points(p.values, i, p.ticks),
         stroke: "#95a6b7",
         "stroke-dasharray": "4 3",
         fill: "none",
         "stroke-width": 2,
       })
       lines.push(svg("polyline", { stroke: colors[i], fill: "none", "stroke-width": 2.2 }))
-      p.ticks.forEach((t, k) => {
-        const locked = p.locked.includes(k)
+      draft.ticks.forEach((t, k) => {
+        const fixed = locked.has(k)
         const dot = svg("circle", {
           cx: X(t),
-          r: locked ? 2.5 : 5,
-          stroke: locked ? "#91a2b5" : colors[i],
-          fill: locked ? "#91a2b5" : "white",
+          r: fixed ? 2.5 : 5,
+          stroke: fixed ? "#91a2b5" : colors[i],
+          fill: fixed ? "#91a2b5" : "white",
           "stroke-width": 2,
         })
         dots.push({ dot, i, k })
-        if (locked) return
+        if (fixed) return
         dot.setAttribute("tabindex", String(0))
         dot.setAttribute("role", "slider")
-        dot.setAttribute("aria-label", "Tendon " + (i + 1) + " at " + (t / 60).toFixed(2) + " seconds")
+        dot.setAttribute(
+          "aria-label",
+          "Tendon " + (i + 1) + " at " + (t / 60).toFixed(2) + " seconds",
+        )
         dot.setAttribute("aria-valuemin", String(p.floor))
         dot.setAttribute("aria-valuemax", String(p.peak))
         dot.setAttribute("aria-orientation", "vertical")
@@ -178,13 +317,13 @@ export function profileEditor(
           pause()
           graph.setPointerCapture(e.pointerId)
           drag = { i, k, old: structuredClone(draft), value: values[k][i], start: e.clientY }
-          seek(t / 60)
+          selectTick(t)
         }
         dot.onkeydown = (e) => {
           if (!["ArrowUp", "ArrowDown"].includes(e.key)) return
           e.preventDefault()
           pause()
-          seek(t / 60)
+          selectTick(t)
           history.push(structuredClone(draft))
           change(i, k, values[k][i] + (e.key === "ArrowUp" ? 0.01 : -0.01))
         }
@@ -203,14 +342,17 @@ export function profileEditor(
   function sync(t: number) {
     clock = t
     if (panel.hidden || !cursor) return
-    const tick = Math.min(t * 60, p.ticks.at(-1))
+    const ticks = draft.ticks
+    const tick = Math.min(t * 60, ticks.at(-1))
+    time.value = seconds(Math.round(tick))
+    pointActions(Math.round(tick))
     cursor.setAttribute("x1", String(X(tick)))
     cursor.setAttribute("x2", String(X(tick)))
     const k = Math.max(
       1,
-      p.ticks.findIndex((v) => v >= tick),
+      ticks.findIndex((v) => v >= tick),
     )
-    const w = (tick - p.ticks[k - 1]) / (p.ticks[k] - p.ticks[k - 1])
+    const w = (tick - ticks[k - 1]) / (ticks[k] - ticks[k - 1])
     labels.forEach((el, i) => {
       const v = values[k - 1][i] * (1 - w) + values[k][i] * w
       el.textContent = v.toFixed(2)
@@ -231,16 +373,22 @@ export function profileEditor(
       input.classList.toggle("changed", gain !== 1)
       if (issue) warning ||= "Tendon " + (i + 1) + " · " + issue
       // Keep invalid drafts out of the graph and the command payload.
-      column.forEach((v, k) => (values[k][i] = issue ? p.values[k][i] : v))
+      column.forEach((v, k) => (values[k][i] = issue ? Math.min(p.peak, draft.base[k][i]) : v))
     })
-    const dirty = !!warning || values.some((row, k) => row.some((v, i) => v !== p.values[k][i]))
+    const dirty =
+      !!warning ||
+      timingChanged() ||
+      values.some((row, k) => row.some((v, i) => v !== p.values[k][i]))
     lines.forEach((line, i) => line.setAttribute("points", points(values, i)))
     dots.forEach(({ dot, i, k }) => {
       const v = values[k][i]
       dot.setAttribute("cy", String(Y(i, v)))
       dot.setAttribute("aria-valuenow", v.toFixed(3))
-      if (!p.locked.includes(k)) {
-        dot.setAttribute("fill", v === p.values[k][i] ? "white" : colors[i])
+      if (!locked.has(k)) {
+        dot.setAttribute(
+          "fill",
+          v === p.values[p.ticks.indexOf(draft.ticks[k])]?.[i] ? "white" : colors[i],
+        )
       }
     })
     $("undoForce").disabled = !history.length
@@ -262,15 +410,16 @@ export function profileEditor(
     const gain = draft.gains[i]
     if (inputs[i].getAttribute("aria-invalid") === "true") return
     if (!gain) {
-      $("forceStatus").textContent = "Increase tendon " + (i + 1) + " gain above zero to edit points."
+      $("forceStatus").textContent =
+        "Increase tendon " + (i + 1) + " gain above zero to edit points."
       return
     }
     const { floor: low, peak: high } = p
     const requested = Math.round(v * 100) / 100
     const val = Math.max(low, Math.min(high, requested))
     draft.base[k][i] = val / gain
-    if (k === p.release || k === p.release - 1)
-      draft.base[k === p.release ? k - 1 : k + 1][i] = val / gain
+    if (k === draft.release || k === draft.release - 1)
+      draft.base[k === draft.release ? k - 1 : k + 1][i] = val / gain
     update()
     if (val !== requested)
       $("forceStatus").textContent =
@@ -286,7 +435,7 @@ export function profileEditor(
     if (e.clientX - graph.getBoundingClientRect().left < left) return
     pause()
     const tick = (e.clientX - graph.getBoundingClientRect().left - left) / (width - left - 13)
-    seek((Math.min(1, Math.max(0, tick)) * p.ticks.at(-1)) / 60)
+    selectTick(Math.round(Math.min(1, Math.max(0, tick)) * draft.ticks.at(-1)))
   }
   graph.onpointermove = (e) => {
     if (!drag) return
@@ -295,21 +444,27 @@ export function profileEditor(
   }
   graph.onlostpointercapture = () => {
     if (drag) {
-      history.push(drag.old)
+      if (draft.base[drag.k][drag.i] !== drag.old.base[drag.k][drag.i]) history.push(drag.old)
       drag = null
       update()
     }
   }
   $("undoForce").onclick = () => {
     restore(history.pop())
-    update()
+    layout()
   }
   $("resetForce").onclick = () => {
     history.push(draft)
     restore()
-    update()
+    layout()
   }
-  $("applyForce").onclick = () => apply(values, false, draft.gains)
+  $("applyForce").onclick = () =>
+    apply(
+      values,
+      false,
+      draft.gains,
+      timingChanged() ? { ticks: draft.ticks, release: draft.release } : undefined,
+    )
   $("simulateForce").onclick = () => apply(values, true, draft.gains)
   new ResizeObserver(() => {
     if (!panel.hidden && width !== graph.clientWidth) draw()
@@ -318,22 +473,19 @@ export function profileEditor(
     sync,
     open(profile: Profile) {
       p = profile
+      grasp = simulated()
       history = []
-      values = structuredClone(p.values)
       drag = null
-      const atRest = (k: number) => p.values[k].every((v, i) => v === p.values[0][i])
-      preload = new Set()
-      for (let k = 0; k < p.release - 1 && atRest(k); k++) preload.add(k)
-      for (let k = p.ticks.length - 1; k > p.release && atRest(k); k--) preload.add(k)
+      first = Math.max(...p.locked.slice(0, -2))
       restore()
       $("forceLimit").textContent =
         p.floor +
         "–" +
         p.peak +
-        " kgf per tendon · Manual edits keep timing" +
+        " kgf per tendon · 60 Hz" +
         (p.measured?.length ? " · Gray shows previous forces aligned by phase" : "")
       panel.hidden = false
-      draw()
+      layout()
     },
   }
 }

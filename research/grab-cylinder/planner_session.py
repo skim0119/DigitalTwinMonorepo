@@ -217,12 +217,18 @@ class PlannerSession:
             row["needs_edit"] = str(exc)
             return
         row.pop("needs_edit", None)
+        self._attach_preview(index, row, job, sim)
+
+    def _attach_preview(self, index, row, job, sim):
+        """Update poses and metrics without replacing the job's motor samples."""
+        table = np.asarray(job["targets"])
+        tr = job["trials"][0]
         poses = sim.get("poses") if isinstance(sim, dict) else None
         if not point_replay.valid_poses(poses, len(table)):
             poses = None
         if poses is not None and self.rest_search is not None:
             search = copy(self.rest_search)
-            search.cfg, search.goal = cfg, row["goal"]
+            search.cfg, search.goal = job["config"], row["goal"]
             try:
                 _, report, _ = search.assess(
                     table, dict(tr, prepare_ticks=0, operator_review=True), sim, search.target
@@ -484,39 +490,43 @@ class PlannerSession:
             )
             if "terminal_mm" in trial:
                 search.targets = [np.asarray(trial["terminal_mm"])]
-            revised = search.evaluate(
-                [np.asarray(trial["path_kgf"])], release_knot=motion.profile(trial)["release"]
-            )
             prior = self.prepared.get(i)
-            try:
+            table = np.asarray(prior[0]["targets"]) if prior else motion.profile_table(trial)[0]
+            revised = search.replay_profile(trial, table)
+            if prior:
+                job = deepcopy(prior[0])
+                job["session"] = str(uuid4())
+                tr = job["trials"][0]
+                tr.update(profile_edited=False, prediction=revised["prediction"], approach=None)
+                tr.pop("simulation_notes", None)
+                self._attach_preview(i, revised, job, revised.pop("_trace"))
+            else:
                 self.prepare_path(i, revised)
-                if prior:
-                    if i not in self.prepared:
-                        raise ValueError(revised.get("needs_edit", "Preview unavailable"))
-                    old, new = prior[0], self.prepared[i][0]
-                    if not np.array_equal(old["targets"], new["targets"]):
-                        raise ValueError("Preview changed the applied commands.")
-                    new["original_targets"] = old.get("original_targets", old["targets"])
-            except Exception:
-                if prior:
-                    self.prepared[i] = prior
-                raise
             result["trials"][i] = revised
             result["plan_id"] = str(uuid4())
             self.verified.clear()
             return result
-        path = motion.edited_path(trial, data.get("values"))
+        timing = data.get("timing")
+        path = motion.edited_path(trial, data.get("values"), timing)
         revised = dict(
             trial,
             path_kgf=path.tolist(),
             profile_edited=True,
             path_note="Preview outdated · Forces edited.",
         )
+        layout = None
+        if timing is not None:
+            layout = point_profile.edit_timing(motion.profile(trial), timing)
+            revised.update(point_profile.phases(layout), frames=[])
+            revised.pop("comparison", None)
+            revised.pop("trackingFrames", None)
         revised["profile"] = motion.profile(revised)
         if i in self.prepared:
             source, poses, _ = self.prepared[i]
             table, _ = motion.profile_table(revised)
-            job = point_profile.apply_targets(source, table)
+            job = point_profile.apply_targets(source, table, layout)
+            if layout is not None:
+                poses = None
             self.prepared[i] = job, poses, point_replay.view(job, poses)
         result["trials"][i] = revised
         result["plan_id"] = str(uuid4())

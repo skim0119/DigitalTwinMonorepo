@@ -6,6 +6,78 @@ import { status } from "../ui"
 import { pause, seek } from "../visualization/playback"
 import type { Recording } from "../types"
 
+const home = $("homePid") as HTMLButtonElement
+home.hidden = !(app.hasLab && params.has("rig"))
+let homingSession: string | undefined
+let probe = 0
+
+async function checkSpirob() {
+  const request = ++probe
+  if (homingSession) return
+  if (document.hidden) {
+    home.disabled = true
+    return
+  }
+  const result = await api("spirob-status").catch(() => ({ available: false }))
+  if (request !== probe || homingSession) return
+  home.disabled = result?.available !== true
+  home.title = home.disabled ? "spirob unavailable" : "Home the physical arm"
+}
+
+if (!home.hidden) {
+  void checkSpirob()
+  document.addEventListener("visibilitychange", checkSpirob)
+  setInterval(checkSpirob, 10000)
+}
+
+async function stopHoming() {
+  if (!homingSession) return
+  home.textContent = "Stopping PID_multi…"
+  home.disabled = true
+  try {
+    await api("stop", { session: homingSession })
+  } catch {
+    status("error", "Stop unconfirmed. Use the local stop.")
+  }
+}
+
+window.addEventListener("pagehide", stopHoming)
+home.onclick = async () => {
+  if (homingSession) return stopHoming()
+  if (app.busy || !confirm("Home the physical arm with PID_multi? Clear the workspace and keep the local stop available.")) return
+  await task("", async () => {
+    const session = crypto.randomUUID()
+    homingSession = session
+    $("run").disabled = true
+    $("confirmRig").hidden = true
+    home.textContent = "Starting PID_multi · Cancel"
+    const timer = setInterval(async () => {
+      if (home.disabled) return
+      try {
+        const { phase } = await api("poll", { session })
+        if (session === homingSession && !home.disabled && phase === "Homing") {
+          home.setAttribute("aria-pressed", "true")
+          home.textContent = "Turn off PID_multi"
+        }
+      } catch {
+        if (session === homingSession && home.getAttribute("aria-pressed") === "true" && !home.disabled)
+          await stopHoming()
+      }
+    }, 300)
+    try {
+      await api("home", { session, confirm: true })
+    } finally {
+      clearInterval(timer)
+      homingSession = undefined
+      home.disabled = true
+      home.title = "Checking spirob…"
+      void checkSpirob()
+      home.setAttribute("aria-pressed", "false")
+      home.textContent = "Turn on PID_multi"
+    }
+  })
+}
+
 async function control(action: "run" | "clips" | "check") {
   if (app.dirty || !app.result?.session || app.busy) return
   if (

@@ -1,4 +1,4 @@
-import type { Scene, PlanResult, Trial, Selection } from "../types"
+import type { Scene, PlanResult, Trial, Selection, ProfileTiming } from "../types"
 import * as T from "three"
 import { profileEditor as createProfileEditor } from "../actuation"
 import { api, consoleMode } from "../api"
@@ -80,7 +80,12 @@ function openWorkspace(deploy = false) {
       goal: currentGoal(),
       time: +$("time").value,
       speed: String(app.trial.speed ?? app.result.speed),
-      data: { plan_id: app.result.plan_id, speed: app.result.speed, trials: { [index]: app.trial } },
+      data: {
+        plan_id: app.result.plan_id,
+        speed: app.result.speed,
+        trials: { [index]: app.trial },
+        waypoints: app.result.waypoints,
+      },
     })
     if (peer.receivePlan) return peer.receivePlan(selection)
     pendingPlan = { target: peer, selection }
@@ -345,7 +350,7 @@ export async function openRun(id: string) {
     .filter(Boolean)
     .join("\n")
 }
-async function loadPath(time: number, edit: { values: number[][]; simulate: boolean } = null) {
+async function loadPath(time: number, edit: { values: number[][]; simulate: boolean; timing?: ProfileTiming } = null) {
   const { data, index, scene } = app.previewSession
   const view = edit
     ? await api("edit-deployed-path", edit)
@@ -439,14 +444,19 @@ const profileEditor = consoleMode.profiles || params.has("profile") ? createProf
 const forces = profileEditor?.(orbit, {
   pause,
   seek,
-  apply: (values, simulate, gains) =>
+  simulated: () => {
+    const plan = app.result?.pathway ? app.previewSession?.data : app.result
+    const poses = plan?.waypoints ?? app.trial?.planning?.search?.waypoints
+    return poses?.find((pose) => pose.final)?.motor
+  },
+  apply: (values, simulate, gains, timing) =>
     task(simulate ? "Simulating applied forces…" : "Applying forces…", async () => {
       const appliedMessage = simulate ? "Preview updated" : "Applied · Preview outdated"
       pause()
       const time = +$("time").value
       if (editingPlan) {
         const index = app.result.trials.indexOf(app.trial)
-        const revised = await api("edit-path", { plan_id: app.result.plan_id, index, values, simulate })
+        const revised = await api("edit-path", { plan_id: app.result.plan_id, index, values, simulate, timing })
         showPlans(revised, index)
         forces.open(app.trial.profile)
         seek(time)
@@ -454,7 +464,7 @@ const forces = profileEditor?.(orbit, {
         return
       }
       if (app.result.pathway) {
-        await loadPath(time, { values, simulate })
+        await loadPath(time, { values, simulate, timing })
         forces.open(app.result.profile)
         $("forceStatus").textContent = app.result.draft || appliedMessage
         return
@@ -463,8 +473,9 @@ const forces = profileEditor?.(orbit, {
         values,
         simulate,
         gains,
+        timing,
       })
-      view.profile.measured = app.result.profile.measured
+      if (!timing) view.profile.measured = app.result.profile.measured
       view.trials[0].terminal_mm = app.trial?.terminal_mm
       showTrial(view)
       if (!params.has("profile")) $("mode").textContent = profileMode()

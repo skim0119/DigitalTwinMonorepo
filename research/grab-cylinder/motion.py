@@ -2,6 +2,7 @@
 
 import numpy as np
 
+import point_profile
 import rig
 from path_rollout import SUB, command_table
 from policy import MAPPING
@@ -26,7 +27,7 @@ def motor_table(cfg, trial):
     """Use the exact absolute guide commands selected by the planner."""
     if cfg["speed"] != trial["speed"]:
         raise ValueError("Speed changed. Plan again at the new speed.")
-    table, ends = command_table(trial["path_kgf"])
+    table, ends = profile_table(trial)
     # Commands are indexed from zero, rollout boundaries are exclusive.
     ticks = ends // SUB - 1
     if (
@@ -44,8 +45,9 @@ def motor_table(cfg, trial):
 
 
 def profile_table(trial):
-    # Drafts keep the original knot times even when a ramp exceeds rig limits.
-    return command_table(trial["path_kgf"], fixed_timing=trial.get("profile_edited", False))
+    # Refreshing a preview clears the draft flag, but never unlocks edited timing.
+    fixed = trial.get("fixed_timing", False) or trial.get("profile_edited", False)
+    return command_table(trial["path_kgf"], fixed_timing=fixed)
 
 
 def profile(trial):
@@ -62,22 +64,23 @@ def profile(trial):
     )
 
 
-def edited_path(trial, values):
-    """Accept only motor-order knot edits, preserving the simulated timing."""
+def edited_path(trial, values, timing=None):
+    """Convert edited motor-order points to timed guide-order ramps."""
     p = profile(trial)
+    layout = point_profile.edit_timing(p, timing)
     old = np.asarray(p["values"])
     new = np.asarray(values, dtype=float)
     if (
-        new.shape != old.shape
+        new.shape != (len(layout["ticks"]), 6)
         or not np.isfinite(new).all()
         or new.min() < 0
         or new.max() > p["peak"]
     ):
         raise ValueError("Invalid tendon targets.")
-    k = p["release"]
-    if np.any(new[p["locked"]] != old[p["locked"]]) or np.any(new[k] != new[k - 1]):
+    k = layout["release"]
+    if np.any(new[layout["locked"]] != old[p["locked"]]) or np.any(new[k] != new[k - 1]):
         raise ValueError("Keep preload fixed and hold targets linked.")
-    path = np.array(trial["path_kgf"], dtype=float)
-    path[:, :6] = new[1:, MAPPING]
-    path[:, 6] = np.diff(p["ticks"]) / rig.RATE
-    return path
+    durations = np.diff(layout["ticks"]) / rig.RATE
+    if np.any(durations > 30):
+        raise ValueError("Keep each ramp within 30 s. Add a control point to split a longer ramp.")
+    return np.column_stack((new[1:, MAPPING], durations))
