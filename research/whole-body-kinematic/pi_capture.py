@@ -55,6 +55,12 @@ class Capture(MotionCapture):
 class FreePlayback(Playback):
     settle_timeout_s = 25
 
+    def loads_settled(self, loads):
+        # A released tendon can go slack. Require preload again before motion.
+        if self.phase == "settle":
+            return bool((loads <= rig.PRELOAD + 0.03).all())
+        return super().loads_settled(loads)
+
     def configure(self, job):
         self.table = validate_job(job)
         self.tracker = self.read_tip = None

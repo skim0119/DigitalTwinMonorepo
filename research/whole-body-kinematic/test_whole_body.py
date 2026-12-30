@@ -249,6 +249,22 @@ class Acquisition(unittest.TestCase):
                 self.assertTrue(np.isfinite(poses[35]).all())
                 self.assertTrue(np.isnan(poses[50:]).all())
 
+    def test_low_load_only_accepted_after_release(self):
+        ctrl = TestController()
+        play = pi_capture.FreePlayback(tr.make_job(profile()), ctrl, None,
+                                       lambda: None, TestTime())
+        ctrl.loads[-1] = -0.02
+        self.assertFalse(play.loads_settled(ctrl.loads))
+        with patch.object(ctrl, "command"):
+            self.assertTrue(play.settle())
+        self.assertEqual(play.log[-1]["measured_kgf"][-1], -0.02)
+        ctrl.loads[0] = 0.14
+        self.assertFalse(play.loads_settled(ctrl.loads))
+        status = ctrl.status()
+        status[0] = (np.nan, 0, 0)
+        with patch.object(ctrl, "status", return_value=status), self.assertRaises(Halt):
+            play.check()
+
     def test_slow_settling_after_release(self):
         self.assertEqual(pi_capture.Playback.settle_timeout_s, 15)
         clock = TestTime()

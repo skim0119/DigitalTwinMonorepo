@@ -94,11 +94,14 @@ class Playback:
                 rig.consistent(pose, self.job["geometry"], opening=opening)
             xyz = np.array(list(pose["markers_mm"].values()))
         now = self.clock.monotonic_ns()
-        settled = bool(np.all(abs(loads - rig.PRELOAD) <= 0.03))
+        settled = self.loads_settled(loads)
         self.stationary.append((now, settled, xyz))
         while self.stationary and self.stationary[0][0] < now - 350_000_000:
             self.stationary.popleft()
         return status, counts
+
+    def loads_settled(self, loads):
+        return bool(np.all(abs(loads - rig.PRELOAD) <= 0.03))
 
     def stable(self):
         return (
