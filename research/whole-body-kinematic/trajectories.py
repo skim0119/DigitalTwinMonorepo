@@ -121,8 +121,10 @@ class Coverage:
                    for weight, counts, keys in zip((.45, .3, .25), self.counts, cells))
 
 
-def draw(rng):
+def draw(rng, max_tendon):
     """Sweep, reverse and occasionally co-contract in angular guide order."""
+    # Scale the full distribution about preload so low caps retain varied peaks.
+    scale = (max_tendon - rig.PRELOAD) / (PEAK - rig.PRELOAD)
     values = [REST]
     ticks = [0]
     heading = rng.uniform(0, 6)
@@ -135,10 +137,10 @@ def draw(rng):
                                else rng.uniform(.25, 1.6))
         magnitude = rng.uniform(2.5, PEAK) if rng.random() < .7 else rng.uniform(.35, 2.5)
         weights = np.maximum(0, np.cos((np.arange(6) - heading) * np.pi / 3))
-        guides = rig.PRELOAD + (magnitude - rig.PRELOAD) * (weights / weights.max()) ** rng.uniform(.8, 3)
+        guides = rig.PRELOAD + scale * (magnitude - rig.PRELOAD) * (weights / weights.max()) ** rng.uniform(.8, 3)
         if rng.random() < .35:
             i = int(guides.argmax())
-            guides[(i + 3) % 6] = rng.uniform(.2, min(2.5, PAIR_LIMIT - guides[i]))
+            guides[(i + 3) % 6] = rng.uniform(.2, min(max_tendon, 2.5, PAIR_LIMIT - guides[i]))
         row = np.empty(6)
         row[MAPPING] = guides.round(2)
         values.append(row)
@@ -146,16 +148,18 @@ def draw(rng):
     for delta in abs(np.diff(values, axis=0)).max(axis=1):
         speed = rng.uniform(.72, rig.POINT_SLEW) if rng.random() < .7 else rng.uniform(1, 1.56)
         ticks.append(ticks[-1] + max(30, int(np.ceil(RATE * delta / speed))))
-    return dict(ticks=ticks, values=np.asarray(values).tolist())
+    return dict(ticks=ticks, values=np.asarray(values).tolist(), shuffle_max_kgf=max_tendon)
 
 
-def shuffle(history, seed):
+def shuffle(history, seed, max_tendon=PEAK):
     """Greedy novelty within each set, without counting previews as recordings."""
+    if type(max_tendon) not in (int, float) or not .5 <= max_tendon <= PEAK or max_tendon % .5:
+        raise ValueError(f"Choose a maximum tendon target from 0.5 to {PEAK} kgf in 0.5 kgf steps.")
     rng = np.random.default_rng(seed)
     batch = Coverage()
     options = []
     for _ in range(128):
-        profile = draw(rng)
+        profile = draw(rng, max_tendon)
         cells = features(table(profile))
         options.append((profile, cells, history.score(cells)))
     result = []

@@ -64,18 +64,25 @@ class Profiles(unittest.TestCase):
 
     def test_motor_pairs_and_shuffles(self):
         self.assertEqual(tr.PAIRS, [(0, 5), (2, 4), (3, 1)])
-        for seed in range(5):
-            rows = tr.shuffle(tr.Coverage(), seed)
+        for seed in range(1, 8):
+            cap = seed / 2
+            rows = tr.shuffle(tr.Coverage(), seed, cap)
             self.assertEqual(len(rows), 8)
             self.assertEqual(len({str(row["profile"]) for row in rows}), 8)
             for row in rows:
                 table = tr.table(row["profile"])
+                self.assertLessEqual(table.max(), cap)
                 np.testing.assert_allclose(table[0], tr.REST)
                 np.testing.assert_allclose(table[-1], tr.REST)
                 self.assertLessEqual(np.abs(np.diff(table, axis=0)).max() * tr.RATE,
                                      tr.MAX_SLEW + 1e-9)
                 for i, j in tr.PAIRS:
                     self.assertLessEqual((table[:, i] + table[:, j]).max(), 4 + 1e-9)
+
+    def test_invalid_shuffle_limits(self):
+        for cap in (0, .75, 4, True, None, "1.5"):
+            with self.assertRaises(ValueError):
+                tr.shuffle(tr.Coverage(), 17, cap)
 
     def test_coverage_changes_selection(self):
         coverage = tr.Coverage()

@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from trajectories import DATA, HERE, limits, make_job, shuffle
+from trajectories import DATA, HERE, PEAK, limits, make_job, shuffle
 import recordings
 import presets
 import twin
@@ -119,7 +119,8 @@ class Studio:
             if path == "/shuffle":
                 history, info = recordings.history(self.work)
                 seed = secrets.randbits(48)
-                return dict(seed=seed, candidates=shuffle(history, seed), **info)
+                candidates = shuffle(history, seed, data.get("maxTendon", PEAK))
+                return dict(seed=seed, candidates=candidates, **info)
             self.check_revision(data)
             if path == "/preset":
                 return presets.build(data["options"])

@@ -61,6 +61,11 @@ The former staircase and creep scripts jumped between setpoints. These
 presets ramp within each dwell at the fastest allowed whole-tick rate.
 The fixed profiles use the same recording and controller path as Shuffle.
 
+**Max tendon** caps each motor's target in the next **Shuffle 8** batch.
+Choose 0.5–3.5 kgf in 0.5 kgf steps (default 3.5). Existing rows, presets
+and manual edits keep the full range. The profile stores the original
+shuffle cap in `shuffle_max_kgf`.
+
 **Shuffle 8** draws 128 candidates. Each pull activates a rotating group of
 guides with occasional reversals and simultaneous opposing loads. Ranking uses
 the targets actually issued in this workspace, including partial runs. Every

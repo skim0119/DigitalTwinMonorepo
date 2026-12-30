@@ -33,6 +33,11 @@ async function main() {
   stopUI(true)
   const info = await post<Info>("/info")
   const rate = info.limits.rate
+  const maxTendon = select("maxTendon")
+  for (let kgf = .5; kgf <= info.limits.peak; kgf += .5) {
+    maxTendon.add(new Option(kgf.toFixed(1) + " kgf", String(kgf)))
+  }
+  maxTendon.value = String(info.limits.peak)
   let list: Candidate[] = [], index = 0, revision: string, seed: number, generation = 0
   let tick = 0, animation = 0, session = "", polling = 0
   const active = () => list[index]
@@ -325,7 +330,9 @@ async function main() {
     stopUI(true)
     generation++
     try {
-      const data = await post<Library & { candidates: Candidate[], seed: number }>("/shuffle")
+      const data = await post<Library & { candidates: Candidate[], seed: number }>("/shuffle", {
+        maxTendon: Number(maxTendon.value),
+      })
       library(data)
       seed = data.seed
       list = data.candidates.map(c => ({ ...c, history: [], version: 0 }))
