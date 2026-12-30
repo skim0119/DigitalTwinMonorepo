@@ -1,6 +1,7 @@
 """SpiRob endpoint. A snapshot never acquires the controller."""
 
 import fcntl
+import gc
 import json
 import os
 from pathlib import Path
@@ -73,7 +74,15 @@ def execute(job, folder, mocap, action, controller=open_controller, progress=rep
         try:
             playback = FreePlayback(job, ctrl, None, action)
             playback.progress = progress
-            report["status"] = playback.execute()
+            # Scanning accumulated marker lists can stall the force loop.
+            # Playback stops the controller before cyclic collection resumes.
+            was_enabled = gc.isenabled()
+            gc.disable()
+            try:
+                report["status"] = playback.execute()
+            finally:
+                if was_enabled:
+                    gc.enable()
         finally:
             if playback is None:
                 ctrl.stop()

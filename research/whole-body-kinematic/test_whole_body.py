@@ -4,6 +4,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 import csv
 from functools import partial
+import gc
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -205,6 +206,7 @@ class Acquisition(unittest.TestCase):
 
         class DropoutController(TestController):
             def command(self, targets, **kwargs):
+                assert not gc.isenabled()
                 super().command(targets, **kwargs)
                 if self.sent >= 45:
                     mocap.error = "Mocap disconnected"
@@ -220,7 +222,9 @@ class Acquisition(unittest.TestCase):
         player = partial(pi_capture.FreePlayback, clock=clock)
         with TemporaryDirectory() as tmp, patch.object(pi_capture, "FreePlayback", player):
             folder = Path(tmp)
+            before = gc.isenabled()
             report = pi_capture.execute(job, folder, mocap, lambda: None, lambda _: ctrl, None)
+            self.assertEqual(gc.isenabled(), before)
             self.assertEqual(report["status"], "complete")
             self.assertEqual(report["mocap_error"], "Mocap disconnected")
             quality = recordings.aligned(folder)["poseQuality"]
