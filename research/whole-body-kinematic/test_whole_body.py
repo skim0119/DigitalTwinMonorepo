@@ -298,6 +298,23 @@ class Acquisition(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "archives"):
                     recordings.workspace(default.parent / "archives")
 
+    def test_failed_encode_retains_capture(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            camera = folder / "cam"
+            camera.mkdir()
+            clip = camera / "clip-1.mp4"
+            clip.write_bytes(b"raw")
+            sidecar = camera / "clip-1.json"
+            pi_capture.dump(sidecar, dict(camera="cam", takeId="T", file="cam/clip-1.mp4"))
+            status = dict(cameras=[dict(id="cam", recording=False)])
+            with patch.object(recordings.xrkinescope, "request", return_value=status), \
+                    patch.object(recordings, "encode", side_effect=ValueError("Timing changed")), \
+                    self.assertRaisesRegex(ValueError, "Timing changed"):
+                recordings.finalize_video(folder, {"cam": dict(takeId="T")})
+            self.assertEqual(clip.read_bytes(), b"raw")
+            self.assertTrue(sidecar.exists())
+
     def test_camera_recording_archive_and_coverage_of_stopped_trial(self):
         job = tr.make_job(profile(), fit="vfp")
         with TemporaryDirectory() as tmp, patch.object(recordings, "DATA", Path(tmp)/"data"/"study"):
@@ -324,7 +341,13 @@ class Acquisition(unittest.TestCase):
                                           lambda: "stop" if ctrl.sent > 12 else None,
                                           lambda _: ctrl, None)
 
-            with patch.object(recordings.xrkinescope, "request", side_effect=[
+            def encode(clip, dest):
+                dest.write_bytes(b"compressed")
+                return 7_990_000
+
+            with patch.object(recordings, "encode", side_effect=encode), \
+                    patch.object(recordings.shutil, "which", return_value="/test"), \
+                    patch.object(recordings.xrkinescope, "request", side_effect=[
                 cameras, cameras, dict(changed=True, serverDate=42, customDestination=True),
                 dict(cameras=[dict(id="cam", recording=True, takeId="T")]),
                 dict(takeId="T"), dict(changed=True),
@@ -343,7 +366,8 @@ class Acquisition(unittest.TestCase):
             self.assertEqual(entry["takes"]["cam"]["takeId"], "T")
             session = work / entry["recording"]
             self.assertFalse((session / "video/cam").exists())
-            self.assertEqual((session / entry["takes"]["cam"]["file"]).read_bytes(), b"original")
+            self.assertEqual((session / entry["takes"]["cam"]["file"]).read_bytes(), b"compressed")
+            self.assertEqual(entry["takes"]["cam"]["saved_bps"], 7_990_000)
             metadata = json.loads((session / "video/cam_clip-1.json").read_text())
             self.assertEqual(metadata["file"], "cam_clip-1.mp4")
             self.assertEqual(metadata["frames"], [42])

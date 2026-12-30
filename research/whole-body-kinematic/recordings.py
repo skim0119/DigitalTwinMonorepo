@@ -1,6 +1,7 @@
 """Workstation acquisition, verified Pi archives and per-workspace history."""
 
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ import archive_staging
 import xrkinescope
 import pose_quality
 import experiment_log
+from video import encode
 
 BODIES = ("arm_base", "arm_L1", "arm_L2", "arm_L3", "arm_tip")
 
@@ -127,7 +129,7 @@ def history(folder):
 
 
 def finalize_video(folder, takes):
-    """Flatten XRKineScope's completed takes without transcoding their MP4s."""
+    """Wait for camera writers to close before encoding independent takes."""
     deadline = time.monotonic() + 60
     while True:
         cameras = {c["id"]: c for c in xrkinescope.request()["cameras"]}
@@ -138,7 +140,8 @@ def finalize_video(folder, takes):
             raise RuntimeError("Camera still busy or disconnected. Check the original video folders.")
         time.sleep(.25)
 
-    for cam, take in takes.items():
+    def finish(cam):
+        take = takes[cam]
         source = folder / cam
         if source.name != cam or cam in (".", "..") or source.is_symlink():
             raise ValueError("Invalid camera folder.")
@@ -154,17 +157,22 @@ def finalize_video(folder, takes):
                 or data["file"] != str(clip.relative_to(folder)) or not clip.stat().st_size):
             raise ValueError(f"Check camera and take ID for {sidecar}.")
         dest = folder / f"{cam}_{clip.name}"
-        if dest.exists() or dest.is_symlink():
+        if dest.exists() or dest.is_symlink() or dest.with_suffix(".json").exists():
             raise FileExistsError(dest)
+        bitrate = encode(clip, dest)
         data["file"] = dest.name
         target = dest.with_suffix(".json")
         with target.open("x") as stream:
             json.dump(data, stream, separators=(",", ":"), allow_nan=False)
-        clip.rename(dest)
+        take.update(file="video/" + dest.name, metadata="video/" + target.name,
+                    target_bps=8_000_000, saved_bps=bitrate)
+        clip.unlink()
         sidecar.unlink()
-        take.update(file="video/" + dest.name, metadata="video/" + target.name)
         if not any(source.iterdir()):
             source.rmdir()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(finish, takes))
 
 
 def collect(work, job, video, operator):
@@ -202,6 +210,8 @@ def collect(work, job, video, operator):
         raise
     try:
         if video:
+            if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+                raise RuntimeError("Install FFmpeg and ffprobe for 8 Mbps video recording.")
             job["xrkinescope"] = xrkinescope.available()
             (folder / "video").mkdir()
         interrupted = None
@@ -230,7 +240,7 @@ def collect(work, job, video, operator):
             update(status=closed["status"], final=closed.get("final_status"),
                    mocapError=closed.get("mocap_error"))
         if video and not issues:
-            operator("Saving video", 0)
+            operator("Encoding video at 8 Mbps", 0)
             try:
                 finalize_video(folder / "video", job["xr_takes"])
             except Exception as exc:
