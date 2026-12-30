@@ -107,6 +107,47 @@ available. The simulator does not test clearance or self-contact. Keep the
 page open. **Release to preload** ramps down. **Stop** ends command renewal.
 Verify the final loads and controller state before handling the arm.
 
+### Batch runs
+
+**Batch run…** opens an editable schedule. It starts with 20 motions at
+0.5 kgf and 50 each at 1.0, 1.5 and 2.0 kgf. Set a count to zero to skip
+that limit. Review the folder, camera selection and counts. **Start** begins
+physical motion. Keep the browser tab active, supervise the workspace and
+keep the local stop available for the entire batch.
+
+The server generates fresh motions in ascending order of per-tendon cap.
+It selects the top coverage-ranked shuffle candidate each time, without
+playing the eight previews or using the selected manual sequence. Each
+recording gets its own controller preflight, camera take when enabled,
+verified archive, tracking report and log entry. The next choice uses the
+actual recorded targets. Progress shows the completed count, cumulative
+profile time and missing aligned poses from the last recording.
+
+**Stop** and **Release to preload** both cancel all remaining trials.
+An expired operator heartbeat, controller stop, camera failure, recording
+error or archive failure also ends the batch. There are no automatic retries.
+Inspect the last session before starting another batch with the remaining
+counts. Missing mocap poses alone do not stop the batch.
+
+### Experiment log
+
+Each new recording attempt appends one row when it ends to
+`experiment_log.jsonl` and `experiment_log.csv` in the selected workspace.
+The JSONL file is authoritative. The CSV is a spreadsheet-friendly copy.
+The session ID links both to the recording folder. Each row includes the
+outcome, batch and trial identifiers when applicable, optional notes,
+shuffle or preset settings, planned target peaks, recorded duration,
+controller configuration, workstation commit, model, camera takes and
+tracking summary. Per-body gap counts refer to aligned intervals. See
+`session.json` for the interval timestamps and `job.json` for the commands.
+
+Manual, batch and agent-operated trials use the same workstation recorder.
+Automation must use the studio's `/deploy` or `/batch` operation with the
+normal operator heartbeat, or the workstation `recordings.collect` function.
+Running the Pi endpoint alone bypasses workstation archiving and logging.
+Existing recordings are unchanged. If the workstation or drive fails
+before a row can be written, check the session folder and Pi staging area.
+
 In live mode a shuffle or **Refresh mocap** reads the current start. The fit
 uses updating `arm_base` and any available `arm_L1`, `arm_L2`, `arm_L3`,
 `arm_tip` positions at links 3, 7, 11 and 19. By default the tracked pivots

@@ -1,11 +1,13 @@
 """All physical interfaces are synthetic, including the SSH workers and cameras."""
 
 from copy import deepcopy
+import csv
 from functools import partial
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -330,6 +332,11 @@ class Acquisition(unittest.TestCase):
             self.assertEqual(result["samples"], 13)
             self.assertTrue(ctrl.stopped)
             self.assertEqual(result["mocapError"], "No stream")
+            entry = json.loads((work / "experiment_log.jsonl").read_text())
+            self.assertEqual(entry["status"], "stopped")
+            self.assertEqual(entry["takes"]["cam"]["takeId"], "T")
+            self.assertEqual(entry["arm_tip_aligned_missing_pct"], 100)
+            self.assertEqual(entry["arm_tip_lost"], 1)
             history, info = recordings.history(work)
             self.assertEqual(len(info["recordings"]), 1)
             saved = info["recordings"][0]["poseQuality"]
@@ -415,6 +422,89 @@ class Acquisition(unittest.TestCase):
                 finally:
                     finish.set()
                     studio.pool.shutdown()
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.studio = server.Studio(self.root, live=True)
+        self.addCleanup(self.studio.pool.shutdown)
+        self.payload = dict(revision=self.studio.revision, fit="vfp", counts=[1,1,0,0,0,0,0],
+                            video=False, notes="synthetic, batch")
+
+    def finish(self, request):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            response = self.studio.dispatch("/poll", request)
+            if response.get("done"):
+                return response
+            time.sleep(.01)
+        self.fail("Synthetic collection did not finish")
+
+    def test_manual_and_batch_share_logs(self):
+        archive = self.root / "archives"
+
+        def exchange(mode, job, operator, endpoint):
+            folder = archive / ("whole-" + job["session"])
+            folder.mkdir(parents=True)
+            mocap = Mock(frames=[], clouds=[], error="No stream", done=threading.Event())
+            return pi_capture.execute(job, folder, mocap, lambda: None, lambda _: TestController(), None)
+
+        with patch.object(recordings.collect_rig, "exchange", side_effect=exchange), \
+                patch.object(recordings.archive_staging, "archive", return_value=archive), \
+                patch.object(pi_capture, "FreePlayback", partial(pi_capture.FreePlayback, clock=TestTime())):
+            manual = self.finish(self.studio.dispatch("/deploy", dict(self.payload, profile=profile())))
+            self.assertEqual(manual["result"]["status"], "complete")
+            done = self.finish(self.studio.dispatch("/batch", self.payload))
+            self.assertNotIn("error", done)
+            self.assertEqual(done["batch"]["completed"], 2)
+            self.assertGreater(done["batch"]["recorded_s"], 0)
+        log = list(recordings.read(self.root / "experiment_log.jsonl"))
+        self.assertEqual([r["max_tendon_kgf"] for r in log], [None, .5, 1])
+        self.assertEqual([r["trial"] for r in log], [None, 1, 2])
+        self.assertEqual(log[1]["batch"], log[2]["batch"])
+        with (self.root / "experiment_log.csv").open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r["session"] for r in rows], [r["session"] for r in log])
+        self.assertEqual(rows[1]["notes"], self.payload["notes"])
+
+    def test_camera_failure_logs_and_ends_batch(self):
+        with patch.object(recordings.xrkinescope, "available", side_effect=ValueError("No camera")), \
+                patch.object(recordings.collect_rig, "exchange") as exchange:
+            done = self.finish(self.studio.dispatch("/batch", dict(self.payload, video=True)))
+        exchange.assert_not_called()
+        self.assertEqual(done["batch"]["completed"], 0)
+        self.assertIn("No camera", done["error"])
+        entry = json.loads((self.root / "experiment_log.jsonl").read_text())
+        self.assertEqual(entry["status"], "failed")
+
+    def test_stop_and_release_between_trials(self):
+        for command in ("/stop", "/release"):
+            started, resume = threading.Event(), threading.Event()
+
+            def collect(work, job, video, heartbeat):
+                started.set()
+                resume.wait(2)
+                return dict(status="complete", name="fake")
+
+            with patch.object(recordings, "collect", side_effect=collect) as attempts:
+                request = self.studio.dispatch("/batch", self.payload)
+                self.assertTrue(started.wait(2))
+                self.studio.dispatch(command, request)
+                resume.set()
+                done = self.finish(request)
+                self.assertNotIn("error", done)
+                self.assertEqual(attempts.call_count, 1)
+
+    def test_invalid_batch(self):
+        for counts in ([], [0]*7, [True]*7, [-1]*7, [1.2]*7, [1000]*7):
+            with self.assertRaises(ValueError):
+                self.studio.dispatch("/batch", dict(self.payload, counts=counts))
+        self.studio.live = False
+        with self.assertRaisesRegex(ValueError, "Offline"):
+            self.studio.dispatch("/batch", self.payload)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from trajectories import DATA, HERE, PEAK, limits, make_job, shuffle
+from trajectories import DATA, HERE, PEAK, RATE, limits, make_job, shuffle
 import recordings
 import presets
 import twin
@@ -18,9 +18,9 @@ DIST = HERE / "frontend/dist"
 
 
 class Run:
-    def __init__(self, job):
-        self.session = job["session"]
-        self.duration = (len(job["targets"]) - 1) / job["rate"]
+    def __init__(self, job=None):
+        self.session = job["session"] if job else secrets.token_hex(16)
+        self.duration = (len(job["targets"]) - 1) / job["rate"] if job else 0
         self.last = time.monotonic()
         self.command = b"."
         self.state = dict(phase="Preparing recording", elapsed=0)
@@ -81,14 +81,62 @@ class Studio:
         return dict(revision=self.revision, bodies=bodies,
                     rest={k: v for k, v in self.rest.items() if k not in ("bends", "snapshot")})
 
-    def collect(self, run, job, video):
+    def collect(self, run, job, video, batch=None):
         try:
-            result = recordings.collect(self.work, job, video, run.heartbeat)
-            state = dict(done=True, result=result)
+            if batch:
+                self.collect_batch(run, video, **batch)
+                state = dict(run.state, done=True)
+            else:
+                result = recordings.collect(self.work, job, video, run.heartbeat)
+                state = dict(done=True, result=result)
         except Exception as exc:
-            state = dict(done=True, error=str(exc))
+            state = dict(run.state, done=True, error=str(exc))
         with self.lock, run.lock:
             run.state = state
+
+    def collect_batch(self, run, video, counts, fit, notes):
+        plan = [i / 2 for i, count in enumerate(counts, 1) for _ in range(count)]
+        progress = dict(id=run.session, total=len(plan), completed=0, recorded_s=0)
+        with run.lock:
+            run.state["batch"] = progress.copy()
+        history, _ = recordings.history(self.work)
+        result = None
+        for trial, cap in enumerate(plan, 1):
+            if run.heartbeat("Generating motion", 0) != b".":
+                break
+            seed = secrets.randbits(48)
+            profile = shuffle(history, seed, cap)[0]["profile"]
+            batch = dict(id=run.session, trial=trial, total=len(plan), counts=counts)
+            job = make_job(profile, fit=fit, seed=seed, candidate=0, batch=batch, notes=notes)
+            with run.lock:
+                run.check()
+                if run.command != b".":
+                    break
+                run.duration = profile["ticks"][-1] / RATE
+                progress.update(trial=trial, cap=cap)
+                run.state.update(phase="Preparing recording", elapsed=0, batch=progress.copy())
+            result = recordings.collect(self.work, job, video, run.heartbeat)
+            progress["recorded_s"] += result.get("recorded_s", 0)
+            if result.get("poseQuality"):
+                bodies = result["poseQuality"]["aligned"]["bodies"]
+                progress["missing"] = {name: body["percent"] for name, body in bodies.items()}
+            if result["status"] == "complete":
+                progress["completed"] += 1
+            with run.lock:
+                run.state["batch"] = progress.copy()
+            if result["status"] != "complete" or result.get("error") or result.get("videoIssues"):
+                break
+            if trial == len(plan) or run.heartbeat("Updating coverage", 0) != b".":
+                break
+            path = self.work / "recordings" / result["name"] / "controls.jsonl"
+            stat = path.stat()
+            cells = recordings.recorded_cells(path, stat.st_mtime_ns, stat.st_size)
+            if not cells:
+                raise ValueError("No recorded targets. Batch stopped.")
+            history.add(cells)
+        if result is not None:
+            with run.lock:
+                run.state["result"] = result
 
     def check_revision(self, data):
         if data.get("revision") != self.revision:
@@ -124,16 +172,28 @@ class Studio:
             self.check_revision(data)
             if path == "/preset":
                 return presets.build(data["options"])
-            if path == "/deploy":
+            if path in ("/deploy", "/batch"):
                 if not self.live:
                     raise ValueError("Offline mode cannot deploy.")
-                profile, fit = data["profile"], data["fit"]
+                fit = data["fit"]
+                notes = data.get("notes", "")
+                if not isinstance(notes, str) or len(notes) > 500:
+                    raise ValueError("Use up to 500 characters for notes.")
                 if fit not in twin.preview.fits() or type(data.get("video")) is not bool:
                     raise ValueError("Check material and camera settings.")
-                job = make_job(profile, fit=fit, initial=self.rest, seed=data.get("seed"),
-                               source_session=data.get("from"), candidate=data.get("candidate"))
+                batch = job = None
+                if path == "/batch":
+                    counts = data["counts"]
+                    if (not isinstance(counts, list) or len(counts) != int(PEAK * 2)
+                            or any(type(n) is not int or n < 0 for n in counts)
+                            or not 1 <= sum(counts) <= 1000):
+                        raise ValueError("Choose 1–1000 trajectories using whole counts.")
+                    batch = dict(counts=counts, fit=fit, notes=notes)
+                else:
+                    job = make_job(data["profile"], fit=fit, initial=self.rest, seed=data.get("seed"),
+                                   source_session=data.get("from"), candidate=data.get("candidate"), notes=notes)
                 self.run = Run(job)
-                args = (self.run, job, data["video"])
+                args = (self.run, job, data["video"], batch)
                 threading.Thread(target=self.collect, args=args).start()
                 return dict(session=self.run.session)
             if path != "/simulate":

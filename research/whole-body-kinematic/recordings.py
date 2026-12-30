@@ -15,6 +15,7 @@ from index_session import nearest, read
 import archive_staging
 import xrkinescope
 import pose_quality
+import experiment_log
 
 BODIES = ("arm_base", "arm_L1", "arm_L2", "arm_L3", "arm_tip")
 
@@ -85,8 +86,10 @@ def aligned(folder):
                         sample=samples, body_names=BODIES, world_m_xyzw=poses,
                         pose_minus_command_ms=age, **signals)
     commanded = np.isfinite(samples)
+    active_times = times[commanded]
     return dict(samples=int(commanded.sum()),
-                poseQuality=pose_quality.report(BODIES, times[commanded], poses[commanded], stamps, raw),
+                recorded_s=float((active_times[-1] - active_times[0]) / 1e9) if len(active_times) else 0,
+                poseQuality=pose_quality.report(BODIES, active_times, poses[commanded], stamps, raw),
                 poses=dict(zip(BODIES, np.isfinite(poses[commanded]).all(2).sum(0).tolist())))
 
 
@@ -135,7 +138,8 @@ def collect(work, job, video, operator):
         # Also keep recordings private when the selected drive contains a Git checkout.
         (folder / ".gitignore").write_text("*\n")
     meta = dict(schema=SCHEMA, session=session, time=now.isoformat(), name=folder.name,
-                profile=job["profile"], fit=job["fit"], video=video, archive="pending")
+                batch=job.get("batch"), notes=job.get("notes", ""), commit=experiment_log.revision(),
+                profile=job["profile"], fit=job.get("fit"), video=video, archive="pending")
 
     def update(**fields):
         meta.update(fields)
@@ -144,6 +148,16 @@ def collect(work, job, video, operator):
         path.replace(folder / "session.json")
 
     update(status="preparing")
+    try:
+        for suffix in ("jsonl", "csv"):
+            log = work / ("experiment_log." + suffix)
+            if log.is_symlink():
+                raise ValueError("Choose a workspace without linked experiment logs.")
+            with log.open("a"):
+                pass
+    except Exception as exc:
+        update(status="failed", error=str(exc))
+        raise
     try:
         if video:
             job["xrkinescope"] = xrkinescope.available()
@@ -183,3 +197,5 @@ def collect(work, job, video, operator):
             error = str(exc)
         update(status="failed" if "final" not in meta else meta["status"], error=error)
         raise RuntimeError(error) from exc
+    finally:
+        experiment_log.append(work, job, meta, BODIES)

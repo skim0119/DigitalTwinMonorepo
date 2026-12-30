@@ -17,7 +17,9 @@ type Start = {
 type Candidate = Draft & {
   novelty?: number, frames?: Frames, error?: string, pending?: boolean, version: number, from?: string,
 }
-type Poll = { phase: string, elapsed: number, done?: boolean, error?: string, result?: Recording }
+type Poll = { phase: string, elapsed: number, done?: boolean, error?: string, result?: Recording,
+  batch?: { total: number, completed: number, cap?: number, recorded_s: number,
+    missing?: Record<string, number | null> } }
 
 const message = (value: unknown = "") => {
   const box = el("message")
@@ -398,12 +400,21 @@ async function main() {
     try {
       const state = await post<Poll>("/" + command, { session })
       if (session !== id) return
+      const batch = state.batch
+      const summary = batch ? batch.completed + "/" + batch.total + " complete · " +
+        Math.round(batch.recorded_s) + " s recorded" : ""
       if (state.done) {
         window.clearInterval(polling)
         session = ""
         el("running").hidden = true
-        if (state.error) message(state.error)
+        document.body.classList.remove("batching")
+        if (batch) {
+          const outcome = batch.completed === batch.total ? "Batch finished" : "Batch stopped"
+          message([outcome, summary, state.error].filter(Boolean).join(" · "))
+        }
+        if (!batch && state.error) message(state.error)
         if (state.result) receipt(state.result)
+        if (batch) el("message").scrollIntoView({block: "nearest"})
         try {
           library(await post<Library>("/info"))
           await refresh()
@@ -413,24 +424,71 @@ async function main() {
         return
       }
       const phase = state.phase.replace("1/1 approach", "Actuating").replace("1/1 release", "Returning to preload")
+      if (batch) {
+        el<HTMLProgressElement>("batchProgress").value = batch.completed
+        if (batch.missing) el("lastQuality").textContent = "Last run · Missing aligned poses · " +
+          Object.entries(batch.missing).map(([name, pct]) =>
+            name.slice(4) + " " + (pct === null ? "—" : pct.toFixed(1) + "%")).join(" · ")
+        el("phase").textContent = [summary, batch.cap && batch.cap.toFixed(1) + " kgf", phase].filter(Boolean).join(" · ")
+        return
+      }
       el("phase").textContent = "spirob · " + phase
       seek(state.elapsed * rate)
     } catch (err) {
       if (session === id) message("Connection lost. Check the local stop and controller. " + err)
     }
   }
-  button("deploy").onclick = async () => {
+  const dialog = el<HTMLDialogElement>("batch")
+  const counts = Array.from(maxTendon.options, (option, i) => {
+    const label = document.createElement("label"), field = document.createElement("input")
+    field.type = "number"
+    field.min = "0"
+    field.max = "1000"
+    field.required = true
+    field.value = String([20,50,50,50][i] ?? 0)
+    label.append(option.text, field, "trajectories")
+    el("counts").append(label)
+    return field
+  })
+  function batchTotal() {
+    const total = counts.reduce((sum, field) => sum + field.valueAsNumber, 0)
+    const start = button("startBatch")
+    start.disabled = !counts.every(field => field.validity.valid) || total < 1 || total > 1000
+    start.textContent = start.disabled ? "Choose 1–1000 trajectories" : "Start " + total + " trajectories on spirob"
+    return total
+  }
+  el("counts").oninput = batchTotal
+  button("setupBatch").onclick = () => {
+    batchTotal()
+    el("batchDestination").textContent = (input("camera").checked ? "XRKineScope on" : "Video off") +
+      " · " + el("folder").textContent
+    dialog.showModal()
+  }
+  button("cancelBatch").onclick = () => dialog.close()
+  button("startBatch").onclick = () => { dialog.close(); void deploy(true) }
+  button("deploy").onclick = () => deploy(false)
+  async function deploy(batch: boolean) {
     if (!info.live || session) return
     pause()
     message()
     stopUI(true)
     el("receipt").hidden = true
     try {
-      const result = await post<{session: string}>("/deploy", {
-        revision, profile: active().profile, fit: fit.value, video: input("camera").checked,
-        ...(active().from ? {from: active().from} : !active().profile.preset && {seed, candidate: index}),
+      const result = await post<{session: string}>(batch ? "/batch" : "/deploy", {
+        revision, fit: fit.value, video: input("camera").checked, notes: input("notes").value,
+        ...(batch ? { counts: counts.map(field => field.valueAsNumber) } : {
+          profile: active().profile,
+          ...(active().from ? {from: active().from} : !active().profile.preset && {seed, candidate: index}),
+        }),
       })
       session = result.session
+      const progress = el<HTMLProgressElement>("batchProgress")
+      progress.hidden = !batch
+      progress.max = batch ? batchTotal() : 1
+      progress.value = 0
+      document.body.classList.toggle("batching", batch)
+      el("phase").textContent = "Preparing recording"
+      el("lastQuality").textContent = ""
       el("running").hidden = false
       polling = window.setInterval(() => poll(), 300)
       void poll()

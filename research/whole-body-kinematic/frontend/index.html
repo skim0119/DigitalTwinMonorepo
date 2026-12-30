@@ -32,6 +32,7 @@
 <section popover id="records" aria-label="Recording workspace">
   <div class="row"><h2>Recording folder</h2><button popovertarget="records">Close</button></div>
   <p id="folder"></p>
+  <p>Experiment log · experiment_log.csv and experiment_log.jsonl</p>
   <div class="row"><button id="choose">Choose folder</button><button id="default">Use default</button></div>
   <p id="recordError" role="alert"></p>
   <h2>Recordings</h2>
@@ -41,7 +42,17 @@
 <div id="running" hidden>
   <strong id="phase" role="status"></strong>
   <button id="release">Release to preload</button><button id="stop">Stop</button>
+  <progress id="batchProgress" aria-label="Trajectories completed" hidden></progress>
+  <span id="lastQuality"></span>
 </div>
+<dialog id="batch">
+  <div class="row title"><h2>Batch run</h2><button id="cancelBatch">Cancel</button></div>
+  <p>New coverage-guided motions, in ascending order of tendon limit. No individual previews.</p>
+  <div id="counts"></div>
+  <p id="batchDestination"></p>
+  <p>Each trajectory starts automatically after the previous recording is saved. Keep this tab open and supervise the arm. Stop or Release ends the batch.</p>
+  <button id="startBatch" class="primary"></button>
+</dialog>
 <main>
   <section id="inspect" aria-label="Simulation and actuation">
     <div id="stage">
@@ -148,8 +159,10 @@
     <section id="deployment" hidden>
       <h2>Physical recording</h2>
       <label><input type="checkbox" id="camera" checked> Record XRKineScope cameras</label>
+      <input id="notes" type="text" aria-label="Recording notes" maxlength="500" placeholder="Optional recording notes">
       <p id="review" role="status"></p>
       <button id="deploy" aria-describedby="review warning" disabled>Deploy &amp; record on spirob</button>
+      <button id="setupBatch">Batch run…</button>
       <p id="warning">Starts physical motion immediately. Clear the arm’s full reach and keep the local stop available.</p>
     </section>
     <div id="receipt" role="status" hidden></div>
