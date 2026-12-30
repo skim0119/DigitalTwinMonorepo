@@ -315,6 +315,11 @@ class Acquisition(unittest.TestCase):
                 self.assertEqual(mode, "execute")
                 self.assertIn("pi_capture.py execute", endpoint[-1])
                 self.assertIn("cam", request["xr_takes"])
+                camera = next((work / "recordings").glob("*/video")) / "cam"
+                camera.mkdir()
+                (camera / "clip-1.mp4").write_bytes(b"original")
+                pi_capture.dump(camera / "clip-1.json", dict(camera="cam", takeId="T",
+                                                           file="cam/clip-1.mp4", frames=[42]))
                 return pi_capture.execute(request, archive, mocap,
                                           lambda: "stop" if ctrl.sent > 12 else None,
                                           lambda _: ctrl, None)
@@ -323,6 +328,7 @@ class Acquisition(unittest.TestCase):
                 cameras, cameras, dict(changed=True, serverDate=42, customDestination=True),
                 dict(cameras=[dict(id="cam", recording=True, takeId="T")]),
                 dict(takeId="T"), dict(changed=True),
+                dict(cameras=[dict(id="cam", recording=False, saving=True)]), cameras,
             ]), patch.object(recordings.collect_rig, "exchange", side_effect=exchange), \
                     patch.object(recordings.archive_staging, "archive", return_value=archive.parent) as save:
                 result = recordings.collect(work, job, True, lambda *_: b".")
@@ -335,6 +341,12 @@ class Acquisition(unittest.TestCase):
             entry = json.loads((work / "experiment_log.jsonl").read_text())
             self.assertEqual(entry["status"], "stopped")
             self.assertEqual(entry["takes"]["cam"]["takeId"], "T")
+            session = work / entry["recording"]
+            self.assertFalse((session / "video/cam").exists())
+            self.assertEqual((session / entry["takes"]["cam"]["file"]).read_bytes(), b"original")
+            metadata = json.loads((session / "video/cam_clip-1.json").read_text())
+            self.assertEqual(metadata["file"], "cam_clip-1.mp4")
+            self.assertEqual(metadata["frames"], [42])
             self.assertEqual(entry["arm_tip_aligned_missing_pct"], 100)
             self.assertEqual(entry["arm_tip_lost"], 1)
             history, info = recordings.history(work)

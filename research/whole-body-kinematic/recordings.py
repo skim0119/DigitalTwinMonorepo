@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 import numpy as np
 
@@ -125,6 +126,47 @@ def history(folder):
                           workspace=str(folder), defaultWorkspace=str(DATA))
 
 
+def finalize_video(folder, takes):
+    """Flatten XRKineScope's completed takes without transcoding their MP4s."""
+    deadline = time.monotonic() + 60
+    while True:
+        cameras = {c["id"]: c for c in xrkinescope.request()["cameras"]}
+        if all(cam in cameras and not cameras[cam].get("saving")
+               and not cameras[cam]["recording"] for cam in takes):
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Camera still busy or disconnected. Check the original video folders.")
+        time.sleep(.25)
+
+    for cam, take in takes.items():
+        source = folder / cam
+        if source.name != cam or cam in (".", "..") or source.is_symlink():
+            raise ValueError("Invalid camera folder.")
+        files = list(source.glob("clip-*.json"))
+        if len(files) != 1:
+            raise ValueError(f"Expected one camera metadata file in {source}.")
+        sidecar = files[0]
+        clip = sidecar.with_suffix(".mp4")
+        if sidecar.is_symlink() or clip.is_symlink() or not clip.is_file():
+            raise ValueError(f"Expected a local recording in {source}.")
+        data = json.loads(sidecar.read_text())
+        if (data["camera"] != cam or data["takeId"] != take["takeId"]
+                or data["file"] != str(clip.relative_to(folder)) or not clip.stat().st_size):
+            raise ValueError(f"Check camera and take ID for {sidecar}.")
+        dest = folder / f"{cam}_{clip.name}"
+        if dest.exists() or dest.is_symlink():
+            raise FileExistsError(dest)
+        data["file"] = dest.name
+        target = dest.with_suffix(".json")
+        with target.open("x") as stream:
+            json.dump(data, stream, separators=(",", ":"), allow_nan=False)
+        clip.rename(dest)
+        sidecar.unlink()
+        take.update(file="video/" + dest.name, metadata="video/" + target.name)
+        if not any(source.iterdir()):
+            source.rmdir()
+
+
 def collect(work, job, video, operator):
     validate_job(job)
     if not work.is_dir() or workspace(work) != work:
@@ -187,6 +229,12 @@ def collect(work, job, video, operator):
             closed = json.loads((folder / "summary.json").read_text())
             update(status=closed["status"], final=closed.get("final_status"),
                    mocapError=closed.get("mocap_error"))
+        if video and not issues:
+            operator("Saving video", 0)
+            try:
+                finalize_video(folder / "video", job["xr_takes"])
+            except Exception as exc:
+                issues.append(f"Check video folder · {exc}")
         update(**aligned(folder))
         return meta
     except Exception as exc:

@@ -171,7 +171,13 @@ on schedule. Loss of the operator heartbeat still stops motion.
 XRKineScope is on by default and must confirm recording before motion
 when selected. The laptop
 requests all connected cameras on loopback port 8731 (`XRK_PORT`) and
-stores the takes under the recording's `video/` directory.
+stores all takes together under the recording's `video/` directory.
+After saving finishes, each original MP4 and its JSON metadata share a
+camera-prefixed stem such as `arm_webcam_left_clip-123`. The JSON `file`
+field is relative to `video/`. The session and experiment log list both
+paths relative to the recording folder in `takes`. No video is re-encoded.
+Frame timestamps, camera calibration and scene metadata remain available
+for future vision studies. Earlier sessions retain their per-camera folders.
 
 ## Files and timing
 
