@@ -48,8 +48,13 @@
 </div>
 <dialog id="batch">
   <div class="row title"><h2>Batch run</h2><button id="cancelBatch">Cancel</button></div>
-  <p>New coverage-guided motions, in ascending order of tendon limit. No individual previews.</p>
-  <div id="counts"></div>
+  <p><label>Program <select id="program"><option value="">Coverage-guided shuffle</option></select></label></p>
+  <div id="shuffleBatch"><div id="counts"></div></div>
+  <div id="fixedBatch" hidden>
+    <div class="row"><button id="allCases">Select all</button><button id="noCases">Clear</button></div>
+    <div id="caseList"></div>
+    <p id="caseSummary"></p>
+  </div>
   <p id="batchDestination"></p>
   <p>Each trajectory starts automatically after the previous recording is saved. Keep this tab open and supervise the arm. Stop or Release ends the batch.</p>
   <button id="startBatch" class="primary"></button>

@@ -52,6 +52,7 @@ class Run:
 class Studio:
     def __init__(self, work, live=False, registration=None):
         self.live = live
+        self.cases = presets.catalog()
         self.work = recordings.workspace(work)
         self.registration = registration or {}
         self.lock = threading.Lock()
@@ -94,26 +95,34 @@ class Studio:
         with self.lock, run.lock:
             run.state = state
 
-    def collect_batch(self, run, video, counts, fit, notes):
-        plan = [i / 2 for i, count in enumerate(counts, 1) for _ in range(count)]
+    def collect_batch(self, run, video, counts, fit, notes, cases=None):
+        plan = cases or [i / 2 for i, count in enumerate(counts, 1) for _ in range(count)]
         progress = dict(id=run.session, total=len(plan), completed=0, recorded_s=0)
         with run.lock:
             run.state["batch"] = progress.copy()
-        history, _ = recordings.history(self.work)
+        if not cases:
+            history, _ = recordings.history(self.work)
         result = None
-        for trial, cap in enumerate(plan, 1):
+        for trial, item in enumerate(plan, 1):
             if run.heartbeat("Generating motion", 0) != b".":
                 break
-            seed = secrets.randbits(48)
-            profile = shuffle(history, seed, cap)[0]["profile"]
-            batch = dict(id=run.session, trial=trial, total=len(plan), counts=counts)
-            job = make_job(profile, fit=fit, seed=seed, candidate=0, batch=batch, notes=notes)
+            batch = dict(id=run.session, trial=trial, total=len(plan))
+            if cases:
+                profile = self.case_profile(item)
+                batch["case"] = progress["case"] = item
+                job = make_job(profile, fit=fit, batch=batch, notes=notes)
+            else:
+                seed = secrets.randbits(48)
+                profile = shuffle(history, seed, item)[0]["profile"]
+                batch["counts"] = counts
+                progress["cap"] = item
+                job = make_job(profile, fit=fit, seed=seed, candidate=0, batch=batch, notes=notes)
             with run.lock:
                 run.check()
                 if run.command != b".":
                     break
                 run.duration = profile["ticks"][-1] / RATE
-                progress.update(trial=trial, cap=cap)
+                progress.update(trial=trial)
                 run.state.update(phase="Preparing recording", elapsed=0, batch=progress.copy())
             result = recordings.collect(self.work, job, video, run.heartbeat)
             progress["recorded_s"] += result.get("recorded_s", 0)
@@ -126,6 +135,8 @@ class Studio:
                 run.state["batch"] = progress.copy()
             if result["status"] != "complete" or result.get("error") or result.get("videoIssues"):
                 break
+            if cases:
+                continue
             if trial == len(plan) or run.heartbeat("Updating coverage", 0) != b".":
                 break
             path = self.work / "recordings" / result["name"] / "controls.jsonl"
@@ -137,6 +148,9 @@ class Studio:
         if result is not None:
             with run.lock:
                 run.state["result"] = result
+
+    def case_profile(self, name):
+        return presets.build(dict(self.cases[name]["options"], case=name))
 
     def check_revision(self, data):
         if data.get("revision") != self.revision:
@@ -156,7 +170,7 @@ class Studio:
             if self.run and not self.run.state.get("done"):
                 raise ValueError("A physical recording is in progress.")
             if path == "/info":
-                return dict(live=self.live, limits=limits(), **twin.geometry(),
+                return dict(live=self.live, limits=limits(), cases=self.cases, **twin.geometry(),
                             **recordings.history(self.work)[1])
             if path == "/workspace":
                 selected = recordings.workspace(DATA) if data.get("reset") else recordings.choose(self.work)
@@ -173,6 +187,8 @@ class Studio:
                 return dict(seed=seed, candidates=candidates, **info)
             self.check_revision(data)
             if path == "/preset":
+                if data["options"]["kind"] in self.cases:
+                    return self.case_profile(data["options"]["kind"])
                 return presets.build(data["options"])
             if path in ("/deploy", "/batch"):
                 if not self.live:
@@ -184,7 +200,14 @@ class Studio:
                 if fit not in twin.preview.fits() or type(data.get("video")) is not bool:
                     raise ValueError("Check material and camera settings.")
                 batch = job = None
-                if path == "/batch":
+                if path == "/batch" and "cases" in data:
+                    cases = data["cases"]
+                    if (not isinstance(cases, list) or not cases or "counts" in data
+                            or any(not isinstance(k, str) or k not in self.cases for k in cases)
+                            or len(set(cases)) != len(cases)):
+                        raise ValueError("Choose distinct presets from the current catalog.")
+                    batch = dict(counts=None, cases=cases, fit=fit, notes=notes)
+                elif path == "/batch":
                     counts = data["counts"]
                     if (not isinstance(counts, list) or len(counts) != int(PEAK * 2)
                             or any(type(n) is not int or n < 0 for n in counts)

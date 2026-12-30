@@ -123,6 +123,10 @@ summary.qualityRow { color: var(--action); font-weight: 600 }
 #counts { display: grid; gap: 5px }
 #counts label { display: grid; grid-template-columns: 1fr 82px 1fr; border-top: 1px solid var(--line); padding-top: 5px }
 #counts input { min-width: 0 }
+#caseList { max-height: 34vh; overflow: auto; margin-top: 8px }
+#caseList label { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line) }
+#caseList input { flex: none }
+#program, #pattern { max-width: 100%; min-width: 0 }
 #startBatch, #notes, #setupBatch, #batchProgress { width: 100% }
 #notes { border: 1px solid var(--line); padding: 8px; border-radius: 6px }
 #setupBatch { margin-top: 8px; color: var(--action) }

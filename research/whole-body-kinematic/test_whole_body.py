@@ -36,6 +36,27 @@ def profile():
 
 
 class Profiles(unittest.TestCase):
+    def test_characterization_catalog(self):
+        cases = presets.catalog()
+        self.assertEqual(len(cases), 82)
+        self.assertEqual(sum(c["group"] == "Figure 2" for c in cases.values()), 26)
+        seen = set()
+        for name, case in cases.items():
+            p = presets.build(case["options"])
+            signature = json.dumps([p["ticks"], p["values"]])
+            self.assertNotIn(signature, seen, name)
+            seen.add(signature)
+            rows = np.array(p["values"])
+            kind = p["preset"]["kind"]
+            if kind == "conditioning":
+                self.assertEqual((rows == 2.5).sum(), 30)
+            if kind == "order":
+                np.testing.assert_equal(rows[3], rows[8])
+                self.assertFalse(np.array_equal(rows[2], rows[7]))
+            if kind == "rotation":
+                self.assertEqual(rows[3].argmax(), tr.MAPPING[0])
+                self.assertEqual(rows[6].argmax(), tr.MAPPING[p["preset"]["direction"]])
+
     def test_calibration_schedule(self):
         for kind, seconds in zip(presets.RUNS, (86, 284, 524, 320, 200, 260), strict=True):
             profile = presets.build(dict(kind=kind))
@@ -534,6 +555,24 @@ class Batch(unittest.TestCase):
                 return response
             time.sleep(.01)
         self.fail("Synthetic collection did not finish")
+
+    def test_preset_batch_matches_previews(self):
+        cases = list(self.studio.cases)[8:10]
+        payload = dict(self.payload, cases=cases)
+        with self.assertRaises(ValueError):
+            self.studio.dispatch("/batch", payload)
+        del payload["counts"]
+        for bad in ([], ["missing"], cases * 2):
+            with self.assertRaises(ValueError):
+                self.studio.dispatch("/batch", dict(payload, cases=bad))
+        previews = [self.studio.dispatch("/preset", dict(payload, options=dict(kind=k))) for k in cases]
+        with patch.object(recordings, "collect", return_value=dict(status="complete")) as collect:
+            done = self.finish(self.studio.dispatch("/batch", payload))
+        self.assertEqual(done["batch"]["completed"], 2)
+        self.assertEqual([call.args[1]["profile"] for call in collect.call_args_list], previews)
+        with patch.object(recordings, "collect", return_value=dict(status="complete", videoIssues=["camera"])) as collect:
+            self.finish(self.studio.dispatch("/batch", payload))
+            self.assertEqual(collect.call_count, 1)
 
     def test_manual_and_batch_share_logs(self):
         archive = self.root / "archives"

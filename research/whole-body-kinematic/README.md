@@ -35,6 +35,18 @@ stay intact. **Deploy** remains a separate action. The recording stores
 the original preset options in `profile.preset` and the actual edited
 knots in `profile.ticks` and `profile.values`.
 
+**Figure 2** contains 26 characterization runs on M1 and M3 (89 min 20 s).
+Each direction has four triangle rates, a slow onset probe, three long
+creep tests, nested loops, matched target holds, two cycling programs and
+a loading-order comparison with M4. **Canonical** adds 56 runs (87 min
+10 s) covering all motors, antagonist pairs and rotating commands.
+Rotation follows the configured guide order or its reverse.
+
+Under **Batch run**, select either group or both and clear unwanted or
+already recorded cases. Fixed batches use the original presets, independent
+of edits in the preview and the shuffle limit. Times exclude setup and
+archiving. Each job records its case name in `profile.preset.case`.
+
 The six [calibration programs](../../experiment/calibration.py) follow the
 manuscript's passive loading schedule. Probe (86 s), stepped loading (284 s),
 creep and recovery (524 s), reversals (320 s), paired loading (200 s) and
@@ -115,7 +127,7 @@ that limit. Review the folder, camera selection and counts. **Start** begins
 physical motion. Keep the browser tab active, supervise the workspace and
 keep the local stop available for the entire batch.
 
-The server generates fresh motions in ascending order of per-tendon cap.
+For **Coverage-guided shuffle**, the server generates fresh motions in ascending order of per-tendon cap.
 It selects the top coverage-ranked shuffle candidate each time, without
 playing the eight previews or using the selected manual sequence. Each
 recording gets its own controller preflight, camera take when enabled,

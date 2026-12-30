@@ -9,7 +9,8 @@ type Recording = {
   videoIssues?: string[], mocapError?: string,
 }
 type Library = { workspace: string, defaultWorkspace: string, recordings: Recording[], bins: number, skipped: number }
-type Info = Library & Geometry & { live: boolean, limits: Limits, fits: Record<string, string> }
+type Info = Library & Geometry & { live: boolean, limits: Limits, fits: Record<string, string>,
+  cases: Record<string, {group: string, seconds: number, peak: number}> }
 type Start = {
   revision: string, bodies: Record<string, string>,
   rest: { source: string, warning?: string, error?: number, markers: Record<string, number[]> }
@@ -18,7 +19,7 @@ type Candidate = Draft & {
   novelty?: number, frames?: Frames, error?: string, pending?: boolean, version: number, from?: string,
 }
 type Poll = { phase: string, elapsed: number, done?: boolean, error?: string, result?: Recording,
-  batch?: { total: number, completed: number, cap?: number, recorded_s: number,
+  batch?: { total: number, completed: number, cap?: number, case?: string, recorded_s: number,
     missing?: Record<string, number | null> } }
 
 const message = (value: unknown = "") => {
@@ -62,7 +63,19 @@ async function main() {
   const active = () => list[index]
   const fit = select("fit"), hosts = select("hosts")
   const pattern = select("pattern")
-  const presetName = (p: Profile) => Array.from(pattern.options)
+  const program = select("program")
+  const names = Object.keys(info.cases ?? {})
+  for (const group of new Set(names.map(k => info.cases[k].group))) {
+    const section = document.createElement("optgroup")
+    section.label = group
+    const members = names.filter(k => info.cases[k].group === group)
+    for (const k of members) section.append(new Option(k, k))
+    pattern.append(section)
+    program.add(new Option(group + " (" + members.length + ")", group))
+  }
+  if (names.length) program.add(new Option("Figure 2 + Canonical (" + names.length + ")", "all"))
+  else program.disabled = true
+  const presetName = (p: Profile) => p.preset?.case || Array.from(pattern.options)
     .find(o => o.value === p.preset?.kind)?.text.split(" · ")[0]
   el("mode").textContent = info.live ? "Live rig" : "Offline"
   el("mode").classList.toggle("live", info.live)
@@ -122,7 +135,7 @@ async function main() {
     seek(tick)
     const invalid = !!el("invalid").textContent
     const name = presetName(c.profile)
-    el("name").textContent = (name || "Sequence") + " " + nameOf(index) +
+    el("name").textContent = (c.profile.preset?.case || (name || "Sequence") + " " + nameOf(index)) +
       (c.history.length ? " · Edited" : c.from ? " · From recording" : "")
     el("applyPreset").textContent = "Replace sequence " + nameOf(index) + " and simulate"
     el("preview").textContent = c.pending ? "Simulating…" : c.error ||
@@ -445,7 +458,7 @@ async function main() {
         if (batch.missing) el("lastQuality").textContent = "Last run · Missing aligned poses · " +
           Object.entries(batch.missing).map(([name, pct]) =>
             name.slice(4) + " " + (pct === null ? "—" : pct.toFixed(1) + "%")).join(" · ")
-        el("phase").textContent = [summary, batch.cap && batch.cap.toFixed(1) + " kgf", phase].filter(Boolean).join(" · ")
+        el("phase").textContent = [summary, batch.case, batch.cap && batch.cap.toFixed(1) + " kgf", phase].filter(Boolean).join(" · ")
         return
       }
       el("phase").textContent = "spirob · " + phase
@@ -466,14 +479,47 @@ async function main() {
     el("counts").append(label)
     return field
   })
+  const cases = names.map(name => {
+    const label = document.createElement("label"), field = document.createElement("input")
+    field.type = "checkbox"
+    field.value = name
+    label.append(field, name)
+    el("caseList").append(label)
+    return field
+  })
+  const selected = () => cases.filter(f => f.checked && !f.disabled).map(f => f.value)
   function batchTotal() {
-    const total = counts.reduce((sum, field) => sum + field.valueAsNumber, 0)
     const start = button("startBatch")
+    if (program.value) {
+      const keys = selected()
+      const seconds = keys.reduce((s, k) => s + info.cases[k].seconds, 0)
+      el("caseSummary").textContent = keys.length ? Math.ceil(seconds / 60) + " min motion · " +
+        Math.max(...keys.map(k => info.cases[k].peak)).toFixed(1) + " kgf max · Original presets, without edits" : ""
+      start.disabled = !keys.length
+      start.textContent = keys.length ? "Start " + keys.length + " presets on spirob" : "Select a preset"
+      return keys.length
+    }
+    const total = counts.reduce((sum, field) => sum + field.valueAsNumber, 0)
     start.disabled = !counts.every(field => field.validity.valid) || total < 1 || total > 1000
     start.textContent = start.disabled ? "Choose 1–1000 trajectories" : "Start " + total + " trajectories on spirob"
     return total
   }
   el("counts").oninput = batchTotal
+  el("caseList").onchange = batchTotal
+  program.onchange = () => {
+    el("shuffleBatch").hidden = !!program.value
+    el("fixedBatch").hidden = !program.value
+    for (const field of cases) {
+      field.disabled = program.value !== "all" && info.cases[field.value].group !== program.value
+      field.parentElement!.hidden = field.disabled
+      field.checked = !field.disabled
+    }
+    batchTotal()
+  }
+  for (const id of ["allCases", "noCases"]) button(id).onclick = () => {
+    for (const field of cases) field.checked = id === "allCases" && !field.disabled
+    batchTotal()
+  }
   button("setupBatch").onclick = () => {
     batchTotal()
     el("batchDestination").textContent = (input("camera").checked ? "XRKineScope on" : "Video off") +
@@ -492,7 +538,7 @@ async function main() {
     try {
       const result = await post<{session: string}>(batch ? "/batch" : "/deploy", {
         revision, fit: fit.value, video: input("camera").checked, notes: input("notes").value,
-        ...(batch ? { counts: counts.map(field => field.valueAsNumber) } : {
+        ...(batch ? (program.value ? {cases: selected()} : { counts: counts.map(field => field.valueAsNumber) }) : {
           profile: active().profile,
           ...(active().from ? {from: active().from} : !active().profile.preset && {seed, candidate: index}),
         }),

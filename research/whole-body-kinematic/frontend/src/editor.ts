@@ -1,6 +1,6 @@
 import { tendonColors, tendonGuide } from "../../../../experiment/frontend/tendons"
 
-export type Profile = { ticks: number[], values: number[][], preset?: { kind: string } }
+export type Profile = { ticks: number[], values: number[][], preset?: { kind: string, case?: string } }
 export type Draft = { profile: Profile, history: Profile[] }
 export type Limits = {
   rate: number, pairs: number[][], pairLimit: number, peak: number,
