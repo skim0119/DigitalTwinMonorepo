@@ -1,10 +1,11 @@
 import { post } from "../../../../experiment/frontend/api"
 import { button, Draft, editor, el, input, Limits, plot, Profile, select } from "./editor"
 import { Frames, Geometry, viewer } from "./viewer"
+import { PoseQuality, qualityPanel } from "./quality"
 
 type Recording = {
   session: string, name: string, time: string, profile: Profile, status: string, samples?: number,
-  poses?: Record<string, number>, final?: number[][], archive: string, error?: string,
+  poseQuality?: PoseQuality, final?: number[][], archive: string, error?: string,
   videoIssues?: string[], mocapError?: string,
 }
 type Library = { workspace: string, defaultWorkspace: string, recordings: Recording[], bins: number, skipped: number }
@@ -296,6 +297,17 @@ async function main() {
         replace(structuredClone(r.profile), r.session)
       }
       row.append(label, use)
+      const quality = r.poseQuality
+      if (quality) {
+        const details = document.createElement("details")
+        const summary = document.createElement("summary")
+        summary.textContent = "Tracking quality"
+        details.append(summary)
+        details.ontoggle = () => {
+          if (details.open && details.childElementCount === 1) details.append(qualityPanel(quality))
+        }
+        row.append(details)
+      }
       return row
     }))
     if (!data.recordings.length) el("history").textContent = "No recordings in this folder."
@@ -370,8 +382,8 @@ async function main() {
     const title = document.createElement("strong")
     title.textContent = "Recording " + r.status + " · " + (r.samples ?? 0) + " commands"
     box.replaceChildren(title)
+    if (r.poseQuality) box.append(qualityPanel(r.poseQuality))
     const lines = [r.error, r.mocapError, ...(r.videoIssues ?? []),
-      r.poses && "Matched poses · " + Object.entries(r.poses).map(([k,n]) => k.slice(4) + " " + n).join(" · "),
       r.final && "Final kgf · " + r.final.map(row => row[0].toFixed(2)).join(" · "),
       r.archive === "pending" ? "Archive pending" : "Archive verified · " + r.name]
     for (const line of lines) if (line) {
@@ -379,6 +391,7 @@ async function main() {
       p.textContent = line
       box.append(p)
     }
+    box.scrollIntoView({block: "nearest"})
   }
   async function poll(command = "poll") {
     const id = session

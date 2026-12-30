@@ -97,7 +97,20 @@ aside { border-left: 1px solid var(--line); padding: 20px; min-height: calc(100v
 #presets .row, #records .row:first-child, #history>div { justify-content: space-between }
 #records>h2 { margin-block: 18px 8px }
 #folder { overflow-wrap: anywhere; margin: 8px 0 }
-#history>div { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; padding: 11px 0; overflow-wrap: anywhere }
+#history>div { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 0; overflow-wrap: anywhere }
+#history>div>details { width: 100% }
+.quality { margin-top: 10px; font-size: .9rem }
+.qualityRow { display: grid; grid-template-columns: 1fr 25% 25%; padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right }
+.qualityRow > :first-child { text-align: left }
+.qualityRow span:first-child { padding-left: 16px }
+summary.qualityRow span:first-child::before { content: "▸"; display: inline-block; width: 16px; margin-left: -16px }
+details[open] > summary.qualityRow span:first-child::before { content: "▾" }
+summary.qualityRow { color: var(--action); font-weight: 600 }
+.quality details > div { max-height: 165px; overflow: auto; padding: 7px; background: #f3f6fa }
+.quality b { display: inline-block; min-width: 5.5em; text-transform: capitalize }
+.quality .fixable { color: var(--teal) }
+.quality .uncertain { color: #8a5100 }
+.quality .lost { color: #a52c20 }
 #history button { flex: none }
 #message, #running { padding: 12px 20px; background: #fff2dc; color: #873617; overflow-wrap: anywhere }
 #running { position: sticky; z-index: 5; top: 0; flex-wrap: wrap }

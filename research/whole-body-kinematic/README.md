@@ -148,11 +148,40 @@ is shown in the preview only.
 | `samples.npz` | One row per issued command with `monotonic_ns`, `sample`, `target_kgf`, `measured_kgf`, `motor_steps`, `body_names`, `world_m_xyzw` and signed `pose_minus_command_ms` |
 | `summary.json`, `session.json` | Completion or stop status, stream issues, matched pose counts, camera take IDs and archive location |
 
-The aligned array uses the closest pose frame within 25 ms. Missing bodies
-and longer gaps are NaN. The matching count measures presence, not tracking
-quality. Inspect the raw frames for frozen bodies before training. Loose
-balls have no measured quaternion. Use the recorded monotonic timestamps for
-forecast windows. A NaN table sample denotes preload, recovery or settling.
+### Tracking quality
+
+The recording result and **Recordings → Tracking quality** show the missing
+percentage for each rigid body during the issued profile, including partial
+runs. Expand a body for the affected times. **Aligned** counts motor commands
+with no usable pose in the nearest frame within 25 ms. **Motive** counts
+missing poses among frames actually received between the first and last
+profile commands. A stream outage can therefore leave gaps in Aligned even
+if every received frame was complete. A dash means no frames were received.
+Preload adjustment, manual release and settling are excluded.
+
+The report treats absent or nonfinite poses and quaternions whose norm
+differs from one by more than 0.02 as missing. It does not detect frozen
+or mislabeled poses. Each gap gets a conservative interpolation estimate
+based on the two surrounding observations.
+
+| Label | Rule |
+| --- | --- |
+| Fixable | Observations at most 100 ms apart, within 6 mm and 15° of each other |
+| Uncertain | Other bounded gaps with observations at most 300 ms apart |
+| Lost | Longer gaps or no observation on either side of the gap |
+
+These are screening heuristics. No poses are filled. Missing bodies and
+unmatched commands retain NaNs in the aligned array. Inspect the raw frames
+for frozen bodies before training. Loose balls have no measured quaternion.
+
+`session.json` stores `poseQuality.rules` and both reports under
+`poseQuality.aligned` and `poseQuality.mocap`. Each contains a frame count
+and `bodies` keyed by Motive label, with missing count, percent and intervals.
+Each interval's `first` and `last` are inclusive zero-based indices within
+that stream's active rows. `start_s` and `last_s` are the first and last
+missing timestamps in seconds relative to `origin_monotonic_ns`, the first
+profile command. Use the recorded monotonic timestamps for forecast windows.
+A NaN table sample denotes preload adjustment, recovery or settling.
 
 The Pi stages files in `data/staging/whole-<UUID>/`. The workstation calls
 [archive_staging.py](../../scripts/archive_staging.py) to verify SHA-256

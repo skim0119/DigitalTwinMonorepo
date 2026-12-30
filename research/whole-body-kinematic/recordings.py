@@ -14,6 +14,7 @@ import collect_rig
 from index_session import nearest, read
 import archive_staging
 import xrkinescope
+import pose_quality
 
 BODIES = ("arm_base", "arm_L1", "arm_L2", "arm_L3", "arm_tip")
 
@@ -58,20 +59,23 @@ def aligned(folder):
     """Retain every controller sample and expose gaps in the nearest pose stream."""
     controls = list(read(folder / "controls.jsonl"))
     mocap = list(read(folder / "mocap.jsonl"))
-    times = [c["monotonic_ns"] for c in controls]
-    pairs = nearest([m["monotonic_ns"] for m in mocap], times)
+    times = np.asarray([c["monotonic_ns"] for c in controls], dtype=np.int64)
+    stamps = np.asarray([m["monotonic_ns"] for m in mocap], dtype=np.int64)
+    raw = np.full((len(mocap), len(BODIES), 7), np.nan)
+    for i, frame in enumerate(mocap):
+        for j, name in enumerate(BODIES):
+            pose = frame["bodies"].get(name)
+            if pose is not None and len(pose) == 7:
+                raw[i, j] = pose
+    pairs = nearest(stamps, times)
     poses = np.full((len(times), len(BODIES), 7), np.nan)
     age = np.full(len(times), np.nan)
     for i, (row, offset) in enumerate(pairs):
         if row == "":
             continue
         age[i] = offset
-        if abs(offset) > 25:
-            continue
-        for j, name in enumerate(BODIES):
-            pose = mocap[row]["bodies"].get(name)
-            if pose is not None and len(pose) == 7:
-                poses[i, j] = pose
+        if abs(offset) <= pose_quality.MATCH_MS:
+            poses[i] = raw[row]
     signals = {key: np.asarray([c[key] for c in controls]).reshape(-1, 6)
                for key in ("target_kgf", "measured_kgf", "motor_steps")}
     samples = np.asarray([c["sample"] for c in controls], dtype=float)
@@ -80,6 +84,7 @@ def aligned(folder):
                         pose_minus_command_ms=age, **signals)
     commanded = np.isfinite(samples)
     return dict(samples=int(commanded.sum()),
+                poseQuality=pose_quality.report(BODIES, times[commanded], poses[commanded], stamps, raw),
                 poses=dict(zip(BODIES, np.isfinite(poses[commanded]).all(2).sum(0).tolist())))
 
 

@@ -13,6 +13,7 @@ import numpy as np
 
 import trajectories as tr
 import pi_capture
+import pose_quality
 import presets
 import recordings
 import server
@@ -166,6 +167,33 @@ class Simulation(unittest.TestCase):
 
 
 class Acquisition(unittest.TestCase):
+    def test_gap_labels_and_flanking_poses(self):
+        # 20 ms spacing, opposite quaternion signs represent the same orientation.
+        times = 10**10 + np.arange(36) * 20_000_000
+        poses = np.full((36, 1, 7), np.nan)
+        poses[[1, 6, 8, 13, 29, 31], 0] = [0, 0, -.2, 0, 0, 0, 1]
+        poses[6, 0, -1] = -1
+        poses[8, 0, 0] = .01
+        poses[13, 0, 3:] = [0, 0, 1, 0]
+        poses[13, 0, 0] = .01
+        poses[30, 0] = 0  # invalid quaternion
+        report = pose_quality.summarize(["arm_tip"], times, poses, times[0])
+        tip = report["bodies"]["arm_tip"]
+        self.assertEqual(tip["missing"], 30)
+        self.assertAlmostEqual(tip["percent"], 100 * 30/36)
+        self.assertEqual([g["label"] for g in tip["intervals"]],
+                         ["lost", "fixable", "uncertain", "uncertain", "lost", "fixable", "lost"])
+        self.assertEqual(tip["intervals"][1],
+                         dict(label="fixable", first=2, last=5, start_s=.04, last_s=.1))
+        self.assertEqual(pose_quality.classify(300, poses[1, 0], poses[6, 0]), "uncertain")
+
+    def test_no_commands_has_no_missing_percentage(self):
+        with TemporaryDirectory() as tmp:
+            quality = recordings.aligned(Path(tmp))["poseQuality"]
+            self.assertIsNone(quality["origin_monotonic_ns"])
+            self.assertIsNone(quality["aligned"]["bodies"]["arm_tip"]["percent"])
+            json.dumps(quality, allow_nan=False)
+
     def test_mocap_dropouts_do_not_interrupt_recording(self):
         job = tr.make_job(profile())
         clock = TestTime()
@@ -192,7 +220,16 @@ class Acquisition(unittest.TestCase):
             report = pi_capture.execute(job, folder, mocap, lambda: None, lambda _: ctrl, None)
             self.assertEqual(report["status"], "complete")
             self.assertEqual(report["mocap_error"], "Mocap disconnected")
-            recordings.aligned(folder)
+            quality = recordings.aligned(folder)["poseQuality"]
+            raw, aligned = quality["mocap"], quality["aligned"]
+            self.assertEqual(raw["bodies"]["arm_tip"]["missing"], 8)
+            self.assertEqual(raw["bodies"]["arm_base"]["missing"], 0)
+            self.assertEqual(raw["bodies"]["arm_tip"]["intervals"][0]["label"], "uncertain")
+            self.assertEqual(aligned["frames"], 61)
+            self.assertEqual(aligned["bodies"]["arm_base"]["intervals"][-1]["label"], "lost")
+            self.assertEqual(quality["origin_monotonic_ns"], next(
+                row["monotonic_ns"] for row in recordings.read(folder / "controls.jsonl")
+                if row["sample"] is not None))
             with np.load(folder / "samples.npz") as data:
                 self.assertEqual(len(data["sample"]), ctrl.sent)
                 moving = np.isfinite(data["sample"])
@@ -273,6 +310,12 @@ class Acquisition(unittest.TestCase):
             self.assertEqual(result["mocapError"], "No stream")
             history, info = recordings.history(work)
             self.assertEqual(len(info["recordings"]), 1)
+            saved = info["recordings"][0]["poseQuality"]
+            self.assertEqual(saved, result["poseQuality"])
+            self.assertEqual(saved["mocap"]["frames"], 0)
+            for body in saved["aligned"]["bodies"].values():
+                self.assertEqual(body["percent"], 100)
+                self.assertEqual(body["intervals"][0]["label"], "lost")
             actual = [row["target_kgf"] for row in recordings.read(archive / "controls.jsonl")]
             self.assertEqual(set(history.counts[0]), tr.features(actual)[0])
             self.assertLess(len(history.counts[0]), len(tr.features(job["targets"])[0]))
