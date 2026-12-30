@@ -1,6 +1,7 @@
 """All physical interfaces are synthetic, including the SSH workers and cameras."""
 
 from copy import deepcopy
+from contextlib import contextmanager
 import csv
 from functools import partial
 import json
@@ -300,7 +301,9 @@ class Acquisition(unittest.TestCase):
 
     def test_failed_encode_retains_capture(self):
         with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
+            session = Path(tmp) / "recordings" / "trial"
+            folder = session / "video"
+            folder.mkdir(parents=True)
             camera = folder / "cam"
             camera.mkdir()
             clip = camera / "clip-1.mp4"
@@ -308,12 +311,17 @@ class Acquisition(unittest.TestCase):
             sidecar = camera / "clip-1.json"
             pi_capture.dump(sidecar, dict(camera="cam", takeId="T", file="cam/clip-1.mp4"))
             status = dict(cameras=[dict(id="cam", recording=False)])
-            with patch.object(recordings.xrkinescope, "request", return_value=status), \
-                    patch.object(recordings, "encode", side_effect=ValueError("Timing changed")), \
-                    self.assertRaisesRegex(ValueError, "Timing changed"):
-                recordings.finalize_video(folder, {"cam": dict(takeId="T")})
-            self.assertEqual(clip.read_bytes(), b"raw")
-            self.assertTrue(sidecar.exists())
+            takes = {"cam": dict(takeId="T")}
+            queue = recordings.video_queue
+            with patch.object(recordings.xrkinescope, "request", return_value=status):
+                recordings.finalize_video(folder, takes)
+            pi_capture.dump(session / "session.json", dict(session="trial", takes=takes))
+            with patch.object(queue, "encode", side_effect=ValueError("Timing changed")):
+                queue.enqueue(session).result(timeout=2)
+            self.assertEqual((folder / "cam_clip-1.mp4").read_bytes(), b"raw")
+            saved = json.loads((session / "session.json").read_text())
+            self.assertEqual(saved["encoding"], "failed")
+            self.assertEqual(saved["takes"]["cam"]["encodingError"], "Timing changed")
 
     def test_camera_recording_archive_and_coverage_of_stopped_trial(self):
         job = tr.make_job(profile(), fit="vfp")
@@ -341,11 +349,17 @@ class Acquisition(unittest.TestCase):
                                           lambda: "stop" if ctrl.sent > 12 else None,
                                           lambda _: ctrl, None)
 
+            started, resume = threading.Event(), threading.Event()
+
             def encode(clip, dest):
+                started.set()
+                if not resume.wait(3):
+                    raise RuntimeError("Recorder blocked on compression")
                 dest.write_bytes(b"compressed")
                 return 7_990_000
 
-            with patch.object(recordings, "encode", side_effect=encode), \
+            queue = recordings.video_queue
+            with patch.object(queue, "encode", side_effect=encode), \
                     patch.object(recordings.shutil, "which", return_value="/test"), \
                     patch.object(recordings.xrkinescope, "request", side_effect=[
                 cameras, cameras, dict(changed=True, serverDate=42, customDestination=True),
@@ -355,6 +369,12 @@ class Acquisition(unittest.TestCase):
             ]), patch.object(recordings.collect_rig, "exchange", side_effect=exchange), \
                     patch.object(recordings.archive_staging, "archive", return_value=archive.parent) as save:
                 result = recordings.collect(work, job, True, lambda *_: b".")
+                self.assertTrue(started.wait(1))
+                self.assertEqual(result["encoding"], "pending")
+                self.assertEqual(queue.progress()["pending"], 1)
+                resume.set()
+                queue.worker.submit(lambda: None).result(timeout=2)
+                self.assertEqual(queue.progress()["pending"], 0)
             self.assertFalse((work / "recordings" / result["name"] / "prediction.npz").exists())
             save.assert_called_once_with(key)
             self.assertEqual(result["status"], "stopped")
@@ -367,7 +387,9 @@ class Acquisition(unittest.TestCase):
             session = work / entry["recording"]
             self.assertFalse((session / "video/cam").exists())
             self.assertEqual((session / entry["takes"]["cam"]["file"]).read_bytes(), b"compressed")
-            self.assertEqual(entry["takes"]["cam"]["saved_bps"], 7_990_000)
+            self.assertEqual(entry["takes"]["cam"]["encoding"], "pending")
+            event = json.loads((work / "video_encoding.jsonl").read_text())
+            self.assertEqual(event["takes"]["cam"]["saved_bps"], 7_990_000)
             metadata = json.loads((session / "video/cam_clip-1.json").read_text())
             self.assertEqual(metadata["file"], "cam_clip-1.mp4")
             self.assertEqual(metadata["frames"], [42])
@@ -505,6 +527,57 @@ class Batch(unittest.TestCase):
             rows = list(csv.DictReader(f))
         self.assertEqual([r["session"] for r in rows], [r["session"] for r in log])
         self.assertEqual(rows[1]["notes"], self.payload["notes"])
+
+    def test_next_camera_recording_while_first_encode_is_blocked(self):
+        queue = recordings.video_queue
+        started, release = threading.Event(), threading.Event()
+        archive = self.root / "archive"
+        recorded = []
+
+        @contextmanager
+        def record(job, folder):
+            job["xr_takes"] = {"cam": dict(takeId=job["session"])}
+            camera = folder / "cam"
+            camera.mkdir()
+            (camera / "clip-1.mp4").write_bytes(b"capture")
+            pi_capture.dump(camera / "clip-1.json", dict(camera="cam", takeId=job["session"],
+                                                        file="cam/clip-1.mp4"))
+            yield []
+
+        def exchange(mode, job, operator, endpoint):
+            if recorded:
+                self.assertTrue(started.wait(1))
+                self.assertFalse(release.is_set())
+            recorded.append(job["session"])
+            folder = archive / ("whole-" + job["session"])
+            folder.mkdir(parents=True)
+            frames = Mock(frames=[], clouds=[], error=None, done=threading.Event())
+            return pi_capture.execute(job, folder, frames, lambda: None, lambda _: TestController(), None)
+
+        def encode(clip, dest):
+            started.set()
+            self.assertTrue(release.wait(6))
+            self.assertEqual(clip.read_bytes(), b"capture")
+            return 8_000_000
+
+        with patch.object(recordings.shutil, "which", return_value="/test"), \
+                patch.object(recordings.xrkinescope, "record", record), \
+                patch.object(recordings.xrkinescope, "request", return_value=dict(
+                    cameras=[dict(id="cam", recording=False)])), \
+                patch.object(recordings.collect_rig, "exchange", exchange), \
+                patch.object(recordings.archive_staging, "archive", return_value=archive), \
+                patch.object(pi_capture, "FreePlayback", partial(pi_capture.FreePlayback, clock=TestTime())), \
+                patch.object(queue, "encode", side_effect=encode):
+            try:
+                done = self.finish(self.studio.dispatch("/batch", dict(self.payload, video=True)))
+                self.assertEqual(done["batch"]["completed"], 2)
+                self.assertEqual(queue.progress()["pending"], 2)
+            finally:
+                release.set()
+                queue.worker.submit(lambda: None).result(timeout=3)
+        events = list(recordings.read(self.root / "video_encoding.jsonl"))
+        self.assertEqual([e["session"] for e in events], recorded)
+        self.assertEqual([e["encoding"] for e in events], ["completed", "completed"])
 
     def test_camera_failure_logs_and_ends_batch(self):
         with patch.object(recordings.xrkinescope, "available", side_effect=ValueError("No camera")), \

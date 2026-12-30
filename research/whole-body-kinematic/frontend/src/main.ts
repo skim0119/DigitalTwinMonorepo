@@ -35,6 +35,22 @@ const duration = (c: Candidate) => c.profile.ticks.at(-1)!
 async function main() {
   stopUI(true)
   const info = await post<Info>("/info")
+  async function encodingStatus() {
+    const line = el("encoding")
+    try {
+      const q = await post<{pending: number, completed: number, failed: number, error?: string}>("/encoding")
+      line.hidden = !(q.pending || q.completed || q.failed)
+      line.classList.toggle("failed", !!q.failed)
+      line.textContent = "Video · " + q.pending + " pending · " + q.completed + " completed · " +
+        q.failed + " failed" + (q.pending ? " · Keep storage connected" : "") +
+        (q.error ? " · " + q.error : "")
+    } catch {
+      line.hidden = false
+      line.textContent = "Video queue unavailable. Check the server before disconnecting storage."
+    }
+    window.setTimeout(encodingStatus, 2000)
+  }
+  if (info.live) void encodingStatus()
   const rate = info.limits.rate
   const maxTendon = select("maxTendon")
   for (let kgf = .5; kgf <= info.limits.peak; kgf += .5) {

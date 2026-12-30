@@ -115,6 +115,8 @@ summary.qualityRow { color: var(--action); font-weight: 600 }
 #message, #running { padding: 12px 20px; background: #fff2dc; color: #873617; overflow-wrap: anywhere }
 #running { position: sticky; z-index: 5; top: 0; flex-wrap: wrap }
 #phase { margin-right: auto }
+#encoding { padding: 8px 20px; background: #eef5fa; overflow-wrap: anywhere }
+#encoding.failed { background: #fff2dc; color: #873617 }
 #batch { width: min(430px, 94vw); color: var(--ink); padding: 18px; border: 0; border-radius: 10px }
 #batch::backdrop { background: #172d4666 }
 #batch p { margin: 12px 0; overflow-wrap: anywhere }

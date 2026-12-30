@@ -172,17 +172,25 @@ XRKineScope is on by default and must confirm recording before motion
 when selected. The laptop
 requests all connected cameras on loopback port 8731 (`XRK_PORT`) and
 stores all takes together under the recording's `video/` directory.
-After each recording, FFmpeg with libx264 encodes the cameras in parallel
-at a target average of 8 Mbps per camera in two passes. Install FFmpeg and
-ffprobe on the workstation. The next trial waits for encoding. The recorder
-checks frame timestamps, dimensions, rotation and color settings before
-removing each temporary camera capture. An encoding failure keeps the
-affected source and ends the batch. Each saved MP4 and its JSON metadata
+Install FFmpeg with H.264 VideoToolbox support and ffprobe on the Mac.
+The next trial waits for camera writers to close and files to be archived.
+Compression runs independently in one background worker at reduced priority,
+one clip at a time, targeting 8 Mbps per camera. The worker only accesses
+closed files. It verifies frame timestamps, dimensions, rotation and color
+settings before atomically replacing the original. An encoding failure
+keeps the affected source and allows collection to continue.
+
+Keep the workstation server running and storage connected until the video
+queue shows zero pending. Counts cover sessions since server startup, including
+the active encode. An abrupt shutdown can leave pending sessions uncompressed.
+The append-only experiment log records the pending handoff. Each final
+outcome is appended to `video_encoding.jsonl` with the same session ID and
+saved in `session.json`. Each saved MP4 and its JSON metadata
 share a camera-prefixed stem such as `arm_cam1_clip-1798601843153`.
 The numeric suffix comes from the camera recorder. The JSON `file`
 field is relative to `video/`. The session and experiment log list both
-paths relative to the recording folder in `takes`, alongside the target
-and measured average video bitrates in bits per second.
+paths relative to the recording folder in `takes`. The final encoding
+record includes target and measured average video bitrates in bits per second.
 Frame timestamps, camera calibration and scene metadata remain available
 for future vision studies. Earlier sessions retain their per-camera folders.
 

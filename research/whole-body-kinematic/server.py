@@ -143,6 +143,8 @@ class Studio:
             raise ValueError("Workspace or rest changed. Refresh the start pose.")
 
     def dispatch(self, path, data):
+        if path == "/encoding":
+            return recordings.video_queue.progress()
         if path in ("/poll", "/stop", "/release"):
             run = self.run
             if not run or data.get("session") != run.session:
