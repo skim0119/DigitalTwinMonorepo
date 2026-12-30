@@ -1,6 +1,7 @@
 """All physical interfaces are synthetic, including the SSH workers and cameras."""
 
 from copy import deepcopy
+from functools import partial
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -165,6 +166,45 @@ class Simulation(unittest.TestCase):
 
 
 class Acquisition(unittest.TestCase):
+    def test_mocap_dropouts_do_not_interrupt_recording(self):
+        job = tr.make_job(profile())
+        clock = TestTime()
+        mocap = Mock(frames=[], clouds=[], error=None, done=threading.Event())
+        pose = [0, 0, -.2, 0, 0, 0, 1]
+
+        class DropoutController(TestController):
+            def command(self, targets, **kwargs):
+                super().command(targets, **kwargs)
+                if self.sent >= 45:
+                    mocap.error = "Mocap disconnected"
+                    return
+                if 20 <= self.sent < 32:
+                    return
+                bodies = dict.fromkeys(recordings.BODIES, pose)
+                if 8 <= self.sent < 16:
+                    del bodies["arm_tip"]
+                mocap.frames.append(dict(monotonic_ns=clock.monotonic_ns(), bodies=bodies))
+
+        ctrl = DropoutController()
+        player = partial(pi_capture.FreePlayback, clock=clock)
+        with TemporaryDirectory() as tmp, patch.object(pi_capture, "FreePlayback", player):
+            folder = Path(tmp)
+            report = pi_capture.execute(job, folder, mocap, lambda: None, lambda _: ctrl, None)
+            self.assertEqual(report["status"], "complete")
+            self.assertEqual(report["mocap_error"], "Mocap disconnected")
+            recordings.aligned(folder)
+            with np.load(folder / "samples.npz") as data:
+                self.assertEqual(len(data["sample"]), ctrl.sent)
+                moving = np.isfinite(data["sample"])
+                self.assertEqual(data["sample"][moving][-1], len(job["targets"]) - 1)
+                np.testing.assert_allclose(data["target_kgf"][moving], job["targets"], atol=1e-6)
+                poses = data["world_m_xyzw"]
+                self.assertTrue(np.isnan(poses[10, recordings.BODIES.index("arm_tip")]).all())
+                np.testing.assert_allclose(poses[10, 0], pose)
+                self.assertTrue(np.isnan(poses[25]).all())
+                self.assertTrue(np.isfinite(poses[35]).all())
+                self.assertTrue(np.isnan(poses[50:]).all())
+
     def test_open_loop_and_stop(self):
         for action, expected in [(None, "complete"), ("release", "released"), ("stop", None)]:
             job = tr.make_job(profile())

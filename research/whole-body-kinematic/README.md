@@ -122,9 +122,13 @@ material history or infer orientation from a single point.
 The Pi independently rebuilds the table before opening the controller.
 The fixed profile uses the existing preload procedure, controller watchdog,
 fresh load readings, native force and travel limits from [pins.json](../../pins.json)
-and operator heartbeat. Mocap is observation-only. Missing markers or a
-failed preview do not gate or modify the commands. XRKineScope is on by
-default and must confirm recording before motion when selected. The laptop
+and operator heartbeat. Mocap is observation-only. Missing or frozen rigid
+bodies, skipped frames, a disconnected mocap stream or a failed preview
+do not pause or stop playback. The Pi keeps issuing and logging commands
+on schedule. Loss of the operator heartbeat still stops motion.
+
+XRKineScope is on by default and must confirm recording before motion
+when selected. The laptop
 requests all connected cameras on loopback port 8731 (`XRK_PORT`) and
 stores the takes under the recording's `video/` directory.
 
