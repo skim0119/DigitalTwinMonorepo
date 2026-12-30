@@ -249,6 +249,20 @@ class Acquisition(unittest.TestCase):
                 self.assertTrue(np.isfinite(poses[35]).all())
                 self.assertTrue(np.isnan(poses[50:]).all())
 
+    def test_slow_settling_after_release(self):
+        self.assertEqual(pi_capture.Playback.settle_timeout_s, 15)
+        clock = TestTime()
+        play = pi_capture.FreePlayback(tr.make_job(profile()), TestController(), None,
+                                       lambda: None, clock)
+        start = clock.monotonic_ns()
+        play.stable = lambda: clock.monotonic_ns() - start >= 20_000_000_000
+        self.assertTrue(play.settle())
+        play.stable = lambda: False
+        start = clock.monotonic_ns()
+        with self.assertRaisesRegex(Halt, "after release"):
+            play.settle()
+        self.assertAlmostEqual((clock.monotonic_ns() - start) / 1e9, 25, delta=.02)
+
     def test_open_loop_and_stop(self):
         for action, expected in [(None, "complete"), ("release", "released"), ("stop", None)]:
             job = tr.make_job(profile())
