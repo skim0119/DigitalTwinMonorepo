@@ -34,19 +34,21 @@ def snapshot():
 def workspace(path):
     root = DATA.parent.resolve()
     folder = Path(path).expanduser().resolve()
-    if not folder.is_relative_to(root) or folder.is_relative_to(root / "archives"):
-        raise ValueError(f"Choose a working folder under {root}, outside archives.")
+    if folder.is_relative_to(root / "archives"):
+        raise ValueError("Choose a recording folder outside the verified Pi archives.")
+    if not folder.is_relative_to(root) and not folder.is_dir():
+        raise ValueError(f"Recording folder unavailable. Connect the drive or create {folder}.")
     if (folder / "recordings").is_symlink():
         raise ValueError("Choose a workspace without a linked recordings folder.")
-    (folder / "recordings").mkdir(exist_ok=True, parents=True)
+    (folder / "recordings").mkdir(exist_ok=True, parents=folder.is_relative_to(root))
     return folder
 
 
 def choose(current):
     result = subprocess.run([
         "osascript", "-e", "on run argv", "-e",
-        'POSIX path of (choose folder with prompt "Choose a folder under data" default location POSIX file (item 1 of argv))',
-        "-e", "end run", str(current),
+        'POSIX path of (choose folder with prompt "Choose a recording folder" default location POSIX file (item 1 of argv))',
+        "-e", "end run", str(current if current.is_dir() else DATA.parent),
     ], text=True, capture_output=True)
     if result.returncode:
         if "(-128)" in result.stderr:
@@ -129,6 +131,9 @@ def collect(work, job, video, operator):
     now = datetime.now(timezone.utc)
     folder = work / "recordings" / (now.strftime("%Y%m%d_%H%M%SZ_") + session)
     folder.mkdir()
+    if not work.is_relative_to(DATA.parent.resolve()):
+        # Also keep recordings private when the selected drive contains a Git checkout.
+        (folder / ".gitignore").write_text("*\n")
     meta = dict(schema=SCHEMA, session=session, time=now.isoformat(), name=folder.name,
                 profile=job["profile"], fit=job["fit"], video=video, archive="pending")
 

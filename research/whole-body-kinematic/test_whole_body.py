@@ -276,10 +276,32 @@ class Acquisition(unittest.TestCase):
                 self.assertTrue(np.isnan(data["world_m_xyzw"][1]).all())
                 self.assertEqual(data["pose_minus_command_ms"][0], 1)
 
+    def test_external_picker_disconnect_and_reset(self):
+        with TemporaryDirectory() as tmp:
+            default = Path(tmp) / "data" / "study"
+            external = Path(tmp) / "External SSD"
+            external.mkdir()
+            with patch.object(recordings, "DATA", default), patch.object(server, "DATA", default):
+                studio = server.Studio(default)
+                chosen = Mock(returncode=0, stdout=str(external) + "/\n")
+                with patch.object(recordings.subprocess, "run", return_value=chosen):
+                    result = studio.dispatch("/workspace", {})
+                self.assertEqual(result["workspace"], str(external.resolve()))
+                external.rename(Path(tmp) / "disconnected")
+                with self.assertRaisesRegex(ValueError, "disconnected"):
+                    recordings.collect(studio.work, tr.make_job(profile()), False, Mock())
+                self.assertFalse(external.exists())
+                result = studio.dispatch("/workspace", dict(reset=True))
+                self.assertEqual(result["workspace"], str(default.resolve()))
+                with self.assertRaisesRegex(ValueError, "archives"):
+                    recordings.workspace(default.parent / "archives")
+
     def test_camera_recording_archive_and_coverage_of_stopped_trial(self):
         job = tr.make_job(profile(), fit="vfp")
-        with TemporaryDirectory() as tmp, patch.object(recordings, "DATA", Path(tmp)/"study"):
-            work = recordings.workspace(recordings.DATA)
+        with TemporaryDirectory() as tmp, patch.object(recordings, "DATA", Path(tmp)/"data"/"study"):
+            drive = Path(tmp) / "External SSD"
+            drive.mkdir()
+            work = recordings.workspace(drive)
             key = "whole-" + job["session"]
             archive = Path(tmp) / "archives" / key
             archive.mkdir(parents=True)

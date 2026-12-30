@@ -135,8 +135,12 @@ stores the takes under the recording's `video/` directory.
 ## Files and timing
 
 The default workspace is `data/whole-body-kinematic`. **Recordings → Choose
-folder** opens the macOS picker. Alternatively pass `--workspace PATH`.
-Choose a working folder under the repository's `data/`, outside `archives/`.
+folder** opens the macOS picker. Choose an existing writable folder on
+the Mac or an external drive. Alternatively pass `--workspace PATH` when
+starting the server. The selection lasts until the server restarts or
+you choose **Use default**. Reconnect a disconnected drive before deploying.
+The verified Pi archive remains under `data/archives/`, separate from the
+chosen folder, which holds the working copy and camera recordings.
 Each session gets its own `recordings/<UTC>_<UUID>/` folder. Simulated motion
 is shown in the preview only.
 
