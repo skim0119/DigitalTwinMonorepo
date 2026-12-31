@@ -2,7 +2,7 @@
 
 ![Library](https://img.shields.io/badge/Library-0F766E?style=flat-square) ![Work in progress](https://img.shields.io/badge/Work_in_progress-64748B?style=flat-square) ![Python](https://img.shields.io/badge/Python-475569?style=flat-square) ![Raspberry Pi](https://img.shields.io/badge/Raspberry_Pi-475569?style=flat-square)
 
-**Camera tools** [Camera rig](../camera-rig/README.md) handles preview, calibration and recording.<br>
+**Camera tools** [XRKineScope](https://github.com/UIUC-Robotics/XRKineScope) handles camera preview, calibration and recording.<br>
 **Live force feedback from** [`stream-gpio`](../stream-gpio/README.md)<br>
 **Used by** [`experiment-runner`](../experiment-runner/README.md) · [`debug`](../debug/README.md) · [`debug-board`](../debug-board/README.md)
 
@@ -256,7 +256,3 @@ Run the simulated GPIO checks after installation:
 ```sh
 python -m unittest discover -s control_core/tests
 ```
-
-## Live webcam
-
-The [webcam viewer and lens calibration](../camera-rig/README.md#legacy-single-camera-viewer) now live in Camera rig.

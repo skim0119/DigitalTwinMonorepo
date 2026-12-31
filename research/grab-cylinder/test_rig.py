@@ -159,52 +159,24 @@ class TestRig(unittest.TestCase):
             self.assertEqual([p for _, p in point_replay.recordings(data)], [target])
             self.assertIn(uid, (data / "recordings.csv").read_text())
 
-    def test_laptop_video(self):
+    def test_capture_closes_xrkinescope_on_pi_failure(self):
         job = make_job()
-        job["config"]["cameras"] = []
-        uid = job["session"]
-        with TemporaryDirectory() as temp:
-            root = Path(temp)
-            archive = root / ("grab-" + uid)
-            archive.mkdir()
-            video = root / "drive" / archive.name
-            video.mkdir(parents=True)
-            events = []
-
-            def control(action, session=None):
-                events.append((action, session))
-                return (
-                    dict(session=session, cameras=["arm_webcam_left"])
-                    if action == "status"
-                    else dict(session=session, folder=str(video), cameras={})
-                )
-
-            with (
-                patch.object(collect_rig, "camera_request", control),
-                patch.object(
-                    collect_rig, "camera_clock", return_value={"pi_minus_mac_ns": 42}
-                ),
-                patch.object(collect_rig.archive_staging, "archive", return_value=root),
-                patch.object(collect_rig, "organize", return_value=archive),
-                patch.object(collect_rig, "exchange") as exchange,
-                redirect_stdout(StringIO()),
-            ):
-                exchange.return_value = dict(
-                    session=uid, closed_ns=123, status="captured", mocap_frames=5
-                )
-                collect_rig.collect("capture", job, None, True)
-                self.assertEqual((archive / "laptop-video").resolve(), video.resolve())
-                self.assertEqual(
-                    json.loads((video / "clock.json").read_text())["pi_minus_mac_ns"],
-                    42,
-                )
-                self.assertEqual(
-                    events, [("status", None), ("start", uid), ("stop", uid)]
-                )
-                exchange.side_effect = RuntimeError("Pi unavailable")
-                with self.assertRaisesRegex(RuntimeError, "Pi unavailable"):
-                    collect_rig.collect("capture", job, None, True)
-                self.assertEqual(events[-2:], [("start", uid), ("stop", uid)])
+        job["xrkinescope"] = ["usb"]
+        with (
+            patch.object(collect_rig.xrkinescope, "request") as api,
+            patch.object(collect_rig, "exchange", side_effect=RuntimeError("Pi unavailable")),
+        ):
+            api.side_effect = [
+                dict(cameras=[dict(id="usb", recording=False)]),
+                dict(changed=True, serverDate=1),
+                dict(cameras=[dict(id="usb", recording=True, takeId="take")]),
+                dict(takeId="take"),
+                dict(changed=True),
+            ]
+            with self.assertRaisesRegex(RuntimeError, "Pi unavailable"):
+                collect_rig.collect("capture", job)
+            self.assertEqual(job["xr_takes"]["usb"]["takeId"], "take")
+            api.assert_called_with("stop", "usb")
 
     def setUp(self):
         self.job = make_job()

@@ -5,7 +5,7 @@ virtual motors and mocap. [Rigid-link SpiRob](../../numeric-rigidlink/README.md)
 supplies the arm geometry and VFP solver. [Plasticity estimation](../plasticity-estimation/README.md)
 provides the fitted material law. The [physical experiment guide](RIG.md)
 connects the workstation planner to the [Pi controller](../../control_core/README.md),
-[stream-mocap](../../stream-mocap/README.md) and [Camera rig](../../camera-rig/README.md).
+[stream-mocap](../../stream-mocap/README.md) and [XRKineScope](https://github.com/UIUC-Robotics/XRKineScope) for optional video.
 The [frontend](frontend/) owns its Three.js viewer and React plan comparison.
 
 ## Experiment planning record

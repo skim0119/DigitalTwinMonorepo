@@ -125,7 +125,7 @@ class PlannerSession:
         if not self.args.live and not cfg.get("cylinder"):
             cfg.update(r20.registration(r20.read_spirob(), 8))
             estimated = True
-        snap = self.ui.snapshot(devices=False)
+        snap = self.ui.snapshot()
         missing = {"arm_base", cfg["cylinder"]} - set(snap["updating"])
         if missing:
             raise ValueError("Missing or frozen: " + ", ".join(sorted(missing)))
@@ -152,7 +152,6 @@ class PlannerSession:
             goals=cfg["goals"],
             rounds=cfg["rounds"],
             speed=cfg["speed"],
-            cameras=cfg["cameras"] if self.args.live else [],
             tracked=snap["updating"],
             tip_source=snap.get("tip_source"),
             clips=bool(cfg.get("marker_clip")),
@@ -307,7 +306,6 @@ class PlannerSession:
             goals=[],
             rounds=1,
             speed=1,
-            cameras=[],
             tracked=[],
             missing=[],
             clips=False,
@@ -435,19 +433,13 @@ class PlannerSession:
                 self.recent.appendleft((self.cache_scope(), meta, deepcopy(saved)))
                 return dict(result, recent=self.recent_runs())
             return result
-        for cam, roi in zip(cfg["cameras"], data.get("roi", []), strict=True):
-            if roi == "saved":
-                cam.pop("roi_px", None)
-            else:
-                cam["roi_px"] = None if roi == "full" else [int(x) for x in roi.split()]
-        self.ui.check(cfg["cameras"], False)
         rig.check_config(cfg)
         winding = data.get("group")
         if winding in (-1, 1):
             cfg["goals"] = [g for g in cfg["goals"] if g[0] == winding]
             if not cfg["goals"]:
                 raise ValueError("Add a goal for this winding first.")
-            fresh = self.ui.snapshot(devices=False)
+            fresh = self.ui.snapshot()
             rig.consistent(rig.geometry(fresh["bodies"], cfg), self.geom)
             self.snap = fresh
         job = self.ui.plan_snapshot(cfg, self.snap, self.args.workers)

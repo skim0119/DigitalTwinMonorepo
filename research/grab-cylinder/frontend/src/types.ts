@@ -55,7 +55,6 @@ export interface Scene {
   goals: Goal[]
   rounds: number
   speed: number
-  cameras: { name: string; roi_px?: number[] }[]
   tracked: string[]
   clips: boolean
   radii: number[]

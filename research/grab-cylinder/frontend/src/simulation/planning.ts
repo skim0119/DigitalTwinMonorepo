@@ -428,17 +428,7 @@ export function describe(s: Scene, keepView = false) {
   setGoal(previous || (s.live ? goals[0] : [1, 0, 90]))
   updateGraspMode()
   if (s.live) renderQueue()
-  $("roi").replaceChildren()
   $("setup").inert = false
-  for (const cam of s.cameras || []) {
-    const label = document.createElement("label")
-    label.textContent = cam.name + " · ROI (x y width height, full or saved)"
-    const box = document.createElement("input")
-    box.value = cam.roi_px?.join(" ") ?? (cam.roi_px === null ? "full" : "saved")
-    box.onchange = edit
-    label.append(box)
-    $("roi").append(label)
-  }
 }
 export async function plan() {
   pause()
@@ -452,7 +442,6 @@ export async function plan() {
     goals: app.scene.live ? goals : [currentGoal()],
     algorithm: app.scene.live ? undefined : algorithm.value || undefined,
     group: +$("group").value,
-    roi: [...$("roi").querySelectorAll("input")].map((el) => el.value.trim()),
     rounds: app.scene.live ? +$("rounds").value : 1,
     speed: +$("speed").value,
   })

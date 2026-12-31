@@ -131,8 +131,6 @@ body.point #recentRuns,#routeNote:empty,#rigStatus:empty,#historyStatus:empty{di
 #tabs button{flex:1;border:0;border-radius:0;padding:10px 5px}
 #tabs [aria-pressed=true]{box-shadow:inset 0 -3px var(--action);color:var(--action)}
 body.live:not(.point) #tabs{display:none}
-#roi input{display:block;width:100%;min-height:35px}
-#roi label{display:block;margin-top:10px}
 #queue button:first-child{flex:1}
 #queue button:last-child{width:auto}
 #queue .row{margin:4px 0}

@@ -144,7 +144,7 @@ class PlannerTest(unittest.TestCase):
         self.ui.load.return_value = self.cfg
         self.ui.snapshot.return_value = snap
         args = SimpleNamespace(
-            live=False, profile="test", workers=4, mac_cameras=False, video_dir=None
+            live=False, profile="test", workers=4
         )
         self.planner = planner_web.Planner(args, self.ui)
 

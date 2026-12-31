@@ -611,9 +611,7 @@ class ExperimentSession(PlannerSession):
         self.command = b"."
         self.last = time.monotonic()
         self.phase = "Connecting"
-        summary = self.ui.collect(
-            mode, job, self.args.video_dir, self.args.mac_cameras, self.heartbeat
-        )
+        summary = self.ui.collect(mode, job, self.heartbeat)
         self.checked = mode == "check" and summary["status"] == "checked"
         if self.point and self.checked:
             resolved = "rigid" if summary.get("tip_source") == "rigid" else source

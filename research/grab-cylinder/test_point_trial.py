@@ -720,7 +720,7 @@ class PointTrialTest(TestCase):
     def setUp(self):
         self.ui = Mock()
         args = SimpleNamespace(
-            live=True, profile=None, workers=1, video_dir=None, mac_cameras=False
+            live=True, profile=None, workers=1
         )
         self.p = planner_web.Planner(args, self.ui)
         self.p.snap = {"setup": True}
@@ -785,8 +785,7 @@ class PointTrialTest(TestCase):
     def test_live_launcher_defaults_to_r20(self):
 
         for flags, expected in [(["--live"], True), (["--gui"], False),
-                                (["--live", "--profile", "setup.json"], False),
-                                (["--live", "--mac-cameras"], False)]:
+                                (["--live", "--profile", "setup.json"], False)]:
             with self.subTest(flags=flags), patch("sys.argv", ["grab", *flags]), \
                     patch("planner_web.serve") as serve:
                 collect_rig.main()
@@ -819,7 +818,7 @@ class PointTrialTest(TestCase):
             self.ui.collect.return_value = dict(status="complete")
             self.p.dispatch("/run", self.req)
             self.assertEqual(self.ui.collect.call_args.args[1]["xrkinescope"], [])
-            self.assertFalse(self.ui.collect.call_args.args[3])
+            self.assertEqual(self.ui.collect.call_args.args[2], self.p.heartbeat)
             with self.assertRaises(ValueError):
                 self.p.dispatch("/run", self.req)
         api.assert_not_called()

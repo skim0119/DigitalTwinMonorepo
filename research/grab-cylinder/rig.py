@@ -20,7 +20,6 @@ POINT_PLAN_MM = 55.0
 TIP_EXTENSION_MM = 11.8
 CLIP_TOLERANCE = 2.0  # degrees, also included in the clip clearance envelope
 CYLINDER = re.compile(r"arm_cyl_(\d+(?:\.\d+)?)mm$")
-CAMERA = re.compile(r"arm_webcam_[A-Za-z0-9_-]+$")
 # Grasp setup override in degrees from arm_base to the model frame.
 BASE_YAW = 90.0
 
@@ -174,7 +173,6 @@ def required(cfg):
         "arm_base",
         cfg["cylinder"],
         *cfg["marker_links"],
-        *(c["name"] for c in cfg["cameras"]),
     }
 
 
@@ -289,9 +287,8 @@ def check_config(cfg):
                     basis @ basis.T, np.eye(2), atol=1e-6
                 ):
                     raise ValueError(f"Invalid clip registration for {key}")
-    for cam in cfg["cameras"]:
-        if not CAMERA.fullmatch(cam["name"]):
-            raise ValueError("Use arm_webcam_* camera body names")
+    if cfg.get("cameras"):
+        raise ValueError("Use XRKineScope for video and clear legacy camera settings.")
 
 
 def clip_turn(axes, row):

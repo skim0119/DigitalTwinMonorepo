@@ -3,7 +3,7 @@
 Work in progress. [Cylinder grasp](README.md) supplies the planner and independent
 simulation demo. The [Pi controller](../../control_core/README.md) tracks force,
 [stream-mocap](../../stream-mocap/README.md) supplies poses and
-[Camera rig](../../camera-rig/README.md) records tracked USB cameras.
+[XRKineScope](https://github.com/UIUC-Robotics/XRKineScope) records video on the workstation.
 The [experiment runner](../../experiment-runner/README.md) supplies the motor
 map, hardware lock convention and auxiliary recorder.
 
@@ -54,12 +54,12 @@ the rest fit or simulation fails. Continue at step 5.
 3. Leave **XRKineScope** off for mocap, motor steps, target and measured
    forces, and auxiliary labels only. Off makes no camera requests.
    On checks the laptop's XRScope recording API on loopback port 8731
-   (override with `XRK_PORT`), uses all linked cameras, waits for recording
-   confirmation, requests deferred baking and stops the takes after the Pi
-   finishes. Check the camera names before starting. The job records take IDs
-   when available. Video remains in XRScope's own storage. Verify saving and
-   frame timing there. This switch controls participation in future trials.
-   It does not shut down an independent XRScope process.
+   On checks the local XRKineScope API on port 8731 (override with `XRK_PORT`),
+   confirms all linked cameras are recording before motion, and stops the
+   takes after the Pi finishes. Check the camera names before starting.
+   The job records available take IDs. Verify the clips in the session's
+   `video/` directory and check timing before using them for contact labels.
+   Switching video off leaves the XRKineScope service running.
 4. Inspect the timeline and the side of first contact. A partial attempt
    can lose contact before the hold. The planned speed stays fixed.
    Planning checks the selected motion and release at the nominal friction.
@@ -364,20 +364,13 @@ allowance for motion between samples. Support exclusion and release
 checks still apply. Verify the mounted ball and
 post fit the assumed envelope before physical use.
 
-## Laptop USB cameras
+## Camera capture
 
-Start the [terminal recorder](../../camera-rig/README.md#laptop-experiment-recorder)
-on the laptop running this collector. Set `cameras` to `[]` in the Pi setup.
-Add `--mac-cameras` to `--capture 10`, `--check` or `--live`. Each session
-starts recording before Pi acquisition and closes after the Pi reports back.
-The Pi checks tracked webcam bodies. The local session archive contains
-`laptop-video.json` and a `laptop-video` link to the matching drive folder.
-Keep the drive mounted. For estimated Pi monotonic time, add
-`clock.pi_minus_mac_ns` to laptop frame arrival times and subtract each
-profile's `arrival_lag_ms` converted to nanoseconds. Check timing with a
-tracked motion before using the data for contact labels. The clock estimate
-uses the shortest of ten round trips at startup and does not model drift.
-The Pi camera and ROI instructions below apply only to Pi-connected devices.
+Connect and calibrate cameras in XRKineScope. Run `grab --capture 10` with
+your setup profile to record ten seconds of video and mocap without motor
+control. Video stays in XRKineScope's configured location for this command.
+The capture archive records the take IDs when available.
+For live R20 trials use the **XRKineScope** switch.
 
 ## Bring up the rig
 
@@ -389,12 +382,11 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    git pull --ff-only origin main
    .venv/bin/python -c 'import numpy, websockets, control_core._native, stream_mocap'
    systemctl is-active "spirob-gpio@$USER" "spirob-mocap@$USER"
-   command -v ffmpeg fuser
    ~~~
 
    See [Pi services](../../systemd/README.md) if the installation is missing.
-   Use the same account for SSH and the two streamers. Check V4L2 permissions
-   and close any other camera viewer or controller. Enable tracking in Motive.
+   Use the same account for SSH and the two streamers. Close other controllers
+   and enable tracking in Motive.
    The rig needs a clear swept volume, a fixed cylinder and the usual local
    means to stop the drives. A remote stop depends on communication.
 
@@ -408,7 +400,7 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    grab --scan
    ~~~
 
-   Scan reads the tracked bodies and lists Pi video devices. It opens no motor
+   Scan reads the tracked bodies. It opens no motor
    controller. The workstation setup lives at `data/grab-cylinder/setup.json`.
    Use `grab --init` only if the file does not exist. Use `--profile PATH` for
    another setup. You can run `grab --rehearse` entirely offline at any time.
@@ -423,7 +415,7 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    | `model_to_base_yaw_deg`, `model_origin_in_base_mm` | Registration of the model in the base rigid body. Confirm the inherited yaw and origin against this mount. The base must have the calibrated vertical alignment. |
    | `marker_links`, `marker_offsets_mm` | Map body names to zero-based link ends. The previous mount used `arm_tip` at 18 and `arm_L2` at 6. Add L1 or L2 when available. Each offset points from marker origin to link end in that marker's frame. Omitted offsets mean zero. |
    | `target_limit_kgf`, `trip_kgf`, `slew_kgf_s` | Verified per-tendon target ceiling, measured force trip and maximum rate of change of the target. Require 0.1 < target < trip ≤ the native force ceiling. The global ceiling alone gives no operating range for a grasp. |
-   | `cameras` | Use the [Pi calibration page](../../camera-rig/README.md) before recording. Enter only the name, device and fps for each webcam. The Pi stores the calibration and loads it at preflight. Stop the calibration server before starting the collector. An empty list collects without video. |
+   | `cameras` | Leave this legacy field set to `[]`. Select cameras in XRKineScope. |
    | `require_aux` | With true, require a fresh auxiliary reading before starting. The recorder writes the stream separately. It never enters the controller or determines grasp success. |
    | `goals`, `rounds`, `speed` | Each goal is [winding ±1, axial mm from center, directed grab angle in degrees]. Following the arm from base to tip, 0° points toward the cylinder tip, 90° is perpendicular and 180° points toward the mount. Review older acute-angle goals before reuse. Speed from above zero through 1 scales the ramps. The slew limit can slow them further. |
 
@@ -434,9 +426,6 @@ The Pi camera and ROI instructions below apply only to Pi-connected devices.
    ~~~sh
    grab --live --profile data/grab-cylinder/setup.json
    ~~~
-
-   Optionally add `--video-dir /Volumes/DRIVE/FOLDER` for a second verified
-   camera copy. The destination must already exist.
 
 ## Run one placement
 
@@ -449,16 +438,13 @@ physical commands disabled.
   previews nominal attempts. Selecting one copies its suggested goal into
   the active row. Edit the position, angle, winding, speed and rounds.
   **Add goal** copies the current row so you can adjust a second grasp.
-- If the profile already specifies Pi cameras, **Setup & tracking** accepts
-  the existing ROI options (four pixel values, `full` or `saved`).
-  Keep the camera list empty for camera-free runs. XRKineScope recording
-  is separate and is not triggered by this planner.
+- For video use the live R20 planner. The profile planner runs without video.
 - **Plan batch** uses measured markers and the configured limits. The saved
   prediction includes releases and posture distances. Select a trial,
   rotate the model and scrub the timeline. Partial wraps remain attempts.
   Editing a goal invalidates the batch.
-- **Check equipment** checks the auxiliary stream, mocap, configured
-  recording and controller at rest. **Start batch** requires a successful
+- **Check equipment** checks the auxiliary stream, mocap and controller
+  at rest. **Start batch** requires a successful
   check and explicit confirmation. The Pi rechecks the start. Keep the page
   open and foregrounded. Loss of browser heartbeat requests a stop.
   The time estimate excludes settling and transfer.
@@ -530,7 +516,7 @@ python3 scripts/archive_staging.py grab-UUID
 
 The archive includes the setup, 60 Hz target table, Pi settings, command
 and measurement times, signed motor counts relative to session start, step
-rates, mocap, auxiliary readings, optional camera streams, trial UUIDs, phase
+rates, mocap, auxiliary readings, trial UUIDs, phase
 boundaries, final readings and errors. `trials.jsonl` distinguishes completed,
 partial and unstarted trials. A completed command sequence leaves the actual
 grasp outcome unlabeled. Never treat tendon tension as measured contact force.

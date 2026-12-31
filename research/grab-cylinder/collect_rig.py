@@ -19,8 +19,6 @@ import xrkinescope
 from index_session import DATA, catalog, organize
 from playback import Playback, table
 from pi_run import dump, records
-from camera_rig import check
-from mac_control import request as camera_request
 
 sys.path.insert(0, str(rig.ROOT / "scripts"))
 import archive_staging  # noqa: E402
@@ -46,14 +44,12 @@ def load(path, calibrated=True):
     cfg = json.loads(path.read_text())
     if calibrated:
         rig.check_config(cfg)
-    for cam in cfg["cameras"]:
-        cam.pop("calibration_file", None)
-        cam.pop("calibration", None)
-    check(cfg["cameras"], False)
+    elif cfg.get("cameras"):
+        raise ValueError("Clear legacy profile cameras and use XRKineScope for video.")
     return cfg
 
 
-def snapshot(devices=True):
+def snapshot():
     s = json.loads(subprocess.check_output(remote("snapshot"), text=True, timeout=15))
     print("\nTracked bodies       World XYZ in mm                  XYZW")
     for name, row in sorted(s["bodies"].items()):
@@ -65,8 +61,6 @@ def snapshot(devices=True):
                 *(f"{x:6.3f}" for x in row[3:]),
                 "" if name in s["updating"] else "frozen",
             )
-    if devices:
-        print("Pi video devices", *s.get("devices", []), sep="\n  ")
     return s
 
 
@@ -209,22 +203,6 @@ def rehearse(workers, winding=None):
     )
 
 
-def export_video(folder, destination):
-    if not destination.is_dir():
-        raise ValueError("Video destination must be mounted and writable")
-    output = destination / folder.name
-    output.mkdir()
-    for src in folder.iterdir():
-        if src.is_dir() and rig.CAMERA.fullmatch(src.name):
-            shutil.copytree(src, output / src.name)
-            for f in src.iterdir():
-                if archive_staging.digest(f) != archive_staging.digest(
-                    output / src.name / f.name
-                ):
-                    raise IOError(f"Video backup mismatch on {f.name}")
-    print("Verified video backup in", output)
-
-
 def spirob_available():
     try:
         return subprocess.run(
@@ -328,43 +306,14 @@ def exchange(mode, job, operator=None, *, endpoint=None):
     return json.loads(data[-1])
 
 
-def camera_clock():
-    """Pair laptop JPEG arrival times with Pi monotonic experiment timestamps."""
-    with subprocess.Popen(
-        [
-            *REMOTE[:-1],
-            """python3 -u -c 'import sys,time
-for line in sys.stdin: print(time.monotonic_ns())'""",
-        ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    ) as proc:
-        pairs = []
-        try:
-            for _ in range(10):
-                start = time.monotonic_ns()
-                proc.stdin.write("ping\n")
-                proc.stdin.flush()
-                if not select.select([proc.stdout], [], [], 8)[0]:
-                    raise RuntimeError("Pi clock timeout")
-                pi = int(proc.stdout.readline())
-                end = time.monotonic_ns()
-                pairs.append((end - start, pi - (start + end) // 2))
-        finally:
-            proc.stdin.close()
-        rtt, delta = min(pairs)
-        return dict(pi_minus_mac_ns=delta, round_trip_ns=rtt)
-
-
 WORKSPACE = None
 
 
-def collect(mode, job, dest, mac=False, operator=None):
+def collect(mode, job, operator=None):
     from index_session import recording_name
 
     if mode != "execute":
-        return _collect(mode, job, dest, mac, operator)
+        return _collect(mode, job, operator)
     data = WORKSPACE or DATA
     if WORKSPACE and not data.is_dir():
         raise ValueError("Recording workspace disconnected. Reconnect it or choose another folder.")
@@ -394,7 +343,7 @@ def collect(mode, job, dest, mac=False, operator=None):
         if meta["cameras"]:
             video = folder / "video"
             video.mkdir()
-        return _collect(mode, job, dest, mac, operator, data, video, update)
+        return _collect(mode, job, operator, data, video, update)
     except BaseException as exc:
         if meta["status"] in ("preparing", "recording"):
             meta["status"] = "failed"
@@ -402,39 +351,16 @@ def collect(mode, job, dest, mac=False, operator=None):
         raise
 
 
-def _collect(mode, job, dest, mac, operator, data=None, video=None, update=None):
+def _collect(mode, job, operator, data=None, video=None, update=None):
     key = "grab-" + job["session"]
-    if job.get("xrkinescope") and (mac or job["config"]["cameras"]):
-        raise ValueError("Choose only one recording service")
-    recording = None
-    if mac:
-        if job["config"]["cameras"]:
-            raise ValueError("Use an empty Pi cameras list with --mac-cameras")
-        state = camera_request("status")
-        if state["session"]:
-            raise RuntimeError("Laptop recorder already in use")
-        job["mac_cameras"] = state["cameras"]
-        job["camera_clock"] = camera_clock()
-        recording = camera_request("start", job["session"])
-        print("Laptop video", recording["folder"])
     print("Pi staging session", key, flush=True)
     try:
-        try:
-            with xrkinescope.record(job if mode == "execute" else {}, video) as issues:
-                if update:
-                    update(status="recording", takes=job.get("xr_takes", {}))
-                summary = (
-                    exchange(mode, job, operator) if operator else exchange(mode, job)
-                )
-            if issues:
-                summary["video_interruption"] = " · ".join(issues)
-        finally:
-            if recording:
-                try:
-                    recording = camera_request("stop", job["session"])
-                except (OSError, RuntimeError, ValueError) as exc:
-                    print("Verify laptop recording", recording["folder"], exc)
-                    recording["error"] = str(exc)
+        with xrkinescope.record(job if mode in ("execute", "capture") else {}, video) as issues:
+            if update:
+                update(status="recording", takes=job.get("xr_takes", {}))
+            summary = exchange(mode, job, operator) if operator else exchange(mode, job)
+        if issues:
+            summary["video_interruption"] = " · ".join(issues)
         if summary["session"] != job["session"] or "closed_ns" not in summary:
             raise RuntimeError("Missing Pi session close report")
         if update:
@@ -455,30 +381,7 @@ def _collect(mode, job, dest, mac, operator, data=None, video=None, update=None)
             print("Video interruption", summary["video_interruption"])
         if summary.get("error"):
             print("Run issue", summary["error"])
-        for c in summary.get("video", []):
-            print(
-                c["name"],
-                c["frames"],
-                "frames,",
-                c["interval_gaps"],
-                "interval gaps",
-                c["issue"] or "",
-            )
         path = archive_staging.archive(key) / key
-        if recording:
-            recording["clock"] = job["camera_clock"]
-            dump(path / "laptop-video.json", recording)
-            video = Path(recording["folder"])
-            if video.is_dir():
-                dump(video / "clock.json", job["camera_clock"])
-                (path / "laptop-video").symlink_to(video, target_is_directory=True)
-            for name, info in recording.get("cameras", {}).items():
-                print(name, info["frames"], "frames", info["error"] or "saved")
-            if recording.get("error") or any(
-                info["error"] for info in recording.get("cameras", {}).values()
-            ):
-                summary["video_interruption"] = "Laptop video incomplete"
-                print(summary["video_interruption"])
     except BaseException:
         print(
             f"After verifying all Pi writers have closed, recover any staged files with\npython3 scripts/archive_staging.py {key}"
@@ -488,8 +391,6 @@ def _collect(mode, job, dest, mac, operator, data=None, video=None, update=None)
     if mode == "execute":
         update(archive="verified")
         catalog(data)
-    if dest and job["config"]["cameras"]:
-        export_video(path, dest)
     return summary
 
 
@@ -537,7 +438,7 @@ def main():
     mode = p.add_mutually_exclusive_group(required=True)
     for flag, help_text in {
         "init": "Create a local setup template without overwriting an existing one",
-        "scan": "Read one Pi mocap snapshot and list camera devices",
+        "scan": "Read one Pi mocap snapshot",
         "rehearse": "Exercise the full planner and fake controller offline",
         "plan": "Plan from a live snapshot without opening the controller",
         "check": "Plan and check equipment at rest without sending commands",
@@ -546,20 +447,12 @@ def main():
     }.items():
         mode.add_argument("--" + flag, action="store_true", help=help_text)
     mode.add_argument(
-        "--capture", type=float, metavar="SECONDS", help="Only cameras and mocap"
+        "--capture", type=float, metavar="SECONDS", help="Record XRKineScope and mocap only"
     )
     p.add_argument(
         "--profile",
         type=Path,
         help="Setup JSON. With --live, select the profile-based planner instead of R20.",
-    )
-    p.add_argument(
-        "--video-dir",
-        type=Path,
-        help="Also copy verified recordings to this mounted directory",
-    )
-    p.add_argument(
-        "--mac-cameras", action="store_true", help="Use the laptop camera service"
     )
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--port", type=int, default=17682)
@@ -570,12 +463,10 @@ def main():
         help="Rehearse two grabs with four R2 clips, by winding",
     )
     args = p.parse_args()
-    if args.profile is None and (not args.live or args.mac_cameras):
+    if args.profile is None and not args.live:
         args.profile = DEFAULT
     if args.clip_demo is not None and not args.rehearse:
         p.error("--clip-demo requires --rehearse")
-    if args.video_dir and not args.video_dir.is_dir():
-        p.error("Mount the requested video directory first")
     if args.init:
         args.profile.parent.mkdir(parents=True, exist_ok=True)
         with args.profile.open("x") as f:
@@ -591,27 +482,18 @@ def main():
         planner_web.serve(args, sys.modules[__name__])
     elif args.capture is not None:
         cfg = load(args.profile, False)
-        if not (cfg["cameras"] or args.mac_cameras) or not 0 < args.capture <= 600:
-            p.error("Choose cameras and a duration in (0,600] seconds")
+        if not 0 < args.capture <= 600:
+            p.error("Choose a duration in (0,600] seconds")
         report = collect(
             "capture",
-            dict(config=cfg, seconds=args.capture, session=str(uuid4())),
-            args.video_dir,
-            args.mac_cameras,
+            dict(config=cfg, seconds=args.capture, session=str(uuid4()),
+                 xrkinescope=xrkinescope.available()),
         )
-        if (
-            report["status"] != "captured"
-            or report.get("video_interruption")
-            or any(c["issue"] for c in report["video"])
-        ):
+        if report["status"] != "captured" or report.get("video_interruption"):
             raise SystemExit(1)
     else:
         job = plan_snapshot(load(args.profile), snapshot(), args.workers)
-        if (
-            args.check
-            and collect("check", job, args.video_dir, args.mac_cameras)["status"]
-            != "checked"
-        ):
+        if args.check and collect("check", job)["status"] != "checked":
             raise SystemExit(1)
 
 

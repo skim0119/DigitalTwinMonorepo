@@ -21,10 +21,9 @@ import rig
 from playback import Playback, fixed_profile, table
 
 sys.path[:0] = [
-    str(rig.ROOT / k) for k in ("stream-mocap", "experiment-runner", "camera-rig", "debug")
+    str(rig.ROOT / k) for k in ("stream-mocap", "experiment-runner", "debug")
 ]
 import PID_multi  # noqa: E402
-from camera_rig import Recorder, check  # noqa: E402
 from stream_mocap import Reader  # noqa: E402
 
 
@@ -401,15 +400,16 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
         wall_ns=time.time_ns(),
         simulation=False,
     )
-    recorder = aux = playback = None
+    aux = playback = None
     try:
         dump(folder / "job.json", job)
         dump(folder / "pins.json", rig.pins())
+        if cfg.get("cameras") or job.get("mac_cameras"):
+            raise ValueError("Use XRKineScope for video and clear legacy camera settings.")
         if mode == "capture":
-            names = {c["name"] for c in cfg["cameras"]}
-            names.update(job.get("mac_cameras", []))
-            if not names or not 0 < job["seconds"] <= 600:
-                raise ValueError("Choose cameras and a duration of up to 600 seconds")
+            names = set()
+            if not job.get("xr_takes") or not 0 < job["seconds"] <= 600:
+                raise ValueError("Confirm XRKineScope recording and choose up to 600 seconds")
         else:
             rig.validate(job)
             if job["snapshot"].get("synthetic", False):
@@ -419,35 +419,19 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
 
             aux = Auxiliary()
             aux.worker.start()
-        if cfg["cameras"]:
-            from profiles import resolve, recording_regions
-
-            if mode != "capture":
-                resolve(cfg["cameras"])
-            recording_regions(cfg["cameras"])
-            dump(folder / "job.json", job)
-        check(cfg["cameras"], calibrated=mode != "capture")
         observe_only = mode in ("check", "execute") and fixed_profile(job)
         # A manually pinned recording source must be visible at equipment check.
         # Auto preserves open-loop playback when mocap is unavailable.
         pinned = (mode == "check" and job.get("tip_source") in ("single", "rigid")
                   and job.get("record", {}).get("mocap", True))
         if not observe_only:
-            opening = mocap.snapshot(set(names).union(job.get("mac_cameras", [])))
+            opening = mocap.snapshot(names)
         elif pinned:
             mocap.snapshot({"arm_tip"})
-        recorder = Recorder(cfg["cameras"], folder, calibrated=mode != "capture")
-        recorder.start()
-        try:
-            report["mocap_minus_video_ms"] = recorder.verify_timing(mocap.frames)
-        except RuntimeError as exc:
-            if not observe_only:
-                raise
-            report["mocap_timing_error"] = str(exc)
         if mode == "capture":
             end = time.monotonic() + job["seconds"]
             while time.monotonic() < end:
-                if action() or not recorder.ready():
+                if action():
                     raise RuntimeError("Camera capture interrupted")
                 time.sleep(0.05)
             report.update(status="captured")
@@ -470,27 +454,13 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
             def read_pose():
                 return rig.geometry(mocap.recent(motion_names)["bodies"], cfg)
 
-            def watch():
-                stop = action()
-                if stop or "video_interruption" in report:
-                    return stop
-                try:
-                    if not recorder.ready():
-                        raise RuntimeError("No fresh video frames")
-                except RuntimeError as error:
-                    report["video_interruption"] = str(error)
-                    return "release"
-                return None
-
             if not observe_only:
                 mocap.recent(names)
-            if watch():
-                raise RuntimeError(
-                    "Check operator connection and video before controller startup"
-                )
+            if action():
+                raise RuntimeError("Check operator connection before controller startup")
             ctrl = open_controller(cfg)
             try:
-                playback = Playback(job, ctrl, read_pose, watch)
+                playback = Playback(job, ctrl, read_pose, action)
                 playback.read_tip = lambda: tracking_sample(mocap, cfg)
                 playback.progress = progress
                 if mode == "check":
@@ -516,8 +486,6 @@ def run_capture(job, mocap, action, folder, mode, progress=None):
     finally:
         if aux:
             aux.close()
-        if recorder:
-            report["video"] = recorder.stop()
         mocap.done.set()
         mocap.worker.join()
         record = job.get("record", {})
@@ -568,13 +536,7 @@ def serve(mode, job):
             return mocap.snapshot({"arm_base", "arm_tip", "arm_cyl_r20"})
     if mode == "snapshot":
         with MotionCapture() as mocap:
-            snap = mocap.snapshot()
-            snap["devices"] = sorted(
-                str(p)
-                for pattern in ("video[0-9]*", "v4l/by-id/*", "v4l/by-path/*")
-                for p in Path("/dev").glob(pattern)
-            )
-            return snap
+            return mocap.snapshot()
     session = "grab-" + rig.identity(job["session"])
     with (Path.home() / ".spirob-experiment-hardware.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -50,7 +50,8 @@ def index(folder, root=DATA / "index", *, output=None):
     streams = {}
     for name in ("mocap", "auxiliary"):
         streams[name] = [r["monotonic_ns"] for r in read(folder / (name + ".jsonl"))]
-    for camera in cfg["cameras"]:
+    # Older Pi archives may include camera timing tables.
+    for camera in cfg.get("cameras", []):
         name = camera["name"]
         frames = folder / name / "frames.csv"
         if frames.exists():
